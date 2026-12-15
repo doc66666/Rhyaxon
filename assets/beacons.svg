@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 624 409" width="624" height="409" fill="none" stroke="#0B2A59" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Rhyaxon · 潮生">
+<title>Rhyaxon · 潮生</title>
+<g id="beacons" stroke-width="11.5">
+  <g id="west">
+    <path d="M108 241L128 92M202 241L182 92"/>
+    <path d="M115 92H195M127 91V43M183 91V43"/>
+    <path d="M113 42L155 14L197 42Z" stroke-width="10.5"/>
+    <circle cx="155" cy="67" r="12.8" fill="#0B2A59" stroke="none"/>
+    <path d="M87 67H61M93 44L71 33M93 90L71 101M223 67H249M217 44L239 33M217 90L239 101" stroke-width="9.5"/>
+  </g>
+  <g id="east">
+    <path d="M410 236L425 146M480 236L465 146"/>
+    <path d="M414 146H476M423 145V107M467 145V107" stroke-width="10.5"/>
+    <path d="M412 106L445 84L478 106Z" stroke-width="9.5"/>
+    <circle cx="445" cy="126" r="9.8" fill="#0B2A59" stroke="none"/>
+    <path d="M391 126H372M396 108L379 99M396 144L379 153M499 126H518M494 108L511 99M494 144L511 153" stroke-width="8.5"/>
+  </g>
+  <g id="tides" stroke-width="12.5">
+    <path d="M14 279C62 291 90 230 155 230C215 230 255 274 300 302C319 314 335 324 357 324C402 324 423 275 470 275C524 275 544 332 586 324"/>
+    <path d="M586 279C538 291 510 230 445 230C394 230 357 263 320 289M280 313.8C267 321 255 324 243 324C198 324 177 275 130 275C76 275 56 332 14 324"/>
+    <path d="M14 369C62 381 90 320 155 320C215 320 239 373 300 373S385 320 445 320C510 320 538 381 586 369"/>
+  </g>
+</g>
+</svg>

@@ -1,0 +1,37 @@
+![Rhyaxon · 潮生 — Every device a peer. Every user a network.](./assets/tide.svg)
+
+<p align="center">
+  <a href="./README.md">简体中文</a>　/　<strong>English</strong>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">Join the discussion</a>　 · 　<a href="./assets/rhyaxon.svg">Brand mark</a>
+</p>
+
+**Rhyaxon** is a project exploring two layers of peer discovery for AI agents. Your devices discover each other and form a personal network. You and a teammate can then discover one another through those networks and choose what to share.
+
+> **Design stage** · We’re designing our own agent runtime for computers and servers, with a phone as the control panel. This repository describes the design. There is no installable release yet.
+
+## One request across two networks
+
+You're on the train home. Your workstation is still at the office. You tell the agent on your phone:
+
+> Run the tests on my workstation. If anything fails, show me the logs first. Once I approve, send only the excerpts I selected to Lin’s agent for a second opinion.
+
+![Your phone, laptop and server form one network. Lin’s devices form another. Peer discovery connects the two.](./assets/discovery.svg)
+
+### Layer 1 · Devices find devices
+
+Your phone, computers and servers discover one another inside your personal network. From your phone, you can view multiple screens, send work to the machine with the right tools and take remote control when needed. Switch to a laptop and pick up the same task with its progress and results intact.
+
+### Layer 2 · People find people
+
+Your network and Lin’s discover one another as peers. Once you both agree, Lin’s agent receives only the selected excerpts and returns its analysis to the original task. The source code stays on your workstation.
+
+## First milestone
+
+- [ ] **Discover** · Connect a phone, a computer and a server. Show each device’s availability and capabilities.
+- [ ] **Resume** · Start a task from the phone and run it on the workstation. Disconnect the phone and recover the same task’s progress and result on another device.
+- [ ] **Collaborate** · Have two people on separate networks discover one another, authorize one log review and get the analysis back. Verify that unselected files never leave the source device.
+
+Which two devices would you connect first? [Share a use case](https://github.com/doc66666/Rhyaxon/issues) and tell us what data needs to stay on your machine.
+
+---
+
+<p align="center"><em>Every device a peer. Every user a network.</em></p>
