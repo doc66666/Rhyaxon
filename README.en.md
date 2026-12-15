@@ -1,7 +1,7 @@
 ![Rhyaxon · 潮生 — Every device a peer. Every user a network.](./assets/tide.svg)
 
 <p align="center">
-  <a href="./README.md">简体中文</a>　/　<strong>English</strong>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">Join the discussion</a>　 · 　<a href="./assets/rhyaxon.svg">Brand mark</a>
+  <a href="./README.md">简体中文</a>　/　<strong>English</strong>　 · 　<a href="./docs/architecture.md">Architecture (中文)</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">Join the discussion</a>　 · 　<a href="./assets/rhyaxon.svg">Brand mark</a>
 </p>
 
 **Rhyaxon** is a project exploring two layers of peer discovery for AI agents. Your devices discover each other and form a personal network. You and a teammate can then discover one another through those networks and choose what to share.
@@ -23,6 +23,14 @@ Your phone, computers and servers discover one another inside your personal netw
 ### Layer 2 · People find people
 
 Your network and Lin’s discover one another as peers. Once you both agree, Lin’s agent receives only the selected excerpts and returns its analysis to the original task. The source code stays on your workstation.
+
+## One network, two ways to collaborate
+
+Each personal network designates a **Boss** to negotiate work. In plan mode, the Boss maps out verifiable steps. Any authorized client can follow the same live task graph. In swarm mode, agents choose their next collaborator. If work keeps circulating without progress, the runtime pauses handoffs and asks the Boss to intervene.
+
+A **Lighthouse** helps peers find one another and can relay encrypted traffic when direct connections fail. Users can run their own Lighthouses. Each network keeps control over its tasks and permissions.
+
+The [architecture proposal](./docs/architecture.md) and [validation scenarios](./docs/acceptance.md) are available in Chinese.
 
 ## First milestone
 

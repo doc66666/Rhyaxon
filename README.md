@@ -1,7 +1,7 @@
 ![Rhyaxon · 潮生 — Every device a peer. Every user a network.](./assets/tide.svg)
 
 <p align="center">
-  <strong>简体中文</strong>　/　<a href="./README.en.md">English</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">参与讨论</a>　 · 　<a href="./assets/rhyaxon.svg">品牌标志</a>
+  <strong>简体中文</strong>　/　<a href="./README.en.md">English</a>　 · 　<a href="./docs/architecture.md">架构设计</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">参与讨论</a>　 · 　<a href="./assets/rhyaxon.svg">品牌标志</a>
 </p>
 
 **Rhyaxon · 潮生** 是一个面向智能体的双层 P2P 网络项目。每台设备都是节点，每个人都能组建自己的网络。设备之间可以互相发现，人与人也能通过各自的网络找到彼此。
@@ -23,6 +23,14 @@
 ### 第二层 · 用户发现
 
 你和小林的子网通过 P2P 发现彼此。双方同意后，小林的 Agent 只接收你选中的日志，把分析结果发回原任务。源码留在工作站，协作范围由你们决定。
+
+## 一张网，两种协作方式
+
+每个子网选一位具备协商能力的 **Boss**。开启计划模式后，Boss 把任务拆成可验收的步骤，任意获授权的 GUI 都能查看同一张进度图。关闭计划模式后，Agent 自主交接。出现重复转发却没有进展时，运行时暂停交接，请 Boss 介入。
+
+**Lighthouse（灯塔）** 帮设备相遇，在直连困难时提供加密中继。文件尽量在两台设备之间直传。用户可自行部署或替换灯塔，任务和权限仍由各自的子网管理。
+
+[总体架构](./docs/architecture.md) · [发现与路由](./docs/network.md) · [计划图与蜂群](./docs/orchestration.md) · [会话、文件与外设](./docs/runtime.md) · [验收方案](./docs/acceptance.md)
 
 ## 第一个可验证的目标
 
