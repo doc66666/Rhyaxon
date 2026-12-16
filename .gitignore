@@ -1,0 +1,11 @@
+node_modules/
+web/dist/
+.local/
+.rhyax-history/
+.env
+.env.*
+*.exe
+*.test
+*.log
+*.gguf
+coverage.out

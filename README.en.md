@@ -6,7 +6,9 @@
 
 **Rhyaxon** is a project exploring two layers of peer discovery for AI agents. Your devices discover each other and form a personal network. You and a teammate can then discover one another through those networks and choose what to share.
 
-> **Design stage** · We’re designing our own agent runtime for computers and servers, with a phone as the control panel. This repository describes the design. There is no installable release yet.
+> **Local prototype** · One continuous timeline supports screenshots, scheduled work, confirmed preferences and dated archives. A stateless Manager selects an idle Axon or creates one. Send text or images to a running task while the conversation stays responsive. Each invocation has its own Git branch, with tag lookup, multi-parent merges and versioned summaries. P2P discovery, remote control and Boss coordination are still design proposals.
+
+On Windows x64 with Git, Node.js and npm, run `.\configure-deepseek.ps1` and `.\dev.ps1 -Setup -DeepSeek` from the repository root. Open the [local console](http://127.0.0.1:47831/). Use `.\dev.ps1 -DeepSeek` on later runs. For a local text-only model, run `.\dev.ps1 -Setup` without a provider configured. See the [development guide (Chinese)](./docs/development.md) for model configuration, privacy and tests.
 
 ## One request across two networks
 

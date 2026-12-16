@@ -1,0 +1,375 @@
+// Package pool stores invocation snapshots in a private bare Git repository.
+// Git is the source of truth. Dispatch only consults the in-memory metadata index.
+package pool
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Version struct {
+	ID      string   `json:"-"`
+	Parents []string `json:"-"`
+	Scope   string
+	Run     string
+	Actor   string
+	Stage   string
+	Tags    []string
+	Title   string
+	Time    int64
+	Bytes   int64 `json:",omitempty"`
+}
+type Block struct{ ID, Text string }
+type Store struct {
+	dir      string
+	mu       sync.RWMutex
+	write    sync.Mutex
+	versions map[string]Version
+	byTag    map[string][]string
+	byScope  map[string][]string
+	byPrefix map[string][]string
+	lastEnd  map[string]string
+	cache    map[string][]Block
+	fifo     []string
+	runs     map[string]Run
+	total    int64
+}
+
+func Open(path string) (*Store, error) {
+	dir, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{
+		dir: dir, versions: map[string]Version{}, byTag: map[string][]string{}, runs: map[string]Run{},
+		byScope: map[string][]string{}, byPrefix: map[string][]string{},
+		lastEnd: map[string]string{}, cache: map[string][]Block{},
+	}
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	if _, err = os.Stat(filepath.Join(dir, "HEAD")); os.IsNotExist(err) {
+		if _, err = s.git(nil, "init", "--bare", "--quiet", "."); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.git(nil, "log", "--all", "--topo-order", "--reverse", "--format=%H%x09%P%x09%s")
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(rows)), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.SplitN(line, "\t", 3)
+		if len(fields) != 3 {
+			return nil, errors.New("invalid Git context index")
+		}
+		b, err := base64.RawURLEncoding.DecodeString(fields[2])
+		var v Version
+		if err != nil || json.Unmarshal(b, &v) != nil || v.Scope == "" || v.Run == "" {
+			return nil, errors.New("invalid Git context metadata")
+		}
+		v.ID = fields[0]
+		v.Parents = strings.Fields(fields[1])
+		if v.Bytes == 0 {
+			data, err := s.git(nil, "cat-file", "blob", v.ID+":context.json")
+			if err != nil {
+				return nil, err
+			}
+			v.Bytes = int64(len(data))
+		}
+		s.index(v)
+	}
+	for _, idx := range []map[string][]string{s.byScope, s.byTag} {
+		for k, ids := range idx {
+			slices.SortStableFunc(ids, func(a, b string) int { return cmp.Compare(s.versions[a].Time, s.versions[b].Time) })
+			idx[k] = ids
+		}
+	}
+	return s, nil
+}
+
+// No inherited repository, hooks, filters, remotes, credentials or user identity.
+func (s *Store) git(input []byte, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "gc.auto=0"}, args...)...)
+	cmd.Dir = s.dir
+	cmd.Env = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
+	for _, key := range []string{"PATH", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE"} {
+		if v := os.Getenv(key); v != "" {
+			cmd.Env = append(cmd.Env, key+"="+v)
+		}
+	}
+	cmd.Stdin = bytes.NewReader(input)
+	b, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("Git 上下文存储失败 (%s): %w", args[0], err)
+	}
+	return b, nil
+}
+
+func (s *Store) index(v Version) {
+	s.addRun(v)
+	s.versions[v.ID] = v
+	s.byScope[v.Scope] = append(s.byScope[v.Scope], v.ID)
+	k := v.Scope + "\x00" + v.ID[:7]
+	s.byPrefix[k] = append(s.byPrefix[k], v.ID)
+	if v.Stage != "end" {
+		return
+	}
+	if old, ok := s.versions[s.lastEnd[v.Scope]]; !ok || old.Time <= v.Time {
+		s.lastEnd[v.Scope] = v.ID
+	}
+	for _, tag := range v.Tags {
+		k := v.Scope + "\x00" + tag
+		s.byTag[k] = append(s.byTag[k], v.ID)
+	}
+}
+
+func (s *Store) remember(id string, bs []Block) {
+	if _, ok := s.cache[id]; ok {
+		return
+	}
+	if len(s.fifo) >= 64 {
+		delete(s.cache, s.fifo[0])
+		s.fifo = s.fifo[1:]
+	}
+	s.fifo = append(s.fifo, id)
+	s.cache[id] = slices.Clone(bs)
+}
+
+func (s *Store) read(scope, id string) ([]Block, error) {
+	s.mu.RLock()
+	v, ok := s.versions[id]
+	cache, hit := s.cache[id]
+	s.mu.RUnlock()
+	if !ok || v.Scope != scope {
+		return nil, errors.New("上下文不在当前作用域")
+	}
+	if hit {
+		return slices.Clone(cache), nil
+	}
+	b, err := s.git(nil, "cat-file", "blob", id+":context.json")
+	if err != nil {
+		return nil, err
+	}
+	var bs []Block
+	if err = json.Unmarshal(b, &bs); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.remember(id, bs)
+	s.mu.Unlock()
+	return bs, nil
+}
+
+func (s *Store) save(v Version, blocks []Block) (Version, error) {
+	s.write.Lock()
+	defer s.write.Unlock()
+	v.Time = time.Now().UnixNano()
+	body, err := json.Marshal(blocks)
+	if err != nil {
+		return v, err
+	}
+	v.Bytes = int64(len(body))
+	meta, err := json.Marshal(v)
+	if err != nil {
+		return v, err
+	}
+	subject := base64.RawURLEncoding.EncodeToString(meta)
+	// One Git invocation creates the blob, tree, commit and branch ref. Only
+	// internally generated hex and validated parent hashes enter the protocol.
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "commit refs/heads/runs/%s\nmark :1\ncommitter Rhyax <runtime@localhost> %d +0000\ndata %d\n%s\n", v.Run, v.Time/int64(time.Second), len(subject), subject)
+	for i, id := range v.Parents {
+		if i == 0 {
+			fmt.Fprintln(&buf, "from", id)
+		} else {
+			fmt.Fprintln(&buf, "merge", id)
+		}
+	}
+	fmt.Fprintf(&buf, "M 100644 inline context.json\ndata %d\n", len(body))
+	buf.Write(body)
+	buf.WriteString("\n\nget-mark :1\ndone\n")
+	out, err := s.git(buf.Bytes(), "fast-import", "--quiet", "--done")
+	if err != nil {
+		return v, err
+	}
+	v.ID = strings.TrimSpace(string(out))
+	if _, err := hex.DecodeString(v.ID); err != nil || len(v.ID) < 40 {
+		return v, errors.New("Git 未返回有效版本号")
+	}
+	s.mu.Lock()
+	s.index(v)
+	s.remember(v.ID, blocks)
+	s.mu.Unlock()
+	return v, nil
+}
+
+type Turn struct {
+	store   *Store
+	version Version
+	blocks  []Block
+	// Context-only labels, never part of a commit. An old branch may
+	// contain several answers about the same object with different values.
+	heads  map[string][]string
+	seq    int
+	goalID string
+	dirty  bool
+}
+
+func (s *Store) Begin(scope, actor, goal string, tags, parents []string) (*Turn, error) {
+	if scope == "" || len(parents) > 4 {
+		return nil, errors.New("上下文范围无效")
+	}
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return nil, err
+	}
+	t := &Turn{store: s, version: Version{Scope: scope, Actor: actor, Run: hex.EncodeToString(id), Title: clip(goal, 96), Tags: slices.Clone(tags)}}
+	seen := map[string]int{}
+	t.heads = make(map[string][]string, len(parents))
+	for _, parent := range parents {
+		if slices.Contains(t.version.Parents, parent) {
+			continue
+		}
+		bs, err := s.read(scope, parent)
+		if err != nil {
+			return nil, err
+		}
+		t.version.Parents = append(t.version.Parents, parent)
+		if len(bs) > 0 {
+			last := bs[len(bs)-1].ID
+			t.heads[last] = append(t.heads[last], parent)
+		}
+		for _, b := range bs {
+			if i, ok := seen[b.ID]; !ok {
+				seen[b.ID] = len(t.blocks)
+				t.blocks = append(t.blocks, b)
+			} else if len(b.Text) > len(t.blocks[i].Text) {
+				// A compacted branch can have a clipped copy of the same block.
+				t.blocks[i] = b
+			}
+		}
+	}
+	t.append("需求 · " + goal)
+	t.goalID = t.blocks[len(t.blocks)-1].ID
+	if err := t.checkpoint("start"); err != nil {
+		return nil, err
+	}
+	if err := t.limit(); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+func (t *Turn) append(text string) {
+	t.dirty = true
+	t.seq++
+	t.blocks = append(t.blocks, Block{ID: fmt.Sprintf("%s-%d", t.version.Run, t.seq), Text: text})
+}
+func (t *Turn) checkpoint(stage string) error {
+	v := t.version
+	if v.ID != "" {
+		v.Parents = []string{v.ID}
+	}
+	v.Stage = stage
+	next, err := t.store.save(v, t.blocks)
+	if err == nil {
+		t.version = next
+		t.dirty = false
+	}
+	return err
+}
+func (t *Turn) Head() string { return t.version.ID }
+func (t *Turn) Text() string { return t.join("") }
+
+// The model already gets the current request in a separate user message.
+func (t *Turn) History() string { return t.join(t.goalID) }
+func (t *Turn) join(skip string) string {
+	var b strings.Builder
+	for _, item := range t.blocks {
+		if item.ID == skip {
+			continue
+		}
+		if skip != "" {
+			for _, id := range t.heads[item.ID] {
+				fmt.Fprintf(&b, "【所选版本 %s 的末条记录】\n", id)
+			}
+		}
+		b.WriteString(item.Text)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+func (t *Turn) limit() error {
+	if len([]rune(t.Text())) <= 10000 && len(t.blocks) <= 36 {
+		return nil
+	}
+	return t.Compact("")
+}
+func (t *Turn) Compact(summary string) error {
+	// A tool result written since the last commit must remain reachable
+	// even when the summary omits it. Both commits belong to this compression.
+	if t.dirty {
+		if err := t.checkpoint("before-compact"); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(summary) == "" {
+		// Keep the newest complete blocks. Older ones are recoverable from the parent.
+		n := max(0, len(t.blocks)-6)
+		var excerpts []string
+		for _, b := range t.blocks[:n] {
+			excerpts = append(excerpts, clip(b.Text, 100))
+		}
+		keep := slices.Clone(t.blocks[n:])
+		t.blocks = nil
+		if len(excerpts) > 0 {
+			t.append("历史摘录\n" + clip(strings.Join(excerpts, "\n"), 1600))
+		}
+		for _, b := range keep {
+			b.Text = clip(b.Text, 1150)
+			t.blocks = append(t.blocks, b)
+		}
+	} else {
+		t.blocks = nil
+		t.append("上下文摘要 · " + clip(summary, 4800))
+	}
+	return t.checkpoint("compact")
+}
+func (t *Turn) Record(text string) error {
+	t.append(clip(text, 1200))
+	return t.limit()
+}
+func (t *Turn) Finish(stage, result string) error {
+	if result != "" {
+		t.append("结果 · " + result)
+	}
+	if err := t.limit(); err != nil {
+		return err
+	}
+	return t.checkpoint(stage)
+}
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}

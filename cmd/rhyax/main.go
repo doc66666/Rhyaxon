@@ -1,0 +1,239 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
+	"github.com/doc66666/Rhyaxon/internal/workspace"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	port := flag.Int("port", 47831, "loopback port")
+	db := flag.String("state", ".local/state.json", "single-node state path")
+	dir := flag.String("workspace", ".", "local tool root")
+	llama := flag.String("llama", "", "llama-server executable")
+	gguf := flag.String("gguf", "", "local GGUF file")
+	flag.Parse()
+	addr := "127.0.0.1:" + strconv.Itoa(*port)
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	base, name, key := os.Getenv("RHYAX_BASE_URL"), os.Getenv("RHYAX_MODEL"), os.Getenv("RHYAX_API_KEY")
+	if ds := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")); base == "" && ds != "" {
+		base = "https://api.deepseek.com"
+		key = ds
+		if name == "" {
+			name = "deepseek-flash"
+		}
+	}
+	os.Unsetenv("DEEPSEEK_API_KEY")
+	os.Unsetenv("RHYAX_API_KEY")
+	bundled := base == ""
+	if base == "" {
+		if *llama == "" || *gguf == "" {
+			return errors.New("请通过 dev.ps1 启动本地模型，或配置 RHYAX_BASE_URL 和 RHYAX_MODEL，详见 docs/development.md")
+		}
+		var stop func()
+		base, key, stop, err = startModel(ctx, *llama, *gguf)
+		if err != nil {
+			return err
+		}
+		defer stop()
+		name = "Qwen2.5-0.5B"
+	}
+	m, err := rhyax.NewChatModel(base, name, key)
+	if err != nil {
+		return err
+	}
+	if err = m.Configure(os.Getenv("RHYAX_WORKER_MODEL"), os.Getenv("RHYAX_EFFORT"), bundled); err != nil {
+		return err
+	}
+	w, err := workspace.Open(*dir)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	explicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "workspace" {
+			explicit = true
+		}
+	})
+	e, err := rhyax.NewAt(*db, m, w, explicit)
+	if err != nil {
+		return err
+	}
+	defer e.Close()
+	stopNotices, err := configureNotices(e)
+	if err != nil {
+		return err
+	}
+	defer stopNotices()
+	srv := http.Server{Handler: handler(e, addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	go func() { <-ctx.Done(); _ = srv.Close() }()
+	log.Printf("Rhyaxon · 潮生  http://%s  ·  %s", addr, name)
+	err = srv.Serve(l)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+func startModel(ctx context.Context, path, file string) (string, string, func(), error) {
+	// Use a fresh loopback port and credential for this child only.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", "", nil, err
+	}
+	addr := listener.Addr().String()
+	_, port, _ := net.SplitHostPort(addr)
+	listener.Close()
+	token := make([]byte, 24)
+	if _, err = rand.Read(token); err != nil {
+		return "", "", nil, err
+	}
+	key := hex.EncodeToString(token)
+	ctx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(ctx, path, "--host", "127.0.0.1", "--port", port, "-m", file, "--alias", "Qwen2.5-0.5B",
+		"--parallel", "3", "-c", "24576", "--threads", "4", "--no-webui", "--no-slots", "--offline", "--log-disable")
+	cmd.Env = append(os.Environ(), "LLAMA_API_KEY="+key)
+	if err = cmd.Start(); err != nil {
+		cancel()
+		return "", "", nil, err
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	stop := func() { cancel(); <-done }
+	client := http.Client{Timeout: time.Second}
+	deadline := time.NewTimer(60 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-done:
+			cancel()
+			return "", "", nil, errors.New("llama-server 已退出，请检查 GGUF 和运行环境")
+		case <-deadline.C:
+			stop()
+			return "", "", nil, errors.New("等待本地模型超时")
+		case <-time.After(200 * time.Millisecond):
+			req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+addr+"/v1/models", nil)
+			req.Header.Set("Authorization", "Bearer "+key)
+			res, err := client.Do(req)
+			if err == nil {
+				res.Body.Close()
+				if res.StatusCode == 200 {
+					return "http://" + addr + "/v1", key, stop, nil
+				}
+			}
+		}
+	}
+}
+
+func handler(e *rhyax.Engine, addr string) http.Handler {
+	mux := http.NewServeMux()
+	for route, file := range map[string]string{
+		"/{$}": "web/index.html", "/app.js": "web/dist/app.js", "/style.css": "web/style.css", "/beacons.svg": "assets/beacons.svg",
+	} {
+		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, file) })
+	}
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		b := e.Console()
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(b)
+	})
+	mux.HandleFunc("GET /api/images/{id}", func(w http.ResponseWriter, r *http.Request) {
+		b, mime, err := e.Image(r.PathValue("id"))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", mime)
+		w.Write(b)
+	})
+	mux.HandleFunc("POST /api/command", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
+			http.Error(w, "请使用 JSON", 415)
+			return
+		}
+		var c rhyax.Command
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, rhyax.MaxUpload))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&c); err != nil {
+			http.Error(w, "请求格式无效", 400)
+			return
+		}
+		_, err := e.Send(c)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		rc := http.NewResponseController(w)
+		var last uint64
+		for {
+			_, v, changed := e.Snapshot()
+			p, stream := e.Streaming()
+			_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if v != last {
+				if _, err := fmt.Fprintf(w, "data: %d\n\n", v); err != nil {
+					return
+				}
+				last = v
+			}
+			data, _ := json.Marshal(p)
+			if _, err := fmt.Fprintf(w, "event: preview\ndata: %s\n\n", data); err != nil {
+				return
+			}
+			if err := rc.Flush(); err != nil {
+				return
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-changed:
+			case <-stream:
+			case <-time.After(20 * time.Second):
+			}
+		}
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if r.Host != addr || origin != "" && origin != "http://"+addr || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			http.Error(w, "仅允许本机同源访问", 403)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		mux.ServeHTTP(w, r)
+	})
+}

@@ -1,0 +1,18 @@
+{
+  "name": "rhyaxon",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p web --noEmit && esbuild web/src/app.ts --bundle --loader:.svg=text --platform=browser --target=es2022 --minify --outfile=web/dist/app.js",
+    "dev": "npm run build && go run ./cmd/rhyax"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "14.1.2",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "markdown-it": "14.1.1"
+  }
+}

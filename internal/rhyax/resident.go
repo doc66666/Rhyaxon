@@ -1,0 +1,258 @@
+package rhyax
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"log"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/workspace"
+)
+
+const (
+	dayLayout    = "2006-01-02"
+	dayMS        = int64(24 * time.Hour / time.Millisecond)
+	defaultLimit = 128 << 20
+)
+
+type Resident struct {
+	Legacy      []string            `json:"legacyScopes,omitempty"`
+	Root        string              `json:"selectedRoot,omitempty"`
+	Day         string              `json:"day"`
+	Archives    map[string]Archive  `json:"archives"`
+	Access      map[string]Access   `json:"access"`
+	Limit       int64               `json:"limit"`
+	Milestone   int64               `json:"milestone"`
+	Preferences map[string][]string `json:"preferences"`
+	Reviewed    string              `json:"reviewed,omitempty"`
+	Timers      []*Timer            `json:"timers"`
+}
+type Card struct {
+	Source     string   `json:"source,omitempty"`
+	Targets    []string `json:"targets,omitempty"`
+	Kind       string   `json:"kind"`
+	Scope      string   `json:"scope,omitempty"`
+	Suggestion string   `json:"suggestion,omitempty"`
+	Choices    []Choice `json:"choices,omitempty"`
+	Draft      *Timer   `json:"draft,omitempty"`
+}
+
+func (s *State) unify() {
+	root := s.Sessions[0]
+	rest := []*Session{root}
+	for _, x := range s.Sessions[1:] {
+		if x.Peer != "" {
+			rest = append(rest, x)
+			continue
+		}
+		s.Legacy = append(s.Legacy, x.ID)
+		root.Messages = append(root.Messages, x.Messages...)
+		root.Axons = append(root.Axons, x.Axons...)
+		root.Usage.Calls += x.Usage.Calls
+		root.Usage.Tokens += x.Usage.Tokens
+		root.Usage.Reported += x.Usage.Reported
+	}
+	slices.SortStableFunc(root.Messages, func(a, b *Message) int { return cmp.Compare(a.At, b.At) })
+	s.Sessions = rest
+}
+func (s *State) initialize() {
+	if s.Archives == nil {
+		s.Archives = map[string]Archive{}
+	}
+	if s.Access == nil {
+		s.Access = map[string]Access{}
+	}
+	if s.Preferences == nil {
+		s.Preferences = map[string][]string{}
+	}
+	if s.Limit <= 0 {
+		s.Limit = defaultLimit
+	}
+	s.Sessions[0].Title = "Rhyax"
+}
+func (e *Engine) owner() *Session { return e.state.Sessions[0] }
+func (e *Engine) notice(text string, card *Card) *Message {
+	m := e.state.message(e.owner(), "assistant", text)
+	m.Notice = true
+	m.Card = card
+	return m
+}
+func (e *Engine) hasCard(kind string) bool {
+	for _, m := range e.owner().Messages {
+		if m.Card != nil && m.Card.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+func (e *Engine) idle() bool {
+	if len(e.running) > 0 {
+		return false
+	}
+	for _, x := range e.state.Sessions {
+		for _, a := range x.Axons {
+			if a.active() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Public projection has one timeline. Peer state, cold transcripts, pool
+// access statistics and internal scheduler events stay inside the runtime.
+func (e *Engine) Console() []byte {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.console != nil {
+		return e.console
+	}
+	s := &e.state
+	x := e.owner()
+	var visible []*Message
+	for _, m := range x.Messages {
+		if !m.Archived {
+			visible = append(visible, m)
+		}
+	}
+	var days []string
+	for d := range s.Archives {
+		days = append(days, d)
+	}
+	slices.Sort(days)
+	slices.Reverse(days)
+	b, _ := json.Marshal(map[string]any{"version": s.Version, "model": s.Model, "provider": s.Provider, "workspace": s.Workspace,
+		"messages": visible, "axons": x.Axons, "usage": x.Usage, "day": s.Day, "days": days, "timers": s.Timers, "preferences": s.Preferences, "used": e.used(), "limit": s.Limit})
+	e.console = b
+	return e.console
+}
+
+func (e *Engine) settings(c Command) (string, error) {
+	s := &e.state
+	switch c.Op {
+	case "workspace":
+		if !e.idle() {
+			return "", errors.New("有未结束的工作，请在结束后切换目录")
+		}
+		path := strings.TrimSpace(c.Text)
+		if !filepath.IsAbs(path) {
+			return "", errors.New("请填写已有文件夹的绝对路径")
+		}
+		w, err := workspace.Open(path)
+		if err != nil {
+			return "", errors.New("工作目录不存在或无法访问")
+		}
+		s.Root = w.Path()
+		s.Workspace = w.Path()
+		if err = e.commit(); err != nil {
+			w.Close()
+			e.rollback()
+			return "", err
+		}
+		if e.owned && e.space != nil {
+			e.space.Close()
+		}
+		e.space = w
+		e.owned = true
+		return e.owner().ID, nil
+	case "limit":
+		if c.MiB < 1 || c.MiB > 1048576 {
+			return "", errors.New("容量须在 1 到 1048576 MiB 之间")
+		}
+		s.Limit = c.MiB << 20
+		s.Milestone = 0
+	case "answer":
+		if err := e.answer(c, time.Now()); err != nil {
+			return "", err
+		}
+	case "recall":
+		if err := e.restore(c.Target, time.Now()); err != nil {
+			return "", err
+		}
+	case "review":
+		if e.hasCard("cleanup") || e.hasCard("choose") {
+			return "", errors.New("请先处理已有的清理提示")
+		}
+		e.askCleanup(time.Now(), 0)
+	case "forget":
+		delete(s.Preferences, c.Target)
+	case "unschedule":
+		for i, t := range s.Timers {
+			if t.ID == c.Target {
+				s.Timers = slices.Delete(s.Timers, i, i+1)
+				return e.owner().ID, nil
+			}
+		}
+		return "", errors.New("该定时任务已停止")
+	default:
+		return "", errors.New("未知请求，请刷新工作台")
+	}
+	return e.owner().ID, nil
+}
+
+func (e *Engine) clockLoop() {
+	defer e.wg.Done()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-e.quit:
+			return
+		case now := <-ticker.C:
+			if err := e.tick(now); err != nil {
+				log.Print("定时检查失败 ", err)
+			}
+		}
+	}
+}
+
+func (e *Engine) tick(now time.Time) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopped {
+		return nil
+	}
+	if err := e.maintenance(now); err != nil {
+		e.rollback()
+		return err
+	}
+	return nil
+}
+func (e *Engine) maintenance(now time.Time) error {
+	s := &e.state
+	changed := false
+	if day := now.Format(dayLayout); s.Day != day {
+		preferenceAxon{}.review(e, now)
+		if err := (contextAxon{}).rotate(e, now); err != nil {
+			return err
+		}
+		s.Day = day
+		changed = true
+	}
+	for _, x := range s.Sessions {
+		n := len(x.Axons)
+		x.Axons = slices.DeleteFunc(x.Axons, func(a *Axon) bool {
+			return a.Timer == "" && !a.active() && e.running[a.ID] == nil && now.UnixMilli()-a.LastActive >= dayMS
+		})
+		if n != len(x.Axons) {
+			changed = true
+		}
+	}
+	if (timerAxon{}).trigger(e, now) {
+		changed = true
+	}
+	if e.checked != s.Version || changed || e.retryAt != 0 && now.UnixMilli() >= e.retryAt {
+		if (contextAxon{}).check(e, now) {
+			changed = true
+		}
+		e.checked = s.Version
+	}
+	if changed {
+		return e.schedule()
+	}
+	return nil
+}

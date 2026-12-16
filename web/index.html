@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#050505" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Rhyaxon · 潮生</title>
+    <link rel="icon" href="/beacons.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <button class="brand" data-act="home" title="潮生" aria-label="潮生">
+        <span data-mark></span>
+        Rhyaxon<span class="wordmark">潮生</span>
+      </button>
+      <button id="back" data-act="back" hidden><span data-icon="back"></span>回到对话</button>
+      <div class="spacer"></div>
+      <div id="mast" aria-hidden="true"></div>
+      <button id="activity" data-act="activity" title="查看本机工作">
+        <i id="dot"></i><span id="connection">连接中</span><span data-icon="down"></span>
+      </button>
+      <button id="motion" aria-label="暂停动效" title="暂停动效"></button>
+      <button
+        data-act="settings"
+        aria-label="本机设置"
+        title="本机设置"
+        data-icon="settings"
+      ></button>
+    </header>
+    <main>
+      <section id="thread" aria-label="对话">
+        <div id="messages"></div>
+        <div id="partial" hidden></div>
+      </section>
+      <footer>
+        <div id="welcome" hidden>
+          <canvas id="loom" aria-hidden="true"></canvas>
+          <h1>Rhyaxon · 潮生</h1>
+        </div>
+        <div id="work" aria-label="进行中的工作" hidden></div>
+        <div id="approvals" role="status" hidden></div>
+        <form id="compose">
+          <div id="target" hidden></div>
+          <div id="images" hidden></div>
+          <textarea
+            id="input"
+            maxlength="6000"
+            rows="1"
+            aria-label="给 Rhyax 发消息"
+            placeholder="给 Rhyax 发消息，或粘贴图片…"
+            autofocus
+          ></textarea>
+          <div class="bar">
+            <input
+              type="file"
+              id="picker"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              multiple
+              hidden
+            />
+            <button
+              type="button"
+              data-act="upload"
+              data-icon="attach"
+              aria-label="添加图片"
+              title="添加图片"
+            ></button>
+            <button type="button" id="root" data-act="settings" aria-label="工作目录">
+              <span data-icon="folder"></span><span id="folderName"></span>
+            </button>
+            <div class="spacer"></div>
+            <span id="pending" role="status"></span>
+            <button
+              id="modelName"
+              type="button"
+              data-act="activity"
+              title="查看模型和本机工作"
+            ></button>
+            <button id="send" aria-label="发送" data-icon="send" disabled></button>
+          </div>
+        </form>
+        <div class="suggestions">
+          <button data-act="example" data-id="workspace">
+            <span data-icon="folder"></span>查看工作目录
+          </button>
+          <button data-act="example" data-id="timer">
+            <span data-icon="clock"></span>设置提醒
+          </button>
+          <button data-act="upload"><span data-icon="picture"></span>分析图片</button>
+        </div>
+      </footer>
+    </main>
+    <dialog id="panel" aria-labelledby="heading">
+      <header>
+        <b id="heading"></b>
+        <div class="spacer"></div>
+        <button data-act="close" data-icon="close" aria-label="关闭"></button>
+      </header>
+      <div id="body"></div>
+    </dialog>
+    <div id="notice" hidden role="alert"></div>
+  </body>
+</html>
