@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/pool"
+	"github.com/doc66666/Rhyaxon/internal/sandbox"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
@@ -21,6 +23,21 @@ type Model interface {
 }
 
 type Input struct {
+	evidence                               bool
+	Unsandboxed                            bool
+	Home                                   string
+	Space                                  string
+	Inspect                                bool
+	continuation                           *continuation
+	TaskID, Lead, Coordination             string
+	PlanningTeam                           bool
+	ReportFirst                            bool
+	Coordinate                             func(context.Context, functionCall) error
+	ReadyToVerify                          func() bool
+	MultiProject                           bool
+	DebugModule                            string
+	Acceptance                             bool
+	Step                                   string
 	Targets                                []string
 	Snapshots                              []string
 	Guidance                               string
@@ -35,10 +52,31 @@ type Input struct {
 }
 
 type job struct {
+	designWatch           *time.Timer
+	preflight             bool
+	reviewFailure         string
+	guides                []string
+	scope                 *taskSpace
+	inspectFiles, missing []string
+	ownedModules          []string
+	chatLog               continuation
+	parked                bool
+	dispute               string
+	teamVersion           int
+	teamContext           string
+	decisions             []Dispute
+	initialProject        bool
+	verify                *verificationJob
+	modules               []string
+	goDir, checkedDigest  string
+	checkedModules        []ModuleCheck
+	stale                 bool
+	review                bool
 	previewAt             time.Time
 	interrupt             context.CancelFunc
 	seen                  int
 	finishing             bool
+	declined              bool
 	instructions          string
 	effects               map[string]effect
 	suggestion            string
@@ -59,6 +97,9 @@ type job struct {
 // Only a bounded number of actual inference calls exist, regardless of how many
 // sessions, pending messages and suspended actors the manager is tracking.
 type Engine struct {
+	reclaiming      bool
+	reclaimAfter    time.Time
+	probeSandbox    func(context.Context) error
 	owned           bool
 	days, recallDay string
 	recalled        []*Message
@@ -132,6 +173,20 @@ func NewAt(path string, model Model, w *workspace.Workspace, explicit bool) (*En
 	if w != nil {
 		s.Workspace = w.Path()
 	}
+	for _, t := range s.Timers {
+		if r := t.Relay; r != nil {
+			if r.Legacy != nil && len(r.Members) == 0 {
+				r.Legacy.Round = 1
+				r.Members = []Contribution{*r.Legacy}
+				r.Legacy = nil
+			}
+			if r.Root != s.Workspace {
+				r.Paused, r.Reason = true, "请切回创建任务时的工作目录"
+			} else if r.Phase == "working" || len(s.Sessions[0].helpers(t)) > 0 {
+				r.Paused, r.Reason = true, "服务已重启，请核对已有产物后恢复"
+			}
+		}
+	}
 	if m, ok := model.(*ChatModel); ok {
 		s.WorkerModel = m.worker
 		if m.deep {
@@ -144,14 +199,23 @@ func NewAt(path string, model Model, w *workspace.Workspace, explicit bool) (*En
 	}
 	e := &Engine{pool: p, media: base + ".media", temp: temp, state: s, path: path, model: model, running: make(map[string]*job), changed: make(chan struct{}), space: w, stream: make(chan struct{})}
 	e.days = base + ".days"
+	e.probeSandbox = sandbox.Probe
 	e.owned = owned
 	e.quit = make(chan struct{})
 	e.subnet = make(chan SubnetNotice, 32)
-	if err = e.commit(); err != nil {
+	e.mu.Lock()
+	err = e.commit()
+	e.mu.Unlock()
+	if err != nil {
 		e.Close()
 		return nil, err
 	}
-	if err = e.tick(time.Now()); err != nil {
+	// A read-only review can restart immediately. Preserve its release flag
+	// and the clock cursor, even if we crashed between rounds.
+	e.mu.Lock()
+	err = e.maintenance(time.Now(), true)
+	e.mu.Unlock()
+	if err != nil {
 		e.Close()
 		return nil, err
 	}
@@ -188,6 +252,7 @@ func (e *Engine) commit() error {
 	e.console = nil
 	close(e.changed)
 	e.changed = make(chan struct{})
+	e.drainCleanup()
 	return nil
 }
 
@@ -257,9 +322,25 @@ func (e *Engine) Close() {
 
 func (e *Engine) schedule() error {
 	var launch, stop []*job
+	var wake []*job
 	var resume []*job
 	fore, bg := 0, 0
+	reviewing := false
+	verifying := false
+	designing := false
+	arbitrating := false
 	for _, j := range e.running {
+		if j.preflight || j.review || j.verify != nil || j.dispute != "" {
+			arbitrating = arbitrating || j.dispute != ""
+			reviewing = reviewing || j.review
+			verifying = verifying || j.verify != nil && !j.verify.design
+			designing = designing || j.verify != nil && j.verify.design
+			t := e.project(j.key)
+			if t == nil || t.Relay.Paused || j.epoch != t.Relay.Epoch {
+				stop = append(stop, j)
+			}
+			continue
+		}
 		if j.message != "" {
 			fore++
 			continue
@@ -268,7 +349,7 @@ func (e *Engine) schedule() error {
 		if a == nil || a.Epoch != j.epoch {
 			stop = append(stop, j)
 		}
-		if j.gate == nil {
+		if j.gate == nil && !j.parked {
 			bg++
 		}
 	}
@@ -283,13 +364,132 @@ func (e *Engine) schedule() error {
 			bg++
 		}
 	}
+	// Resume suspended attempts before admitting new background work. They
+	// own their Git turns but consume no worker slot while awaiting a ruling.
+	for _, j := range e.running {
+		if !j.parked || bg >= backgroundSlots {
+			continue
+		}
+		a := e.state.session(j.session).axon(j.key)
+		t := e.project(j.input.TaskID)
+		if a != nil && a.Epoch == j.epoch && t != nil && !t.Relay.Paused && t.Relay.Team != nil && t.Relay.Team.Pending == nil {
+			wake = append(wake, j)
+			bg++
+		}
+	}
+	// Lead planning and review never queue ahead of user chat.
+	for _, t := range e.state.Timers {
+		r := t.Relay
+		if r == nil || r.Paused {
+			continue
+		}
+		if r.Root != e.state.Workspace {
+			e.blockRelay(t, "请切回创建任务时的工作目录")
+			continue
+		}
+		if r.Phase != "waiting" && !(Manager{}).ensureLead(e, t) {
+			continue
+		}
+		if r.Phase == "draining" {
+			e.resumeSingle(t)
+			continue
+		}
+		if r.Urgent && !r.probed && r.Round == 0 && r.Phase != "waiting" && e.space != nil {
+			if e.running[t.ID] == nil {
+				launch = append(launch, &job{key: t.ID, epoch: r.Epoch, session: e.owner().ID, preflight: true})
+			}
+			continue
+		}
+		if r.Team != nil && r.Team.Pending != nil {
+			if !arbitrating && e.running[t.ID] == nil {
+				if j := e.arbitrationJob(t); j != nil {
+					launch = append(launch, j)
+					arbitrating = true
+				}
+			}
+			continue
+		}
+		if r.Phase == "ready" {
+			e.assignRound(t)
+		}
+		// Completion is a level-triggered barrier. It never interrupts a
+		// member, and no verification can observe a partially written round.
+		if len(e.owner().helpers(t)) > 0 || e.owner().workingFor(t.ID) != nil || e.running[r.Owner] != nil {
+			continue
+		}
+		// Restored projects must pass the same independent checks as new ones.
+		if a := r.Acceptance; a != nil && a.Auto && r.Round > 0 && r.Phase == "review" && a.Latest.Passed() && !r.needsDebugRepair() {
+			strength := a.Latest.Strength
+			if strength == nil || a.ChallengeFor != len(e.requirements(t)) || a.Probe != nil || a.Draft != "" {
+				r.Phase = "verify"
+			} else if len(strength.Survived)+len(strength.Inconclusive) > 0 {
+				e.blockRelay(t, "仍有反例待核实，未标记完成")
+				continue
+			}
+		}
+		if a := r.Acceptance; r.Phase == "verify" && e.running[t.ID] == nil && a != nil {
+			v := &verificationJob{dir: a.Dir, locked: a.Locked, plan: a.Plan, draft: a.Draft, design: a.Auto && a.Plan == nil}
+			if a.Auto && a.Plan != nil && a.Locked != nil && a.Draft == "" && len(r.Inbox) > 0 {
+				v.added = uncoveredUpdates(a.Plan, e.requirements(t))
+				v.design = len(v.added) > 0
+			}
+			v.supplement = a.Supplement
+			v.challenge = a.Auto && a.Plan != nil && r.Round > 0
+			if v.challenge && a.Probe != nil && !v.design && a.Draft == "" {
+				v.design = true
+				v.gaps = a.Probe
+				v.focused = len(a.FocusedRisks) > 0
+				v.added = e.requirements(t)
+			}
+			if a.Plan != nil && r.Round > 0 {
+				v.owners = scopeFor(t, r.Owner).Source
+				v.published = a.Published
+				if a.Auto && r.Fallback == "" && len(r.Members) > 0 && len(r.History) == r.Round {
+					v.recheck = true
+					v.round = r.Round
+					for i := len(r.History) - 1; i >= 0; i-- {
+						if checks := r.History[i].Debug; len(checks) > 0 {
+							v.prior = slices.Clone(checks)
+							break
+						}
+					}
+				}
+			}
+			if v.design && designing || !v.design && verifying {
+				continue
+			}
+			if v.design {
+				designing = true
+				v.required = e.requirements(t)
+				if v.plan != nil && len(r.Inbox) > 0 && r.Team != nil {
+					for _, decision := range r.Team.Decisions {
+						v.rulings = append(v.rulings, decision.Ruling)
+					}
+				}
+			} else {
+				verifying = true
+			}
+			launch = append(launch, &job{key: t.ID, epoch: r.Epoch, session: e.owner().ID, verify: v, input: Input{TaskID: t.ID, Lead: r.Owner, Output: r.Owner, Preference: e.preference(r.Owner)}})
+		}
+		if r.Phase == "review" && !reviewing && e.running[t.ID] == nil {
+			if r.Round > 0 && len(r.History) == r.Round {
+				h := &r.History[r.Round-1]
+				h.Members = r.roundMembers()
+				h.Team = r.Team.snapshot()
+			}
+			if j := e.reviewJob(t); j != nil {
+				launch = append(launch, j)
+				reviewing = true
+			}
+		}
+	}
 	for _, x := range e.state.Sessions {
 		if fore < 1 {
 			for _, m := range x.Messages {
 				if !m.Pending {
 					continue
 				}
-				j := &job{key: m.ID, message: m.ID, session: x.ID, images: m.Images, input: Input{Role: "chat", Goal: m.Text, Workspace: e.state.Workspace, Context: e.foregroundContext(x, m), Roster: x.rosterForModel(m.Candidates), Preference: e.preference("front"), Targets: m.Candidates}}
+				j := &job{key: m.ID, message: m.ID, session: x.ID, images: m.Images, input: Input{Role: "chat", Goal: m.Text, Workspace: e.state.Workspace, Context: e.foregroundContext(x, m), Roster: e.roster(x, m.Candidates), Preference: e.preference("front"), Targets: m.Candidates}}
 				launch = append(launch, j)
 				fore++
 				break
@@ -299,7 +499,7 @@ func (e *Engine) schedule() error {
 			if bg >= backgroundSlots {
 				break
 			}
-			if a.Status != "queued" || e.running[a.ID] != nil {
+			if a.Status != "queued" || e.running[a.ID] != nil || e.waitingForImports(x, a) {
 				continue
 			}
 			a.Status = "running"
@@ -307,14 +507,71 @@ func (e *Engine) schedule() error {
 			pref := ""
 			if x.Peer == "" {
 				pref = e.preference(a.ID)
+				if a.Timer != "" {
+					pref = e.preference("timer")
+				}
 			}
 			var excerpt string
 			if x == e.owner() && a.Timer == "" && len(e.recalled) > 0 && !pool.HasSelector(a.Goal) &&
 				anyText(a.Goal, "暂存", "调回", "调取", "载入", "找回", e.recallDay) {
 				excerpt = e.recalledContext(a.Goal)
 			}
-			launch = append(launch, &job{key: a.ID, epoch: a.Epoch, session: x.ID, parents: a.Parents, tags: a.Tags, images: a.Images, timer: a.Timer != "",
-				input: Input{Role: "execute", Goal: a.Goal, Workspace: e.state.Workspace, Quote: x.exchange(a.Quote), Preference: pref, Output: a.ID, Context: excerpt}})
+			step := ""
+			role := "execute"
+			if a.Advisory {
+				role = "member"
+			}
+			goDir := ""
+			initialProject := false
+			var modules []string
+			home := a.ID + "/" + a.Request
+			lead := ""
+			var scope *taskSpace
+			var owned []string
+			if t := e.project(a.Relay); t != nil {
+				scope = scopeFor(t, a.ID)
+				home = scope.Home
+				lead = t.Relay.Owner
+				step = t.Relay.instruction()
+				if t.Relay.Acceptance != nil {
+					goDir = t.Relay.Acceptance.Dir
+					modules = t.Relay.Acceptance.Plan.names()
+					initialProject = len(modules) > 0 && t.Relay.Round == 1
+				}
+				for _, name := range modules {
+					if scope.Source[name] == scope.Home {
+						owned = append(owned, name)
+					}
+				}
+				if a.Advisory {
+					c := t.Relay.member(a.ID)
+					if c == nil || c.Request != a.Request {
+						a.Status = "failed"
+						e.blockRelay(t, "协作分工缺失")
+						continue
+					}
+					step = "你的工作：" + c.Step + "\n主负责人的步骤仅供协调：" + clip(t.Relay.Step, 800)
+					if len(modules) > 0 {
+						step += "\n" + t.Relay.Acceptance.instructions()
+					}
+					if t.Relay.Team != nil && t.Relay.Team.ReportFirst {
+						step += "用户要求先上报再裁决。对于用户指出且尚无裁决的冲突，应首先用 raise_conflict 上报，主任务草稿不能替代裁决。"
+					}
+				} else if len(t.Relay.Members) > 0 {
+					for _, c := range t.Relay.Members {
+						step += "\n成员 " + c.Worker + " 负责 " + c.Step
+					}
+				}
+				if len(owned) > 1 && !scope.Unsandboxed {
+					step += "\n你本人负责的模块按依赖顺序为 " + strings.Join(owned, "、") + "。先完成这些模块的实现，再为每个模块分别补齐自测。可用一条 go test -v 命令同时验证多个自有模块。用 read_file 读取其他模块的文件，勿在当前目录拼接其他成员的路径。"
+				}
+			}
+			launch = append(launch, &job{key: a.ID, epoch: a.Epoch, session: x.ID, parents: a.Parents, tags: a.Tags, images: a.Images, timer: a.Timer != "", goDir: goDir, modules: modules, initialProject: initialProject, scope: scope, ownedModules: owned,
+				input: Input{Role: role, Home: home, Space: scope.describe(), TaskID: a.Relay, Lead: lead, Goal: a.Goal, Step: step, Workspace: e.state.Workspace, Quote: x.exchange(a.Quote), Preference: pref, Output: a.ID, Context: excerpt, MultiProject: len(modules) > 0}})
+			launch[len(launch)-1].input.Unsandboxed = a.Unsandboxed || scope != nil && scope.Unsandboxed
+			if len(owned) == 1 && !scope.Unsandboxed {
+				launch[len(launch)-1].input.DebugModule = owned[0]
+			}
 			bg++
 		}
 	}
@@ -326,6 +583,9 @@ func (e *Engine) schedule() error {
 	for _, j := range stop {
 		j.cancel()
 	}
+	for _, j := range wake {
+		j.parked = false
+	}
 	for _, j := range resume {
 		j.gate <- j.accepted
 		j.gate = nil
@@ -336,16 +596,29 @@ func (e *Engine) schedule() error {
 			continue
 		}
 		a := e.state.session(j.session).axon(j.key)
-		if a != nil && a.Epoch == j.epoch && len(a.Inbox) > j.seen {
+		if a != nil && a.Epoch == j.epoch && e.superseded(j, a) {
 			j.interrupt()
 		}
 	}
 	for _, j := range launch {
 		timeout := 90 * time.Second
-		if j.input.Role == "execute" {
+		if j.verify != nil {
+			timeout = 150 * time.Second
+			if j.verify.challenge {
+				timeout = 6 * time.Minute
+			}
+		}
+		if j.review || j.dispute != "" {
+			timeout = 3 * time.Minute
+		}
+		if j.input.Role == "execute" || j.input.Role == "member" {
 			timeout = 10 * time.Minute
 		}
-		j.ctx, j.cancel = context.WithTimeout(context.Background(), timeout)
+		if j.verify != nil && j.verify.design {
+			j.startDesignWatch(context.Background(), designIdle)
+		} else {
+			j.ctx, j.cancel = context.WithTimeout(context.Background(), timeout)
+		}
 		e.running[j.key] = j
 		e.wg.Add(1)
 		go e.run(j)
@@ -358,11 +631,52 @@ var errDispatch = errors.New("dispatch")
 // A foreground turn can delegate work but cannot choose an actor, authorize
 // an operation or inject a fabricated goal. Manager always receives user text.
 func (e *Engine) infer(j *job, in Input) (string, error) {
+	if j.preflight {
+		return "沙箱自检", e.probeSandbox(j.ctx)
+	}
+	if j.verify != nil {
+		if j.verify.design {
+			if len(j.verify.added) > 0 {
+				return e.extendSuite(j, in.Usage)
+			}
+			return e.design(j, in.Usage)
+		}
+		return e.verify(j)
+	}
 	images, err := e.imageURLs(j.images)
 	if err != nil {
 		return "", err
 	}
 	in.Images = images
+	if j.dispute != "" {
+		return e.model.Generate(j.ctx, in)
+	}
+	if j.review {
+		if in.Inspect && e.space != nil {
+			e.inspectionInput(j, &in)
+		}
+		result, err := e.model.Generate(j.ctx, in)
+		if err == nil && j.checkedDigest != "" {
+			snapshot, readErr := e.space.SnapshotProject(j.goDir, j.modules)
+			if readErr != nil {
+				return "", readErr
+			}
+			j.stale = snapshot.Digest != j.checkedDigest
+			for _, check := range j.checkedModules {
+				root := j.scope.Source[check.Module]
+				if j.stale || !strings.HasPrefix(root, check.Owner+"/") {
+					j.stale = true
+					break
+				}
+				files, err := e.space.SnapshotGo(root + "/" + check.Module)
+				if err != nil {
+					return "", err
+				}
+				j.stale = !snapshot.MatchesDelivery(check.Module, files, check.Digest)
+			}
+		}
+		return result, err
+	}
 	if j.message != "" {
 		in.Stream = func(text string) { e.partial(j, text) }
 		return e.model.Generate(j.ctx, in)
@@ -372,6 +686,9 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		return "", err
 	}
 	j.turn = t
+	if in.TaskID != "" && in.Lead != "" && !in.Unsandboxed {
+		in.Coordinate = func(ctx context.Context, call functionCall) error { return e.coordinate(ctx, j, call) }
+	}
 	in.Snapshots = j.parents
 	if len(j.parents) > 0 {
 		e.mu.Lock()
@@ -389,6 +706,10 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		return t.History(), nil
 	}
 	if e.space != nil {
+		if j.initialProject && j.scope == nil {
+			in.ReadyToVerify = j.initialSourcesWritten
+		}
+		in.evidence = true
 		in.Tool = func(ctx context.Context, f functionCall) (string, error) {
 			if f.Name == "suggest_preference" {
 				var request struct{ Text string }
@@ -398,15 +719,39 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 				j.suggestion = clip(workspace.Redact(request.Text), 240)
 				return "仅提出建议，等待用户确认，继续本次任务", nil
 			}
+			if f.Name == "read_evidence" {
+				var q struct {
+					ID    string
+					Start int
+				}
+				if json.Unmarshal([]byte(f.Arguments), &q) != nil {
+					return "", errors.New("证据参数无效")
+				}
+				return t.Evidence(q.ID, q.Start)
+			}
 			text, err := e.tool(ctx, j, f)
-			if err == nil {
-				summary := f.Name + " · " + clip(workspace.Redact(text), 700)
-				if _, direct := directTool(in.Goal); direct && len(in.Images) == 0 {
-					summary = f.Name + " · 本机操作已完成"
+			if errors.Is(err, context.Canceled) {
+				// An obsolete authorization/turn has no tool result. Keep the
+				// cancellation signal intact for the continuation.
+				return text, err
+			}
+			label, body := f.Name, text
+			if err != nil {
+				label += " 失败"
+				body = err.Error()
+			}
+			var fields struct{ Path string }
+			if json.Unmarshal([]byte(f.Arguments), &fields) == nil && fields.Path != "" {
+				label += " " + clip(fields.Path, 160)
+			}
+			if _, direct := directTool(in.Goal); direct && len(in.Images) == 0 {
+				label, body = f.Name, "本机操作已完成"
+				if err != nil {
+					body = "本机操作失败"
 				}
-				if err := t.Record(summary); err != nil {
-					return "", err
-				}
+			}
+			if saveErr := t.RecordTool(workspace.Redact(label), workspace.Redact(body)); saveErr != nil {
+				return "", saveErr
 			}
 			return text, err
 		}
@@ -423,7 +768,11 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 	if err == nil {
 		err = j.ctx.Err()
 	}
-	result = clip(strings.TrimSpace(result), 16384)
+	result = strings.TrimSpace(result)
+	if len(result) > 1<<20 && err == nil {
+		result = ""
+		err = errors.New("回复超过 1 MiB，未将截断的内容标为完成，请分段生成")
+	}
 	if result == "" && err == nil {
 		err = errors.New("模型没有返回内容")
 	}
@@ -452,10 +801,17 @@ func (e *Engine) run(j *job) {
 	in := j.input
 	in.Usage = &Usage{}
 	result, err := e.infer(j, in)
+	if j.designWatch != nil && errors.Is(context.Cause(j.ctx), context.DeadlineExceeded) {
+		err = errors.New("当前验收设计步骤已连续 12 分钟未完成，保留现场")
+	}
 	if err == nil {
 		err = j.ctx.Err()
 	}
-	result = clip(strings.TrimSpace(result), 16384)
+	result = strings.TrimSpace(result)
+	if len(result) > 1<<20 && err == nil {
+		result = ""
+		err = errors.New("回复超过 1 MiB，未将截断的内容标为完成，请分段生成")
+	}
 	if result == "" && err == nil {
 		err = errors.New("模型没有返回内容")
 	}
@@ -469,7 +825,23 @@ func (e *Engine) run(j *job) {
 	x.Usage.Calls += in.Usage.Calls
 	x.Usage.Tokens += in.Usage.Tokens
 	x.Usage.Reported += in.Usage.Reported
-	if j.message != "" {
+	if j.preflight {
+		if t := e.project(j.key); t != nil && !t.Relay.Paused && t.Relay.Epoch == j.epoch {
+			t.Relay.probed = true
+			if errors.Is(err, sandbox.ErrUnavailable) {
+				e.singleMode(t, err)
+			} else if err != nil {
+				t.Relay.probed = false
+				e.blockRelay(t, "沙箱自检未完成，请恢复后重试。")
+			}
+		}
+	} else if j.dispute != "" {
+		e.arbitrated(j, result, err)
+	} else if j.verify != nil {
+		e.verified(j, err)
+	} else if j.review {
+		e.reviewed(j, result, err)
+	} else if j.message != "" {
 		e.setPreview(Preview{})
 		for _, m := range x.Messages {
 			if m.ID != j.message {
@@ -484,7 +856,7 @@ func (e *Engine) run(j *job) {
 				}
 			}
 			if errors.Is(err, errSuggestTimer) {
-				e.proposeTimer(m.Text, time.Now())
+				e.proposeTimer(m.Text, m.ID, time.Now())
 				break
 			}
 			if errors.Is(err, errSuggestPreference) {
@@ -526,15 +898,19 @@ func (e *Engine) run(j *job) {
 				a.Status = "completed"
 				a.Result = clip(result, 300)
 			}
-			m := e.state.message(x, "assistant", result)
-			m.Failed = err != nil
-			if j.timer {
-				m.Text = "定时任务 · " + clip(a.Goal, 60) + "\n\n" + result
+			if t := e.project(a.Relay); t != nil {
+				e.roundFinished(t, a, result, err)
+			} else {
+				m := e.state.message(x, "assistant", result)
+				m.Failed = err != nil
+				if j.timer {
+					m.Text = "定时任务 · " + clip(a.Goal, 60) + "\n\n" + result
+				}
+				m.ReplyTo = a.Request
+				m.Version = a.Revision
+				_, direct := directTool(a.Goal)
+				m.Local = direct && len(j.images) == 0
 			}
-			m.ReplyTo = a.Request
-			m.Version = a.Revision
-			_, direct := directTool(a.Goal)
-			m.Local = direct && len(j.images) == 0
 			if j.suggestion != "" && x == e.owner() {
 				e.proposePreference(j.suggestion, a.ID)
 			}

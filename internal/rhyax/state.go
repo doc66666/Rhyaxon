@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -49,6 +51,7 @@ type Usage struct {
 }
 
 type Message struct {
+	Rounds []RoundReceipt `json:"rounds,omitempty"`
 	// Bound to the invocation, never just a reusable worker ID.
 	UpdateFor  string   `json:"updateFor,omitempty"`
 	Candidates []string `json:"candidates,omitempty"`
@@ -77,29 +80,35 @@ type Event struct {
 
 // ID identifies a reusable local executor. Invocation data is replaced atomically.
 type Axon struct {
-	Inbox      []string  `json:"inbox,omitempty"`
-	Applied    int       `json:"applied,omitempty"`
-	Local      bool      `json:"local,omitempty"`
-	LastActive int64     `json:"lastActive,omitempty"`
-	Timer      string    `json:"timer,omitempty"`
-	ID         string    `json:"id"`
-	Request    string    `json:"request"`
-	Quote      string    `json:"quote,omitempty"`
-	Goal       string    `json:"goal"`
-	Status     string    `json:"status"`
-	Epoch      int       `json:"epoch"`
-	Parents    []string  `json:"parents,omitempty"`
-	Tags       []string  `json:"tags,omitempty"`
-	Revision   string    `json:"revision,omitempty"`
-	Images     []string  `json:"images,omitempty"`
-	Approval   *Approval `json:"approval,omitempty"`
-	Actions    int       `json:"actions,omitempty"`
-	Result     string    `json:"result,omitempty"`
-	Error      string    `json:"error,omitempty"`
+	Unsandboxed bool      `json:"unsandboxed,omitempty"`
+	Guides      []string  `json:"guides,omitempty"`
+	Advisory    bool      `json:"advisory,omitempty"`
+	Scene       string    `json:"scene,omitempty"`
+	Relay       string    `json:"relay,omitempty"`
+	Files       []string  `json:"files,omitempty"`
+	Inbox       []string  `json:"inbox,omitempty"`
+	Applied     int       `json:"applied,omitempty"`
+	Local       bool      `json:"local,omitempty"`
+	LastActive  int64     `json:"lastActive,omitempty"`
+	Timer       string    `json:"timer,omitempty"`
+	ID          string    `json:"id"`
+	Request     string    `json:"request"`
+	Quote       string    `json:"quote,omitempty"`
+	Goal        string    `json:"goal"`
+	Status      string    `json:"status"`
+	Epoch       int       `json:"epoch"`
+	Parents     []string  `json:"parents,omitempty"`
+	Tags        []string  `json:"tags,omitempty"`
+	Revision    string    `json:"revision,omitempty"`
+	Images      []string  `json:"images,omitempty"`
+	Approval    *Approval `json:"approval,omitempty"`
+	Actions     int       `json:"actions,omitempty"`
+	Result      string    `json:"result,omitempty"`
+	Error       string    `json:"error,omitempty"`
 }
 
 func (a *Axon) active() bool {
-	return a.Status != "completed" && a.Status != "cancelled" && a.Status != "failed"
+	return a.Status != "reserved" && a.Status != "completed" && a.Status != "cancelled" && a.Status != "failed"
 }
 
 func (s *State) id(prefix string) string {
@@ -258,5 +267,18 @@ func save(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	// On Windows even a short-lived reader without FILE_SHARE_DELETE can
+	// prevent replacing the checkpoint. Retry the same synced file only.
+	// Never unlink the last good checkpoint or replay the worker operation.
+	err = os.Rename(f.Name(), path)
+	if runtime.GOOS == "windows" {
+		for _, delay := range []time.Duration{5, 10, 20, 40, 80, 120} {
+			if !errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.Errno(32)) && !errors.Is(err, syscall.Errno(33)) {
+				break
+			}
+			time.Sleep(delay * time.Millisecond)
+			err = os.Rename(f.Name(), path)
+		}
+	}
+	return err
 }
