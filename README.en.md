@@ -6,7 +6,9 @@
 
 **Rhyaxon** is a project exploring two layers of peer discovery for AI agents. Your devices discover each other and form a personal network. You and a teammate can then discover one another through those networks and choose what to share.
 
-> **Design stage** · We’re designing our own agent runtime for computers and servers, with a phone as the control panel. This repository describes the design. There is no installable release yet.
+> **[Four-person development plan (中文)](./docs/plan/README.md)** · [Integration contracts](./docs/plan/contracts.md) · [Reproducible lab scenario](./docs/plan/lab/README.md)
+>
+> `main` hosts our designs and plans. The [single-node prototype](https://github.com/doc66666/Rhyaxon/tree/source) and [tests](https://github.com/doc66666/Rhyaxon/tree/tests) live on separate branches. The cross-device workflows below are planned. Track progress in [#1](https://github.com/doc66666/Rhyaxon/issues/1).
 
 ## One request across two networks
 
@@ -18,7 +20,7 @@ You're on the train home. Your workstation is still at the office. You tell the 
 
 ### Layer 1 · Devices find devices
 
-Your phone, computers and servers discover one another inside your personal network. From your phone, you can view multiple screens, send work to the machine with the right tools and take remote control when needed. Switch to a laptop and pick up the same task with its progress and results intact.
+Your phone, computers and servers discover one another inside your personal network. From your phone, you can view screens, send work and approve requests. Switch to a laptop and pick up the same task with its progress and results intact. Only an authorized desktop GUI can request keyboard and mouse control.
 
 ### Layer 2 · People find people
 
