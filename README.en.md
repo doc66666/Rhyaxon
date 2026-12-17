@@ -4,6 +4,8 @@
   <a href="./README.md">简体中文</a>　/　<strong>English</strong>　 · 　<a href="./docs/architecture.md">Architecture (中文)</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">Join the discussion</a>　 · 　<a href="./assets/rhyaxon.svg">Brand mark</a>
 </p>
 
+> **Role branches** · Use `character1`, `character2`, `character3` and `character4` for roles 1–4 respectively. **Roles 1–3 target `character4` in PRs.** See [handoff rules](./CONTRIBUTING.md) and [v1 contracts](./docs/plan/contracts.md).
+
 **Rhyaxon** is a project exploring two layers of peer discovery for AI agents. Your devices discover each other and form a personal network. You and a teammate can then discover one another through those networks and choose what to share.
 
 > **Local prototype** · One continuous timeline supports screenshots, scheduled work, confirmed preferences and dated archives. A stateless Manager selects an idle Axon or creates one. Send text or images to a running task while the conversation stays responsive. Each invocation has its own Git branch, with tag lookup, multi-parent merges and versioned summaries. P2P discovery, remote control and Boss coordination are still design proposals.

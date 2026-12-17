@@ -4,6 +4,8 @@
   <strong>简体中文</strong>　/　<a href="./README.en.md">English</a>　 · 　<a href="./docs/architecture.md">架构设计</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">参与讨论</a>　 · 　<a href="./assets/rhyaxon.svg">品牌标志</a>
 </p>
 
+> **开发分支**　角色 1 用 `character1`，角色 2 用 `character2`，角色 3 用 `character3`，角色 4 用 `character4`。**前三人的 PR 统一提到 `character4`**。查看[分支与交接规范](./CONTRIBUTING.md)和[公共接口 v1](./docs/plan/contracts.md)。
+
 **Rhyaxon · 潮生** 是一个面向智能体的双层 P2P 网络项目。每台设备都是节点，每个人都能组建自己的网络。设备之间可以互相发现，人与人也能通过各自的网络找到彼此。
 
 > **单节点原型**　Rhyax 维护一条常驻时间线，支持图片、定时任务、确认后生效的偏好和按日暂存。无状态 Manager 按需创建或复用 Axon。工作过程中可以继续聊天，点「补充」直接给正在执行的任务追加文字和图片。每次执行的上下文独立保存到本机 Git，支持按标签检索、多版本合并和历史分支。跨设备 P2P、远程操作和 Boss 编排仍在设计中。

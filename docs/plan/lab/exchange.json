@@ -1,0 +1,37 @@
+{
+  "fixtureOnly": true,
+  "schemaVersion": 1,
+  "clock": "2027-01-07T08:00:00Z",
+  "catalog": [
+    {"name":"learning.search","provider":"learning","kind":"read","scope":"project","version":1,"online":true},
+    {"name":"mesh.peers","provider":"mesh","kind":"read","scope":"member","version":1,"online":true},
+    {"name":"device.read","provider":"probe-07","kind":"read","scope":"owner","version":1,"online":true},
+    {"name":"artifact.import","provider":"receiver","kind":"write","scope":"grant","version":1,"online":true}
+  ],
+  "query": {"collection":"lab-07","current":"G2","compare":["G1"],"text":"为什么两组报警结论不同？"},
+  "expectedSources": ["G2/2.1","G1/2.1"],
+  "request": {
+    "protocolVersion":1,
+    "messageId":"m-01",
+    "taskId":"T07",
+    "stepId":"share",
+    "planVersion":1,
+    "attemptId":"a1",
+    "operationId":"op-07",
+    "from":"A/workstation",
+    "to":"B/reviewer",
+    "provider":"receiver",
+    "capability":"artifact.import",
+    "capabilityVersion":1,
+    "artifact":{"ref":"selected-07","bytes":49,"sha256":"5b4913c7033bac4b0e5e1034bc406ab1230496160c7c7458f45ac6049d4abe60"},
+    "grantRef":"fixture-only",
+    "expiresAt":"2027-01-07T08:05:00Z"
+  },
+  "cases": [
+    {"id":"F1","steps":["accept","write","persist_receipt","drop_reply","reconnect","resend"],"expect":{"status":"committed","writes":1,"receipts":1}},
+    {"id":"F2","steps":["accept","write","crash","restart","no_evidence","resend"],"expect":{"status":"uncertain","writes":1,"receipts":0}},
+    {"id":"F3","steps":["revoke","deliver"],"expect":{"status":"denied","writes":0,"receipts":0}},
+    {"id":"F4","steps":["change_artifact","deliver"],"expect":{"status":"denied","writes":0,"receipts":0}},
+    {"id":"F5","steps":["advance_clock_301s","deliver"],"expect":{"status":"expired","writes":0,"receipts":0}}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "device": "probe-07",
+  "source": "simulated",
+  "sample_id": "S3",
+  "elapsed_s": 20,
+  "value": 29.9,
+  "unit": "°C",
+  "quality": "valid",
+  "revision": 2
+}
