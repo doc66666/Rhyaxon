@@ -1,8 +1,25 @@
-# 联调契约 v1 · 草案
+# 公共接口 v1 · 四个角色的并行开发基线
 
 [总计划](README.md) · [可读取的 JSON 样例](lab/exchange.json) · [故障演示](lab/README.md) · [变更讨论 #6](https://github.com/doc66666/Rhyaxon/issues/6)
 
-以下名称是待确认的接口约定。当前原型没有这些公共端点。首轮用 Go 接口、固定时钟和内存替身做测试。JSON 供测试和客户端对照。网络线上编码由 2 负责，字段语义由 4 维护。任何人都可以先按样例测试自己的模块。
+**在自己的 `character1`、`character2`、`character3` 或 `character4` 分支运行。前三人的 PR 目标均为 `character4`。** [切换分支与交接条件](../../CONTRIBUTING.md)
+
+已提供 [Go 类型与接口](https://github.com/doc66666/Rhyaxon/tree/character4/internal/contracts)、[离线替身与测试](https://github.com/doc66666/Rhyaxon/tree/character4/internal/contracts/contracttest) 和[默认关闭的外部适配层](https://github.com/doc66666/Rhyaxon/blob/character4/internal/bridge/external.go)。业务代码只依赖 `github.com/doc66666/Rhyaxon/internal/contracts`，测试另引入其 `contracttest` 子包。Go 接口约束本机模块，JSON 约束可交换字段。2 负责网络编码，4 维护公共语义。当前没有新增 HTTP 入口，也未在 Rhyax 中挂载任何模块。
+
+```sh
+go test -count=1 -v ./internal/contracts/... ./internal/bridge/...
+```
+
+无需密钥、网络、真机或其他模块进程。Go 版本按仓库 `go.mod`。用 `contracttest.Load(t)` 取得独立的 `Lab`，包括固定时钟、身份、讲义路径、外设读数和批准文件的比对值。以下测试可直接按名字定位，复制到自己的模块后换掉**自己负责的实现**，保留另一端替身。
+
+| 角色 | 测试入口 | 替换哪一端 |
+|---|---|---|
+| 1 · `character1` | [`TestLearningEvidenceAndExport`](https://github.com/doc66666/Rhyaxon/blob/character4/internal/contracts/contracttest/catalog_test.go) | 保留 `ReadCatalog`，注入自己的 `Provider`。从 `Lab.Dir` 读取两版讲义和原始 CSV。独立实现 `Draft.Export`，再与样例比对 |
+| 2 · `character2` | [`TestHandoff`、`TestConcurrentOperationsAndReplays`](https://github.com/doc66666/Rhyaxon/blob/character4/internal/contracts/contracttest/executor_test.go) | 保留 `NewExecutor(lab.Clock)`。测试端通过 `Allow(lab.Owner, lab.Request)` 预置模拟许可。把直调改成两进程 `Send → Accept`、`Query → Lookup`，在链路上丢第一次回复 |
+| 3 · `character3` | [`TestDeviceViewsAndRevocation`](https://github.com/doc66666/Rhyaxon/blob/character4/internal/contracts/contracttest/catalog_test.go) | 保留 `ReadCatalog`，把 `ReadProvider` 换成接模拟 MCP 服务的设备模块。记录实际驱动调用数。用 `sensor.json` 校验读取结果 |
+| 4 · `character4` | [`TestExternalBoundary`](https://github.com/doc66666/Rhyaxon/blob/character4/internal/bridge/external_test.go) | 零值拒绝，显式注入测试执行器才可调用。后续负责真实授权、目录、账本、接线、应用入口和联验 |
+
+**交接前允许保留的差异**　1 与 3 各自保留学习记录和驱动模型，约定 `Reading` 为交接格式。2 可保留自己的传输分帧、连接状态与暂存实现，仅交接 `Request`、`Operation`、`Receipt` 和受控文件引用。模块独测通过后，4 才在 `internal/bridge` 处理单位、字段、引用解析、撤销传播和生命周期。首轮无需提前实现对方服务或改核心来接线。
 
 ## 谁调用谁
 
@@ -18,6 +35,15 @@
 **目录和权限**　提供方拥有业务校验，4 统一做身份与授权检查，2 在传输前和接收后校验对端。实际执行节点最后再校验一次。调用使用 `ctx + 已验证主体 + 任务范围 + 能力与版本 + 参数 + 限时许可`。`from` 只供比对，不能作为认证。返回限长摘要、结构化数据或产物引用、来源和错误码。外设凭据、私有上下文和原始提示不能作为结果。
 
 **依赖方向**　各模块仅依赖公共契约。4 在宿主装配提供方，1 通过目录请求外设，3 发布能力变化，2 订阅脱敏增量。每个领域保留自己的状态，禁止跨包写表或改另一模块的内部对象。无网络仍可用本地学习功能，未安装扩展时目录可为空。
+
+## 参数、授权与失败约定
+
+- **已验证主体。** 宿主从已认证连接或本机登录态构造 `Principal{Subject, Node, TaskID, Audience}`，四个字段均不从 JSON 读取。`Node` 含所属网络。`Audience` 仅选择视图，不能授予权限。对端传入的 `from`、任务、目标逐项比对，审批和读取回执也重查权限。
+- **本机读取。** `Provider.List` 按当前主体过滤，`(provider, name, version)` 唯一定位一种能力。`Request.arguments` 是该能力的 JSON 对象。本地请求 `from = to = Principal.Node`。`Catalog.Propose` 在成功时只返回 `result` 或 `pending` 之一。`Result` 仅带获准的摘要、结构化数据、引用或产物。不可见主体无目录条目，越权请求返回空结果和 `ErrDenied`。有权搜索但无可见命中，成功返回零条引用。
+- **检索和选段。** `learning.search` 入参为 `SearchQuery`，见 [query](lab/exchange.json)。[响应样例](lab/search-result.json)的 `sources` 按版本和小节定位，`sha256` 为对应讲义的完整字节摘要。`Draft.Export` 接受 `Selection`，包含资料集、不可变修订、行、列、用途与收件人。样例选 `S2,S3` 和 `sample_id,elapsed_s,temp_c`。`Exported.Content` 只在本地交付，批准前不交给传输层。原文路径、索引和私有备注不得入帧。
+- **设备和网络。** `device.read` 入参为 `{"device":"probe-07"}`，`Result.data` 为 [Reading](lab/sensor.json)。无读数时 `value` 为 `null`。只可见用户可看到授权摘要，不能读取。`mesh.peers` 输入 `{}`，`Result.data` 为 `VisiblePeer[]`，路由取 `direct`、`relay` 或 `offline`。`mesh.route`、`mesh.propose`、`screen.request` 是后续能力，具体载荷在 #6 协商后再启用。
+- **提议与批准分离。** `Approval` 在宿主保存不可变快照。用户确认页须展示动作、双方、范围、有效期、材料及摘要。`Decision` 带审批编号、预期修订与摘要，角色 4 的宿主校验身份和快照后原子生效。拒绝不签发许可。重放或版本失效返回 `ErrConflict`。`grantRef` 只是查找许可的引用，模型不得直接访问 `Approver`，传输协商 `Terms.Willing` 也不能批准执行。
+- **错误与状态。** 形状非法用 `ErrInvalid`，能力或版本未知用 `ErrUnsupported`，关闭和离线分别用 `ErrDisabled` 和 `ErrOffline`。接口错误用 `errors.Is` 判断，不上送原始错误文本。收到有效 `Receipt` 后按 `status` 判断。请求超时、断线或查询无记录均不能推断写入失败。先按原操作查询，未能核实的写入进入人工复核。所有接口接受 `context.Context`，停止等待不会撤销已发生的动作。
 
 ## 一次交接的标识与状态
 
@@ -35,7 +61,11 @@
 4. 崩溃时可能只留下操作意图。能核实同一资源、操作和摘要才补回执，否则 `uncertain`，人工核对前禁止重写或改派。`denied`、`expired`、`cancelled` 均阻止新动作。取消在途时显示待确认，不能假装已撤回。
 5. GUI 先取快照，再请求 `After(taskId, seq)`。重复忽略，缺口先补，历史过期重取。事件携带步骤、尝试、状态、原因和获准证据引用。状态回放不触发工具。只有主机确认各必要步骤及验收通过，GUI 才能显示任务完成。
 
+`TaskStore.Commit` 对照 `Intent.ExpectedRevision`、计划和尝试。过时写入返回 `ErrConflict`。`Snapshot.Seq` 与 `After` 仅针对同一获准视图。历史缺口无法补齐时返回 `ErrGap`，重新拉取快照。领域事件正文由 2 和 4 在首个计划用例交接时确定。
+
 ## 不等依赖的第一轮联调
+
+**当前验证边界**　`ReadProvider` 返回预设结果，`ReadCatalog` 只转发模拟本机读取。`NewExecutor` 在内存计数，用 `StopNextAt` 模拟停在送达、接单或写后证据丢失。`bridge.External` 只做目标与请求形状校验，拒绝测试许可，未接入运行时。`Allow` 是测试布置操作，禁止由传入的请求自动调用。上文的生产策略、持久化与下表的真模块验收仍由各角色完成。
 
 使用 [exchange.json](lab/exchange.json)。每个用例用干净存储和给定假时钟开始。测试替身事先建立双方身份、接单意愿和一条只允许导入指定文件的模拟授权。`fixture-only` 在真实路径上必须拒绝。`receipts` 只计成功写入回执。CSV 使用 UTF-8 无 BOM、LF 换行、末行也有 LF，再计算字节数和 SHA-256。
 
@@ -46,4 +76,4 @@
 | 3 | 假设备读 [sensor.json](lab/sensor.json)，主人能读、仅可见成员不能读，未获准者看不到。撤销后即使重放旧目录，驱动调用数不增加 |
 | 4 | 假提供方与持久化测试账本重复 F1–F5，验证回执与事件不重复。插入过期尝试、乱序和双端审批，断言拒绝、补拉及唯一生效。替身通过再安装真实适配器 |
 
-跨角色提出变更时贴出最小请求、预期返回与旧客户端行为。可选字段兼容追加，语义改变升版本，未知动作或版本明确拒绝。以 [#6](https://github.com/doc66666/Rhyaxon/issues/6) 的联验记录确定首版。
+跨角色提出变更时贴出最小请求、预期返回与旧客户端行为。可选字段兼容追加，语义改变升版本，未知动作或版本明确拒绝。各方在 [#6](https://github.com/doc66666/Rhyaxon/issues/6) 附上接口版本、PR 和脱敏的真实模块验证记录，四方联验后再关闭。

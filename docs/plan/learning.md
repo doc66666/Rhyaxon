@@ -1,5 +1,7 @@
 # 角色 1 · 赛题一特调、RAG 与实测
 
+> **开发分支 `character1`**　只在此分支开发，PR 目标选 `character4`。交付独立测试和最小样例后，由角色 4 处理跨模块接入。[分支与交接规范](../../CONTRIBUTING.md)
+
 [总计划](README.md) · [接口](contracts.md) · [演示与样本](lab/README.md)
 
 **学习应用是专门为赛题一「AI 赋能学习生产力」设计的特调版。** 学生做小组实验时，常需要换设备找回进度、辨别资料版本、决定哪些原始数据可以发给队友。学习版让学生检查证据并亲手修正结论。通用版继续支持独立 Rhyax 和跨用户协作。参照[官方赛题详情第 3、11 页](https://staticfile.eduplus.net/athena/richText/1230224757df426f932c1e33bccb4ba6.pdf#page=3)的协作创作、多设备接续和真实验证要求。

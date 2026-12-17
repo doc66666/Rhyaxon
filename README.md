@@ -4,6 +4,8 @@
   <strong>简体中文</strong>　/　<a href="./README.en.md">English</a>　 · 　<a href="./docs/architecture.md">架构设计</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">参与讨论</a>　 · 　<a href="./assets/rhyaxon.svg">品牌标志</a>
 </p>
 
+> **开发分支**　角色 1 用 `character1`，角色 2 用 `character2`，角色 3 用 `character3`，角色 4 用 `character4`。**前三人的 PR 统一提到 `character4`**。查看[分支与交接规范](./CONTRIBUTING.md)和[公共接口 v1](./docs/plan/contracts.md)。
+
 **Rhyaxon · 潮生** 是一个面向智能体的双层 P2P 网络项目。每台设备都是节点，每个人都能组建自己的网络。设备之间可以互相发现，人与人也能通过各自的网络找到彼此。
 
 > **[四人开发计划与任务边界](./docs/plan/README.md)**　[学习特调与 RAG](./docs/plan/learning.md) · [P2P 与多端](./docs/plan/mesh.md) · [MCP、Skill 与外设](./docs/plan/extensions.md) · [运行时与攻关](./docs/plan/runtime.md)

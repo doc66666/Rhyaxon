@@ -8,6 +8,8 @@
 
 ## 先领自己的第一件事
 
+**固定分支 `characteri`，i 为角色数字。** [`character1`](https://github.com/doc66666/Rhyaxon/tree/character1) 做学习，[`character2`](https://github.com/doc66666/Rhyaxon/tree/character2) 做网络，[`character3`](https://github.com/doc66666/Rhyaxon/tree/character3) 做扩展，[`character4`](https://github.com/doc66666/Rhyaxon/tree/character4) 负责公共接口和集成。**前三人分别向 `character4` 提 PR**。[首次切换和交接清单](../../CONTRIBUTING.md)
+
 | 负责人及详细任务 | 独立交付与首个 PR | 需要谁配合 | 交付边界 |
 |---|---|---|---|
 | [1 · 学习特调与 RAG](learning.md) | 本地导入[样本](lab/README.md)，检索两版讲义，定位触发读数，输出带出处的差异卡 | 3 提供传感器读数格式，2 提供分享与接续，4 接前台 | 负责学习体验、样例、实测与展示。只提交分享草稿 |
@@ -44,7 +46,7 @@
 
 ## 协作规则
 
-1. **分支**　按现有分工保留 `main` 文档、`source` 源码、`tests` 验证三条线。功能从同步后的 `source` 切短分支，向 `source` 提小 PR。在从 `tests` 切出的验证分支合入该功能并补测试，贴出验证提交号。源码合入后同步到 `tests`，避免把整套测试历史反向并回源码。计划样例可从 `main:docs/plan/lab` 单独取用。
+1. **分支**　每人只向自己的 `characteri` 分支提交模块和测试。可独立验收后交给 4 在 `character4` 处理必要耦合，各组可分批接入。`main` 发布文档，`source` 保留审核后的源码，`tests` 汇总验证。[交接规范](../../CONTRIBUTING.md)规定首次交付和接口同步方式。
 2. **边界**　各人只动自己拥有的适配器和独立页面。公共协议、依赖清单、入口、共享页面挂载由 4 协调小 PR。涉及接口调整，先写示例和兼容方案，等受影响的角色确认再合入。禁止多个人各自往核心循环里加分支。
 3. **遇阻立即提 Issue**　检索[现有问题](https://github.com/doc66666/Rhyaxon/issues)并补充复现，避免重复。无法独立解决、需要跨角色、涉及核心、权限或数据完整性时，使用[协作模板](https://github.com/doc66666/Rhyaxon/issues/new?template=coordination.md)。写清预期、实际、最小样例、版本、影响、已试方案和需要谁决定什么。4 负责接手或拆解，原负责人继续维护模块、补测试并复验。进展回到 [#1](https://github.com/doc66666/Rhyaxon/issues/1)。
 4. **交付**　每个 PR 写明依赖、开关、验证命令、预期输出、失败样本和回退方法。总体验收记录构建号、环境、模型、网络、执行次数、延迟、原始分母与失败原因。公开仓库只放脱敏或合成样本。比赛单独导出匿名包，排查 Git 元数据、仓库地址、截图与路径中的身份线索。
