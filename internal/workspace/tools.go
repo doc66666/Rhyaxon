@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -56,10 +57,24 @@ type Action struct {
 	Directory string
 	Args      Args
 	// Only trusted code can set this precondition and approval requirement.
-	before  [32]byte
-	exists  bool
-	Reason  string
-	Preview string
+	before     [32]byte
+	after      [32]byte
+	exists     bool
+	restricted bool
+	Reason     string
+	Preview    string
+}
+
+// Only the creating invocation's task may revise an unchanged output.
+// Protected code, explicit user files and deletions keep their normal gates.
+func (a Action) Revision(previous string) (string, bool) {
+	if a.Tool != "write_file" && a.Tool != "edit_file" || a.restricted || protected.MatchString(filepath.ToSlash(a.Args.Path)) {
+		return "", false
+	}
+	if a.exists && (previous == "" || previous != hex.EncodeToString(a.before[:])) {
+		return "", false
+	}
+	return hex.EncodeToString(a.after[:]), true
 }
 
 func (a Action) Label() string {
@@ -169,6 +184,7 @@ func (w *Workspace) Prepare(tool string, args Args) (Action, error) {
 		return a, err
 	}
 	if protected.MatchString(filepath.ToSlash(path)) || mode&0111 != 0 {
+		a.restricted = true
 		a.Reason = "修改可执行代码、运行时或配置文件"
 	}
 	switch tool {
@@ -191,6 +207,12 @@ func (w *Workspace) Prepare(tool string, args Args) (Action, error) {
 			return a, errors.New("修改后文件过大")
 		}
 		a.Preview = "原文\n" + args.Old + "\n替换为\n" + args.Text
+	}
+	if tool == "write_file" {
+		a.after = sha256.Sum256([]byte(args.Text))
+	}
+	if tool == "edit_file" {
+		a.after = sha256.Sum256(bytes.Replace(old, []byte(args.Old), []byte(args.Text), 1))
 	}
 	return a, nil
 }
@@ -253,7 +275,7 @@ func (w *Workspace) Execute(ctx context.Context, a Action, approved bool) (strin
 	if err != nil {
 		return "", err
 	}
-	if a.before != curr.before || a.exists != curr.exists || curr.Reason != a.Reason {
+	if a.before != curr.before || a.exists != curr.exists || curr.restricted != a.restricted || curr.Reason != a.Reason {
 		return "", errors.New("文件已变化，需要重新读取")
 	}
 	data := []byte(a.Args.Text)
@@ -311,7 +333,19 @@ func (w *Workspace) Execute(ctx context.Context, a Action, approved bool) (strin
 	} else if err := w.root.Rename(tmp, path); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("已写入 %s · %d 字节%s", path, len(data), note), nil
+	// Count the published bytes, including the unchanged parts of an edit.
+	// This lets an agent check a length requirement without invoking a shell.
+	total, visible, han := 0, 0, 0
+	for _, r := range string(data) {
+		total++
+		if !unicode.IsSpace(r) {
+			visible++
+		}
+		if unicode.Is(unicode.Han, r) {
+			han++
+		}
+	}
+	return fmt.Sprintf("已写入 %s · %d 字节 · 全文 %d 字符，非空白 %d，汉字 %d%s", path, len(data), total, visible, han, note), nil
 }
 
 func (w *Workspace) scan(ctx context.Context, a Action) (string, error) {

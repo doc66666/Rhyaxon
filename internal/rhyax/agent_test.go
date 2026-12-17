@@ -118,7 +118,7 @@ data: [DONE]
 	if x.Usage.Calls != 2 || x.Usage.Tokens != 118 || x.Axons[0].Result != "完成" {
 		t.Fatal(x.Usage, x.Axons[0])
 	}
-	b, _ := os.ReadFile(filepath.Join(w.Path(), x.Axons[0].ID, "summary.md"))
+	b, _ := os.ReadFile(filepath.Join(w.Path(), x.Axons[0].ID, x.Axons[0].Request, "summary.md"))
 	if string(b) != "local draft" {
 		t.Fatal("missing write")
 	}

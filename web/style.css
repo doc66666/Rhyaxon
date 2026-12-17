@@ -866,6 +866,107 @@ input::placeholder {
   flex: 1;
   color: #ccc;
 }
+.task .relayTitle {
+  display: block;
+  text-align: left;
+  border-radius: 0;
+  padding: 3px 0;
+  font-size: inherit;
+}
+.task .relayTitle:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.relay {
+  overflow-wrap: anywhere;
+}
+.receiptLink {
+  padding: 7px 0;
+  color: var(--signal);
+  font-size: 13px;
+}
+.receiptLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.receiptFiles {
+  display: grid;
+  gap: 5px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-left: 2px solid var(--edge);
+}
+.receiptFiles code {
+  font-size: 13px;
+  user-select: all;
+}
+.verification {
+  margin: 12px 0;
+  border-left: 2px solid #be945c;
+  padding-left: 12px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.verification[data-ok="true"] {
+  border-color: #75b19b;
+}
+.verification ol {
+  padding-left: 1.45em;
+}
+.blueprint {
+  overflow-wrap: anywhere;
+  border-color: #798ba5;
+}
+.blueprint li small {
+  font-family: ui-monospace, monospace;
+  margin-bottom: 3px;
+}
+.verification li {
+  margin: 10px 0;
+}
+.verification small {
+  display: block;
+  margin-top: 4px;
+}
+.verification pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 12px;
+}
+.relay .round:first-child {
+  border-top: none;
+  padding-top: 0;
+  margin-top: 0;
+}
+.relay .roundBar {
+  display: flex;
+  gap: 4px;
+  margin: 18px 0 7px;
+}
+.roundBar i {
+  height: 3px;
+  flex: 1;
+  background: var(--edge);
+  border-radius: 2px;
+}
+.roundBar i.used {
+  background: var(--signal);
+}
+.relay .round {
+  border-top: 1px solid var(--edge);
+  padding-top: 16px;
+  margin-top: 20px;
+}
+.relay .round button {
+  color: var(--signal);
+  padding: 7px 0;
+  font-size: 13px;
+}
+.relay .md {
+  font-size: 14px;
+}
 .actions {
   flex-wrap: wrap;
   gap: 7px;

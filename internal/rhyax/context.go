@@ -125,7 +125,7 @@ func (e *Engine) foregroundContext(x *Session, m *Message) string {
 func (x *Session) roster() string {
 	var lines []string
 	for _, a := range x.Axons {
-		if !a.active() {
+		if !a.active() || a.Relay != "" {
 			continue
 		}
 		label := map[string]string{"waiting": "等待中", "paused": "已暂停", "running": "执行中", "queued": "排队中", "accepted": "正在恢复", "approval": "等你确认"}[a.Status]
@@ -163,12 +163,49 @@ func (e *Engine) candidates(x *Session, q string) ([]pool.Version, error) {
 		return d < cutoff && (x != e.owner() || d != e.recallDay)
 	}), nil
 }
-func (x *Session) rosterForModel(ids []string) string {
+func (e *Engine) roster(x *Session, ids []string) string {
 	roster := x.roster()
+	if x == e.owner() {
+		for _, t := range e.state.Timers {
+			r := t.Relay
+			if r == nil {
+				continue
+			}
+			if roster == "目前没有正在执行的工作。" {
+				roster = ""
+			}
+			status := map[string]string{"waiting": "等待下轮", "review": "检查进展", "ready": "排队中", "working": "执行中", "verify": "编译与测试"}[r.Phase]
+			if r.Acceptance != nil && r.Acceptance.Auto && r.Acceptance.Plan == nil {
+				status = "正在规划和准备验收"
+			}
+			if r.Team != nil && r.Team.Pending != nil {
+				status = "正在核对冲突的要求"
+			}
+			if r.Paused {
+				status = "已暂停 · " + r.Reason
+			} else if a := x.workingFor(t.ID); a != nil && a.Approval != nil {
+				status = "待确认"
+			}
+			roster += fmt.Sprintf("\n%s · %s · %d/%d 轮", clip(t.Goal, 60), status, r.Round, r.Limit)
+			if v := r.Acceptance; v != nil && v.Latest != nil {
+				if v.Latest.Passed() {
+					roster += fmt.Sprintf("\n最近编译通过，%d 项测试通过", len(v.Latest.Tests))
+				} else if r.Round > 0 {
+					roster += "\n上轮验收未通过"
+				}
+			}
+			if r.Phase == "waiting" && !r.Paused {
+				roster += "\n下次 " + time.UnixMilli(t.Next).Format("01-02 15:04")
+			}
+		}
+	}
 	for _, id := range ids {
+		if t := e.project(id); t != nil {
+			roster += "\n可接收补充的持续任务 " + id + " · " + clip(t.Goal, 96)
+		}
 		if a := x.invocation(id); a != nil && !a.Local {
 			roster += "\n可接收补充的任务 " + id + " · " + clip(a.Goal, 96)
 		}
 	}
-	return roster
+	return strings.TrimSpace(roster)
 }

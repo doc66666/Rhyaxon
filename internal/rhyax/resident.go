@@ -20,16 +20,18 @@ const (
 )
 
 type Resident struct {
-	Legacy      []string            `json:"legacyScopes,omitempty"`
-	Root        string              `json:"selectedRoot,omitempty"`
-	Day         string              `json:"day"`
-	Archives    map[string]Archive  `json:"archives"`
-	Access      map[string]Access   `json:"access"`
-	Limit       int64               `json:"limit"`
-	Milestone   int64               `json:"milestone"`
-	Preferences map[string][]string `json:"preferences"`
-	Reviewed    string              `json:"reviewed,omitempty"`
-	Timers      []*Timer            `json:"timers"`
+	ArchiveRetry   map[string]int64    `json:"archiveRetry,omitempty"`
+	PendingCleanup *disposal           `json:"pendingCleanup,omitempty"`
+	Legacy         []string            `json:"legacyScopes,omitempty"`
+	Root           string              `json:"selectedRoot,omitempty"`
+	Day            string              `json:"day"`
+	Archives       map[string]Archive  `json:"archives"`
+	Access         map[string]Access   `json:"access"`
+	Limit          int64               `json:"limit"`
+	Milestone      int64               `json:"milestone"`
+	Preferences    map[string][]string `json:"preferences"`
+	Reviewed       string              `json:"reviewed,omitempty"`
+	Timers         []*Timer            `json:"timers"`
 }
 type Card struct {
 	Source     string   `json:"source,omitempty"`
@@ -125,8 +127,22 @@ func (e *Engine) Console() []byte {
 	}
 	slices.Sort(days)
 	slices.Reverse(days)
+	// Keep the restartable compiler input private. The panel only needs the
+	// test matrix and its fingerprint, not a transient copy of the Go code.
+	timers := slices.Clone(s.Timers)
+	for i, t := range timers {
+		if t.Relay == nil || t.Relay.Acceptance == nil || !t.Relay.Acceptance.Auto {
+			continue
+		}
+		item, relay, a := *t, *t.Relay, *t.Relay.Acceptance
+		a.Plan = a.Plan.summary()
+		a.Draft = ""
+		relay.Acceptance = &a
+		item.Relay = &relay
+		timers[i] = &item
+	}
 	b, _ := json.Marshal(map[string]any{"version": s.Version, "model": s.Model, "provider": s.Provider, "workspace": s.Workspace,
-		"messages": visible, "axons": x.Axons, "usage": x.Usage, "day": s.Day, "days": days, "timers": s.Timers, "preferences": s.Preferences, "used": e.used(), "limit": s.Limit})
+		"messages": visible, "axons": x.Axons, "usage": x.Usage, "day": s.Day, "days": days, "timers": timers, "preferences": s.Preferences, "used": e.used(), "limit": s.Limit})
 	e.console = b
 	return e.console
 }
@@ -148,6 +164,11 @@ func (e *Engine) settings(c Command) (string, error) {
 		}
 		s.Root = w.Path()
 		s.Workspace = w.Path()
+		for _, t := range s.Timers {
+			if r := t.Relay; r != nil && !r.Paused && r.Root != s.Workspace {
+				e.blockRelay(t, "请切回创建任务时的工作目录")
+			}
+		}
 		if err = e.commit(); err != nil {
 			w.Close()
 			e.rollback()
@@ -181,6 +202,9 @@ func (e *Engine) settings(c Command) (string, error) {
 	case "forget":
 		delete(s.Preferences, c.Target)
 	case "unschedule":
+		if e.project(c.Target) != nil {
+			return e.owner().ID, e.controlTask(e.owner(), "cancel", c.Target)
+		}
 		for i, t := range s.Timers {
 			if t.ID == c.Target {
 				s.Timers = slices.Delete(s.Timers, i, i+1)
@@ -216,27 +240,38 @@ func (e *Engine) tick(now time.Time) error {
 	if e.stopped {
 		return nil
 	}
-	if err := e.maintenance(now); err != nil {
+	if err := e.maintenance(now, false); err != nil {
 		e.rollback()
 		return err
 	}
 	return nil
 }
-func (e *Engine) maintenance(now time.Time) error {
+func (e *Engine) maintenance(now time.Time, startup bool) error {
 	s := &e.state
-	changed := false
+	changed := startup && slices.ContainsFunc(s.Timers, func(t *Timer) bool {
+		return t.Relay != nil && !t.Relay.Paused && (t.Relay.Phase == "review" || t.Relay.Phase == "ready" || t.Relay.Phase == "verify")
+	})
+	e.drainCleanup()
 	if day := now.Format(dayLayout); s.Day != day {
 		preferenceAxon{}.review(e, now)
-		if err := (contextAxon{}).rotate(e, now); err != nil {
-			return err
-		}
+		(contextAxon{}).rotate(e, now)
+		e.recalled = nil
+		e.recallDay = ""
 		s.Day = day
 		changed = true
+	} else {
+		for _, retry := range s.ArchiveRetry {
+			if startup || now.UnixMilli() >= retry {
+				(contextAxon{}).rotate(e, now)
+				changed = true
+				break
+			}
+		}
 	}
 	for _, x := range s.Sessions {
 		n := len(x.Axons)
 		x.Axons = slices.DeleteFunc(x.Axons, func(a *Axon) bool {
-			return a.Timer == "" && !a.active() && e.running[a.ID] == nil && now.UnixMilli()-a.LastActive >= dayMS
+			return a.ID != "timer" && !a.active() && e.running[a.ID] == nil && e.project(a.Relay) == nil && now.UnixMilli()-a.LastActive >= dayMS
 		})
 		if n != len(x.Axons) {
 			changed = true

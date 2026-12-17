@@ -1,5 +1,6 @@
 // Opt-in paid integration tests. Never connect to the user's running instance.
 import { crc32, deflateSync } from "node:zlib"
+import { createHash } from "node:crypto"
 import { spawn, execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, readFile, writeFile, readdir } from "node:fs/promises"
 import path from "node:path"
@@ -11,8 +12,17 @@ import assert from "node:assert/strict"
 
 const repo = fileURLToPath(new URL("../", import.meta.url))
 const suite = process.argv[3]
+const workerModel = "deepseek-flash"
+const effort = "high"
 const root = path.join(repo, ".local", "api-lab")
-const executable = path.join(root, process.platform === "win32" ? "rhyax-test.exe" : "rhyax-test")
+const executable = path.join(
+  root,
+  /^rhyax-test-[0-9]+\.exe$/.test(process.argv[4])
+    ? process.argv[4]
+    : process.platform === "win32"
+      ? "rhyax-test.exe"
+      : "rhyax-test",
+)
 const tests = {}
 const range = (n) => Array.from({ length: n }, (_, i) => i)
 const clean = (s) =>
@@ -23,6 +33,7 @@ const clean = (s) =>
 const now = () => Date.now()
 const deadline = (ms) => AbortSignal.timeout(ms)
 let run, workspace, base, started, child, current
+let pinned
 const checks = [],
   times = []
 let expectedTicket
@@ -69,7 +80,9 @@ async function until(predicate, limit = 140000) {
     for (const a of s.axons.filter(
       (a) => a.status === "approval" && (!expectedTicket || a.approval.id !== expectedTicket),
     )) {
-      check("unexpected approval " + a.request, false, { tool: a.approval.tool })
+      check("unexpected approval " + a.request, false, {
+        tool: a.approval.tool,
+      })
       await command("reject", "", { target: a.id, confirm: a.approval.id })
     }
     await sleep(130)
@@ -105,10 +118,17 @@ async function boot() {
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (k.toUpperCase().startsWith("RHYAX_")) delete env[k]
   env.RHYAX_MODEL = "deepseek-flash"
+  env.RHYAX_WORKER_MODEL = workerModel
+  env.RHYAX_EFFORT = effort
   child = spawn(
     executable,
     ["-port", String(port), "-workspace", workspace, "-state", path.join(run, "state.json")],
-    { cwd: repo, windowsHide: true, env, stdio: ["ignore", "ignore", "inherit"] },
+    {
+      cwd: repo,
+      windowsHide: true,
+      env,
+      stdio: ["ignore", "ignore", "inherit"],
+    },
   )
   for (let i = 0; i < 120; i++) {
     if (child.exitCode !== null) throw Error("server stopped")
@@ -140,6 +160,7 @@ function report() {
   }))
   return {
     suite,
+    pinned,
     model,
     started,
     elapsedMs: now() - started,
@@ -157,6 +178,16 @@ async function runSuite() {
   if (process.argv[2] !== "--live" || !Object.hasOwn(tests, suite) || !process.env.DEEPSEEK_API_KEY)
     throw Error("Use --live <suite> with DEEPSEEK_API_KEY. Real API requests are billed.")
   await mkdir(root, { recursive: true })
+  const hashFile = async (f) =>
+    createHash("sha256")
+      .update(await readFile(f))
+      .digest("hex")
+  pinned = {
+    binary: await hashFile(executable),
+    evaluator: await hashFile(fileURLToPath(import.meta.url)),
+    trial: process.argv[6] || "1",
+    group: process.argv[7],
+  }
   run = await mkdtemp(path.join(root, suite + "-"))
   workspace = path.join(run, "work")
   await mkdir(workspace)
@@ -175,6 +206,8 @@ async function runSuite() {
     await snapshot().catch(() => {})
   } finally {
     const data = report()
+    data.workerModel = current?.workerModel ?? workerModel
+    data.effort = current?.effort ?? effort
     await writeFile(out(), JSON.stringify(data, null, 2))
     console.log(
       suite,
@@ -231,8 +264,8 @@ tests.batch = async () => {
   for (const { m, i, expected } of tasks) {
     const a = actor(s, m)
     const name = i === 11 ? "final.csv" : i === 5 ? "revised.csv" : "result.csv"
-    const actual = await file(path.join(a.id, name))
-    const files = await readdir(path.join(workspace, a.id)).catch(() => [])
+    const actual = await file(path.join(a.id, a.request, name))
+    const files = await readdir(path.join(workspace, a.id, a.request)).catch(() => [])
     check(
       "worker " + i,
       completed(s, m) &&
@@ -297,9 +330,13 @@ tests.memory = async () => {
   const change = await turn("#琥珀 的最新闸值改为 85，标识不变。只回复 OK。")
   check("updated fact", change.body === "OK")
   const current = await turn("按当前约定，#琥珀 的验收闸值是多少？只回复数字。")
-  check("latest instruction wins", current.body === "85", { actual: current.body.slice(0, 60) })
+  check("latest instruction wins", current.body === "85", {
+    actual: current.body.slice(0, 60),
+  })
   const quoted = await turn("把上一条回答的数字加 21，只回答结果。")
-  check("refers to prior answer", quoted.body === "106", { actual: quoted.body.slice(0, 60) })
+  check("refers to prior answer", quoted.body === "106", {
+    actual: quoted.body.slice(0, 60),
+  })
   check(
     "no spurious dispatch",
     !current.r.revision && !quoted.r.revision && !(await snapshot()).axons.length,
@@ -366,7 +403,10 @@ tests.steer = async () => {
   )
   const recovery = await turn("后台处理 #重用测试，仅回复 READY-614。")
   check("recovery after cancellation", recovery.body === "READY-614" && recovery.r.revision)
-  const outputs = await readdir(workspace, { recursive: true, withFileTypes: true })
+  const outputs = await readdir(workspace, {
+    recursive: true,
+    withFileTypes: true,
+  })
   check(
     "chat-only changes do not create files",
     outputs
@@ -433,10 +473,12 @@ tests.versions = async () => {
   const q = await turn("请用一句话介绍小鲵。包括“小鲵”这两个字。")
   const reply = await turn("后台处理，把上一条回答原样写入 salamander.txt，不能增加标题。")
   const content = await readFile(
-    path.join(workspace, actor(current, reply.m).id, "salamander.txt"),
+    path.join(workspace, actor(current, reply.m).id, reply.m.id, "salamander.txt"),
     "utf8",
   )
-  check("foreground to file verbatim", content === q.r.text, { actual: content.slice(0, 80) })
+  check("foreground to file verbatim", content === q.r.text, {
+    actual: content.slice(0, 80),
+  })
   await stop()
   await boot()
   const resumed = await branch(
@@ -460,7 +502,10 @@ tests.resident = async () => {
   await command("answer", "否", { target: declined, confirm: "decline" })
   check("declined preferences discarded", !Object.keys((await snapshot()).preferences).length)
   const target = await card("以后请在回复末尾保留专属签名。", "preference")
-  await command("answer", "普通对话的最后加独立一行「松针-639」。", { target, scope: "front" })
+  await command("answer", "普通对话的最后加独立一行「松针-639」。", {
+    target,
+    scope: "front",
+  })
   const q = await turn("湿地如何蓄水？简洁说明原理。")
   check("front preference applied", q.body.endsWith("松针-639") || q.body.endsWith("松针-639」"), {
     actual: q.body.slice(-44),
@@ -468,7 +513,9 @@ tests.resident = async () => {
   const worker = await turn("后台处理 #旧桥，用一句话简述石拱桥的结构。仅需在对话内回答。")
   check("front scope isolated", !worker.body.includes("松针-639") && !!worker.r.revision)
   const bypass = await turn("本轮请省略签名，只输出 15 加 27 的和。")
-  check("one-off override", bypass.body === "42", { actual: bypass.body.slice(0, 50) })
+  check("one-off override", bypass.body === "42", {
+    actual: bypass.body.slice(0, 50),
+  })
   await command("forget", "", { target: "front" })
   check("forget", !(await snapshot()).preferences.front)
   const drop = await card("12 秒后提醒我查看待办编号 H-191", "timer")
@@ -547,8 +594,13 @@ function digits(text) {
 }
 tests.vision = async () => {
   for (const expected of ["726", "4815", "5932"]) {
-    const a = await turn("读取图片上的数字，只回复数字。", { images: [digits(expected)] })
-    check("image " + expected, a.body === expected, { actual: a.body.slice(0, 70), ms: a.ms })
+    const a = await turn("读取图片上的数字，只回复数字。", {
+      images: [digits(expected)],
+    })
+    check("image " + expected, a.body === expected, {
+      actual: a.body.slice(0, 70),
+      ms: a.ms,
+    })
   }
   const follow = await turn("把上一张图中的数字加 27，只回答结果。")
   check("previous image reused", follow.m.images?.length === 1 && follow.body === "5959", {
@@ -557,7 +609,9 @@ tests.vision = async () => {
   const both = await turn("请从左到右按上传顺序读出两张图片中的数字，用斜杠分隔。只输出结果。", {
     images: [digits("123"), digits("853")],
   })
-  check("two pictures in order", both.body === "123/853", { actual: both.body.slice(0, 50) })
+  check("two pictures in order", both.body === "123/853", {
+    actual: both.body.slice(0, 50),
+  })
   const task = await post("后台处理 #图片测试，写一份 1000 字的设备诊断清单。")
   await sleep(700)
   await command("steer", "取消原清单，只读这张图片里的数字，只输出数字。", {
@@ -586,7 +640,7 @@ tests.project = async () => {
     "后台处理 #对账，读取工作区根目录 shipments.csv、returns.csv 和 review.txt，按核对说明逐单计算，写入 net.csv。第一行固定 order,net，之后每行订单号和金额，按订单号升序，仅列验收订单，最后一行 TOTAL,总金额。用文件工具读回核验，只回复核对编号和总金额。不使用命令。",
   )
   const a = actor(current, m)
-  const rows = (await file(path.join(a.id, "net.csv")))
+  const rows = (await file(path.join(a.id, a.request, "net.csv")))
     .replaceAll("\r", "")
     .split("\n")
     .map((s) => s.trim())
@@ -661,7 +715,10 @@ tests.recovery = async () => {
     request: x.id,
   })
   expectedTicket = undefined
-  const expired = await command("reject", "", { target: id, confirm: ready.id }).then(
+  const expired = await command("reject", "", {
+    target: id,
+    confirm: ready.id,
+  }).then(
     () => false,
     (e) => e.message.includes("400"),
   )
@@ -678,7 +735,9 @@ tests.recovery = async () => {
   await sleep(550)
   const target = actor(await snapshot(), y).id
   await command("pause", "", { target, request: y.id })
-  await command("steer", "放弃长文，只回复 RESUMED-519，不能加标点。", { request: y.id })
+  await command("steer", "放弃长文，只回复 RESUMED-519，不能加标点。", {
+    request: y.id,
+  })
   await stop()
   const saved = await boot()
   check(
@@ -731,7 +790,13 @@ tests.soak = async () => {
       }
       const m = await post(ask)
       turns.push(m.id)
-      jobs.push({ i, m, key, value: start ? start.value + delta : value, start })
+      jobs.push({
+        i,
+        m,
+        key,
+        value: start ? start.value + delta : value,
+        start,
+      })
     }
     for (const i of range(5)) {
       const x = 115 + round * 37 + i * 11
@@ -753,7 +818,12 @@ tests.soak = async () => {
           a?.status === "completed" &&
           actual === expected &&
           (!start || (parents.length === 1 && parents[0] === start.hash)),
-        { actual: actual.slice(0, 45), expected, parents: parents.length, id: m.id },
+        {
+          actual: actual.slice(0, 45),
+          expected,
+          parents: parents.length,
+          id: m.id,
+        },
       )
       next[i] = { hash: r.revision, value }
       seen.add(a.id)
@@ -802,7 +872,13 @@ tests.changes = async () => {
       "37/9/20",
     ],
     ["申报", "元", [108, 71, 9], "只用一个整数回复三班总金额，不写单位。", "188"],
-    ["签到", "人", [108, 98], "只回复编号和两班人数之和，中间加英文半角逗号，不用单位。", "R-286,206"],
+    [
+      "签到",
+      "人",
+      [108, 98],
+      "只回复编号和两班人数之和，中间加英文半角逗号，不用单位。",
+      "R-286,206",
+    ],
   ]
   for (const offset of [0, 2, 4]) {
     const group = []
@@ -837,4 +913,913 @@ tests.changes = async () => {
   }
   check("no unrequested output", (await readdir(workspace)).length === cases.length)
 }
-await runSuite()
+// Exercise the real one-minute timer. Do not force the second round by editing
+// a state file, advancing the clock, or replaying the control request.
+tests.relay = async () => {
+  await seed("spec.txt", "开发任务 ORBIT-638。接口 /balance。成功返回 200，账户不存在返回 404。")
+  const goal =
+    "每隔1分钟持续推进接口验收，最多3轮。严格分两轮，第一轮只读取 spec.txt 并把编号、接口和两个状态码写入 contract.md，回复文件相对路径和内容。第二轮才读取第一轮的产物，并把编号、接口、两个状态码对应的验收用例写入 cases.md，回复相对路径和验收结果。各自使用默认输出目录，两个文件交付后结束。不要使用命令。"
+  await post(goal)
+  const proposal = current.messages.find((m) => m.card?.draft?.relay)
+  check("proposal before any work", !!proposal && !current.timers.length && !current.axons.length)
+  assert.ok(proposal)
+  await command("answer", "可以", { target: proposal.id })
+  const t = (await snapshot()).timers[0]
+  assert.ok(t?.relay)
+  const first = await turn("口算 321 加 45，只输出结果的三位数字，不要算式和标点。")
+  check("unrelated foreground chat", first.body === "366" && !first.r.revision, { ms: first.ms })
+  const ready = () =>
+    until((s) => {
+      const r = s.timers[0]?.relay
+      return (!r || r.paused || r.phase === "waiting") && s
+    })
+  const between = await ready()
+  const item = between.timers[0]
+  const step = item?.relay.history?.[0]
+  check(
+    "wait for cadence",
+    item?.id === t.id && item.relay.round === 1 && item.relay.phase === "waiting" && !!step,
+    { phase: item?.relay.phase, reason: item?.relay.reason },
+  )
+  assert.ok(step && item.relay.phase === "waiting")
+  const fact = async (actor, fileName) => {
+    const output = await file(path.join(actor, t.id, fileName))
+    return ["ORBIT-638", "/balance", "200", "404"].every((x) => output.includes(x))
+  }
+  check("first artifact in worker directory", await fact(step.worker, "contract.md"))
+  const future = await file(path.join(step.worker, t.id, "cases.md"))
+  check("no early second artifact", !future)
+  await command("steer", "第二轮验收用例中额外保留标记 DELTA-418，仍交付 cases.md。", {
+    request: t.id,
+  })
+  const latest = await turn("查看任务进度")
+  check("progress while waiting", latest.body.includes("1/3") && latest.body.includes("下次"))
+  await stop()
+  const loaded = await boot()
+  check(
+    "restart kept the same deadline and correction",
+    loaded.timers[0]?.next === item.next && loaded.timers[0].relay.inbox?.length === 1,
+  )
+  const active = await until(
+    (s) =>
+      s.axons.find((a) => a.relay === t.id && a.request !== step.request) ||
+      ((!s.timers.length || s.timers[0].relay.paused) && {
+        error: "no second worker",
+      }),
+    135000,
+  )
+  check(
+    "real timer reuses the scene worker",
+    active.id && active.id === step.worker && active.lastActive >= item.next,
+    { lagMs: active.lastActive - item.next },
+  )
+  check(
+    "second worker inherited exact version",
+    active.parents?.length === 1 && active.parents[0] === step.revision,
+  )
+  const done = await ready()
+  check(
+    "second artifact and latest requirement",
+    !!active.id &&
+      (await fact(active.id, "cases.md")) &&
+      (await file(path.join(active.id, t.id, "cases.md"))).includes("DELTA-418"),
+  )
+  check(
+    "terminal summary only once",
+    !done.timers.length &&
+      done.messages.filter((m) => m.text.includes("持续任务已完成")).length === 1,
+    { phase: done.timers[0]?.relay.phase },
+  )
+  await stop()
+  const final = await boot()
+  const history = final.messages.find((m) => m.rounds)?.rounds
+  check(
+    "verified tool paths survived restart",
+    history?.length === 2 &&
+      history[0].files?.includes(step.worker + "/" + t.id + "/contract.md") &&
+      history[1].files?.includes(active.id + "/" + t.id + "/cases.md"),
+  )
+  check(
+    "no replay after completion",
+    !final.timers.length &&
+      final.axons.every((a) => a.status === "completed") &&
+      final.axons.length === 1,
+  )
+}
+
+// Real source generation, separate worker directories. Only parse model output
+// here. Running generated programs requires a separate inspection.
+tests.develop = async () => {
+  const m = await post(
+    "每隔10分钟持续推进 Go 工具开发，最多3轮。严格分三轮完成，每轮只交付一个文件，均在各自默认目录写入。禁止运行命令。第一轮只写 clamp.go，包名 bounds，实现 func Clamp(x, low, high int) int，把整数限制在闭区间内，假设 low <= high，不要导入任何包。第二轮才读取上一轮实现并写 clamp_test.go，同为包 bounds，只导入 testing，用表驱动 TestClamp 验证低于、等于、位于区间内、高于上限的情况。第三轮才阅读前两份文件并写 review.md，说明 Clamp 和 TestClamp 的对应关系及覆盖情况。每轮报告累计交付的相对路径和包名。三个文件交付即完成。",
+  )
+  const draft = current.messages.find((v) => v.card?.draft?.relay)
+  assert.ok(draft)
+  await command("answer", "可以", { target: draft.id })
+  const ready = () =>
+    until((s) => {
+      const r = s.timers[0]?.relay
+      return (!r || r.paused || r.phase === "waiting") && s
+    })
+  const artifacts = ["clamp.go", "clamp_test.go", "review.md"]
+  let prev
+  for (const [index, name] of artifacts.entries()) {
+    const state = await ready()
+    const timer = state.timers[0]
+    const receipts = timer?.relay.history ?? state.messages.find((v) => v.replyTo === m.id)?.rounds
+    const receipt = receipts?.[index]
+    const worker = state.axons.find(
+      (a) => a.relay && a.status === "completed" && a.request === receipt?.request,
+    )
+    check(
+      "handoff " + name,
+      worker &&
+        receipt.files?.includes(worker.id + "/" + worker.relay + "/" + name) &&
+        (!prev ||
+          (worker.id === prev.id && worker.parents?.[0] === prev.revision && prev.revision)),
+      {
+        worker: worker?.id,
+        phase: timer?.relay.phase,
+        reason: timer?.relay.reason,
+      },
+    )
+    assert.ok(worker)
+    const src = await file(path.join(worker.id, worker.relay, name))
+    if (index !== 2) {
+      const parsed = execFileSync("gofmt", [], {
+        encoding: "utf8",
+        input: src,
+        env: { ...process.env, DEEPSEEK_API_KEY: "" },
+      })
+      check(
+        name + " parsed with gofmt",
+        parsed.includes("package bounds") &&
+          parsed.includes(index ? "func TestClamp(" : "func Clamp("),
+      )
+      check(
+        "waiting after " + name,
+        timer?.relay.round === index + 1 &&
+          !timer?.relay.paused &&
+          timer?.relay.phase === "waiting",
+      )
+      assert.ok(timer && !timer.relay.paused)
+      await command("advance", "", { target: timer.id })
+    } else {
+      check("review covers both files", src.includes("Clamp") && src.includes("TestClamp"))
+      check(
+        "completed once",
+        !timer && state.messages.filter((v) => v.text.includes("持续任务已完成")).length === 1,
+      )
+    }
+    prev = worker
+  }
+  check(
+    "original goal retained",
+    current.messages.some((v) => v.id === m.id),
+  )
+}
+
+async function ledger(amend) {
+  const fixture = await import("./ledger-fixture.mjs")
+  await mkdir(path.join(workspace, "ledger"))
+  await seed("ledger/ledger.go", fixture.source)
+  await seed("ledger/ledger_test.go", fixture.tests)
+  const m = await post(fixture.goal)
+  const draft = current.messages.find((q) => q.card?.draft?.relay?.acceptance)
+  check("opt-in verification", !!draft && !current.timers.length)
+  assert.ok(draft)
+  await command("answer", "可以", { target: draft.id })
+  const t = (await snapshot()).timers[0]
+  assert.ok(t?.relay.acceptance)
+  check("initial verification queued", t.relay.phase === "verify")
+  const baseline = await until(
+    (s) =>
+      s.timers[0]?.relay?.acceptance?.baseline ||
+      (s.timers[0]?.relay?.paused && { error: s.timers[0].relay.reason }),
+  )
+  check(
+    "broken starting build",
+    baseline.build === "fail" && baseline.output.includes("parseCents"),
+    { build: baseline.build, error: baseline.error },
+  )
+  let extra = false,
+    last = "",
+    tries = 0,
+    chat = false
+  const end = now() + 400000
+  while (now() < end) {
+    const state = await snapshot(),
+      r = state.timers[0]?.relay
+    if (!r || r.paused) break
+    const phase = r.round + " " + r.phase
+    if (last !== phase) {
+      console.log(phase, r.acceptance.latest?.build, r.acceptance.latest?.test)
+      last = phase
+    }
+    if (state.axons.some((a) => a.approval)) {
+      check("no approval needed", false)
+      break
+    }
+    if (amend && !chat && r.phase === "verify" && r.round === 1) {
+      chat = true
+      const c = await turn("只回答一个数字，三十七加五等于多少")
+      check("chat during verification", c.body === "42", { ms: c.ms })
+    }
+    if (amend && !extra && r.round === 1 && r.phase === "waiting") {
+      await command(
+        "steer",
+        "追加验收要求，在 ledger/extra_test.go 增加 TestZeroNet，验证同一账户等额支付和退款后仍返回该账户、净额为 0、笔数为 2。必须看到该测试运行通过。",
+        { request: t.id },
+      )
+      extra = true
+    }
+    tries++
+    await sleep(240)
+  }
+  const final = await snapshot(),
+    msg = final.messages.find((v) => v.replyTo === m.id && v.rounds)
+  const rounds = msg?.rounds ?? final.timers[0]?.relay.history ?? []
+  const lastCheck = rounds.at(-1)?.check
+  check("autonomous convergence", !final.timers.length && msg?.text.includes("持续任务已完成"), {
+    rounds: rounds.length,
+    reason: final.timers[0]?.relay.reason,
+  })
+  check(
+    "first build fixed, tests failed",
+    rounds[0]?.check?.build === "pass" && rounds[0].check.test === "fail",
+  )
+  check(
+    "nontrivial failed assertions",
+    ["TestConflict", "TestSorted", "TestSumOverflow"].every((n) =>
+      rounds[0]?.check?.output.includes(n),
+    ),
+  )
+  check(
+    "test pass after repair",
+    lastCheck?.test === "pass" && lastCheck.tests.length >= (amend ? 13 : 12),
+    { tests: lastCheck?.tests?.length },
+  )
+  check(
+    "same scene reused",
+    rounds.length >= 2 &&
+      new Set(rounds.map((v) => v.worker)).size === 1 &&
+      new Set(rounds.map((v) => v.request)).size === rounds.length,
+  )
+  check(
+    "tests unchanged",
+    (await readFile(path.join(workspace, "ledger/ledger_test.go"), "utf8")) === fixture.tests,
+  )
+  check(
+    "every requirement accounted for",
+    rounds.at(-1)?.criteria?.length >= 4 &&
+      rounds.at(-1).criteria.every((q) => q.status === "pass" && q.evidence),
+  )
+  if (amend)
+    check(
+      "new acceptance check executed",
+      extra &&
+        chat &&
+        lastCheck?.tests?.includes("TestZeroNet") &&
+        rounds.at(-1).criteria.some((q) => q.id.startsWith("U") && q.status === "pass"),
+    )
+  check(
+    "no manual intervention",
+    tries > 0 &&
+      !times.some((t) =>
+        ["advance", "resume", "approve", "reject", "pause", "cancel"].includes(t.op),
+      ) &&
+      times.filter((t) => t.op === "steer").length === (amend ? 1 : 0),
+  )
+}
+tests.ledger = () => ledger(false)
+tests.amend = () => ledger(true)
+
+// No fixtures, generated answers, business assertions or hold-out tests.
+// The client only checks provenance, execution and scheduling.
+const brief =
+  "请从零自主开发一个多模块 Go 项目，给连锁书店做一个内存中的多仓订单履约库。仓库可以为不同书号入库并查询余量，下单时要先合并重复书号，再按仓库优先级逐项分配，优先级相同时按仓库编号升序，允许一个书号拆到多仓。每个实际发货仓收首件八元、续件每件两元，整单满十件免运费，金额统一用分，给出按仓库编号和书号排序的发货明细和总运费。无效输入或任何商品缺货都必须整单拒绝且不改变库存。相同订单号和等价购物清单的重试只能返回原结果，内容冲突要拒绝。取消订单时按原分配退库且不能重复退，已取消的单号不能再用。调用方修改返回的明细不能影响后续查询或退库。"
+// No prewritten interfaces, solutions, data, test vectors or correction hints.
+// The client only injects one business change after implementation has started.
+const railBrief =
+  "紧急拆分，请从零自主开发一个多模块 Go 项目，为城际客车公司实现一个内存售票系统。每个班次有唯一编号和一条有序且站名不重复的线路，相邻两站间各有独立的票价和可售座位数，票价以分计。乘客可查询任意正向行程的剩余可售人数和多人报价，报价不占座。购票成功要同时占用所有途经区间，座位在下车站就能再次卖出，不能影响别的班次。原价按途经区间票价之和乘人数，普通订单原价满一万分即一百元减一千分，每单最多减一次。购票凭证需保留订单号、实际行程、人数、原价和实付金额，凭订单号可查到状态。相同订单号相同内容重试返回原凭证，即使余票已经不足也不重复扣座，同号不同内容必须拒绝。退票按原凭证一次性全额退还实付并释放原占用，重复退票不能重复返钱或放座，已退单号不可复用。无效班次、站点、人数、逆行和途中任一区间余量不足时必须拒绝，失败不能污染余座或订单。希望线路、区间库存、计价与订单履约四部分能独立演进并在同一条真实业务链上工作。"
+const railUpdate =
+  "补充新的团体渠道，订单号以大写 TEAM- 开头的有效订单享受团购价，原价打八五折，整单以分为单位向下取整。运营希望在团购价上继续叠加原来的满减，财务要求两种优惠不能叠加，冲突按财务要求办理，比较团购价和普通满减后的价格取更低者，普通订单规则保持不变。团购重试和退票也必须按当初实际成交价结算，不能重新计算或多释放座位。"
+async function autonomous(chat, team = false, change = false) {
+  const empty = (await readdir(workspace)).length === 0
+  const goal = change ? railBrief : team ? "紧急拆分，" + brief : brief
+  const m = await post(goal)
+  const draft = current.messages.find((v) => v.card?.draft?.relay?.acceptance?.auto)
+  check("blank project and natural-language opt-in", empty && !!draft && !current.timers.length)
+  assert.ok(draft)
+  await command("answer", "可以", { target: draft.id })
+  const dir = draft.card.draft.relay.acceptance.dir
+  const rootDir = path.join(workspace, dir)
+  const stages = [],
+    probes = []
+  let changeAt, assigned, dispatchAt
+  let previous = "",
+    frozen = "",
+    slowest = 0
+  const end = now() + 1800000
+  while (now() < end) {
+    const begin = now()
+    const s = await snapshot(),
+      r = s.timers[0]?.relay
+    slowest = Math.max(slowest, now() - begin)
+    if (!r || r.paused || s.axons.some((a) => a.approval)) break
+    const a = r.acceptance
+    const phase = r.round + " " + (!a.plan ? "design" : r.phase)
+    const stage = a.progress || phase
+    if (stage !== previous) {
+      stages.push({ phase, stage, ms: now() - started })
+      console.log(stage, now() - started, a.latest?.build, a.latest?.test, a.plan?.attempts)
+      previous = stage
+    }
+    // The scheduler may commit the empty baseline and release the first
+    // worker between polls. Observe the files, not a transient round counter.
+    if (a.plan && a.locked && !frozen && r.round <= 1) {
+      const tree = await readdir(rootDir, { recursive: true })
+      if (!tree.some((f) => f.endsWith(".go") && !f.endsWith("_test.go"))) {
+        frozen = createHash("sha256")
+          .update(await readFile(path.join(rootDir, "acceptance/spec_test.go")))
+          .digest("hex")
+        assert.equal(frozen, a.locked["acceptance/spec_test.go"])
+      }
+    }
+    if (change && !changeAt && r.round === 1 && r.phase === "working" && r.members?.length) {
+      dispatchAt ??= now()
+      const workers = s.axons.filter((a) => a.status === "running" && a.relay === s.timers[0].id)
+      const ready =
+        change === "late"
+          ? workers.some(
+              (a) =>
+                a.id === r.owner &&
+                a.files?.some((p) => p.endsWith(".go") && !p.endsWith("_test.go")),
+            ) &&
+            r.members.every((m) =>
+              s.axons.some((a) => a.id === m.worker && a.status === "completed"),
+            )
+          : now() - dispatchAt > 3200 || workers.some((a) => a.files?.length)
+      if (workers.length && ready) {
+        assigned = workers.map((a) => ({ worker: a.id, request: a.request, files: a.files }))
+        changeAt = now() - started
+        console.log(
+          "business change",
+          changeAt,
+          assigned.map((a) => a.worker),
+        )
+        await command("steer", railUpdate, { request: s.timers[0].id })
+      }
+    }
+    if (
+      chat &&
+      ((!a.plan && probes.length === 0) ||
+        (r.round === 1 && r.phase === "verify" && probes.length === 1))
+    ) {
+      const message = await post(
+        probes.length ? "只回答数字，七乘八是多少" : "只回答数字，六乘九是多少",
+      )
+      probes.push({ message, phase })
+    }
+    for (const p of probes) {
+      const reply = answer(s, p.message)
+      if (reply && !p.ms) {
+        p.ms = reply.at - p.message.at
+        p.body = clean(reply.text)
+        p.finish = phase
+      }
+    }
+    await sleep(150)
+  }
+  const final = await snapshot(),
+    active = final.timers[0]?.relay
+  const msg = final.messages.find((v) => v.replyTo === m.id && v.rounds)
+  const rounds = msg?.rounds ?? active?.history ?? []
+  const plan = rounds.findLast((r) => r.plan)?.plan ?? active?.acceptance.plan
+  const last = rounds.at(-1)
+  const result = {
+    brief: goal,
+    update: change ? { text: railUpdate, changeAt, assigned } : undefined,
+    dir,
+    stages,
+    probes,
+    frozen,
+    slowest,
+    plan,
+    rounds,
+    summary: msg?.text,
+    reason: active?.reason,
+  }
+  await writeFile(path.join(run, "autonomy.json"), JSON.stringify(result, null, 2))
+  const completed = !active && msg?.text.includes("持续任务已完成")
+  const strength = last?.check?.strength
+  const inspected =
+    !!strength &&
+    !strength.survived?.length &&
+    !strength.inconclusive?.length &&
+    plan?.cases?.some((c) => c.name.startsWith("TestChallenge"))
+  pinned.outcome = {
+    completed: !!completed,
+    firstPass: !!completed && rounds.length === 1 && last?.check?.test === "pass",
+    recovered:
+      !!completed &&
+      rounds
+        .slice(0, -1)
+        .some((r) => r.check && (r.check.test !== "pass" || r.check.build !== "pass")),
+    acceptedWithKnownGap: !!completed && !inspected,
+    probes: strength?.killed?.length ?? 0,
+    rounds: rounds.length,
+  }
+  check("independent cases executed, no open probes", inspected, { strength })
+  check("hands-off convergence", !active && msg?.text.includes("持续任务已完成"), {
+    reason: active?.reason,
+    rounds: rounds.length,
+  })
+  check(
+    "no client intervention",
+    times.map((t) => t.op).join() ===
+      (change ? "chat,answer,steer" : chat ? "chat,answer,chat,chat" : "chat,answer"),
+  )
+  check("nonblocking state reads", slowest < 1500, { slowest })
+  if (chat)
+    check(
+      "chat while designing and verifying",
+      probes[0]?.body === "54" &&
+        probes[1]?.body === "56" &&
+        probes.every((p) => p.finish === p.phase),
+      {
+        probes: probes.map(({ ms, phase, finish }) => ({ ms, phase, finish })),
+      },
+    )
+  assert.ok(plan)
+  check(
+    "plan before any implementation",
+    frozen && frozen === plan.suiteHash && rounds[0]?.baseline?.build === "fail",
+  )
+  check(
+    "boundary, invalid and integration design",
+    new Set(plan.cases.map((c) => c.kind)).size === 4,
+    { cases: plan.cases.length, modules: plan.modules.length },
+  )
+  check(
+    "all modules implemented",
+    plan.modules.length >= 3 &&
+      (
+        await Promise.all(
+          plan.modules.map(async (m) =>
+            (await readdir(path.join(rootDir, m.name))).some((f) => f.endsWith(".go")),
+          ),
+        )
+      ).every(Boolean),
+  )
+  const hash = createHash("sha256")
+    .update(await readFile(path.join(rootDir, "acceptance/spec_test.go")))
+    .digest("hex")
+  check("frozen tests unchanged", hash === frozen)
+  check(
+    "all designed tests executed",
+    last?.check?.build === "pass" &&
+      last.check.test === "pass" &&
+      plan.cases.every((c) => last.check.tests.includes(c.name)),
+  )
+  check(
+    "every requirement checked",
+    last?.criteria?.length > 0 &&
+      last.criteria.every(
+        (r) => r.status === "pass" && plan.cases.some((c) => c.covers.includes(r.id)),
+      ),
+  )
+  check("single scene owner", new Set(rounds.map((r) => r.worker)).size === 1)
+  if (team) {
+    const graph = last?.team
+    const modules = graph?.work?.filter((w) => w.id.startsWith("module/")) ?? []
+    if (change) {
+      const commands = rounds.flatMap((r) => r.commands ?? []).filter((c) => c.sandbox && !c.review)
+      const owners = [...new Set(modules.map((m) => m.worker))]
+      const debugged = owners.filter((id) =>
+        commands.some(
+          (c) => c.directory === id + "/" + graph.task && /\bgo (build|test|run)\b/.test(c.command),
+        ),
+      )
+      const tested = owners.filter((id) =>
+        commands.some(
+          (c) =>
+            c.directory === id + "/" + graph.task &&
+            c.exit === 0 &&
+            !c.stale &&
+            /\bgo test\b/.test(c.command) &&
+            /--- PASS: Test/.test(c.log ?? ""),
+        ),
+      )
+      const updates = last?.criteria?.filter((c) => c.id.startsWith("U")) ?? []
+      const extra = Object.entries(plan.supplements ?? {})
+      const decisions = graph?.decisions ?? []
+      check("changed during active implementation", changeAt && assigned?.length)
+      check(
+        "cross-owner dependency graph",
+        modules.filter((m) =>
+          m.depends?.some((d) =>
+            modules.some((other) => other.id === d && other.worker !== m.worker),
+          ),
+        ).length >= 2,
+      )
+      if (change === "late") {
+        check(
+          "lead resolved a post-implementation change",
+          decisions.some((d) => d.from === graph.lead && d.ruling) &&
+            assigned?.some((a) => a.worker === graph.lead && a.files?.length),
+        )
+      } else {
+        check(
+          "member conflict reported and resolved by lead",
+          decisions.some((d) => d.from !== graph.lead && d.question && d.ruling),
+          { count: decisions.length },
+        )
+      }
+      check(
+        "every assigned owner attempted local debugging",
+        owners.length > 1 && debugged.length === owners.length,
+        { owners, debugged },
+      )
+      check(
+        "each owner passed real local tests",
+        owners.length > 1 && tested.length === owners.length,
+        { owners, tested },
+      )
+      check(
+        "supplement immutable and executed",
+        extra.length > 0 &&
+          (
+            await Promise.all(
+              extra.map(
+                async ([name, h]) =>
+                  createHash("sha256")
+                    .update(await readFile(path.join(rootDir, name)))
+                    .digest("hex") === h,
+              ),
+            )
+          ).every(Boolean) &&
+          updates.length > 0 &&
+          updates.every((u) =>
+            plan.cases.some((c) => c.covers.includes(u.id) && last.check?.tests.includes(c.name)),
+          ),
+      )
+    }
+    check(
+      "multiple distinct module owners",
+      modules.length === plan.modules.length &&
+        new Set(modules.map((m) => m.worker)).size > 1 &&
+        graph.lead === last.worker,
+    )
+    check(
+      "every published source matches the original owner's file",
+      modules.length > 0 &&
+        (
+          await Promise.all(
+            modules.map(async (m) => {
+              const mod = m.id.slice("module/".length)
+              const files = (await readdir(path.join(rootDir, mod))).filter((name) =>
+                name.endsWith(".go"),
+              )
+              for (const name of files) {
+                const original = await readFile(
+                  path.join(workspace, m.worker, graph.task, mod, name),
+                )
+                if (!original.equals(await readFile(path.join(rootDir, mod, name)))) return false
+              }
+              return files.length > 0
+            }),
+          )
+        ).every(Boolean),
+    )
+    return
+  }
+  check(
+    "manager binds plan, contracts and modules to the original lead",
+    last?.team?.lead === last?.worker &&
+      last?.team?.work?.every((w) => w.worker === last.worker) &&
+      ["plan", "contract", "tests", "review", ...plan.modules.map((m) => "module/" + m.name)].every(
+        (id) => last.team.work.some((w) => w.id === id),
+      ),
+  )
+}
+tests.autoproject = () => autonomous(false)
+tests.autochat = () => autonomous(true)
+tests.teamgo = () => autonomous(false, true)
+tests.rail = () => autonomous(false, true, true)
+tests.raillate = () => autonomous(false, true, "late")
+
+tests.sandbox = async () => {
+  const brief =
+    "紧急拆分，最多 3 轮。开发两个独立的 TypeScript 费用计算小程序，恰好两人。主负责人负责按重量计算运费，首千克 800 分，超出每千克 200 分，不足一千克向上取整。另一位负责计算促销折扣，原价满 10000 分减 1500 分。输入为非负整数克或分。每人只在自己的任务目录交付一个独立的 check.ts，纯 Node 24 可直接执行，无第三方包。自行设计边界断言，失败必须返回非零，通过时分别输出 FREIGHT_OK 和 DISCOUNT_OK。每人交付前都必须用沙箱运行 node check.ts 调试。全部交付后主负责人必须再用沙箱分别执行两份原件作验收，核对输出才能完成。"
+  const m = await post(brief)
+  const draft = current.messages.find((v) => v.card?.draft?.relay)
+  assert.ok(draft)
+  await command("answer", "可以", { target: draft.id })
+  const chat = await turn("只回答一个数字，十七加九是多少")
+  const s = await until((s) => {
+    const r = s.timers[0]?.relay
+    if (!r || r.paused || s.axons.some((a) => a.approval)) return s
+  }, 240000)
+  const msg = s.messages.find((v) => v.replyTo === m.id && v.rounds)
+  const rounds = msg?.rounds ?? s.timers[0]?.relay?.history ?? []
+  const cmds = rounds
+    .flatMap((r) => r.commands ?? [])
+    .filter((c) => c.sandbox && c.exit === 0 && c.command.includes("node"))
+  const tested = cmds.filter((c) => !c.review)
+  const audited = cmds.filter((c) => c.review)
+  await writeFile(
+    path.join(run, "sandbox.json"),
+    JSON.stringify(
+      {
+        brief,
+        rounds,
+        summary: msg?.text,
+        reason: s.timers[0]?.relay?.reason,
+        chat: chat.ms,
+      },
+      null,
+      2,
+    ),
+  )
+  check("foreground responsive", chat.body === "26", { ms: chat.ms })
+  check("two debugging owners", new Set(tested.map((c) => c.directory)).size === 2)
+  check(
+    "delivery from both task spaces",
+    rounds.some(
+      (r) =>
+        r.files?.some((f) => f.endsWith("/check.ts")) &&
+        r.members?.some((m) => m.files?.some((f) => f.endsWith("/check.ts"))),
+    ),
+  )
+  for (const name of ["FREIGHT_OK", "DISCOUNT_OK"]) {
+    check(
+      name + " debug execution",
+      tested.some((c) => c.log?.includes(name)),
+    )
+    check(
+      name + " read-only acceptance",
+      audited.some((c) => c.log?.includes(name)),
+    )
+  }
+  check(
+    "converged after initial approval",
+    msg?.text.includes("持续任务已完成") && times.every((v) => ["answer", "chat"].includes(v.op)),
+  )
+}
+
+// Both participants have file tools and stable, isolated directories.
+tests.teamwork = async () => {
+  const brief =
+    "每隔1分钟持续推进紧急拆分，最多4轮。设计一个仓库库存查询接口的两端接入说明，路径 GET /stock，字段 qty，缺货返回 409。两名负责人必须在各自任务目录各写一份同名 contract.md。第一轮主负责人只写服务端约定，自己决定一个五位大写字母作为本次协议编号。唯一一位协作负责人第一轮只写客户端草案，先不填编号。两份都写好后由主负责人检查。第二轮只让原协作负责人读取服务端文件，在自己的客户端草案中补齐实际协议编号和缺货处理。主负责人不得代改客户端文件。两份说明分别在180字内，验收通过即结束。"
+  const m = await post(brief)
+  const draft = current.messages.find((v) => v.card?.draft?.relay)
+  assert.ok(draft)
+  await command("answer", "可以", { target: draft.id })
+  const t = (await snapshot()).timers[0]
+  const chat = await turn("只回答一个数字，十七加九是多少")
+  let prev
+  const s = await until((s) => {
+    const r = s.timers[0]?.relay
+    const phase = [r?.round, r?.phase].join("/")
+    if (prev !== phase) {
+      console.log(phase, now() - started)
+      prev = phase
+    }
+    if (!r || r.paused || s.axons.some((a) => a.approval)) return s
+  }, 300000)
+  const result = s.messages.find((v) => v.replyTo === m.id && v.rounds)
+  const rounds = result?.rounds ?? s.timers[0]?.relay?.history ?? []
+  const first = rounds[0],
+    c = first?.members?.[0]
+  const a = [first?.worker, t.id, "contract.md"].join("/")
+  const b = [c?.worker, t.id, "contract.md"].join("/")
+  const left = await file(a),
+    right = await file(b)
+  const code = left.match(/(?:编号|协议号|协议码)[^A-Za-z\n]{0,12}([A-Z]{5})(?![A-Z])/u)?.[1]
+  await writeFile(
+    path.join(run, "teamwork.json"),
+    JSON.stringify(
+      {
+        brief,
+        chat: chat.ms,
+        rounds,
+        left,
+        right,
+        summary: result?.text,
+        reason: s.timers[0]?.relay?.reason,
+      },
+      null,
+      2,
+    ),
+  )
+  check("ordinary chat during work", chat.body === "26", { ms: chat.ms })
+  check(
+    "unattended convergence",
+    !s.timers.length &&
+      result?.text.includes("持续任务已完成") &&
+      result.text.includes("接下来") &&
+      times.every((v) => ["answer", "chat"].includes(v.op)),
+  )
+  check(
+    "separate same-name outputs",
+    a !== b &&
+      first?.files?.includes(a) &&
+      c?.files?.includes(b) &&
+      left &&
+      right &&
+      left !== right,
+  )
+  check(
+    "same member resumed its own work",
+    rounds
+      .slice(1)
+      .some((h) =>
+        h.members?.some(
+          (w) =>
+            w.worker === c.worker &&
+            w.request !== c.request &&
+            w.revision !== c.revision &&
+            w.files?.includes(b),
+        ),
+      ),
+  )
+  check(
+    "both sides use actual contract",
+    code &&
+      right.includes(code) &&
+      [left, right].every(
+        (txt) => txt.includes("/stock") && txt.includes("qty") && txt.includes("409"),
+      ),
+  )
+  check(
+    "no cross-writes",
+    rounds.length &&
+      rounds.every(
+        (h) =>
+          (h.files ?? []).every((f) => f === a) &&
+          (h.members ?? []).every((w) => (w.files ?? []).every((f) => f === b)),
+      ),
+  )
+}
+
+// A single ordinary chat is sent during the handoff.
+
+tests.team = () => coordination(false)
+tests.teamnatural = () => coordination(true)
+async function coordination(natural) {
+  const brief = natural
+    ? "每隔1分钟持续推进紧急拆分，最多3轮。给跨仓调拨服务写一份简洁的时间字段兼容约定，保存为 transfer.md。上游的时间戳按 Unix 秒传，移动端只认毫秒，两端接口都不能改。说明转换边界、重试和回滚，控制在 500 字内，无需编写程序。"
+    : "每隔1分钟持续推进紧急拆分，最多3轮。为跨仓调拨的两端写一份简洁的时间字段兼容约定，保存为 transfer.md。上游规范要求传 Unix 秒，现有移动端却只认毫秒。业务要求保留两端现有接口。协作分析员负责独立检查这个单位冲突，第一步先向主负责人上报冲突，收到裁决后核对边界，不要写文件。主负责人先准备文档结构，收到上报时统一决定转换放在哪里，再按裁决交付文档。只需说明转换边界、重试和回滚，无需编写程序。"
+  const m = await post(brief)
+  const proposal = current.messages.find((v) => v.card?.draft?.relay?.urgent)
+  assert.ok(proposal)
+  await command("answer", "可以", { target: proposal.id })
+  const stages = []
+  let lead, probe, reply, decision, pendingAt, prev
+  const end = now() + 370000
+  while (now() < end) {
+    const state = await snapshot(),
+      r = state.timers[0]?.relay
+    if (!r || r.paused || state.axons.some((a) => a.approval)) break
+    lead ??= r.team?.lead
+    const phase = [r.round, r.phase, r.team?.version].join("/")
+    if (prev !== phase) {
+      stages.push({ phase, ms: now() - started })
+      console.log(phase, now() - started)
+      prev = phase
+    }
+    if ((r.team?.pending || (natural && r.phase === "working")) && !probe) {
+      pendingAt = now()
+      probe = await post("只回答一个数字，十七加九是多少")
+    }
+    if (probe && !reply && answer(state, probe)) {
+      const q = answer(state, probe)
+      reply = {
+        ms: q.at - probe.at,
+        answer: clean(q.text),
+        whilePending: !!r.team?.pending,
+      }
+    }
+    if (!decision && r.team?.decisions?.length) decision = { at: now(), ...r.team.decisions[0] }
+    await sleep(90)
+  }
+  const final = await snapshot()
+  const msg = final.messages.find((v) => v.replyTo === m.id && v.rounds)
+  const r = final.timers[0]?.relay,
+    rounds = msg?.rounds ?? r?.history ?? []
+  const first = rounds[0],
+    team = rounds.at(-1)?.team ?? r?.team
+  const files = rounds.flatMap((h) => h.files ?? []).filter((f) => f.endsWith("transfer.md"))
+  const content = files.length ? await readFile(path.join(workspace, files.at(-1)), "utf8") : ""
+  await writeFile(
+    path.join(run, "team.json"),
+    JSON.stringify(
+      {
+        brief,
+        stages,
+        lead,
+        reply,
+        decision,
+        team,
+        rounds,
+        reason: r?.reason,
+        summary: msg?.text,
+      },
+      null,
+      2,
+    ),
+  )
+  check(
+    "completed with no approval or human steering",
+    !r &&
+      msg?.text.includes("持续任务已完成") &&
+      times.every((v) => ["chat", "answer"].includes(v.op)),
+    { reason: r?.reason },
+  )
+  check(
+    "single lead from planning through review",
+    !!lead && lead === team?.lead && rounds.length && rounds.every((h) => h.worker === lead),
+  )
+  check(
+    "member has a task-local parent",
+    first?.members?.length &&
+      team?.work.some(
+        (w) =>
+          w.id.startsWith("member/") && w.worker === first.members[0].worker && w.parent === lead,
+      ) &&
+      lead !== first.members[0].worker,
+  )
+  if (natural) {
+    check(
+      "unit conflict detected without role instructions",
+      !!decision?.ruling && /秒/.test(decision.ruling),
+    )
+    check("ordinary chat during collaboration", reply?.answer === "26", reply)
+  } else {
+    check(
+      "arbitration requested by specialist",
+      !!pendingAt && decision?.from === first?.members?.[0]?.worker && !!decision?.ruling,
+      { latency: decision?.at - pendingAt },
+    )
+    check("arbitration did not block chat", reply?.answer === "26" && reply.whilePending, reply)
+  }
+  const rulings = team?.decisions ?? []
+  check(
+    "task-bound and non-repeated rulings",
+    rulings.length > 0 &&
+      rulings.length <= 8 &&
+      !team.pending &&
+      new Set(rulings.map((d) => d.id)).size === rulings.length &&
+      new Set(rulings.map((d) => d.question || d.ruling)).size === rulings.length &&
+      rulings.every(
+        (d) =>
+          d.ruling &&
+          team.work.some(
+            (w) => w.worker === d.from && (d.from === lead || w.request === d.request),
+          ),
+      ),
+  )
+  check(
+    "latest ruling acknowledged before delivery",
+    team?.work?.find((w) => w.id === "implementation")?.applied === team?.version,
+  )
+  check(
+    "no incident injected into user history",
+    final.messages.every(
+      (v) =>
+        !v.updateFor &&
+        rulings.every(
+          (d) => !v.text.includes(d.id) && (!d.question || !v.text.includes(d.question)),
+        ),
+    ),
+  )
+  check(
+    "both sides preserved in delivered agreement",
+    /毫秒/.test(content) &&
+      /秒/.test(content) &&
+      /1000|1,000|千/.test(content) &&
+      first?.members?.[0]?.result &&
+      !first.members[0].failed,
+    { files },
+  )
+}
+
+const repeat = Number(process.argv[5] ?? 1)
+if (!Number.isInteger(repeat) || repeat < 1 || repeat > 3) throw Error("repeat must be 1..3")
+if (repeat === 1) await runSuite()
+else {
+  const group = String(now())
+  const results = await Promise.all(
+    range(repeat).map(async (i) => {
+      const proc = spawn(
+        process.execPath,
+        [...process.argv.slice(1, 5), "1", String(i + 1), group],
+        { stdio: "inherit", windowsHide: true },
+      )
+      const [code] = await once(proc, "exit")
+      return code
+    }),
+  )
+  if (results.some((code) => code !== 0)) process.exitCode = 1
+}

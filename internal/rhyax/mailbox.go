@@ -23,11 +23,16 @@ func (*steerRequest) Error() string { return "steer_task" }
 
 // The foreground addresses a specific invocation, not a reusable executor.
 // All entry points end up in deliver with the original, immutable user turn.
-func (x *Session) targets() []string {
+func (e *Engine) targets(x *Session) []string {
 	var ids []string
 	for _, a := range x.Axons {
-		if a.active() && !a.Local {
+		if a.active() && !a.Local && a.Relay == "" {
 			ids = append(ids, a.Request)
+		}
+	}
+	for _, t := range e.state.Timers {
+		if t.Relay != nil {
+			ids = append(ids, t.ID)
 		}
 	}
 	return ids
@@ -76,7 +81,7 @@ func (e *Engine) forward(x *Session, m *Message, id string) error {
 	}
 	// Multiple tasks can remain active between asking and answering. Only
 	// explicit selection may disambiguate them, even if one finishes first.
-	if id != "" && x.invocation(id) != nil {
+	if id != "" && (x.invocation(id) != nil || e.project(id) != nil) {
 		return e.deliver(x, id, m)
 	}
 	if len(m.Candidates) == 0 {
@@ -117,10 +122,23 @@ func (e *Engine) resolve(x *Session, c Command) error {
 
 func (e *Engine) deliver(x *Session, request string, m *Message) error {
 	a := x.invocation(request)
+	if a != nil && a.Relay != "" {
+		request = a.Relay
+	}
+	t := e.project(request)
+	if t != nil {
+		a = x.workingFor(request)
+		if a == nil {
+			a = &Axon{Relay: request, Inbox: slices.Clone(t.Relay.Inbox)}
+		}
+	}
 	if x != e.owner() || a == nil || a.Local || m.Role != "user" || m.UpdateFor != "" {
 		return errTaskGone
 	}
-	if j := e.running[a.ID]; j != nil && j.finishing && j.epoch == a.Epoch {
+	// During the final Git write a single invocation can no longer take input.
+	// A relay still has a mandatory review ahead of it. Save the correction in
+	// its inbox for that review without restarting the completed tool sequence.
+	if j := e.running[a.ID]; j != nil && j.epoch == a.Epoch && (j.declined || j.finishing && t == nil) {
 		return errTaskGone
 	}
 	if len(a.Inbox) >= 24 {
@@ -150,10 +168,30 @@ func (e *Engine) deliver(x *Session, request string, m *Message) error {
 			return errors.New("同一任务的图片合计不能超过 8 MiB")
 		}
 	}
-	m.UpdateFor = a.Request
+	m.UpdateFor = request
 	m.Pending = false
 	m.Candidates = nil
 	a.Inbox = append(a.Inbox, m.ID)
+	if t != nil {
+		r := t.Relay
+		r.Inbox = slices.Clone(a.Inbox)
+		for _, helper := range x.helpers(t) {
+			helper.Inbox = slices.Clone(r.Inbox)
+		}
+		if a.ID != "" && r.Team != nil && r.Team.Pending != nil {
+			r.Epoch++
+		}
+		if a.ID == "" && r.Phase != "draining" {
+			r.Epoch++
+			r.Step = ""
+			if r.Phase != "waiting" && r.Phase != "verify" {
+				r.Phase = "review"
+			}
+			if a := r.Acceptance; a != nil && a.Auto && a.Plan != nil && r.Round > 0 && r.Phase == "review" {
+				r.Phase = "verify"
+			}
+		}
+	}
 	a.LastActive = time.Now().UnixMilli()
 	if a.Status == "approval" {
 		// Discard the outdated ticket. Let the scheduler reacquire a worker
@@ -168,7 +206,7 @@ func (x *Session) instructions(a *Axon) (string, []string, error) {
 	imgs := slices.Clone(a.Images)
 	for i, id := range a.Inbox {
 		m := x.messageByID(id)
-		if m == nil || m.Role != "user" || m.UpdateFor != a.Request {
+		if m == nil || m.Role != "user" || m.UpdateFor == "" || m.UpdateFor != a.Request && (a.Relay == "" || m.UpdateFor != a.Relay) {
 			return "", nil, errors.New("任务的补充记录不完整，已停止执行")
 		}
 		fmt.Fprintf(&b, "%d. %s\n", i+1, m.Text)
@@ -182,6 +220,37 @@ func (x *Session) instructions(a *Axon) (string, []string, error) {
 func (e *Engine) attempt(j *job) (context.Context, string, []string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	for {
+		t := e.project(j.input.TaskID)
+		if t == nil || t.Relay.Team == nil {
+			break
+		}
+		g := t.Relay.Team
+		if t.Relay.Paused || e.stopped || j.ctx.Err() != nil {
+			return nil, "", nil, context.Canceled
+		}
+		if g.Pending == nil && !j.parked {
+			j.teamVersion = g.Version
+			j.teamContext = g.context()
+			j.decisions = slices.Clone(g.Decisions)
+			break
+		}
+		if !j.parked {
+			j.parked = true
+			if err := e.schedule(); err != nil {
+				j.parked = false
+				return nil, "", nil, err
+			}
+		}
+		// Wait for both the ruling and a fresh worker slot.
+		ch := e.changed
+		e.mu.Unlock()
+		select {
+		case <-j.ctx.Done():
+		case <-ch:
+		}
+		e.mu.Lock()
+	}
 	x := e.state.session(j.session)
 	a := x.axon(j.key)
 	if a == nil || a.Epoch != j.epoch || e.stopped || j.ctx.Err() != nil {
@@ -192,7 +261,12 @@ func (e *Engine) attempt(j *job) (context.Context, string, []string, error) {
 		return nil, "", nil, err
 	}
 	j.seen = len(a.Inbox)
-	if a.Applied != j.seen {
+	j.guides = slices.Clone(a.Guides)
+	delivered := false
+	if t := e.project(a.Relay); t != nil && t.Relay.Team != nil {
+		delivered = t.Relay.Team.ack(a)
+	}
+	if a.Applied != j.seen || delivered {
 		a.Applied = j.seen
 		if err := e.commit(); err != nil {
 			e.rollback()
@@ -204,7 +278,10 @@ func (e *Engine) attempt(j *job) (context.Context, string, []string, error) {
 	return ctx, notes, imgs, nil
 }
 func (e *Engine) executeTurn(j *job, in Input) (string, error) {
+	in.continuation = &j.chatLog
 	history := in.Context
+	recorded := 0
+	guided := 0
 	for {
 		ctx, notes, images, err := e.attempt(j)
 		if err != nil {
@@ -212,6 +289,23 @@ func (e *Engine) executeTurn(j *job, in Input) (string, error) {
 		}
 		j.instructions = notes
 		in.Guidance = notes
+		in.Coordination = j.teamContext
+		for guided < len(j.guides) {
+			if err := j.turn.Record("主负责人补充 · " + j.guides[guided]); err != nil {
+				return "", err
+			}
+			guided++
+		}
+		if len(j.guides) > 0 {
+			in.Coordination += "\n主负责人对你的补充（按接收顺序）：\n" + strings.Join(j.guides, "\n")
+		}
+		for recorded < len(j.decisions) {
+			d := j.decisions[recorded]
+			if err := j.turn.Record("任务内部裁决 " + d.ID + " · " + d.Ruling); err != nil {
+				return "", err
+			}
+			recorded++
+		}
 		in.Context = j.turn.History() + history
 		j.suggestion = ""
 		if !slices.Equal(j.images, images) {
@@ -234,7 +328,7 @@ func (e *Engine) executeTurn(j *job, in Input) (string, error) {
 		j.interrupt()
 		j.interrupt = nil
 		a := e.state.session(j.session).axon(j.key)
-		retry := a != nil && a.Epoch == j.epoch && len(a.Inbox) > j.seen && j.ctx.Err() == nil
+		retry := a != nil && a.Epoch == j.epoch && e.superseded(j, a) && j.ctx.Err() == nil
 		j.finishing = !retry
 		e.mu.Unlock()
 		if retry {

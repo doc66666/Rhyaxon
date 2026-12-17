@@ -283,7 +283,7 @@ func TestWorkspacePersistsWithoutMovingPool(t *testing.T) {
 	issue(t, e, Command{Op: "workspace", Text: other})
 	issue(t, e, Command{Op: "chat", Text: "写入文档.md"})
 	x := waitFor(t, e, func(x *Session) bool { return !x.Axons[0].active() })
-	if _, err := os.Stat(filepath.Join(other, x.Axons[0].ID, "写入文档.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(other, x.Axons[0].ID, x.Axons[0].Request, "写入文档.md")); err != nil {
 		t.Fatal(err)
 	}
 	e.Close()

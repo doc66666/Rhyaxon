@@ -86,41 +86,96 @@ func (s *Store) reindex() {
 	}
 }
 
-// Called at a quiescent point by the runtime. Use a ref transaction with
-// expected hashes so an externally advanced branch cannot be removed.
-func (s *Store) Remove(scope string, runs []string) error {
-	if len(runs) == 0 {
+// A removal plan pins the exact branch heads at the time of selection.
+func (s *Store) PlanRemoval(scope string, runs []string) (map[string]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	heads := make(map[string]string, len(runs))
+	for _, id := range runs {
+		r, ok := s.runs[id]
+		if !ok || r.Scope != scope || r.Linked || !validRef(id, r.Head) {
+			return nil, errors.New("所选任务仍有引用或已过期")
+		}
+		heads[id] = r.Head
+	}
+	return heads, nil
+}
+func validRef(id, head string) bool {
+	return len(id) == 32 && (len(head) == 40 || len(head) == 64) && strings.Trim(id+head, "0123456789abcdef") == ""
+}
+
+// Once the caller has durably committed a tombstone, hide its runs on
+// startup and on first commit, even if garbage collection needs a retry.
+func (s *Store) Hide(scope string, heads map[string]string) error {
+	if len(heads) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, head := range heads {
+		r, ok := s.runs[id]
+		if !validRef(id, head) || ok && (r.Scope != scope || r.Linked || r.Head != head) {
+			return errors.New("清理目标已变化，保留现有版本")
+		}
+	}
+	changed := false
+	for id, v := range s.versions {
+		if _, ok := heads[v.Run]; ok {
+			delete(s.versions, id)
+			changed = true
+		}
+	}
+	if changed {
+		s.reindex()
+	}
+	return nil
+}
+
+// Idempotent across a crash between update-ref and gc. Never delete a
+// branch advanced by someone else, or interpolate untrusted ref names.
+func (s *Store) Collect(heads map[string]string) error {
+	if len(heads) == 0 {
 		return nil
 	}
 	s.write.Lock()
 	defer s.write.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var buf strings.Builder
-	removed := map[string]bool{}
-	for _, id := range runs {
-		r, ok := s.runs[id]
-		if !ok || r.Scope != scope || r.Linked || len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
-			return errors.New("所选任务仍有引用或已过期")
-		}
-		if !removed[id] {
-			fmt.Fprintf(&buf, "delete refs/heads/runs/%s %s\n", id, r.Head)
-		}
-		removed[id] = true
-	}
-	if _, err := s.git([]byte(buf.String()), "update-ref", "--stdin"); err != nil {
+	out, err := s.git(nil, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/runs/")
+	if err != nil {
 		return err
 	}
-	for id, v := range s.versions {
-		if removed[v.Run] {
-			delete(s.versions, id)
+	var buf strings.Builder
+	for _, line := range strings.Split(string(out), "\n") {
+		ref, hash, _ := strings.Cut(strings.TrimSpace(line), " ")
+		id := strings.TrimPrefix(ref, "refs/heads/runs/")
+		if head, ok := heads[id]; ok {
+			if !validRef(id, head) || head != hash {
+				return errors.New("清理目标已变化，保留现有版本")
+			}
+			fmt.Fprintf(&buf, "delete refs/heads/runs/%s %s\n", id, head)
 		}
 	}
-	s.reindex()
-	// Reclaim only unreachable objects of this private bare repository.
-	_, err := s.git(nil, "gc", "--prune=now", "--quiet")
-	if err != nil {
-		return fmt.Errorf("已移除索引，Git 空间回收待重试: %w", err)
+	if buf.Len() > 0 {
+		if _, err := s.git([]byte(buf.String()), "update-ref", "--stdin"); err != nil {
+			return err
+		}
+	}
+	if _, err = s.git(nil, "gc", "--prune=now", "--quiet"); err != nil {
+		return fmt.Errorf("%w: %w", errGC, err)
 	}
 	return nil
+}
+
+var errGC = errors.New("Git 空间回收待重试")
+
+func (s *Store) Remove(scope string, runs []string) error {
+	heads, err := s.PlanRemoval(scope, runs)
+	if err != nil {
+		return err
+	}
+	if err = s.Collect(heads); errors.Is(err, errGC) {
+		return errors.Join(err, s.Hide(scope, heads))
+	} else if err != nil {
+		return err
+	}
+	return s.Hide(scope, heads)
 }

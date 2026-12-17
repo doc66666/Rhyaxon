@@ -6,11 +6,13 @@
   "scripts": {
     "build": "tsc -p web --noEmit && esbuild web/src/app.ts --bundle --loader:.svg=text --platform=browser --target=es2022 --minify --outfile=web/dist/app.js",
     "dev": "npm run build && go run ./cmd/rhyax",
-    "test": "npm run build && go test ./..."
+    "test": "npm run build && go test ./...",
+    "test:ui": "npm run build && node scripts/ui-eval.mjs"
   },
   "devDependencies": {
     "@types/markdown-it": "14.1.2",
     "esbuild": "0.25.12",
+    "playwright-core": "1.59.0",
     "typescript": "5.9.3"
   },
   "dependencies": {

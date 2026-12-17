@@ -142,7 +142,8 @@ func (e *Engine) answer(c Command, now time.Time) error {
 			if _, err := (timerAxon{}).plan(value, now); err != nil {
 				return err
 			}
-			e.proposeTimer(value, now)
+			source := e.state.message(e.owner(), "user", value)
+			e.proposeTimer(value, source.ID, now)
 		case "timer":
 			if !yes {
 				return errors.New("请输入「可以」确认，或点取消")

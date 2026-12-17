@@ -62,6 +62,9 @@ func start(t *testing.T, file string) (*Engine, probe) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
+	e.mu.Lock()
+	e.probeSandbox = func(context.Context) error { return nil }
+	e.mu.Unlock()
 	return e, p
 }
 func send(t *testing.T, e *Engine, op, text, target string) string {

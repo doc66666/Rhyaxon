@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,10 +58,18 @@ func (e *Engine) readDay(day string) ([]*Message, error) {
 	return ms, err
 }
 func dayOf(m *Message) string { return time.UnixMilli(m.At).Format(dayLayout) }
-func (contextAxon) rotate(e *Engine, now time.Time) error {
+func (contextAxon) rotate(e *Engine, now time.Time) {
 	x := e.owner()
 	cutoff := now.AddDate(0, 0, -2).Format(dayLayout)
 	keep := map[string]bool{}
+	for _, t := range e.state.Timers {
+		if t.Relay != nil {
+			keep[t.Relay.Source] = true
+			for _, id := range t.Relay.Inbox {
+				keep[id] = true
+			}
+		}
+	}
 	for _, a := range x.Axons {
 		if a.active() {
 			keep[a.Request] = true
@@ -76,48 +85,72 @@ func (contextAxon) rotate(e *Engine, now time.Time) error {
 		}
 	}
 	groups := map[string][]*Message{}
-	var live []*Message
+	live := map[*Message]bool{}
 	for _, m := range x.Messages {
 		d := dayOf(m)
 		if d >= cutoff || m.Pending || m.Card != nil || keep[m.ID] || m.At == 0 {
-			live = append(live, m)
+			live[m] = true
 		} else {
 			groups[d] = append(groups[d], m)
 		}
 	}
 	for day, ms := range groups {
-		if _, ok := e.state.Archives[day]; ok {
-			old, err := e.readDay(day)
-			if err != nil {
-				return err
+		if err := e.archiveDay(day, ms); err != nil {
+			if e.state.ArchiveRetry == nil {
+				e.state.ArchiveRetry = map[string]int64{}
 			}
-			seen := map[string]bool{}
-			for _, m := range old {
-				seen[m.ID] = true
+			if _, reported := e.state.ArchiveRetry[day]; !reported {
+				m := e.notice(day+" 的归档暂时不可读或无法保存，已保留原件和待归档消息，将自动重试。", nil)
+				live[m] = true
 			}
+			e.state.ArchiveRetry[day] = now.Add(10 * time.Minute).UnixMilli()
 			for _, m := range ms {
-				if !seen[m.ID] {
-					old = append(old, m)
-				}
+				live[m] = true
 			}
-			ms = old
+		} else {
+			delete(e.state.ArchiveRetry, day)
 		}
-		var buf bytes.Buffer
-		zw := gzip.NewWriter(&buf)
-		if err := json.NewEncoder(zw).Encode(ms); err != nil {
-			return err
-		}
-		if err := zw.Close(); err != nil {
-			return err
-		}
-		if err := save(e.archivePath(day), buf.Bytes()); err != nil {
-			return err
-		}
-		e.state.Archives[day] = Archive{int64(buf.Len()), len(ms), ms[len(ms)-1].At}
 	}
-	x.Messages = live
-	e.recalled = nil
-	e.recallDay = ""
+	for day := range e.state.ArchiveRetry {
+		if len(groups[day]) == 0 {
+			delete(e.state.ArchiveRetry, day)
+		}
+	}
+	x.Messages = slices.DeleteFunc(x.Messages, func(m *Message) bool { return !live[m] })
+}
+
+func (e *Engine) archiveDay(day string, ms []*Message) error {
+	if p := e.state.PendingCleanup; p != nil && p.Days[day] != "" {
+		return errors.New("旧归档正在清理")
+	}
+	if _, ok := e.state.Archives[day]; ok {
+		old, err := e.readDay(day)
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, m := range old {
+			seen[m.ID] = true
+		}
+		for _, m := range ms {
+			if !seen[m.ID] {
+				old = append(old, m)
+			}
+		}
+		ms = old
+	}
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if err := json.NewEncoder(zw).Encode(ms); err != nil {
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	if err := save(e.archivePath(day), buf.Bytes()); err != nil {
+		return err
+	}
+	e.state.Archives[day] = Archive{int64(buf.Len()), len(ms), ms[len(ms)-1].At}
 	return nil
 }
 

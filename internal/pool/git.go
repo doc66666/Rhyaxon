@@ -33,7 +33,13 @@ type Version struct {
 	Time    int64
 	Bytes   int64 `json:",omitempty"`
 }
-type Block struct{ ID, Text string }
+type Block struct {
+	ID, Text string
+	Body     string      `json:",omitempty"`
+	Refs     []Reference `json:",omitempty"`
+	Origins  []Reference `json:",omitempty"`
+}
+type Reference struct{ ID, Commit, Caption string }
 type Store struct {
 	dir      string
 	mu       sync.RWMutex
@@ -223,15 +229,20 @@ func (s *Store) save(v Version, blocks []Block) (Version, error) {
 }
 
 type Turn struct {
-	store   *Store
-	version Version
-	blocks  []Block
+	// A tool callback may unwind after a steer has resumed the model.
+	// Only guard this turn's history, never command execution or the inbox.
+	mu       sync.RWMutex
+	finished bool
+	store    *Store
+	version  Version
+	blocks   []Block
 	// Context-only labels, never part of a commit. An old branch may
 	// contain several answers about the same object with different values.
-	heads  map[string][]string
-	seq    int
-	goalID string
-	dirty  bool
+	heads   map[string][]string
+	origins []Reference
+	seq     int
+	goalID  string
+	dirty   bool
 }
 
 func (s *Store) Begin(scope, actor, goal string, tags, parents []string) (*Turn, error) {
@@ -257,14 +268,24 @@ func (s *Store) Begin(scope, actor, goal string, tags, parents []string) (*Turn,
 		if len(bs) > 0 {
 			last := bs[len(bs)-1].ID
 			t.heads[last] = append(t.heads[last], parent)
+			t.origins = append(t.origins, Reference{ID: last, Commit: parent, Caption: clip(bs[len(bs)-1].Text, 360)})
 		}
 		for _, b := range bs {
 			if i, ok := seen[b.ID]; !ok {
 				seen[b.ID] = len(t.blocks)
 				t.blocks = append(t.blocks, b)
-			} else if len(b.Text) > len(t.blocks[i].Text) {
-				// A compacted branch can have a clipped copy of the same block.
-				t.blocks[i] = b
+			} else {
+				// A shared block may carry different manifests on two branches.
+				prev := t.blocks[i]
+				if len(b.Text) > len(prev.Text) {
+					prev, b = b, prev
+				}
+				if prev.Body == "" {
+					prev.Body = b.Body
+				}
+				prev.Refs = mergeRefs(prev.Refs, b.Refs)
+				prev.Origins = mergeRefs(prev.Origins, b.Origins)
+				t.blocks[i] = prev
 			}
 		}
 	}
@@ -296,34 +317,65 @@ func (t *Turn) checkpoint(stage string) error {
 	}
 	return err
 }
-func (t *Turn) Head() string { return t.version.ID }
-func (t *Turn) Text() string { return t.join("") }
+func (t *Turn) Head() string { t.mu.RLock(); defer t.mu.RUnlock(); return t.version.ID }
+func (t *Turn) Text() string { t.mu.RLock(); defer t.mu.RUnlock(); return t.join("") }
 
 // The model already gets the current request in a separate user message.
-func (t *Turn) History() string { return t.join(t.goalID) }
+func (t *Turn) History() string { t.mu.RLock(); defer t.mu.RUnlock(); return t.join(t.goalID) }
 func (t *Turn) join(skip string) string {
 	var b strings.Builder
+	shown := map[string]bool{}
 	for _, item := range t.blocks {
 		if item.ID == skip {
 			continue
 		}
 		if skip != "" {
 			for _, id := range t.heads[item.ID] {
+				shown[id] = true
 				fmt.Fprintf(&b, "【所选版本 %s 的末条记录】\n", id)
 			}
 		}
 		b.WriteString(item.Text)
 		b.WriteByte('\n')
 	}
+	if skip != "" {
+		for _, ref := range t.origins {
+			if !shown[ref.Commit] {
+				fmt.Fprintf(&b, "【所选版本 %s 的末条记录】\n%s\n", ref.Commit, ref.Caption)
+			}
+			shown[ref.Commit] = true
+		}
+		for _, ref := range t.mergedOrigins() {
+			if !shown[ref.Commit] {
+				fmt.Fprintf(&b, "【历史合并来源 %s】\n%s\n", ref.Commit, ref.Caption)
+				shown[ref.Commit] = true
+			}
+		}
+		refs := t.references()
+		if len(refs) > 0 {
+			fmt.Fprintf(&b, "已有 %d 条可回读证据。read_evidence 空参数列出索引，传 id 分页回读。\n", len(refs))
+			for _, r := range refs[max(0, len(refs)-6):] {
+				fmt.Fprintf(&b, "%s %s\n", r.ID, r.Caption)
+			}
+		}
+	}
 	return b.String()
 }
 func (t *Turn) limit() error {
-	if len([]rune(t.Text())) <= 10000 && len(t.blocks) <= 36 {
+	if len([]rune(t.join(""))) <= 10000 && len(t.blocks) <= 36 {
 		return nil
 	}
-	return t.Compact("")
+	return t.compact("")
 }
 func (t *Turn) Compact(summary string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished {
+		return errors.New("调用已结束")
+	}
+	return t.compact(summary)
+}
+func (t *Turn) compact(summary string) error {
 	// A tool result written since the last commit must remain reachable
 	// even when the summary omits it. Both commits belong to this compression.
 	if t.dirty {
@@ -331,6 +383,8 @@ func (t *Turn) Compact(summary string) error {
 			return err
 		}
 	}
+	refs := t.references()
+	origins := t.mergedOrigins()
 	if strings.TrimSpace(summary) == "" {
 		// Keep the newest complete blocks. Older ones are recoverable from the parent.
 		n := max(0, len(t.blocks)-6)
@@ -345,26 +399,46 @@ func (t *Turn) Compact(summary string) error {
 		}
 		for _, b := range keep {
 			b.Text = clip(b.Text, 1150)
+			b.Body, b.Refs, b.Origins = "", nil, nil
 			t.blocks = append(t.blocks, b)
 		}
 	} else {
 		t.blocks = nil
 		t.append("上下文摘要 · " + clip(summary, 4800))
 	}
+	if len(t.blocks) > 0 {
+		t.blocks[0].Refs = refs
+		t.blocks[0].Origins = origins
+	}
 	return t.checkpoint("compact")
 }
 func (t *Turn) Record(text string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished {
+		return errors.New("调用已结束")
+	}
 	t.append(clip(text, 1200))
 	return t.limit()
 }
 func (t *Turn) Finish(stage, result string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished {
+		return errors.New("调用已结束")
+	}
 	if result != "" {
 		t.append("结果 · " + result)
+		if len([]rune(result)) > 1000 {
+			t.blocks[len(t.blocks)-1].Body = result
+		}
 	}
 	if err := t.limit(); err != nil {
 		return err
 	}
-	return t.checkpoint(stage)
+	err := t.checkpoint(stage)
+	t.finished = err == nil
+	return err
 }
 func clip(s string, n int) string {
 	r := []rune(s)

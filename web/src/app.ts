@@ -8,8 +8,111 @@ type Card = {
   suggestion?: string
   choices?: { label: string; bytes: number }[]
 }
-type Timer = { id: string; goal: string; when: string; next: number }
+type Strength = {
+  killed?: string[]
+  survived?: string[]
+  inconclusive?: string[]
+  detectedBy?: Record<string, string>
+  truncated?: boolean
+}
+type Verification = {
+  strength?: Strength
+  failedTests?: string[]
+  before?: Strength
+  build: string
+  test: string
+  tests?: string[]
+  output?: string
+  digest: string
+  millis: number
+}
+type Criterion = {
+  verifiedBy?: string[]
+  id: string
+  text: string
+  status: string
+  evidence?: string
+  by?: string
+}
+type Blueprint = {
+  modules: { name: string; purpose: string }[]
+  cases: { name: string; kind: string; covers: string[]; expect: string }[]
+  attempts: number
+  suiteHash: string
+}
+type Receipt = {
+  moduleChecks?: {
+    module: string
+    owner: string
+    status: string
+    checkedRound: number
+    tests?: string[]
+    failed?: string[]
+    detail?: string
+  }[]
+  findings?: { key: string; owner?: string; state: string; detail?: string; first: number; hits: number }[]
+  remainingRisks?: string[][]
+  fallback?: string
+  plan?: Blueprint
+  baseline?: Verification
+  commands?: {
+    command: string
+    exit: number
+    log?: string
+    stale?: boolean
+    directory?: string
+    sandbox?: boolean
+    review?: boolean
+    probe?: boolean
+  }[]
+  audit?: { worker: string; result?: string }
+  members?: {
+    worker: string
+    step: string
+    files?: string[]
+    result?: string
+    failed?: boolean
+  }[]
+  check?: Verification
+  criteria?: Criterion[]
+  worker: string
+  step: string
+  result: string
+  revision: string
+  at: number
+  files?: string[]
+  failed?: boolean
+}
+type Relay = {
+  fallback?: string
+  team?: { pending?: unknown }
+  owner?: string
+  acceptance?: {
+    dir: string
+    auto?: boolean
+    progress?: string
+    plan?: Blueprint
+    latest?: Verification
+    baseline?: Verification
+  }
+  round: number
+  limit: number
+  phase: string
+  paused?: boolean
+  reason?: string
+  step?: string
+  summary?: string
+  history?: Receipt[]
+}
+type Timer = {
+  id: string
+  goal: string
+  when: string
+  next: number
+  relay?: Relay
+}
 type Msg = {
+  rounds?: Receipt[]
   updateFor?: string
   at: number
   card?: Card
@@ -24,6 +127,8 @@ type Msg = {
   replyTo?: string
 }
 type Actor = {
+  advisory?: boolean
+  relay?: string
   request: string
   inbox?: string[]
   applied?: number
@@ -69,7 +174,44 @@ const button = (op: string, label: string, id = "", cls = "") =>
 document
   .querySelectorAll<HTMLElement>("[data-icon]")
   .forEach((el) => (el.innerHTML = icon(el.dataset.icon!)))
-const active = (a: Actor) => !["completed", "failed", "cancelled"].includes(a.status)
+const active = (a: Actor) => !["reserved", "completed", "failed", "cancelled"].includes(a.status)
+// A long task owns one persistent row and composer target even when its
+// executor is replaced, waiting for approval or between rounds.
+function workItems(): Actor[] {
+  const workers = state?.axons?.filter(active) ?? []
+  const result = workers.filter((a) => !a.relay)
+  for (const t of state?.timers ?? []) {
+    const r = t.relay
+    if (!r) continue
+    const members = workers.filter((v) => v.relay === t.id)
+    const a =
+      members.find((v) => v.approval) ??
+      members.find((v) => v.status === "running") ??
+      members.find((v) => !v.advisory) ??
+      members[0]
+    let status = a?.status ?? r.phase
+    if (r.paused) status = "paused"
+    else if (r.phase === "draining") status = "draining"
+    else if (r.team?.pending && !a?.approval) status = "align"
+    else if (r.acceptance?.auto && (!r.acceptance.plan || r.acceptance.progress)) status = "design"
+    result.push({
+      ...a,
+      id: t.id,
+      request: t.id,
+      relay: t.id,
+      goal: t.goal,
+      status,
+    })
+  }
+  return result
+}
+const project = (id: string) => state?.timers?.find((t) => t.id === id && t.relay)
+const timeOf = (ms: number) =>
+  new Date(ms).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  })
 const composing: Draft = { text: "", images: [] }
 let state: State,
   online = false,
@@ -99,22 +241,24 @@ function controls() {
     (!input.value.trim() && !draft().images.length)
   if (!state) return
   const x = state,
-    n = x.axons?.filter(active).length ?? 0
-  const waiting = x.messages?.some((m) => m.pending)
+    n = workItems().length
+  const waiting = x.messages?.filter((m) => m.pending).length ?? 0
   const approvals = x.axons?.filter((a) => a.approval).length ?? 0
   $("connection").textContent = !online
     ? "重连中"
     : approvals
       ? `${approvals} 项待确认`
       : n
-        ? `${n} 项工作中`
+        ? `${n} 项任务`
         : "本机在线"
   $("dot").classList.toggle("live", online)
   $("pending").textContent = uploading
     ? "正在处理图片…"
-    : waiting && !preview.text
-      ? "正在回复…"
-      : ""
+    : waiting > 1
+      ? `${waiting - 1} 条排队中`
+      : waiting && !preview.text
+        ? "正在回复…"
+        : ""
 }
 function thumbnails() {
   const images = draft().images
@@ -146,11 +290,18 @@ function partial() {
 }
 
 const statuses: Record<string, string> = {
+  align: "核对要求",
+  design: "设计与复核用例",
+  review: "检查进展",
+  verify: "编译与测试",
+  ready: "等待派发",
+  waiting: "等待下轮",
   paused: "已暂停",
   queued: "排队中",
   approval: "待确认",
   accepted: "等待恢复",
   running: "执行中",
+  draining: "正在结束协作，切换为单 Axon",
 }
 let target = ""
 let showHome = false
@@ -182,7 +333,9 @@ function layout() {
     const dy = before.top + before.height / 2 - after.top - after.height / 2
     transition = compose.animate(
       [
-        { transform: `translateY(${dy}px) scaleX(${before.width / after.width})` },
+        {
+          transform: `translateY(${dy}px) scaleX(${before.width / after.width})`,
+        },
         { transform: "none" },
       ],
       { duration: 390, easing: "cubic-bezier(.19,.85,.29,1)" },
@@ -209,10 +362,12 @@ function placeholder() {
 }
 window.setInterval(placeholder, 60000)
 let lastStrip = ""
-const currentTask = () => state?.axons?.find((a) => a.request === target && active(a))
+const currentTask = () => workItems().find((a) => a.request === target)
 const iconButton = (op: string, name: string, label: string, id: string) =>
   `<button type="button" data-act="${op}" data-id="${esc(id)}" aria-label="${label}" title="${label}">${icon(name)}</button>`
 function taskRow(a: Actor) {
+  const timer = a.relay ? project(a.relay) : undefined
+  const projectState = timer?.relay
   const paused = a.status === "paused"
   const pending = (a.inbox?.length ?? 0) > (a.applied ?? 0)
   const status = pending
@@ -220,15 +375,19 @@ function taskRow(a: Actor) {
       ? "暂停 · 补充已排队"
       : "补充已排队"
     : (statuses[a.status] ?? "工作中")
+  const label =
+    timer && projectState
+      ? `${projectState.round}/${projectState.limit} · ${a.status === "waiting" ? "下轮 " + timeOf(timer.next) : status}`
+      : status
   return `<div class="task" data-state="${esc(a.status)}">
- <span class="taskState">${icon(paused ? "pause" : a.approval ? "shield" : "pulse")}${esc(status)}</span>
- <span class="taskTitle" title="${esc(a.goal)}">${esc(a.goal)}</span>
+ <span class="taskState">${icon(paused ? "pause" : a.approval ? "shield" : timer ? "clock" : "pulse")}${esc(label)}</span>
+ ${timer ? button("relay", esc(a.goal), timer.id, "taskTitle relayTitle") : `<span class="taskTitle" title="${esc(a.goal)}">${esc(a.goal)}</span>`}
  <div class="actions">${!a.local ? button("steer", icon("steer") + "补充", a.request, "guide") : ""}
  ${a.approval ? button("approval", "查看", a.approval.id) : iconButton(paused ? "resume" : "pause", paused ? "play" : "pause", paused ? "恢复任务" : "暂停任务", a.request)}
  ${iconButton("cancel", "stop", "停止任务", a.request)}</div></div>`
 }
 function tasks() {
-  const workers = (state.axons ?? []).filter(active)
+  const workers = workItems()
   const strip = $("work")
   const html = workers
     .filter((a) => a.request !== target)
@@ -239,7 +398,9 @@ function tasks() {
     strip.innerHTML = html
     lastStrip = html
   }
-  const running = workers.filter((a) => a.status === "running").length
+  const running = workers.filter((a) =>
+    ["running", "review", "verify", "design"].includes(a.status),
+  ).length
   const pending = !!state.messages?.some((m) => m.pending)
   document.body.classList.toggle("working", running > 0 || pending)
   signal.update(running, pending)
@@ -266,7 +427,7 @@ function choose(id: string) {
 }
 function routeCard(m: Msg) {
   const items = (m.card?.targets ?? [])
-    .map((id) => state.axons?.find((a) => a.request === id && active(a)))
+    .map((id) => workItems().find((a) => a.request === id))
     .filter((a): a is Actor => !!a)
   return `<div class="inlineCard routes" data-kind="route">${items.map((a) => button("route", icon("steer") + `<span>${esc(a.goal)}</span>`, m.id + "|" + a.request)).join("")}
  <div class="actions">${button("route", "作为新任务", m.id + "|new") + button("route", "取消", m.id + "|dismiss")}</div></div>`
@@ -294,8 +455,7 @@ function renderMessages(msgs: Msg[]) {
       (m.updateFor ?? "") +
       "|" +
       (m.card?.kind === "route"
-        ? state.axons
-            ?.filter(active)
+        ? workItems()
             .map((a) => a.request)
             .join(",")
         : "")
@@ -323,9 +483,12 @@ function renderMessages(msgs: Msg[]) {
         `<div class="message mine">${photos ? `<div class="photos">${photos}</div>` : ""}<div class="bubble" title="${when}">${m.updateFor ? `<span class="guided">${icon("steer")}补充</span>` : ""}${esc(m.text)}</div></div>`
     } else {
       const text = m.local ? `<pre>${esc(m.text)}</pre>` : md.render(m.text)
+      const rounds = m.rounds?.length
+        ? button("receipts", `查看 ${m.rounds.length} 轮交接记录`, m.id, "receiptLink")
+        : ""
       node.innerHTML =
         divider +
-        `<div class="message reply"><div class="sender">${beacons}<b>Rhyax</b><time>${when}</time>${m.text ? iconButton("copy", "copy", "复制回复", m.id) : ""}</div><div class="md">${text}</div>${inlineCard(m)}</div>`
+        `<div class="message reply"><div class="sender">${beacons}<b>Rhyax</b><time>${when}</time>${m.text ? iconButton("copy", "copy", "复制回复", m.id) : ""}</div><div class="md">${text}</div>${rounds}${inlineCard(m)}</div>`
     }
     if (!entry) host.append(node)
     timeline.set(m.id, { node, key })
@@ -354,13 +517,25 @@ function render() {
   partial()
   if (bottom) scroll()
   if (panel.open && view === "activity") activity()
+  if (panel.open && view === "relay") relayDetails(detailID)
+  // Update the clock section without replacing drafts in the settings forms.
+  if (panel.open && view === "settings") {
+    const schedules = $("schedules")
+    const next = scheduleRows()
+    if (schedules.innerHTML !== next) schedules.innerHTML = next
+  }
 }
 
 function open(title: string, body: string, mode: string) {
+  const retain = panel.open && mode === "relay" && view === "relay"
+  const expanded = retain && panel.querySelector<HTMLDetailsElement>("details.blueprint[open]")
+  const offset = $("body").scrollTop
   view = mode
   panel.classList.toggle("photo", mode === "photo")
   $("heading").textContent = title
   $("body").innerHTML = body
+  if (expanded) panel.querySelector("details.blueprint")?.setAttribute("open", "")
+  if (retain) $("body").scrollTop = offset
   if (!panel.open) panel.showModal()
 }
 
@@ -406,13 +581,18 @@ function inlineCard(m: Msg) {
       : `${target}<input name="response" required autocomplete="off" maxlength="${kind === "preference" ? 500 : 6000}" aria-label="${placeholders[kind]}" placeholder="${placeholders[kind]}" value="${esc(c.suggestion ?? "")}"><button class="${kind === "choose" ? "danger" : "primary"}">${labels[kind]}</button>`
   return `<div class="inlineCard" data-kind="${esc(kind)}">${items ? `<ol>${items}</ol>` : ""}<form class="inlineReply" data-message="${esc(m.id)}">${fields}${button("no", kind === "cleanup" ? "否" : "取消", m.id)}</form></div>`
 }
+function scheduleRows() {
+  return (
+    (state.timers ?? [])
+      .map((t) =>
+        t.relay
+          ? `<div class="settingRow"><div>${esc(t.goal)}<br><small>持续推进 · ${t.relay.round}/${t.relay.limit} 轮</small></div>${button("relay", "查看", t.id)}</div>`
+          : `<div class="settingRow"><div>${esc(t.goal)}<br><small>${esc(t.when)} · 下次 ${new Date(t.next).toLocaleString("zh-CN", { hour12: false })}</small></div>${button("unschedule", "停止", t.id)}</div>`,
+      )
+      .join("") || "<small>还没有任务。试试说「每天 9 点提醒我查看日报」。</small>"
+  )
+}
 function settings() {
-  const schedules = (state.timers ?? [])
-    .map(
-      (t) =>
-        `<div class="settingRow"><div>${esc(t.goal)}<br><small>${esc(t.when)} · 下次 ${new Date(t.next).toLocaleString("zh-CN", { hour12: false })}</small></div>${button("unschedule", "停止", t.id)}</div>`,
-    )
-    .join("")
   const prefs = Object.entries(state.preferences)
     .map(
       ([key, values]) =>
@@ -426,13 +606,17 @@ function settings() {
     "本机设置",
     `<div class="settings">
  <b>${icon("folder")}工作目录</b><form id="workform"><input aria-label="工作目录" name="path" required value="${esc(state.workspace)}"><button class="primary">应用</button></form>
- <small>新文件默认存入各自的 Axon 目录。切换目录会保留历史和定时任务。</small>
+ <small>新文件默认存入各自的 Axon 目录。切换目录会保留历史并暂停原目录的持续任务。</small>
  <b>${icon("pool")}上下文池</b><small>已用 ${mb(state.used)} · 含工作版本、对话与暂存</small><progress max="${state.limit}" value="${state.used}"></progress>
  <form id="limitform"><label for="capacity">预算 MiB</label><input type="number" min="1" max="1048576" required name="limit" id="capacity" value="${state.limit / 1048576}"><button class="primary">更新</button></form>
  <small>每跨越 25% 提醒一次，达到 125% 可自动清理低频冷历史。降低预算也会触发此规则。</small>
  ${button("review", "查看清理建议")}
  <details><summary>暂存对话 · ${state.days?.length ?? 0} 天</summary>${days || "<small>三天前的对话会在每天零点转入这里。</small>"}</details>
- <b>${icon("clock")}定时任务</b>${schedules || "<small>还没有任务。试试说「每天 9 点提醒我查看日报」。</small>"}
+ <b>${icon("clock")}定时任务</b><div id="schedules">${scheduleRows()}</div>
+ ${button("example", "创建持续任务", "relay", "row")}<small>定期核对进度，按需继续工作，完成后自动停止。</small>
+ ${button("example", "发起协作任务", "team", "row")}<small>分开写入，互相查阅。每轮交付后统一验收。</small>
+ ${button("example", "从需求开发多模块 Go 项目", "design", "row")}<small>用自然语言描述需求。确认后先设计和复核用例，再实现、编译并自动返工。</small>
+ ${button("example", "创建 Go 自动验收任务", "verify", "row")}<small>输入项目相对目录，确认后自动编译、运行测试和返工。支持使用标准库的单包项目。</small>
  <b>${icon("pref")}偏好</b>${prefs || "<small>你确认过的习惯会按适用对象显示在这里。</small>"}
  </div>`,
     "settings",
@@ -446,9 +630,166 @@ function localDate(at: number) {
     String(d.getDate()).padStart(2, "0"),
   ].join("-")
 }
+let detailID = ""
+function unresolved(s?: Strength) {
+  return !!(s?.survived?.length || s?.inconclusive?.length)
+}
+function challenges(s?: Strength, before = false) {
+  if (!s) return ""
+  const groups = [
+    ["检出", s.killed],
+    ["未检出", s.survived],
+    ["结果不明", s.inconclusive],
+  ] as const
+  const counted = groups.reduce((n, [, items]) => n + (items?.length ?? 0), 0)
+  const label = before ? "独立补测前" : "反例检查"
+  if (!counted) return `<small>${label} · 未匹配可自动检查的变异规则</small>`
+  const summary = groups.map(([name, items]) => `${name} ${items?.length ?? 0}`).join(" · ")
+  return `<details><summary>${label} · ${summary}</summary>
+    <small>在独立副本中每次只改一处，使用同一套冻结测试。${s.truncated ? "本轮只检查前 8 个候选。" : ""}</small>
+    <ol>${groups.map(([name, items]) => items?.map((item) => `<li><b>${name}</b> ${esc(item)}${s.detectedBy?.[item] ? `<small>${esc(s.detectedBy[item])}</small>` : ``}</li>`).join("") ?? "").join("")}</ol></details>`
+}
+function verification(v?: Verification, criteria?: Criterion[], title = "本轮实测") {
+  if (!v) return ""
+  const tests: Record<string, string> = {
+    pass: "测试通过",
+    fail: "测试失败",
+    missing: "缺少测试",
+    pending: "测试未运行",
+    "compile-fail": "测试编译失败",
+  }
+  const status: Record<string, string> = {
+    pass: "已满足",
+    missing: "待补齐",
+    superseded: "已替代",
+  }
+  const result = v.build === "pass" && v.test === "pass" && !unresolved(v.strength)
+  const rows = (criteria ?? [])
+    .map(
+      (c) =>
+        `<li><b>${c.id.startsWith("U") ? "补充" : "原始"} ${esc(c.id)} · ${status[c.status] ?? "待核对"}</b> ${esc(c.text)}${c.evidence ? `<small>${esc(c.evidence)}</small>` : ""}${c.verifiedBy?.length ? `<small>实测依据 · ${esc(c.verifiedBy.join("、"))}</small>` : ""}</li>`,
+    )
+    .join("")
+  return `<details class="verification" data-ok="${result}"><summary>${esc(title)} · 编译${v.build === "pass" ? "通过" : "失败"} · ${tests[v.test] ?? "待检查"}${v.tests?.length ? `（通过 ${v.tests.length} 项）` : ""}</summary>
+    <small>Go · WASI · ${esc(v.digest.slice(0, 10))} · ${(v.millis / 1000).toFixed(2)} 秒</small>
+    ${v.failedTests?.length ? `<small>失败用例 · ${esc(v.failedTests.join("、"))}</small>` : ""}
+    ${challenges(v.before, true)}${challenges(v.strength)}
+    ${rows ? `<ol>${rows}</ol>` : ""}${v.output ? `<pre>${esc(v.output)}</pre>` : ""}</details>`
+}
+function blueprint(plan?: Blueprint, check?: Verification) {
+  if (!plan) return ""
+  const kinds: Record<string, string> = {
+    normal: "正常",
+    boundary: "边界",
+    invalid: "异常",
+    integration: "跨模块",
+  }
+  const passed = new Set(check?.tests ?? [])
+  const count = plan.cases.filter((c) => passed.has(c.name)).length
+  return `<details class="verification blueprint" data-ok="${count === plan.cases.length && check?.test === "pass" && !unresolved(check.strength)}"><summary>自主验收 · ${plan.modules.length} 个模块 · ${plan.cases.length} 项用例${check ? " · 通过 " + count + " 项" : ""}${unresolved(check?.strength) ? " · 反例待核实" : ""}</summary>
+  <small>第 ${plan.attempts} 次设计通过复核 · 测试指纹 ${esc(plan.suiteHash.slice(0, 12))}</small>
+  ${plan.modules.map((m) => `<p><code>${esc(m.name)}</code> · ${esc(m.purpose)}</p>`).join("")}
+  <ol>${plan.cases.map((c) => `<li><b>${esc(kinds[c.kind] ?? c.kind)} · ${esc(c.covers.join(" / "))}${passed.has(c.name) ? " · 已通过" : ""}</b><small>${esc(c.name)}</small>${esc(c.expect)}</li>`).join("")}</ol></details>`
+}
+function fallbackNotice(reason?: string) {
+  return reason
+    ? `<p role="status"><strong>单 Axon · 本机命令无沙箱隔离</strong><br>命令执行前需确认。${esc(reason)}</p>`
+    : ""
+}
+function recoveryDetails(h: Receipt, round: number) {
+  const modules = h.moduleChecks ?? []
+  if (!modules.length) return ""
+  const labels: Record<string, string> = {
+    pass: "通过", fail: "断言失败", missing: "缺少自测", build: "构建失败",
+    "compile-fail": "测试编译失败", pending: "待运行",
+    new: "首次发现", persisting: "仍未解决", regressed: "修复后复发", resolved: "已解决", unverified: "待复验",
+  }
+  const passed = modules.filter((m) => m.status === "pass").length
+  const rows = modules.map((m) => {
+    const reused = m.checkedRound > 0 && m.checkedRound < round
+    const source = reused ? `复用第 ${m.checkedRound} 轮` : m.checkedRound ? "本轮执行" : ""
+    return `<li><b>${esc(m.module)} · ${esc(m.owner)} · ${esc(labels[m.status] ?? m.status)}</b>
+      <small>${source}${m.tests?.length ? ` · 通过 ${m.tests.length} 项` : ""}</small>
+      ${m.failed?.length ? `<small>失败用例 · ${esc(m.failed.join("、"))}</small>` : ""}
+      ${m.detail ? `<pre>${esc(m.detail)}</pre>` : ""}</li>`
+  })
+  const issues = (h.findings ?? []).map((f) =>
+    `<li><b>${esc(labels[f.state] ?? f.state)} · ${esc(f.key)}</b>
+       <small>${f.owner ? esc(f.owner) + " · " : ""}首见于第 ${Number(f.first)} 轮 · 共 ${Number(f.hits)} 轮</small>
+       ${f.detail ? `<pre>${esc(f.detail)}</pre>` : ""}</li>`)
+  const risks = (h.remainingRisks ?? []).map((r, i) =>
+    `<small>第 ${i + 1} 次专项补测前 · 待核实 ${r.length} 项</small>`)
+  return `<details class="verification" data-ok="${passed === modules.length}"><summary>模块自测 · ${passed}/${modules.length} 通过</summary><ol>${rows.join("")}</ol></details>
+    ${issues.length || risks.length ? `<details class="verification" data-ok="${h.check?.test === "pass" && passed === modules.length && !unresolved(h.check?.strength)}"><summary>跨轮诊断</summary>${risks.join("")}<ol>${issues.join("")}</ol></details>` : ""}`
+}
+function receipts(history: Receipt[]) {
+  return (
+    blueprint(
+      history
+        .slice()
+        .reverse()
+        .find((h) => h.plan)?.plan,
+      history.at(-1)?.check,
+    ) +
+    fallbackNotice(history.at(-1)?.fallback) +
+    history
+      .slice()
+      .reverse()
+      .map(
+        (h, i) =>
+          `<section class="round"><small>第 ${history.length - i} 轮 · ${esc(h.worker)} · ${esc(new Date(h.at).toLocaleString("zh-CN", { hour12: false }))}${h.failed ? " · 未完成" : ""}</small><p>${esc(h.step)}</p>
+        ${h.members?.map((c) => `<details><summary>${esc(c.worker)} · ${c.failed ? "待修正" : c.result ? "已交付" : "执行中"}</summary><p>${esc(c.step)}</p><p>${esc(c.result ?? "")}</p>${c.files?.length ? `<div class="receiptFiles">${c.files.map((f) => `<code>${esc(f)}</code>`).join("")}</div>` : ""}</details>`).join("") ?? ""}
+        ${h.audit ? `<p>独立分析 · ${esc(h.audit.worker)}<br>${esc(h.audit.result ?? "分析中")}</p>` : ""}
+        ${verification(h.check, h.criteria)}
+        ${recoveryDetails(h, history.length - i)}
+        ${verification(h.baseline, undefined, "初始实测")}
+        ${(h.commands ?? []).map((c) => `<details class="verification" data-ok="${c.exit === 0 && !c.stale}"><summary>${c.sandbox ? esc((c.probe ? "探测" : c.review ? "验收" : "调试") + " · " + (c.directory ?? "") + " · ") : ""}${esc(c.command)} · exit ${c.exit}${c.stale ? " · 待重验" : ""}</summary><pre>${esc(c.log ?? "")}</pre></details>`).join("")}
+        ${h.files?.length ? `<div class="receiptFiles"><small>文件工具写入记录</small>${h.files.map((path) => `<code>${esc(path)}</code>`).join("")}</div>` : ""}
+        <div class="md">${md.render(h.result)}</div>${h.revision ? button("version", "从此版本继续", h.revision) : ""}</section>`,
+      )
+      .join("")
+  )
+}
+function relayDetails(id: string) {
+  const t = project(id),
+    r = t?.relay
+  if (!t || !r) {
+    panel.close()
+    return
+  }
+  detailID = id
+  const a = workItems().find((a) => a.id === id)!
+  const history = receipts(r.history ?? [])
+  const next =
+    a.status === "waiting"
+      ? ` · 下次 ${new Date(t.next).toLocaleString("zh-CN", { hour12: false })}`
+      : ""
+  const buttons =
+    button("steer", "补充要求", t.id) +
+    (a.approval
+      ? button("approval", "查看待确认操作", a.approval.id, "primary")
+      : button(r.paused ? "resume" : "pause", r.paused ? "恢复" : "暂停", id)) +
+    (a.status === "waiting" ? button("advance", "立即接力", id, "primary") : "") +
+    button("cancel", "停止", id, "danger")
+  open(
+    "持续推进",
+    `<div class="relay"><small>${esc(t.when)} · ${esc(statuses[a.status] ?? a.status)}${next}</small><p>${esc(t.goal)}</p>
+  <div class="roundBar" aria-label="已派发 ${r.round} 轮，最多 ${r.limit} 轮">${Array.from({ length: r.limit }, (_, i) => `<i class="${i < r.round ? "used" : ""}"></i>`).join("")}</div>
+  <small>已派发 ${r.round} / ${r.limit} 轮</small>
+  ${r.history?.at(-1)?.fallback ? "" : fallbackNotice(r.fallback)}
+  ${r.acceptance ? `<p>验收目录 · <code>${esc(r.acceptance.dir)}</code>${r.owner ? " · " + esc(r.owner) : ""}</p>${r.history?.length ? "" : verification(r.acceptance.baseline, undefined, "初始实测")}` : ""}
+  ${r.history?.length ? "" : blueprint(r.acceptance?.plan)}
+  ${r.acceptance?.progress ? `<p role="status">${esc(r.acceptance.progress.split(" · 正在修正")[0])}</p>` : ""}
+  ${r.reason ? `<p role="status">${esc(r.reason)}</p>` : ""}
+  ${r.summary ? `<p>${esc(r.summary)}</p>` : ""}
+  ${r.step ? `<p>${r.phase === "working" ? "当前" : "下一步"} · ${esc(r.step)}</p>` : ""}
+  <div class="actions">${buttons}</div>${history}</div>`,
+    "relay",
+  )
+}
 function activity() {
   const x = state
-  const tasks = (x.axons ?? []).filter(active).map(taskRow).join("")
+  const tasks = workItems().map(taskRow).join("")
   const revisions = (x.messages ?? [])
     .filter((m) => m.revision && !m.archived && !m.local)
     .slice(-8)
@@ -529,11 +870,24 @@ async function action(act: string, id: string) {
     return
   }
   if (act === "example") {
+    panel.close()
     if (input.value.trim() || draft().images.length) {
       input.focus()
       return
     }
-    input.value = id === "timer" ? "每天早上九点提醒我" : "查看当前工作目录"
+    if (target) choose("")
+    input.value =
+      id === "design"
+        ? "请从零自主开发一个多模块 Go 项目，"
+        : id === "team"
+          ? "紧急拆分，最多 6 轮。目标是"
+          : id === "verify"
+            ? "每隔 5 分钟持续推进 Go 自动验收[项目目录]，最多 6 轮。目标是"
+            : id === "relay"
+              ? "每隔 10 分钟持续推进，最多 8 轮。目标是"
+              : id === "timer"
+                ? "每天早上九点提醒我"
+                : "查看当前工作目录"
     draft().text = input.value
     controls()
     input.focus()
@@ -569,6 +923,15 @@ async function action(act: string, id: string) {
     activity()
     return
   }
+  if (act === "receipts") {
+    const rounds = state.messages?.find((m) => m.id === id)?.rounds
+    if (rounds) open("交接记录", `<div class="relay">${receipts(rounds)}</div>`, "receipts")
+    return
+  }
+  if (act === "relay") {
+    relayDetails(id)
+    return
+  }
   if (act === "upload") {
     if (!uploading && !busy) picker.click()
     return
@@ -584,6 +947,7 @@ async function action(act: string, id: string) {
   }
   if (act === "version") {
     panel.close()
+    if (target) choose("")
     input.value = `从版本 ${id.slice(0, 12)} 继续，${input.value}`
     draft().text = input.value
     controls()
@@ -612,8 +976,8 @@ async function action(act: string, id: string) {
     await command(act, { target: t.task, confirm: t.id })
     return
   }
-  if (["pause", "resume", "cancel"].includes(act)) {
-    const a = state.axons?.find((a) => a.request === id && active(a))
+  if (["pause", "resume", "cancel", "advance"].includes(act)) {
+    const a = workItems().find((a) => a.request === id)
     if (!a) throw Error("这项工作已结束")
     await command(act, { target: a.id, request: id })
   }
@@ -756,7 +1120,11 @@ $("compose").onsubmit = async (ev) => {
   controls()
   try {
     const request = target
-    await command(request ? "steer" : "chat", { text, images: d.images, request })
+    await command(request ? "steer" : "chat", {
+      text,
+      images: d.images,
+      request,
+    })
     if (request && request === target && input.value === text) {
       target = ""
       tasks()

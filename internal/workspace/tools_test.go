@@ -17,6 +17,52 @@ func local(t *testing.T) *Workspace {
 	t.Cleanup(func() { w.Close() })
 	return w
 }
+func TestWriteAndEditReportDocumentLength(t *testing.T) {
+	w := local(t)
+	for _, tc := range []struct{ op, old, text, want string }{
+		{"write_file", "", "潮 生\n🌀abc", "全文 8 字符，非空白 6，汉字 2"},
+		{"edit_file", "a", "测试", "全文 9 字符，非空白 7，汉字 4"},
+	} {
+		a, err := w.Prepare(tc.op, Args{Path: "note.md", Old: tc.old, Text: tc.text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := w.Execute(t.Context(), a, false)
+		if err != nil || !strings.Contains(got, tc.want) {
+			t.Fatal(err, got)
+		}
+	}
+}
+func TestOwnRevisionRetainsProtection(t *testing.T) {
+	w := local(t)
+	a, err := w.Prepare("write_file", Args{Path: "A07/T04/report.md", Text: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, ok := a.Revision("")
+	if !ok || id == "" {
+		t.Fatal("new document not tracked")
+	}
+	if _, err := w.Execute(t.Context(), a, false); err != nil {
+		t.Fatal(err)
+	}
+	a, err = w.Prepare("write_file", Args{Path: a.Args.Path, Text: "two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.Revision(id); !ok {
+		t.Fatal("expected unchanged task-owned file")
+	}
+	// Simulate an executable permission bit even on platforms without chmod.
+	a.restricted = true
+	if _, ok := a.Revision(id); ok {
+		t.Fatal("executable permission bypassed approval")
+	}
+	if _, err := w.Execute(t.Context(), a, true); err == nil {
+		t.Fatal("protection changed after preview")
+	}
+}
+
 func TestEditBackupAndRollbackBoundary(t *testing.T) {
 	w := local(t)
 	ctx := context.Background()

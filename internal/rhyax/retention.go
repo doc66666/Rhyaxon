@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +21,18 @@ type Choice struct {
 
 func (e *Engine) used() int64 {
 	n := e.pool.Bytes()
+	for _, t := range e.state.Timers {
+		if t.Relay != nil {
+			n += receiptBytes(t.Relay.History) + t.Relay.Team.size()
+			n += int64(len(t.Relay.Fallback))
+			for _, c := range t.Relay.Handoff {
+				n += int64(len(c.Step) + len(c.Result) + len(c.Revision) + len(strings.Join(c.Files, "")))
+			}
+			if a := t.Relay.Acceptance; a != nil {
+				n += int64(len(a.Draft)) + a.Plan.size()
+			}
+		}
+	}
 	for _, a := range e.state.Archives {
 		n += a.Bytes
 	}
@@ -29,7 +40,47 @@ func (e *Engine) used() int64 {
 		if m.Notice || m.Archived {
 			continue
 		}
-		n += int64(len(m.Text))
+		n += int64(len(m.Text)) + receiptBytes(m.Rounds)
+	}
+	return n
+}
+
+func receiptBytes(receipts []RoundReceipt) int64 {
+	var n int64
+	for _, h := range receipts {
+		n += h.Team.size() + int64(len(h.Fallback))
+		n += int64(len(h.Step) + len(h.Result) + len(h.Request) + len(h.Worker) + len(h.Revision))
+		for _, path := range h.Files {
+			n += int64(len(path))
+		}
+		for _, c := range h.Criteria {
+			n += int64(len(c.Text) + len(c.Evidence) + len(strings.Join(c.VerifiedBy, "")))
+		}
+		for _, c := range h.Commands {
+			n += int64(len(c.Command) + len(c.Log))
+		}
+		for _, m := range h.Debug {
+			n += int64(len(m.Owner) + len(m.Module) + len(m.Digest) + len(m.Status) + len(m.Detail) + len(strings.Join(m.Tests, "")) + len(strings.Join(m.Failed, "")))
+		}
+		for _, f := range h.Findings {
+			n += int64(len(f.Key) + len(f.Kind) + len(f.Owner) + len(f.Detail) + len(f.State))
+		}
+		for _, risks := range h.RiskPasses {
+			n += int64(len(strings.Join(risks, "")))
+		}
+		if h.Check != nil {
+			n += int64(len(h.Check.Output))
+		}
+		if h.Baseline != nil {
+			n += int64(len(h.Baseline.Output))
+		}
+		if h.Legacy != nil {
+			n += int64(len(h.Legacy.Result))
+		}
+		for _, c := range h.Members {
+			n += int64(len(c.Step) + len(c.Result) + len(c.Revision) + len(strings.Join(c.Files, "")))
+		}
+		n += h.Plan.size()
 	}
 	return n
 }
@@ -72,12 +123,19 @@ func (e *Engine) choices(now time.Time) []Choice {
 		choices = append(choices, Choice{key, label, n, score, age >= 7 && score < 0.20})
 	}
 	for day, a := range e.state.Archives {
-		if e.recallDay == day {
+		if e.recallDay == day || e.state.ArchiveRetry[day] != 0 {
 			continue
 		}
 		add("day:"+day, fmt.Sprintf("%s 对话 · %d 条", day, a.Count), a.Bytes, a.At)
 	}
 	protected := map[string]bool{}
+	for _, t := range e.state.Timers {
+		if t.Relay != nil {
+			for _, id := range t.Relay.Parents {
+				protected[e.pool.Invocation(id)] = true
+			}
+		}
+	}
 	for _, a := range e.owner().Axons {
 		if a.active() {
 			for _, id := range a.Parents {
@@ -137,7 +195,7 @@ func (contextAxon) check(e *Engine, now time.Time) bool {
 		e.retryAt = 0
 		return changed
 	}
-	if !e.idle() {
+	if !e.idle() || s.PendingCleanup != nil {
 		e.retryAt = now.Add(time.Minute).UnixMilli()
 		return changed
 	}
@@ -188,13 +246,15 @@ func (e *Engine) purge(selected []Choice, now time.Time) (int, error) {
 			runs = append(runs, strings.TrimPrefix(c.Key, "run:"))
 		}
 	}
-	if err := e.pool.Remove(e.owner().ID, runs); err != nil {
+	if e.state.PendingCleanup != nil {
+		return 0, errors.New("上一批物理回收仍在重试，请稍后再清理")
+	}
+	p, err := e.prepareCleanup(runs, days)
+	if err != nil {
 		return 0, err
 	}
+	e.state.PendingCleanup = p
 	for _, day := range days {
-		if err := os.Remove(e.archivePath(day)); err != nil && !os.IsNotExist(err) {
-			return 0, err
-		}
 		delete(e.state.Archives, day)
 	}
 	for _, c := range selected {

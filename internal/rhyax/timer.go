@@ -13,24 +13,40 @@ import (
 // inherits a model transcript. Each firing starts a fresh execution.
 type timerAxon struct{}
 type Timer struct {
-	ID    string `json:"id"`
-	When  string `json:"when"`
-	Goal  string `json:"goal"`
-	Next  int64  `json:"next"`
-	Every int64  `json:"every,omitempty"`
-	Days  int    `json:"days,omitempty"`
-	Last  int64  `json:"last,omitempty"`
+	ID       string `json:"id"`
+	When     string `json:"when"`
+	Goal     string `json:"goal"`
+	Next     int64  `json:"next"`
+	Every    int64  `json:"every,omitempty"`
+	Days     int    `json:"days,omitempty"`
+	LocalDay string `json:"localDay,omitempty"`
+	Clock    string `json:"clock,omitempty"`
+	Last     int64  `json:"last,omitempty"`
+	Relay    *Relay `json:"relay,omitempty"`
 }
 
 var intervalPattern = regexp.MustCompile(`(每隔|每|倒计时)?\s*([0-9]{1,6})\s*(秒钟?|分钟|小时|天)(之?后)?`)
 var calendarPattern = regexp.MustCompile(`(每天|每日|每晚|每早|今天|明天|后天|每周[一二三四五六日天]|[0-9]{4}-[0-9]{2}-[0-9]{2})?\s*(凌晨|早上|上午|中午|下午|晚上)?\s*([0-9]{1,2})(?:[:：]([0-9]{1,2})|[点时]([0-9]{1,2}|半)?分?)`)
 var timerWords = regexp.MustCompile(`^(?:请|帮我|请帮我|麻烦|设置一个|设置|建一个|安排|创建|添加|定时任务|定时|一个|给我|在|于|到|的|任务|让你|提醒我在|[\s，,：:])+`)
 
+var quotedTimerText = regexp.MustCompile(`“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*"|'[^']*'`)
+var explicitTimer = regexp.MustCompile(`^(?:请|帮我|麻烦|给我|设置|创建|安排|添加|一个|下|在|[，, ]+)*(?:定时(?:任务)?|提醒我|闹钟|倒计时|到时候|稍后提醒|每(?:天|日|早|晚|周[一二三四五六日天]?)(?:$|[^的]))`)
+
 func timerIntent(q string) bool {
 	if anyText(q, "取消定时", "不要定时", "不要提醒", "不用提醒", "停止定时", "不需要提醒") {
 		return false
 	}
-	return anyText(q, "定时", "提醒我", "闹钟", "每天", "每日", "每晚", "每早", "每周", "每隔", "倒计时", "到时候", "稍后提醒", "每小时", "每分钟") || intervalPattern.MatchString(q) && anyText(q, "后", "每") || calendarPattern.MatchString(q) && anyText(q, "明天", "后天", "今天", "执行", "提醒")
+	q = normalizeTime(strings.TrimSpace(quotedTimerText.ReplaceAllString(q, "")))
+	if explicitTimer.MatchString(q) {
+		return true
+	}
+	if m := intervalPattern.FindStringSubmatch(q); m != nil && (m[1] != "" || m[4] != "") {
+		return true
+	}
+	if m := calendarPattern.FindStringSubmatch(q); m != nil {
+		return m[1] != "" || m[2] != "" || anyText(q, "执行", "提醒", "闹钟", "定时")
+	}
+	return false
 }
 
 var chineseTime = regexp.MustCompile(`([零一二三四五六七八九十两]{1,3})(小时|分钟|秒|点)`)
@@ -88,10 +104,11 @@ func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
 		if (m[1] == "每晚" || m[2] == "下午" || m[2] == "晚上" || m[2] == "中午") && hour < 12 {
 			hour += 12
 		}
-		if hour == 12 && m[2] == "凌晨" {
+		midnight := hour == 12 && (m[2] == "晚上" || m[1] == "每晚")
+		if hour == 12 && (m[2] == "凌晨" || midnight) {
 			hour = 0
 		}
-		at := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
+		at := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, now.Location())
 		switch m[1] {
 		case "每天", "每日", "每晚", "每早":
 			t.Days = 1
@@ -100,9 +117,6 @@ func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
 		case "后天":
 			at = at.AddDate(0, 0, 2)
 		case "":
-			if !at.After(now) {
-				at = at.AddDate(0, 0, 1)
-			}
 		case "今天":
 		default:
 			if strings.HasPrefix(m[1], "每周") {
@@ -117,11 +131,21 @@ func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
 				if err != nil {
 					return nil, err
 				}
-				at = time.Date(d.Year(), d.Month(), d.Day(), hour, minute, 0, 0, now.Location())
+				at = d
 			}
 		}
-		if t.Days > 0 && !at.After(now) {
-			at = at.AddDate(0, 0, t.Days)
+		if midnight {
+			at = at.AddDate(0, 0, 1)
+		}
+		day := at
+		at = wallTime(day, hour, minute)
+		if !at.After(now) && (m[1] == "" || t.Days > 0) {
+			day = day.AddDate(0, 0, max(1, t.Days))
+			at = wallTime(day, hour, minute)
+		}
+		if t.Days > 0 {
+			t.Clock = fmt.Sprintf("%02d:%02d", hour, minute)
+			t.LocalDay = day.Format(dayLayout)
 		}
 		if !at.After(now) {
 			return nil, errors.New("指定的时间已经过去")
@@ -133,6 +157,11 @@ func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
 		return nil, errors.New("请写明时间，例如「每天 09:00」或「10 分钟后」")
 	}
 	t.Goal = strings.TrimSpace(timerWords.ReplaceAllString(strings.Replace(q, span, "", 1), ""))
+	if wantsRelay(q) || allowSplit(q) && t.Every > 0 {
+		if err := planRelay(&t); err != nil {
+			return nil, err
+		}
+	}
 	if (strings.Contains(raw, "提醒我") || strings.Contains(raw, "闹钟")) && !strings.Contains(t.Goal, "提醒") {
 		t.Goal = "提醒我" + t.Goal
 	}
@@ -141,10 +170,46 @@ func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
 	}
 	return &t, nil
 }
-func (e *Engine) proposeTimer(q string, now time.Time) {
-	t, err := (timerAxon{}).plan(q, now)
+func autonomousProject(q string) bool {
+	return strings.Contains(strings.ToLower(q), "go") && anyText(q, "多模块", "多个模块") && anyText(q, "自主开发", "从零开发", "从零实现", "从头开发", "自主实现") && !anyText(q, "不要开发", "无需开发", "不要自动", "只讨论", "先别", "先不", "只设计", "不用开发")
+}
+func (e *Engine) proposeTimer(q, source string, now time.Time) {
+	var t *Timer
+	var err error
+	if autonomousProject(q) && !goAcceptance.MatchString(q) {
+		t = &Timer{Goal: q, When: "每隔 1 分钟", Every: 60000, Relay: &Relay{Phase: "waiting", Limit: 6, Urgent: allowSplit(q), Acceptance: &Acceptance{Dir: "project-" + source, Auto: true, ByClause: true}}}
+	} else if allowSplit(q) && !timerIntent(q) {
+		t = &Timer{Goal: q, When: "全员交付后复核", Every: 60000}
+		err = planRelay(t)
+	} else {
+		t, err = (timerAxon{}).plan(q, now)
+	}
 	if err != nil {
 		e.notice("可以为这件事设置定时任务。"+err.Error()+"。请在下方填入时间和任务内容。", &Card{Kind: "when", Suggestion: clip(q, 500)})
+		return
+	}
+	if r := t.Relay; r != nil {
+		r.Source = source
+		r.Root = e.state.Workspace
+		start := "确认后立即开始"
+		if t.Days > 0 {
+			start = "首次执行 " + time.UnixMilli(t.Next).Format("01-02 15:04")
+		}
+		verification := ""
+		if a := r.Acceptance; a != nil {
+			verification = fmt.Sprintf("\n\n授权自动验收目录 「%s」。节点将复制该目录的 Go 源文件，用本机 Go 编译并在隔离环境中运行测试，向模型提供测试名和日志摘要。初始测试不可修改。", a.Dir)
+			if a.Auto {
+				verification += "\n\n从空目录开始，先根据需求设计接口、边界和跨模块用例，复核并锁定测试，再编写实现。将生成 go.work、各模块 go.mod 和独立验收文件。"
+			}
+		}
+		if r.Urgent {
+			if !timerIntent(q) {
+				t.When = "全员交付后复核"
+			}
+			e.notice(fmt.Sprintf("**开始协作？**\n\n%s\n\n%s，最多 %d 轮。成员可互读同任务文件，各自只写自己的目录。每轮收齐后验收，只将缺口交回原负责人，完成后停止。%s", t.Goal, start, r.Limit, verification), &Card{Kind: "timer", Draft: t, Source: source})
+			return
+		}
+		e.notice(fmt.Sprintf("**持续推进这项工作？**\n\n%s\n\n%s，%s唤醒一次，最多 %d 轮。每轮结束后检查进度，完成即停止。重要操作仍需你确认。%s", t.Goal, start, t.When, r.Limit, verification), &Card{Kind: "timer", Draft: t, Source: source})
 		return
 	}
 	e.notice(fmt.Sprintf("要创建定时任务吗？\n\n**%s** · %s\n\n首次执行 %s（本机时间）", t.When, t.Goal, time.UnixMilli(t.Next).Format("2006-01-02 15:04:05")), &Card{Kind: "timer", Draft: t})
@@ -153,7 +218,9 @@ func (timerAxon) register(e *Engine, t *Timer, now time.Time) error {
 	if t == nil || t.Goal == "" {
 		return errors.New("定时提议无效")
 	}
-	if t.Next <= now.UnixMilli() {
+	if t.Relay != nil && t.Every > 0 {
+		t.Next = now.UnixMilli()
+	} else if t.Next <= now.UnixMilli() {
 		return errors.New("确认时已超过首次执行时间，请重新设置")
 	}
 	for _, old := range e.state.Timers {
@@ -162,46 +229,133 @@ func (timerAxon) register(e *Engine, t *Timer, now time.Time) error {
 		}
 	}
 	t.ID = e.state.id("T")
+	if t.Relay != nil {
+		if err := e.startRelay(t, now); err != nil {
+			return err
+		}
+		e.state.Timers = append(e.state.Timers, t)
+		e.notice("已开启持续推进。可随时补充要求、暂停或停止。", nil)
+		return nil
+	}
 	e.state.Timers = append(e.state.Timers, t)
 	e.notice("已设置。首次执行时间为 "+time.UnixMilli(t.Next).Format("01-02 15:04:05")+"。", nil)
 	return nil
 }
 
+// First occurrence on a fold. During a gap use the first valid local
+// minute after the requested one, without changing the next day's clock.
+func wallTime(day time.Time, h, m int) time.Time {
+	y, month, d := day.Date()
+	loc := day.Location()
+	at := time.Date(y, month, d, h, m, 0, 0, loc)
+	_, before := at.Add(-24 * time.Hour).Zone()
+	_, after := at.Add(24 * time.Hour).Zone()
+	if before == after {
+		return at
+	}
+	want := time.Date(y, month, d, h, m, 0, 0, time.UTC)
+	for i := 0; i <= 1440; i++ {
+		for _, offset := range []int{max(before, after), min(before, after)} {
+			candidate := want.Add(-time.Duration(offset) * time.Second).In(loc)
+			_, actual := candidate.Zone()
+			if actual == offset {
+				return candidate
+			}
+		}
+		want = want.Add(time.Minute)
+	}
+	return at
+}
+func (t *Timer) calendar(loc *time.Location) (time.Time, int, int) {
+	day, err := time.ParseInLocation(dayLayout, t.LocalDay, loc)
+	if err != nil {
+		day = time.UnixMilli(t.Next).In(loc)
+	}
+	clock, err := time.Parse("15:04", t.Clock)
+	if err != nil {
+		clock = time.UnixMilli(t.Next).In(loc)
+		if t.When != "" {
+			if original, err := (timerAxon{}).plan(t.When+" 执行", day.AddDate(0, 0, -8)); err == nil && original.Clock != "" {
+				clock, _ = time.Parse("15:04", original.Clock)
+			}
+		}
+		t.Clock = clock.Format("15:04")
+		t.LocalDay = day.Format(dayLayout)
+	}
+	return day, clock.Hour(), clock.Minute()
+}
+func (t *Timer) advance(now time.Time) {
+	t.Last = now.UnixMilli()
+	if t.Every > 0 {
+		t.Next += (max(0, t.Last-t.Next)/t.Every + 1) * t.Every
+	} else if t.Days > 0 {
+		day, h, m := t.calendar(now.Location())
+		day = day.AddDate(0, 0, t.Days)
+		at := wallTime(day, h, m)
+		for !at.After(now) {
+			day = day.AddDate(0, 0, t.Days)
+			at = wallTime(day, h, m)
+		}
+		t.LocalDay = day.Format(dayLayout)
+		t.Next = at.UnixMilli()
+	}
+}
+
 func (timerAxon) trigger(e *Engine, now time.Time) bool {
 	x := e.owner()
-	a := x.axon("timer")
-	busy := a != nil && (a.active() || e.running[a.ID] != nil)
+	var slot *Axon
+	busy := map[string]bool{}
+	for _, a := range x.Axons {
+		if a.Timer == "" && a.ID != "timer" {
+			continue
+		}
+		if a.active() || e.running[a.ID] != nil {
+			busy[a.Timer] = true
+		} else if slot == nil {
+			slot = a
+		}
+	}
+	updated := false
 	for i, t := range e.state.Timers {
-		if t.Next > now.UnixMilli() || busy && !strings.HasPrefix(t.Goal, "提醒") {
+		if t.Days > 0 && t.Every == 0 {
+			day, h, m := t.calendar(now.Location())
+			if next := wallTime(day, h, m).UnixMilli(); next != t.Next {
+				t.Next = next
+				updated = true
+			}
+		}
+		if t.Relay != nil {
+			if !t.Relay.Paused && t.Relay.Phase == "waiting" && t.Next <= now.UnixMilli() {
+				t.wake(now)
+				return true
+			}
+			continue
+		}
+		if t.Next > now.UnixMilli() || busy[t.ID] && !strings.HasPrefix(t.Goal, "提醒") {
 			continue
 		}
 		// Missed periods coalesce into one execution. The cursor and the queued
 		// invocation are written in the same state transaction before any I/O.
-		t.Last = now.UnixMilli()
-		switch {
-		case t.Every > 0:
-			t.Next += ((t.Last-t.Next)/t.Every + 1) * t.Every
-		case t.Days > 0:
-			at := time.UnixMilli(t.Next).In(now.Location())
-			for !at.After(now) {
-				at = at.AddDate(0, 0, t.Days)
-			}
-			t.Next = at.UnixMilli()
-		default:
+		t.advance(now)
+		if t.Every == 0 && t.Days == 0 {
 			e.state.Timers = append(e.state.Timers[:i], e.state.Timers[i+1:]...)
 		}
 		if strings.HasPrefix(t.Goal, "提醒") {
 			msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(t.Goal, "提醒"), "我"))
 			e.notice("⏰ "+strings.TrimLeft(msg, "，,：: "), nil)
 		} else {
+			a := slot
 			if a == nil {
 				a = &Axon{ID: "timer"}
+				if x.axon("timer") != nil {
+					a.ID = e.state.id("A")
+				}
 				x.Axons = append(x.Axons, a)
 			}
-			*a = Axon{ID: "timer", Timer: t.ID, Epoch: a.Epoch + 1, Goal: t.Goal, Request: e.state.id("F"), Status: "queued", LastActive: t.Last}
+			*a = Axon{ID: a.ID, Timer: t.ID, Epoch: a.Epoch + 1, Goal: t.Goal, Request: e.state.id("F"), Status: "queued", LastActive: t.Last}
 			_, a.Local = directTool(t.Goal)
 		}
 		return true
 	}
-	return false
+	return updated
 }

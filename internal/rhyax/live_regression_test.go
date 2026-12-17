@@ -68,7 +68,7 @@ func TestVerbatimWholeReply(t *testing.T) {
 		n := len(x.Messages)
 		send(t, e, "chat", pair.copy, "")
 		x = waitFor(t, e, func(x *Session) bool { return len(x.Messages) == n+2 && len(x.Axons) > 0 && !x.Axons[0].active() })
-		file := filepath.Join(w.Path(), x.Axons[0].ID, "answer.md")
+		file := filepath.Join(w.Path(), x.Axons[0].ID, x.Axons[0].Request, "answer.md")
 		data, err := os.ReadFile(file)
 		if err != nil || string(data) != text {
 			t.Fatal("wrong verbatim output", err, len(data), len(text))

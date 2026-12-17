@@ -1,0 +1,180 @@
+package sandbox
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"golang.org/x/sys/windows"
+)
+
+// Only SDK distribution files are copied. Giving an AppContainer access to
+// PATH or granting permissions on a user's tool installation would expose
+// unrelated executables, user configuration and adjacent workspaces.
+var cacheMu sync.Mutex
+
+func sdk(ctx context.Context, exe string, items []string) (string, error) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	bin, err := exec.LookPath(exe)
+	if err != nil {
+		return "", err
+	}
+	bin, err = filepath.EvalSymlinks(bin)
+	if err != nil {
+		return "", err
+	}
+	src := filepath.Dir(bin)
+	if exe == "go.exe" {
+		src = filepath.Dir(src)
+	}
+	st, err := os.Stat(bin)
+	if err != nil {
+		return "", err
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprint(bin, st.Size(), st.ModTime().UnixNano(), items)))
+	root := filepath.Join(cache, "Rhyaxon", "sandbox-sdk")
+	dst := filepath.Join(root, fmt.Sprintf("%s-%x", strings.TrimSuffix(exe, ".exe"), sum[:8]))
+	if fi, err := os.Lstat(dst); err == nil && fi.IsDir() {
+		return dst, nil
+	}
+	if err = os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp(root, "install-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	sid, err := windows.StringToSid("S-1-15-2-1")
+	if err != nil {
+		return "", err
+	}
+	if err = allow(tmp, sid, false); err != nil {
+		return "", err
+	}
+	var files []string
+	for _, name := range items {
+		path := filepath.Join(src, name)
+		if st, err := os.Lstat(path); err != nil || st.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		err = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata" || d.Name() == "docs" || d.Name() == "man" {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			rel, err := filepath.Rel(src, p)
+			if err != nil {
+				return err
+			}
+			target := filepath.Join(tmp, rel)
+			if d.IsDir() {
+				return os.MkdirAll(target, 0700)
+			}
+			if !d.Type().IsRegular() || strings.HasSuffix(d.Name(), "_test.go") {
+				return nil
+			}
+			files = append(files, rel)
+			return ctx.Err()
+		})
+		if err != nil {
+			return "", err
+		}
+	}
+	queue := make(chan string, len(files))
+	for _, rel := range files {
+		queue <- rel
+	}
+	close(queue)
+	workers, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			for rel := range queue {
+				if workers.Err() != nil {
+					return
+				}
+				data, e := os.ReadFile(filepath.Join(src, rel))
+				if e == nil {
+					e = os.WriteFile(filepath.Join(tmp, rel), data, 0600)
+				}
+				if e != nil {
+					stop(e)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if err := context.Cause(workers); err != nil {
+		return "", err
+	}
+	if exe == "go.exe" {
+		if err = buildSandboxGo(ctx, src, tmp); err != nil {
+			return "", err
+		}
+	}
+	if err = os.Rename(tmp, dst); err != nil {
+		if fi, e := os.Lstat(dst); e != nil || !fi.IsDir() {
+			return "", err
+		}
+	}
+	return dst, nil
+}
+
+// Some AppContainer policies deny opening the NUL device. Build a private
+// cmd/go using a build overlay for os/exec's two null stream opens. The
+// host SDK, global device ACLs and compiled user programs are unchanged.
+func buildSandboxGo(ctx context.Context, src, dst string) error {
+	input := filepath.Join(src, "src", "os", "exec", "exec.go")
+	data, err := os.ReadFile(input)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "rhyax-go-tool-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	code := strings.NewReplacer("os.Open(os.DevNull)", `os.CreateTemp("", "in-")`, "os.OpenFile(os.DevNull, os.O_WRONLY, 0)", `os.CreateTemp("", "out-")`).Replace(string(data))
+	target := filepath.Join(dir, "exec.go")
+	if err = os.WriteFile(target, []byte(code), 0600); err != nil {
+		return err
+	}
+	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {input: target}})
+	if err != nil {
+		return err
+	}
+	config := filepath.Join(dir, "overlay.json")
+	if err = os.WriteFile(config, overlay, 0600); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(src, "bin", "go.exe"), "build", "-overlay", config, "-o", filepath.Join(dst, "bin", "go.exe"), "cmd/go")
+	cmd.Dir = dir
+	cmd.Env = []string{"GOROOT=" + src, "GOENV=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off", "CGO_ENABLED=0", "GOMAXPROCS=4"}
+	for _, key := range []string{"SystemRoot", "WINDIR", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP"} {
+		cmd.Env = append(cmd.Env, key+"="+os.Getenv(key))
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("准备沙箱 Go 工具失败: %w %s", err, out)
+	}
+	return nil
+}
