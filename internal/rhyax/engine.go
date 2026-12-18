@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"github.com/doc66666/Rhyaxon/internal/pool"
 	"github.com/doc66666/Rhyaxon/internal/sandbox"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
@@ -23,6 +24,8 @@ type Model interface {
 }
 
 type Input struct {
+	Network, Health                        string
+	needsSummary                           func() bool
 	evidence                               bool
 	Unsandboxed                            bool
 	Home                                   string
@@ -97,6 +100,12 @@ type job struct {
 // Only a bounded number of actual inference calls exist, regardless of how many
 // sessions, pending messages and suspended actors the manager is tracking.
 type Engine struct {
+	network, health string
+	patrol          time.Time
+	lastFallback    int
+	retriever       c.MemoryRetriever
+	ranking         bool
+	prepared        *rankedMemory
 	reclaiming      bool
 	reclaimAfter    time.Time
 	probeSandbox    func(context.Context) error
@@ -224,6 +233,22 @@ func NewAt(path string, model Model, w *workspace.Workspace, explicit bool) (*En
 	return e, nil
 }
 
+// FreeSlots is a point-in-time hint. It never reserves a worker.
+func (e *Engine) FreeSlots() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopped {
+		return 0
+	}
+	free := backgroundSlots
+	for _, j := range e.running {
+		if j.message == "" && j.verify == nil && j.dispute == "" && !j.preflight && !j.review && j.gate == nil && !j.parked {
+			free--
+		}
+	}
+	return max(free, 0)
+}
+
 // Snapshot bytes are immutable. SSE consumers subscribe to a version, so slow
 // browsers coalesce notifications rather than delaying dispatch.
 func (e *Engine) Snapshot() ([]byte, uint64, <-chan struct{}) {
@@ -240,6 +265,7 @@ func (e *Engine) rollback() {
 }
 
 func (e *Engine) commit() error {
+	e.syncFlows()
 	e.state.Version++
 	data, err := json.Marshal(e.state)
 	if err == nil {
@@ -265,6 +291,7 @@ func (e *Engine) Send(c Command) (string, error) {
 			return "", errors.New("当前本地文本模型不支持图片，请连接视觉模型")
 		}
 	}
+	ranked := e.rank(c)
 	images, err := e.storeImages(c.Images)
 	if err != nil {
 		return "", err
@@ -283,6 +310,8 @@ func (e *Engine) Send(c Command) (string, error) {
 	if c.Op == "approve" || c.Op == "reject" {
 		return e.decideTool(c)
 	}
+	e.prepared = ranked
+	defer func() { e.prepared = nil }()
 	id, err := e.command(c, images)
 	if err != nil {
 		e.rollback()
@@ -489,7 +518,7 @@ func (e *Engine) schedule() error {
 				if !m.Pending {
 					continue
 				}
-				j := &job{key: m.ID, message: m.ID, session: x.ID, images: m.Images, input: Input{Role: "chat", Goal: m.Text, Workspace: e.state.Workspace, Context: e.foregroundContext(x, m), Roster: e.roster(x, m.Candidates), Preference: e.preference("front"), Targets: m.Candidates}}
+				j := &job{key: m.ID, message: m.ID, session: x.ID, images: m.Images, input: Input{Role: "chat", Network: e.network, Health: e.health, Goal: m.Text, Workspace: e.state.Workspace, Context: e.foregroundContext(x, m), Roster: e.roster(x, m.Candidates), Preference: e.preference("front"), Targets: m.Candidates}}
 				launch = append(launch, j)
 				fore++
 				break
@@ -681,7 +710,7 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		in.Stream = func(text string) { e.partial(j, text) }
 		return e.model.Generate(j.ctx, in)
 	}
-	t, err := e.pool.Begin(j.session, j.key, workspace.Redact(in.Goal), j.tags, j.parents)
+	t, err := e.pool.BeginManaged(j.session, j.key, workspace.Redact(in.Goal), j.tags, j.parents)
 	if err != nil {
 		return "", err
 	}
@@ -699,6 +728,7 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		}
 		e.mu.Unlock()
 	}
+	in.needsSummary = t.NeedsSummary
 	in.Compact = func(summary string) (string, error) {
 		if err := t.Compact(workspace.Redact(summary)); err != nil {
 			return "", err
@@ -789,6 +819,17 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		stage = "local"
 		record = "本机操作完成"
 	}
+	if stage == "end" && t.NeedsSummary() {
+		if model, ok := e.model.(*ChatModel); ok {
+			in.Context = t.History()
+			summary, compErr := model.summarize(j.ctx, in, nil)
+			if compErr == nil {
+				if saveErr := t.Compact(summary); saveErr != nil {
+					return "", saveErr
+				}
+			}
+		}
+	}
 	if saveErr := t.Finish(stage, record); saveErr != nil {
 		return "", saveErr
 	}
@@ -822,9 +863,7 @@ func (e *Engine) run(j *job) {
 		return
 	}
 	x := e.state.session(j.session)
-	x.Usage.Calls += in.Usage.Calls
-	x.Usage.Tokens += in.Usage.Tokens
-	x.Usage.Reported += in.Usage.Reported
+	x.Usage.merge(*in.Usage)
 	if j.preflight {
 		if t := e.project(j.key); t != nil && !t.Relay.Paused && t.Relay.Epoch == j.epoch {
 			t.Relay.probed = true
@@ -854,6 +893,10 @@ func (e *Engine) run(j *job) {
 				if err == nil {
 					break
 				}
+			}
+			if errors.Is(err, errInspect) {
+				(doctorAxon{}).inspect(e, time.Now(), true)
+				break
 			}
 			if errors.Is(err, errSuggestTimer) {
 				e.proposeTimer(m.Text, m.ID, time.Now())

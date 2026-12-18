@@ -341,6 +341,9 @@ func (e *Engine) executeTurn(j *job, in Input) (string, error) {
 			}
 			continue
 		}
+		if notes != "" {
+			j.turn.IndexUpdate(workspace.Redact(notes))
+		}
 		for rest := []rune(workspace.Redact(notes)); len(rest) > 0; {
 			n := min(len(rest), 1100)
 			if saveErr := j.turn.Record("执行中用户补充 · " + string(rest[:n])); saveErr != nil {

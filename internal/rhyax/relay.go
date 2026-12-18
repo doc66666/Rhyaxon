@@ -141,8 +141,13 @@ func (e *Engine) startRelay(t *Timer, now time.Time) error {
 			}
 		}
 	}
-	if pool.HasSelector(t.Goal) || anyText(t.Goal, "继续刚才", "继续上次") {
-		refs, err := e.candidates(e.owner(), t.Goal)
+	source := e.owner().messageByID(r.Source)
+	query := t.Goal
+	if source != nil && source.ranked != nil && !pool.HasSelector(t.Goal) {
+		query = source.Text
+	}
+	if pool.HasSelector(t.Goal) || anyText(t.Goal, "继续刚才", "继续上次") || source != nil && source.ranked != nil {
+		refs, err := e.selected(e.owner(), source, query)
 		if err != nil {
 			return err
 		}
@@ -492,6 +497,7 @@ func publicReport(t *Timer, text string) string {
 }
 
 func (e *Engine) closeRelay(t *Timer, title, summary string) {
+	e.endFlow(t, title)
 	e.stopMembers(t)
 	r := t.Relay
 	if title == "持续任务已完成" {

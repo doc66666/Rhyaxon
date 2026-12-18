@@ -1,0 +1,216 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/bridge"
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
+)
+
+type link interface {
+	Pin(string) string
+	c.Transport
+	Directory(context.Context) ([]c.VisiblePeer, error)
+	Pair(string, json.RawMessage) (any, error)
+	Identity(string) (c.Principal, bool)
+	Close() error
+}
+type station struct {
+	fingerprint string
+	tools       []string
+	engine      *rhyax.Engine
+	host        *bridge.Host
+	link        link
+}
+
+func localStation(e *rhyax.Engine, node string) *station {
+	if node == "" {
+		node = "local"
+	}
+	owner, _, _ := strings.Cut(node, "/")
+	s := &station{engine: e, tools: discoverTools(), host: &bridge.Host{Node: node, Owner: owner, Store: e.TaskStore(node)}}
+	s.host.Profile = s.localResources
+	return s
+}
+func (s *station) watch(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		peers, err := s.link.Directory(ctx)
+		label := "已启用 P2 配对，实际路径以认证探测为准。对端名是未经信任的标签。"
+		if err != nil {
+			label += "目录不可用，不推断在线。"
+		} else {
+			label += s.promptDirectory(ctx, peers)
+		}
+		s.engine.SetNetwork("本节点 " + s.host.Node + "。" + label)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+func respond(w http.ResponseWriter, result any, err error) {
+	if err != nil {
+		code := "操作未完成，请核对授权和连接"
+		for _, p := range []struct {
+			err error
+			msg string
+		}{{c.ErrConflict, "步骤或回执已变化，请刷新后核对"}, {c.ErrDenied, "没有有效授权"}, {c.ErrOffline, "对方离线或结果未知，请核对原操作"}, {c.ErrDisabled, "未启用 P2 网络"}, {c.ErrInvalid, "参数或摘要无效"}, {c.ErrUnsupported, "当前端不支持此操作"}} {
+			if errors.Is(err, p.err) {
+				code = p.msg
+				break
+			}
+		}
+		http.Error(w, code, 400)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
+}
+
+type request struct {
+	Tags    []string
+	Needs   c.Needs
+	Op      string
+	Peer    string
+	ID      string
+	Guide   bool
+	Task    string
+	Payload json.RawMessage
+	Share   bridge.Share
+	Intent  c.Intent
+}
+
+func (s *station) action(ctx context.Context, a request) (any, error) {
+	h := s.host
+	if a.Op == "annotate" && a.Peer == "" {
+		return h.Store.Commit(ctx, h.OwnerFor(a.Intent.TaskID), a.Intent)
+	}
+	if s.link == nil {
+		return nil, c.ErrDisabled
+	}
+	switch a.Op {
+	case "invite", "accept", "complete":
+		return s.link.Pair(a.Op, a.Payload)
+	case "revoke":
+		h.Revoke(a.ID)
+		return true, nil
+	case "match":
+		return s.Candidates(ctx, h.OwnerFor("directory"), a.Needs)
+	case "peers":
+		return s.link.Directory(ctx)
+	}
+	p, ok := s.link.Identity(a.Peer)
+	if !ok {
+		return nil, c.ErrDenied
+	}
+	switch a.Op {
+	case "profile":
+		return h.Publish(ctx, a.Peer, a.Tags)
+	case "share", "screen":
+		k := "task"
+		if a.Op == "screen" {
+			k = "screen"
+		}
+		return h.Share(ctx, a.Peer, k, a.Task, a.Guide, nil)
+	case "list":
+		var shares []bridge.Share
+		err := h.Call(ctx, s.link, a.Peer, bridge.Share{Task: "directory"}, "share.list", nil, &shares)
+		return shares, err
+	case "flow":
+		var f c.Flow
+		err := h.Call(ctx, s.link, a.Peer, a.Share, "task.snapshot", nil, &f)
+		return f, err
+	case "preview":
+		var data []byte
+		err := h.Call(ctx, s.link, a.Peer, a.Share, "screen.preview", nil, &data)
+		return data, err
+	case "annotate":
+		return true, h.Call(ctx, s.link, a.Peer, a.Share, "task.annotate", a.Intent, nil)
+	case "receive":
+		return h.Receive(ctx, s.link, p, a.Share)
+	}
+	return nil, c.ErrUnsupported
+}
+func (s *station) mount(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/flows", func(w http.ResponseWriter, r *http.Request) {
+		respond(w, map[string]any{"resources": s.localResources(), "flows": s.engine.Flows(), "node": s.host.Node, "enabled": s.link != nil, "shares": s.host.List("")}, nil)
+	})
+	mux.HandleFunc("POST /api/station", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
+			http.Error(w, "JSON required", 415)
+			return
+		}
+		var a request
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&a) != nil || dec.Decode(&struct{}{}) != io.EOF {
+			respond(w, nil, c.ErrInvalid)
+			return
+		}
+		v, err := s.action(r.Context(), a)
+		if a.Op == "receive" && err == nil {
+			receipt := v.(c.Receipt)
+			p, ok := s.link.Identity(a.Peer)
+			if !ok {
+				respond(w, nil, c.ErrDenied)
+				return
+			}
+			p.TaskID = receipt.TaskID
+			f, openErr := s.host.Inbox.OpenCommitted(r.Context(), p, receipt.Operation)
+			if openErr != nil {
+				respond(w, nil, openErr)
+				return
+			}
+			defer f.Close()
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", "attachment; filename=received.bin")
+			io.Copy(w, f)
+			return
+		}
+		respond(w, v, err)
+	})
+	mux.HandleFunc("POST /api/station/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		if s.link == nil {
+			respond(w, nil, c.ErrDisabled)
+			return
+		}
+		kind := r.PathValue("kind")
+		maxSize := int64(bridge.ChunkSize)
+		if kind == "file" {
+			maxSize = bridge.MaxFile
+		}
+		if r.Header.Get("Content-Type") != "application/octet-stream" {
+			http.Error(w, "binary required", 415)
+			return
+		}
+		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
+		if err != nil {
+			respond(w, nil, c.ErrInvalid)
+			return
+		}
+		switch kind {
+		case "frame":
+			respond(w, true, s.host.Frame(r.URL.Query().Get("id"), b))
+		case "file":
+			peer := r.URL.Query().Get("peer")
+			if _, ok := s.link.Identity(peer); !ok {
+				respond(w, nil, c.ErrDenied)
+				return
+			}
+			v, err := s.host.Share(r.Context(), peer, "file", "", false, b)
+			respond(w, v, err)
+		default:
+			respond(w, nil, c.ErrUnsupported)
+		}
+	})
+}

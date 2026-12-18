@@ -54,9 +54,7 @@ func (s *State) unify() {
 		s.Legacy = append(s.Legacy, x.ID)
 		root.Messages = append(root.Messages, x.Messages...)
 		root.Axons = append(root.Axons, x.Axons...)
-		root.Usage.Calls += x.Usage.Calls
-		root.Usage.Tokens += x.Usage.Tokens
-		root.Usage.Reported += x.Usage.Reported
+		root.Usage.merge(x.Usage)
 	}
 	slices.SortStableFunc(root.Messages, func(a, b *Message) int { return cmp.Compare(a.At, b.At) })
 	s.Sessions = rest
@@ -285,6 +283,14 @@ func (e *Engine) maintenance(now time.Time, startup bool) error {
 			changed = true
 		}
 		e.checked = s.Version
+	}
+	if startup {
+		e.patrol = now.Add(time.Minute)
+	} else if !now.Before(e.patrol) {
+		e.patrol = now.Add(time.Minute)
+		if (doctorAxon{}).inspect(e, now, false) {
+			changed = true
+		}
 	}
 	if changed {
 		return e.schedule()

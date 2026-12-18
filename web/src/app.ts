@@ -1,3 +1,4 @@
+import { setupStation, refreshStation } from "./station"
 import { beacons, icon } from "./art"
 import { threads } from "./threads"
 import MarkdownIt from "markdown-it"
@@ -152,7 +153,14 @@ type State = {
   limit: number
   messages: Msg[] | null
   axons: Actor[] | null
-  usage: { calls: number; tokens: number }
+  usage: {
+    calls: number
+    tokens: number
+    cacheHit?: number
+    cacheMiss?: number
+    summaries?: number
+    fallbacks?: number
+  }
 }
 type Draft = { text: string; images: string[] }
 const md = new MarkdownIt({ html: false, breaks: true }).disable("image")
@@ -787,6 +795,12 @@ function relayDetails(id: string) {
     "relay",
   )
 }
+function cacheMetrics(u: State["usage"]) {
+  const hit = u.cacheHit ?? 0
+  const total = hit + (u.cacheMiss ?? 0)
+  const rate = total ? "已上报输入缓存命中 " + ((hit * 100) / total).toFixed(1) + "%" : "暂无输入缓存明细"
+  return rate + " · 模型摘要 " + (u.summaries ?? 0) + " 次 · 本地降级 " + (u.fallbacks ?? 0) + " 次"
+}
 function activity() {
   const x = state
   const tasks = workItems().map(taskRow).join("")
@@ -806,7 +820,7 @@ function activity() {
     .join("")
   open(
     "本机工作",
-    `<div class="model">${icon("pulse")}<b>${esc(state.model)}</b></div><p>${esc(state.workspace)}</p><small>累计 · ${x.usage.calls} 次请求 · ${x.usage.tokens.toLocaleString()} tokens</small><p>${tasks ? "进行中的工作" : "没有进行中的工作"}</p>${tasks}${revisions ? `<details><summary>近期上下文版本</summary>${revisions}</details>` : ""}<small>云端模型会收到相关消息、图片和工具结果。覆盖、回收、运行命令等重要操作会单独确认。</small>`,
+    `<div class="model">${icon("pulse")}<b>${esc(state.model)}</b></div><p>${esc(state.workspace)}</p><small>累计 · ${x.usage.calls} 次请求 · ${x.usage.tokens.toLocaleString()} tokens</small><br><small>${cacheMetrics(x.usage)}</small><p>${tasks ? "进行中的工作" : "没有进行中的工作"}</p>${tasks}${revisions ? `<details><summary>近期上下文版本</summary>${revisions}</details>` : ""}<small>云端模型会收到相关消息、图片和工具结果。覆盖、回收、运行命令等重要操作会单独确认。</small>`,
     "activity",
   )
 }
@@ -824,6 +838,7 @@ function refresh() {
         if (!state || state.version !== data.version) {
           state = data
           render()
+          refreshStation()
         }
       }
     })().finally(() => {
@@ -1085,6 +1100,7 @@ picker.onchange = () => {
   void attach(Array.from(picker.files ?? []))
   picker.value = ""
 }
+setupStation()
 panel.onclose = () => {
   ticket = undefined
 }

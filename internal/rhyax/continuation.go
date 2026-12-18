@@ -13,6 +13,11 @@ type continuation struct {
 	messages []wireMessage
 }
 
+func (c *continuation) hasHistory() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.messages) > 0
+}
 func (c *continuation) save(messages []wireMessage) {
 	if c == nil {
 		return

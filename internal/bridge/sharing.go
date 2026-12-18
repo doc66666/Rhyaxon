@@ -1,0 +1,323 @@
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"image/jpeg"
+	"slices"
+	"sync"
+	"time"
+
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+)
+
+const ChunkSize = 192 << 10
+
+// Share is a live, recipient-specific grant. No grant is restored on restart.
+type Share struct {
+	Profile  *c.Resources `json:"profile,omitempty"`
+	ID       string       `json:"id"`
+	Peer     string       `json:"peer"`
+	Kind     string       `json:"kind"`
+	Task     string       `json:"task"`
+	Guide    bool         `json:"guide,omitempty"`
+	Artifact *c.Artifact  `json:"artifact,omitempty"`
+	Expires  time.Time    `json:"expires"`
+}
+type live struct {
+	Share
+	data    []byte
+	updated time.Time
+}
+type Host struct {
+	Profile func() c.Resources
+	Node    string
+	Owner   string
+	Store   c.FlowStore
+	Inbox   *Inbox
+	mu      sync.Mutex
+	live    map[string]*live
+}
+
+func (h *Host) OwnerFor(task string) c.Principal {
+	return c.Principal{Subject: h.Owner, Node: h.Node, TaskID: task, Audience: "owner"}
+}
+func (h *Host) prune() {
+	for id, v := range h.live {
+		if !v.Expires.After(time.Now()) {
+			delete(h.live, id)
+		}
+	}
+}
+func (h *Host) Share(ctx context.Context, peer, kind, task string, guide bool, data []byte) (Share, error) {
+	if peer == "" || peer == h.Node || h.Node == "" {
+		return Share{}, c.ErrInvalid
+	}
+	s := Share{ID: nonce(), Peer: peer, Kind: kind, Task: task, Expires: time.Now().Add(15 * time.Minute)}
+	switch kind {
+	case "task":
+		if h.Store == nil {
+			return Share{}, c.ErrDisabled
+		}
+		if _, err := h.Store.Snapshot(ctx, h.OwnerFor(task), task); err != nil {
+			return Share{}, err
+		}
+		s.Guide = guide
+	case "screen":
+		s.Task = s.ID
+	case "file":
+		if len(data) > MaxFile {
+			return Share{}, c.ErrInvalid
+		}
+		s.Task = s.ID
+		s.Artifact = &c.Artifact{Ref: s.ID, SHA256: hash(data), Bytes: int64(len(data))}
+	default:
+		return Share{}, c.ErrUnsupported
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.live == nil {
+		h.live = map[string]*live{}
+	}
+	h.prune()
+	if kind == "file" {
+		total := len(data)
+		for _, v := range h.live {
+			total += len(v.data)
+		}
+		if total > 2*MaxFile {
+			return Share{}, c.ErrConflict
+		}
+	}
+	if len(h.live) >= 64 {
+		return Share{}, c.ErrConflict
+	}
+	for id, existing := range h.live {
+		if kind == existing.Kind && peer == existing.Peer && (kind == "screen" || kind == "task" && task == existing.Task) {
+			delete(h.live, id)
+		}
+	}
+	h.live[s.ID] = &live{Share: s, data: slices.Clone(data)}
+	return s, nil
+}
+func (h *Host) Revoke(id string) { h.mu.Lock(); defer h.mu.Unlock(); delete(h.live, id) }
+func (h *Host) Frame(id string, data []byte) error {
+	if len(data) > ChunkSize || len(data) == 0 {
+		return c.ErrInvalid
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width > 1600 || cfg.Height > 1200 {
+		return c.ErrInvalid
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	v := h.live[id]
+	if v == nil || v.Kind != "screen" || time.Now().After(v.Expires) {
+		return c.ErrDenied
+	}
+	v.data = slices.Clone(data)
+	v.updated = time.Now()
+	return nil
+}
+func (h *Host) List(peer string) []Share {
+	var slots int
+	if h.Profile != nil {
+		slots = h.Profile().Slots
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.prune()
+	out := []Share{}
+	for _, v := range h.live {
+		if peer == "" || peer == v.Peer {
+			s := v.Share
+			if s.Profile != nil {
+				r := *s.Profile
+				r.Slots = slots
+				s.Profile = &r
+			}
+			out = append(out, s)
+		}
+	}
+	slices.SortFunc(out, func(a, b Share) int { return a.Expires.Compare(b.Expires) })
+	return out
+}
+func (h *Host) files() External { return NewExternal(h.Node, h.Inbox) }
+func (h *Host) Lookup(ctx context.Context, p c.Principal, op c.Operation) (c.Receipt, error) {
+	if p.Subject != "" && p.Node != "" && p.Audience != "" && op.To == h.Node && op.OperationID != "" {
+		for _, s := range h.List(p.Node) {
+			if s.Kind == "task" && s.Task == p.TaskID {
+				local := h.OwnerFor(s.Task)
+				local.Subject = "peer/" + p.Node
+				if book, ok := h.Store.(interface {
+					Recorded(context.Context, c.Principal, string) bool
+				}); ok && book.Recorded(ctx, local, op.OperationID) {
+					return c.Receipt{TaskID: p.TaskID, Operation: op, Status: c.Committed}, nil
+				}
+			}
+		}
+	}
+	if h.Inbox == nil {
+		return c.Receipt{}, c.ErrDisabled
+	}
+	return h.files().Lookup(ctx, p, op)
+}
+func (h *Host) Cancel(ctx context.Context, p c.Principal, op c.Operation) (c.Receipt, error) {
+	if h.Inbox == nil {
+		return c.Receipt{}, c.ErrDisabled
+	}
+	return h.files().Cancel(ctx, p, op)
+}
+func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receipt, error) {
+	if ctx.Err() != nil {
+		return c.Receipt{}, ctx.Err()
+	}
+	if p.Node == "" || p.Node != r.From || p.Subject == "" || p.Audience == "" || p.TaskID != r.TaskID || r.To != h.Node || p.Node == h.Node {
+		return c.Receipt{}, c.ErrDenied
+	}
+	if r.Capability == "artifact.import" {
+		if h.Inbox == nil {
+			return c.Receipt{}, c.ErrDisabled
+		}
+		return h.files().Accept(ctx, p, r)
+	}
+	if r.ProtocolVersion != c.Version || r.CapabilityVersion != 1 || r.Provider != "host" {
+		return c.Receipt{}, c.ErrUnsupported
+	}
+	if r.OperationID == "" || r.TaskID == "" || r.StepID == "" || r.AttemptID == "" || r.PlanVersion == 0 || r.MessageID == "" || !r.ExpiresAt.After(time.Now()) {
+		return c.Receipt{}, c.ErrInvalid
+	}
+	result := func(x any) (c.Receipt, error) {
+		raw, err := json.Marshal(x)
+		if err != nil || len(raw) > 800<<10 {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		return c.Receipt{TaskID: r.TaskID, Operation: r.Operation(), Status: c.Committed, Result: &c.Result{Data: raw}}, nil
+	}
+	if r.Capability == "share.list" && r.TaskID == "directory" {
+		return result(h.List(p.Node))
+	}
+	h.mu.Lock()
+	v := h.live[r.GrantRef]
+	if v == nil || v.Peer != p.Node || v.Task != p.TaskID || !time.Now().Before(v.Expires) {
+		h.mu.Unlock()
+		return c.Receipt{}, c.ErrDenied
+	}
+	s, data, updated := v.Share, v.data, v.updated
+	h.mu.Unlock()
+	switch {
+	case r.Capability == "screen.preview" && s.Kind == "screen":
+		if time.Since(updated) > 4*time.Second {
+			return c.Receipt{}, c.ErrOffline
+		}
+		return result(data)
+	case r.Capability == "artifact.chunk" && s.Kind == "file":
+		var start int
+		if json.Unmarshal(r.Arguments, &start) != nil || start < 0 || start >= len(data) || start%ChunkSize != 0 {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		return result(data[start:min(start+ChunkSize, len(data))])
+	case r.Capability == "task.snapshot" && s.Kind == "task":
+		flow, err := h.Store.Flow(ctx, h.OwnerFor(s.Task), s.Task)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		return result(flow)
+	case r.Capability == "task.annotate" && s.Kind == "task":
+		var i c.Intent
+		if json.Unmarshal(r.Arguments, &i) != nil || i.TaskID != s.Task || i.OperationID != r.OperationID || i.PlanVersion != r.PlanVersion || i.AttemptID != r.AttemptID || i.StepID != r.StepID {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		if i.Kind == "guide" && !s.Guide {
+			return c.Receipt{}, c.ErrDenied
+		}
+		// Delegate only this validated operation. Attribute it to the pinned peer.
+		local := h.OwnerFor(s.Task)
+		local.Subject = "peer/" + p.Node
+		snap, err := h.Store.Commit(ctx, local, i)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		return result(snap.Revision)
+	}
+	return c.Receipt{}, c.ErrUnsupported
+}
+
+// RPC uses P2's authenticated transport. The local API cannot supply an
+// arbitrary capability name, principal or provider.
+func (h *Host) Call(ctx context.Context, tr c.Transport, to string, s Share, op string, input, output any) error {
+	if tr == nil {
+		return c.ErrDisabled
+	}
+	id := nonce()
+	r := c.Request{ProtocolVersion: c.Version, MessageID: id, OperationID: id, TaskID: s.Task, StepID: "view", AttemptID: id, PlanVersion: 1, From: h.Node, To: to, Provider: "host", Capability: op, CapabilityVersion: 1, GrantRef: s.ID, ExpiresAt: time.Now().Add(20 * time.Second)}
+	if input != nil {
+		raw, err := json.Marshal(input)
+		if err != nil {
+			return err
+		}
+		r.Arguments = raw
+		if i, ok := input.(c.Intent); ok {
+			r.StepID = i.StepID
+			r.AttemptID = i.AttemptID
+			r.PlanVersion = i.PlanVersion
+			r.OperationID = i.OperationID
+		}
+	}
+	p := h.OwnerFor(r.TaskID)
+	receipt, err := tr.Send(ctx, p, r)
+	if errors.Is(err, c.ErrOffline) && op == "task.annotate" && ctx.Err() == nil {
+		saved, checkErr := tr.Query(ctx, p, r.Operation())
+		if checkErr == nil && saved.Status == c.Committed && saved.TaskID == p.TaskID && saved.Operation == r.Operation() {
+			return nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if receipt.TaskID != r.TaskID || receipt.Operation != r.Operation() || receipt.Status != c.Committed || receipt.Result == nil {
+		return c.ErrConflict
+	}
+	if output == nil {
+		return nil
+	}
+	if json.Unmarshal(receipt.Result.Data, output) != nil {
+		return c.ErrInvalid
+	}
+	return nil
+}
+
+// Receive pulls immutable approved chunks. It never publishes partial data.
+// The inbound grant is minted locally after an explicit accept on this device.
+func (h *Host) Receive(ctx context.Context, tr c.Transport, peer c.Principal, s Share) (c.Receipt, error) {
+	if h.Inbox == nil || peer.Node == "" || s.Kind != "file" || s.Peer != h.Node || s.Task != s.ID || s.Artifact == nil || s.Artifact.Ref != s.ID || s.Artifact.Bytes > MaxFile || s.Artifact.Bytes < 0 || !s.Expires.After(time.Now()) {
+		return c.Receipt{}, c.ErrInvalid
+	}
+	peer.TaskID = s.Task
+	r := c.Request{ProtocolVersion: c.Version, MessageID: nonce(), OperationID: s.ID, TaskID: s.Task, StepID: "receive", PlanVersion: 1, AttemptID: s.ID, From: peer.Node, To: h.Node, Provider: "receiver", Capability: "artifact.import", CapabilityVersion: 1, Artifact: s.Artifact, ExpiresAt: s.Expires}
+	if saved, err := h.Lookup(ctx, peer, r.Operation()); err == nil && saved.Status == c.Committed {
+		if saved.Result == nil || saved.Result.Artifact == nil || *saved.Result.Artifact != *s.Artifact {
+			return c.Receipt{}, c.ErrConflict
+		}
+		return saved, nil
+	}
+	var buf bytes.Buffer
+	for int64(buf.Len()) < s.Artifact.Bytes {
+		var chunk []byte
+		if err := h.Call(ctx, tr, peer.Node, s, "artifact.chunk", buf.Len(), &chunk); err != nil {
+			return c.Receipt{}, err
+		}
+		if len(chunk) != min(ChunkSize, int(s.Artifact.Bytes)-buf.Len()) {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		buf.Write(chunk)
+	}
+	grant, err := h.Inbox.StageApproved(ctx, peer, r, &buf)
+	if err != nil {
+		return c.Receipt{}, err
+	}
+	r.GrantRef = grant
+	return h.Accept(ctx, peer, r)
+}

@@ -34,6 +34,8 @@ func run() error {
 	dir := flag.String("workspace", ".", "local tool root")
 	llama := flag.String("llama", "", "llama-server executable")
 	gguf := flag.String("gguf", "", "local GGUF file")
+	node := flag.String("node", "", "optional P2 identity e.g. lab/pc")
+	listen := flag.String("mesh-listen", "127.0.0.1:0", "P2 loopback endpoint")
 	flag.Parse()
 	addr := "127.0.0.1:" + strconv.Itoa(*port)
 	l, err := net.Listen("tcp", addr)
@@ -94,7 +96,17 @@ func run() error {
 		return err
 	}
 	defer stopNotices()
-	srv := http.Server{Handler: handler(e, addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	station := localStation(e, *node)
+	if *node != "" {
+		if err = station.connect(*db+".network", *listen); err != nil {
+			return err
+		}
+		defer station.link.Close()
+		watchCtx, done := context.WithCancel(ctx)
+		defer done()
+		go station.watch(watchCtx)
+	}
+	srv := http.Server{Handler: station.handler(e, addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	log.Printf("Rhyaxon · 潮生  http://%s  ·  %s", addr, name)
 	err = srv.Serve(l)
@@ -155,9 +167,13 @@ func startModel(ctx context.Context, path, file string) (string, string, func(),
 }
 
 func handler(e *rhyax.Engine, addr string) http.Handler {
+	return localStation(e, "").handler(e, addr)
+}
+func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 	mux := http.NewServeMux()
+	s.mount(mux)
 	for route, file := range map[string]string{
-		"/{$}": "web/index.html", "/app.js": "web/dist/app.js", "/style.css": "web/style.css", "/beacons.svg": "assets/beacons.svg",
+		"/{$}": "web/index.html", "/app.js": "web/dist/app.js", "/station.css": "web/station.css", "/style.css": "web/style.css", "/beacons.svg": "assets/beacons.svg",
 	} {
 		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, file) })
 	}

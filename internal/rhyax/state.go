@@ -22,6 +22,7 @@ const (
 )
 
 type State struct {
+	Flows map[string]*progressLog `json:"flows,omitempty"`
 	Resident
 	Schema      int        `json:"schema"`
 	Version     uint64     `json:"version"`
@@ -45,12 +46,17 @@ type Session struct {
 }
 
 type Usage struct {
-	Calls    int `json:"calls"`
-	Tokens   int `json:"tokens"`
-	Reported int `json:"reported"`
+	CacheHit  int `json:"cacheHit,omitempty"`
+	CacheMiss int `json:"cacheMiss,omitempty"`
+	Summaries int `json:"summaries,omitempty"`
+	Fallbacks int `json:"fallbacks,omitempty"`
+	Calls     int `json:"calls"`
+	Tokens    int `json:"tokens"`
+	Reported  int `json:"reported"`
 }
 
 type Message struct {
+	ranked *rankedMemory
 	Rounds []RoundReceipt `json:"rounds,omitempty"`
 	// Bound to the invocation, never just a reusable worker ID.
 	UpdateFor  string   `json:"updateFor,omitempty"`

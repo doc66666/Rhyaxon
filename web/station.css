@@ -1,0 +1,331 @@
+#stationOpen,
+#screenStop {
+  display: flex;
+  align-items: center;
+  padding: 8px;
+  color: #b6bbc4;
+  border-radius: 8px;
+}
+#stationOpen:hover {
+  background: #191b20;
+  color: #fff;
+}
+#screenStop,
+#station #shareScreen:focus {
+  color: #f1c09e;
+}
+#station {
+  max-width: min(950px, 96vw);
+  max-height: 90dvh;
+  border-radius: 18px;
+  background: #0d0e10;
+  border-color: #2a2e33;
+  font-size: 14px;
+  line-height: 1.55;
+}
+#station header {
+  background: #101114;
+  border-bottom: 1px solid #26282b;
+  gap: 12px;
+}
+#station #closeStation {
+  font-size: 22px;
+  border: 0;
+  background: none;
+}
+#station nav,
+#station .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: 14px 0;
+}
+#station nav {
+  padding: 0 22px;
+  border-bottom: 1px solid #26282b;
+  margin: 0;
+  min-height: 55px;
+}
+#station button,
+#station select {
+  background: #16181c;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #2a2c32;
+  text-align: left;
+  font-size: 13px;
+  transition: background 0.15s;
+}
+#station button:disabled {
+  opacity: 0.45;
+}
+#station button:not(:disabled):hover,
+#station button[aria-pressed="true"] {
+  background: #22262c;
+  border-color: #465266;
+  color: white;
+}
+#station nav button {
+  border: none;
+  background: transparent;
+  border-radius: 0;
+  padding: 16px 3px;
+  margin-right: 9px;
+  color: #9a9fa7;
+}
+#station nav button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px 0 #b3cce6;
+  background: transparent;
+  color: white;
+}
+#stationStatus {
+  font-size: 12px;
+  color: #c6cbcf;
+  margin-left: auto;
+  max-width: 55%;
+}
+#taskBoard {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  min-height: 420px;
+}
+#flowList {
+  border-right: 1px solid #25272a;
+  padding: 16px 12px;
+  overflow-y: auto;
+  max-height: 560px;
+}
+#flowList button {
+  display: block;
+  margin-bottom: 6px;
+  background: none;
+  border-color: transparent;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+#flowList b {
+  font-weight: 500;
+}
+#station small,
+#station p,
+#station details {
+  font-size: 12px;
+  color: #a1a7af;
+  overflow-wrap: anywhere;
+}
+#station small {
+  font-variant-numeric: tabular-nums;
+}
+#flowList small,
+#station .step small {
+  display: block;
+  margin-top: 4px;
+}
+#taskBoard article,
+#deviceBoard {
+  padding: 20px 22px;
+  min-width: 0;
+}
+#flowTitle {
+  font-size: 13px;
+  color: #c2cad4;
+  margin-bottom: 12px;
+}
+#diagram {
+  border-radius: 10px;
+  background: radial-gradient(circle, #23262b 0.7px, transparent 1px) 0 0/16px 16px #0a0b0c;
+  border: 1px solid #27292c;
+  overflow: auto;
+  max-height: 340px;
+  min-height: 126px;
+  display: flex;
+  align-items: safe center;
+}
+#diagram:empty {
+  display: none;
+}
+#diagram .graph {
+  position: relative;
+  flex: none;
+}
+#diagram svg {
+  display: block;
+  fill: none;
+  stroke: #566372;
+  stroke-width: 1.3;
+}
+#station .step {
+  display: block;
+  position: absolute;
+  width: 145px;
+  height: 62px;
+  overflow: hidden;
+  padding: 8px 11px;
+  line-height: 1.3;
+  color: #c4cad2;
+  background: #121418;
+}
+#station .step b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+#station .step b:before,
+#station .peer:before {
+  content: "";
+  display: inline-block;
+  border-radius: 50%;
+  background: #797d83;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  vertical-align: middle;
+}
+#station .step:is([data-state="running"], [data-state="working"], [data-state="verify"]) b:before {
+  background: #8cb7ed;
+  outline: 3px solid #344353;
+}
+#station .step[data-state="completed"] b:before,
+#station .peer[data-online="true"]:before {
+  background: #93c4ac;
+}
+#station .step:is([data-state="failed"], [data-state="paused"]) b:before {
+  background: #e5a77c;
+}
+#station .step[aria-pressed="true"] {
+  border-color: #94a8c2;
+  background: #1b222a;
+}
+#station #annotation {
+  margin-top: 20px;
+}
+#selection {
+  font-size: 13px;
+  font-weight: 500;
+}
+#station textarea {
+  width: 100%;
+  display: block;
+  margin: 10px 0;
+  min-height: 72px;
+  font-size: 13px;
+  background: #111316;
+  color: #ddd;
+  padding: 9px 12px;
+  border: 1px solid #30333b;
+  border-radius: 9px;
+  resize: vertical;
+  outline-offset: 2px;
+}
+#station #guide {
+  background: #dfe4ea;
+  color: #17191c;
+  margin-left: auto;
+}
+#station #marks {
+  max-height: 130px;
+  overflow: auto;
+  white-space: pre-line;
+}
+#station #marks p {
+  color: #e1e3e5;
+  border-left: 2px solid #495664;
+  padding-left: 10px;
+}
+#station select {
+  max-width: 100%;
+}
+#station .peer {
+  display: inline-block;
+  padding: 6px 12px 6px 0;
+  color: #bac1ca;
+}
+#station details {
+  padding: 12px;
+  border: 1px solid #2b2d33;
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
+#localResources,
+#matches {
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  color: #b9c4cf;
+  margin: 8px 0 14px;
+}
+#profileTools input {
+  flex: 1;
+  min-width: 130px;
+  background: #101216;
+  border: 1px solid #34363a;
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+#matches button {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+#station #screens {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 12px;
+}
+#station figure {
+  margin: 0;
+}
+#station figure img {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+}
+#station figcaption {
+  padding: 8px 0;
+  color: #c0c6cf;
+}
+@media (max-width: 670px) {
+  #station header {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  #hostName {
+    max-width: 26%;
+    overflow: hidden;
+  }
+  #station nav {
+    padding: 0 12px;
+  }
+  #taskBoard {
+    grid-template-columns: 100%;
+  }
+  #flowList {
+    display: flex;
+    overflow-x: auto;
+    border: 0;
+    max-height: 110px;
+    padding: 8px;
+  }
+  #flowList button {
+    flex: 0 0 140px;
+  }
+  #taskBoard article,
+  #deviceBoard {
+    padding: 10px 12px;
+  }
+  #station .row {
+    gap: 6px;
+  }
+  #station .row button {
+    padding: 6px 8px;
+  }
+  #stationOpen,
+  #screenStop {
+    padding: 3px;
+    font-size: 12px;
+  }
+}

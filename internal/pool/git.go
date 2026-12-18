@@ -229,6 +229,7 @@ func (s *Store) save(v Version, blocks []Block) (Version, error) {
 }
 
 type Turn struct {
+	managed bool
 	// A tool callback may unwind after a steer has resumed the model.
 	// Only guard this turn's history, never command execution or the inbox.
 	mu       sync.RWMutex
@@ -246,6 +247,14 @@ type Turn struct {
 }
 
 func (s *Store) Begin(scope, actor, goal string, tags, parents []string) (*Turn, error) {
+	return s.begin(scope, actor, goal, tags, parents, false)
+}
+
+// BeginManaged defers lossy pruning until a complete model/tool boundary.
+func (s *Store) BeginManaged(scope, actor, goal string, tags, parents []string) (*Turn, error) {
+	return s.begin(scope, actor, goal, tags, parents, true)
+}
+func (s *Store) begin(scope, actor, goal string, tags, parents []string, managed bool) (*Turn, error) {
 	if scope == "" || len(parents) > 4 {
 		return nil, errors.New("上下文范围无效")
 	}
@@ -253,7 +262,7 @@ func (s *Store) Begin(scope, actor, goal string, tags, parents []string) (*Turn,
 	if _, err := rand.Read(id); err != nil {
 		return nil, err
 	}
-	t := &Turn{store: s, version: Version{Scope: scope, Actor: actor, Run: hex.EncodeToString(id), Title: clip(goal, 96), Tags: slices.Clone(tags)}}
+	t := &Turn{managed: managed, store: s, version: Version{Scope: scope, Actor: actor, Run: hex.EncodeToString(id), Title: clip(goal, 96), Tags: slices.Clone(tags)}}
 	seen := map[string]int{}
 	t.heads = make(map[string][]string, len(parents))
 	for _, parent := range parents {
@@ -361,7 +370,15 @@ func (t *Turn) join(skip string) string {
 	}
 	return b.String()
 }
+func (t *Turn) NeedsSummary() bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return len(t.blocks) > 36 || len([]rune(t.join(""))) > 10000
+}
 func (t *Turn) limit() error {
+	if t.managed {
+		return nil
+	}
 	if len([]rune(t.join(""))) <= 10000 && len(t.blocks) <= 36 {
 		return nil
 	}
@@ -390,7 +407,12 @@ func (t *Turn) compact(summary string) error {
 		n := max(0, len(t.blocks)-6)
 		var excerpts []string
 		for _, b := range t.blocks[:n] {
-			excerpts = append(excerpts, clip(b.Text, 100))
+			line := strings.TrimPrefix(b.Text, "历史摘录\n")
+			if strings.HasPrefix(line, "上下文摘要 · ") {
+				excerpts = []string{clip(line, 1200)}
+				continue
+			}
+			excerpts = append(excerpts, clip(line, 120))
 		}
 		keep := slices.Clone(t.blocks[n:])
 		t.blocks = nil
@@ -411,6 +433,26 @@ func (t *Turn) compact(summary string) error {
 		t.blocks[0].Origins = origins
 	}
 	return t.checkpoint("compact")
+}
+
+// Index the latest user corrections as well as the original assignment.
+// Copy the tag slice so published Git metadata cannot be changed in place.
+func (t *Turn) IndexUpdate(update string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished {
+		return
+	}
+	tags := slices.Clone(t.version.Tags)
+	for _, tag := range Tags(update) {
+		if len(tags) >= 96 {
+			break
+		}
+		if !slices.Contains(tags, tag) {
+			tags = append(tags, tag)
+		}
+	}
+	t.version.Tags = tags
 }
 func (t *Turn) Record(text string) error {
 	t.mu.Lock()

@@ -265,7 +265,7 @@ func (e *Engine) dispatch(x *Session, m *Message, goal string) error {
 		quote = ""
 		m.Local = true
 	}
-	candidates, err := e.candidates(x, query)
+	candidates, err := e.selected(x, m, query)
 	if err != nil {
 		return err
 	}
@@ -336,6 +336,7 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool) err
 		}
 	}
 	m := e.state.message(x, "user", q)
+	m.ranked = e.prepared
 	m.Images = images
 	if !peer {
 		m.Candidates = e.targets(x)
@@ -467,6 +468,9 @@ func (e *Engine) command(c Command, images []string) (string, error) {
 		return "", errors.New("找不到会话")
 	}
 	switch c.Op {
+	case "inspect":
+		(doctorAxon{}).inspect(e, time.Now(), true)
+		return x.ID, nil
 	case "chat":
 		return x.ID, e.submit(x, c.Text, images, false)
 	case "steer":
