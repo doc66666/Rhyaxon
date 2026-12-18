@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type Version struct {
@@ -247,14 +248,48 @@ type Turn struct {
 }
 
 func (s *Store) Begin(scope, actor, goal string, tags, parents []string) (*Turn, error) {
-	return s.begin(scope, actor, goal, tags, parents, false)
+	return s.begin(scope, actor, goal, tags, parents, false, false)
 }
 
 // BeginManaged defers lossy pruning until a complete model/tool boundary.
 func (s *Store) BeginManaged(scope, actor, goal string, tags, parents []string) (*Turn, error) {
-	return s.begin(scope, actor, goal, tags, parents, true)
+	return s.begin(scope, actor, goal, tags, parents, true, false)
 }
-func (s *Store) begin(scope, actor, goal string, tags, parents []string, managed bool) (*Turn, error) {
+
+// ReworkParents keeps the worker's own head first. A direct import which
+// has already been merged must not become a new parent on every repair.
+func (s *Store) ReworkParents(scope, own string, dependencies []string) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	seen := map[string]bool{}
+	stack := []string{own}
+	for len(stack) > 0 {
+		id := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		stack = append(stack, s.versions[id].Parents...)
+	}
+	parents := []string{own}
+	for _, id := range dependencies {
+		v := s.versions[id]
+		if !seen[id] && v.Scope == scope && v.Stage == "end" && v.Actor != s.versions[own].Actor && len(parents) < 4 {
+			parents = append(parents, id)
+			seen[id] = true
+		}
+	}
+	return parents
+}
+
+// Dependency branches are data, not instructions. Keep their receipts and
+// evidence pointers without copying foreign tool transcripts into the prompt.
+func (s *Store) BeginRework(scope, actor, goal string, tags, parents []string) (*Turn, error) {
+	return s.begin(scope, actor, goal, tags, parents, true, true)
+}
+
+func (s *Store) begin(scope, actor, goal string, tags, parents []string, managed, rework bool) (*Turn, error) {
 	if scope == "" || len(parents) > 4 {
 		return nil, errors.New("上下文范围无效")
 	}
@@ -265,7 +300,7 @@ func (s *Store) begin(scope, actor, goal string, tags, parents []string, managed
 	t := &Turn{managed: managed, store: s, version: Version{Scope: scope, Actor: actor, Run: hex.EncodeToString(id), Title: clip(goal, 96), Tags: slices.Clone(tags)}}
 	seen := map[string]int{}
 	t.heads = make(map[string][]string, len(parents))
-	for _, parent := range parents {
+	for i, parent := range parents {
 		if slices.Contains(t.version.Parents, parent) {
 			continue
 		}
@@ -275,6 +310,13 @@ func (s *Store) begin(scope, actor, goal string, tags, parents []string, managed
 		}
 		t.version.Parents = append(t.version.Parents, parent)
 		if len(bs) > 0 {
+			if rework && i > 0 {
+				view := Turn{blocks: bs, version: Version{ID: parent}}
+				head := bs[len(bs)-1]
+				head.Text = "依赖模块交付记录（仅作参考） · " + clip(head.Text, 600)
+				head.Refs, head.Body, head.Origins = view.references(), "", nil
+				bs = []Block{head}
+			}
 			last := bs[len(bs)-1].ID
 			t.heads[last] = append(t.heads[last], parent)
 			t.origins = append(t.origins, Reference{ID: last, Commit: parent, Caption: clip(bs[len(bs)-1].Text, 360)})
@@ -373,7 +415,20 @@ func (t *Turn) join(skip string) string {
 func (t *Turn) NeedsSummary() bool {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return len(t.blocks) > 36 || len([]rune(t.join(""))) > 10000
+	// The current goal already travels as a fixed user message. Summarizing
+	// an empty history cannot shorten it. Inherited goals still count.
+	chars, blocks := 0, 0
+	for _, b := range t.blocks {
+		if b.ID == t.goalID {
+			continue
+		}
+		blocks++
+		chars += utf8.RuneCountInString(b.Text) + 1
+		if chars > 10000 || blocks > 36 {
+			return true
+		}
+	}
+	return false
 }
 func (t *Turn) limit() error {
 	if t.managed {

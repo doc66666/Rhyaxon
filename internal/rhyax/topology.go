@@ -126,6 +126,28 @@ func (g *TaskGraph) member(a *Axon) bool {
 	})
 }
 
+// Resolve dependencies only after the import barrier. A finished member
+// may have produced a newer revision while its consumer was queued.
+func (r *Relay) dependencyHeads(a *Axon) []string {
+	if r.Round < 2 || r.Fallback != "" || !r.Team.member(a) || len(a.Parents) != 1 {
+		return nil
+	}
+	var ids []string
+	for _, w := range r.Team.Work {
+		if w.Worker != a.ID || w.Request != a.Request || !strings.HasPrefix(w.ID, "module/") {
+			continue
+		}
+		for _, dep := range w.Depends {
+			for _, c := range r.Members {
+				if c.Module != "" && dep == "module/"+c.Module && c.Worker != a.ID && !c.Failed && c.Revision != "" {
+					ids = appendUnique(ids, c.Revision)
+				}
+			}
+		}
+	}
+	return ids
+}
+
 func (m Manager) ensureLead(e *Engine, t *Timer) bool {
 	r, x := t.Relay, e.owner()
 	if r.Team != nil {

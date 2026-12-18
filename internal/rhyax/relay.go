@@ -192,11 +192,20 @@ func (r *Relay) instruction() string {
 	}
 	if len(r.History) > 0 {
 		prev := r.History[len(r.History)-1]
-		text += fmt.Sprintf("\n上一轮执行器 %s。按实际路径读取已有产物，写新文件时用裸文件名或本轮指定的输出目录。已有进展：%s", prev.Worker, r.Summary)
 		var paths []string
 		for i := len(r.History) - 1; i >= 0 && len(paths) < 24; i-- {
-			paths = append(paths, r.History[i].Files...)
+			paths = appendUnique(paths, r.History[i].Files...)
 		}
+		if r.Acceptance != nil && r.Acceptance.Auto && len(r.Members) > 0 && r.Fallback == "" {
+			// Avoid telling the lead to re-read every previous deliverable
+			// simply because one disjoint module or private test is missing.
+			text += "\n沿用已交付的模块，只处理本轮分工。缺失文件直接按上面的接口创建，先完成缺项。精准修改已有文件前只读相关片段。不要先遍历目录、核对全部源码或重做已通过的模块。"
+			if len(paths) > 0 {
+				text += "\n主负责人已写入过的路径（按需核对）：\n" + clip(strings.Join(paths, "\n"), 1600)
+			}
+			return text
+		}
+		text += fmt.Sprintf("\n上一轮执行器 %s。按实际路径读取已有产物，写新文件时用裸文件名或本轮指定的输出目录。已有进展：%s", prev.Worker, r.Summary)
 		if len(paths) > 0 {
 			text += "\n以下文件已写入。先 read_file 核对当前内容。只用 edit_file 局部修正冲突，不要重写整份文件。每次只替换最少的唯一片段，保留其余内容。\n" + clip(strings.Join(paths, "\n"), 1600)
 		}
@@ -254,6 +263,12 @@ func (e *Engine) reviewJob(t *Timer) *job {
 	j := &job{review: true, key: t.ID, epoch: r.Epoch, session: e.owner().ID, images: images, goDir: dir, checkedDigest: digest, modules: modules,
 		input: Input{Role: "review", PlanningTeam: r.Urgent && r.Round == 0, ReportFirst: r.Team != nil && r.Team.ReportFirst, Output: r.Owner, Lead: r.Owner, TaskID: t.ID, Goal: t.Goal, Context: string(data), Guidance: notes, Preference: e.preference(r.Owner), Workspace: e.state.Workspace, Acceptance: r.Acceptance != nil}}
 	j.scope = scopeFor(t, r.Owner)
+	if r.Acceptance != nil && r.Acceptance.Auto && !e.needsDelivery(t) {
+		j.repeatedCases = r.repeatedFailedCases()
+		if len(j.repeatedCases) > 0 {
+			j.reviewRules = e.requirements(t)
+		}
+	}
 	if n := len(records); n > 0 && r.Acceptance != nil && r.Acceptance.Latest.Passed() && !debugIncomplete(records[n-1].Debug) {
 		j.checkedModules = slices.Clone(records[n-1].Debug)
 	}
@@ -287,6 +302,18 @@ func (e *Engine) blockRelay(t *Timer, reason string) {
 	e.notice("持续任务已暂停 · "+clip(t.Goal, 70)+"\n\n"+t.Relay.Reason+"。可在任务栏补充要求后恢复。", nil)
 }
 
+type progressReport struct {
+	Action, Summary, Step, Ruling string
+	Assignments                   []Directive `json:"assignments"`
+	Criteria                      []Criterion
+}
+
+func parseProgress(raw string) (progressReport, bool) {
+	var d progressReport
+	err := json.Unmarshal([]byte(workspace.Redact(raw)), &d)
+	return d, err == nil && (d.Action == "dispatch" || d.Action == "blocked" || d.Action == "done")
+}
+
 func (e *Engine) reviewed(j *job, raw string, err error) {
 	t := e.project(j.key)
 	if t == nil || t.Relay.Epoch != j.epoch || t.Relay.Paused {
@@ -306,16 +333,23 @@ func (e *Engine) reviewed(j *job, raw string, err error) {
 		}
 		return
 	}
-	var d struct {
-		Action, Summary, Step, Ruling string
-		Assignments                   []Directive `json:"assignments"`
-		Criteria                      []Criterion
+	if j.contradiction != "" {
+		e.blockRelay(t, "独立复核发现冻结用例可能与用户需求冲突。已保留原测试和交付物，暂停重复返工。"+j.contradiction)
+		return
 	}
-	if json.Unmarshal([]byte(workspace.Redact(raw)), &d) != nil {
+	d, ok := parseProgress(raw)
+	if !ok {
 		e.blockRelay(t, "未能取得有效的进度判断")
 		return
 	}
 	d.Action, d.Step, d.Assignments = r.repairModules(d.Action, d.Step, d.Assignments)
+	pendingDelivery := e.needsDelivery(t)
+	if pendingDelivery && (d.Action == "done" || d.Action == "dispatch") {
+		d.Action = "dispatch"
+		if strings.TrimSpace(d.Step) == "" {
+			d.Step = "处理新需求或接口缺口，核对受影响的入口和依赖。需要兼容扩展时先用 publish_ruling 公布完整约定，保持已有接口可用。"
+		}
+	}
 	if r.Fallback != "" && len(d.Assignments) > 0 {
 		d.Action = "dispatch"
 		for _, item := range d.Assignments {
@@ -439,10 +473,18 @@ func (e *Engine) reviewed(j *job, raw string, err error) {
 		}
 		// A conflict already settled in the initial plan must reach both
 		// assignees even if neither needs to interrupt execution later.
-		if text := strings.TrimSpace(d.Ruling); text != "" && r.Round == 0 && r.Urgent && r.Team != nil && !r.Team.ReportFirst && len(r.Team.Decisions) == 0 {
+		if text := strings.TrimSpace(d.Ruling); text != "" && r.Team != nil && (pendingDelivery || r.Round == 0 && r.Urgent && !r.Team.ReportFirst && len(r.Team.Decisions) == 0) {
 			a := e.owner().axon(r.Team.Lead)
-			if !r.Team.member(a) || j.input.Output != a.ID || len([]rune(text)) > 800 {
-				e.blockRelay(t, "初始协作约定无效")
+			if !r.Team.member(a) || j.input.Output != a.ID {
+				e.blockRelay(t, "协作裁决与当前负责人不一致")
+				return
+			}
+			if len([]rune(text)) > 800 {
+				if pendingDelivery && r.Acceptance.RulingRetries < 2 {
+					r.Acceptance.RulingRetries++
+					return
+				}
+				e.blockRelay(t, "协作裁决超过 800 字，尚未派发")
 				return
 			}
 			e.recordRuling(t, Dispute{From: a.ID, Request: a.Request}, text)
@@ -452,6 +494,9 @@ func (e *Engine) reviewed(j *job, raw string, err error) {
 			r.Team.Plan = d.Step
 		}
 		r.Step = d.Step
+		if r.Acceptance != nil {
+			r.Acceptance.RulingRetries = 0
+		}
 		r.Assignments = d.Assignments
 		r.Summary = d.Summary
 		r.Phase = "waiting"
@@ -567,6 +612,9 @@ func (e *Engine) assignRound(t *Timer) {
 	a.Relay = t.ID
 	a.Inbox = slices.Clone(r.Inbox)
 	r.Round++
+	if r.Acceptance != nil {
+		r.Acceptance.ContractGap = ""
+	}
 	r.Released = false
 	r.Phase = "working"
 	if r.Urgent {

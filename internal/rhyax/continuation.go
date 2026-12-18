@@ -11,6 +11,14 @@ import (
 type continuation struct {
 	mu       sync.Mutex
 	messages []wireMessage
+	base     transcriptBase
+}
+
+// A steer keeps the current transcript. Only compaction resets the start
+// of the live tool budget and the history preceding those tools.
+type transcriptBase struct {
+	size    int
+	history string
 }
 
 func (c *continuation) hasHistory() bool {
@@ -18,13 +26,14 @@ func (c *continuation) hasHistory() bool {
 	defer c.mu.Unlock()
 	return len(c.messages) > 0
 }
-func (c *continuation) save(messages []wireMessage) {
+func (c *continuation) save(messages []wireMessage, base transcriptBase) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.messages = slices.Clone(messages)
+	c.base = base
 	// Complete the wire protocol if guidance arrived between two tool calls.
 	n := len(messages) - 1
 	for n >= 0 && messages[n].Role == "tool" {
@@ -44,14 +53,15 @@ func (c *continuation) save(messages []wireMessage) {
 	}
 }
 
-func (c *continuation) resume(in Input, initial []wireMessage) []wireMessage {
+func (c *continuation) resume(in Input, initial []wireMessage) ([]wireMessage, transcriptBase) {
+	base := transcriptBase{size: len(initial), history: in.Context}
 	if c == nil {
-		return initial
+		return initial, base
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.messages) == 0 {
-		return initial
+		return initial, base
 	}
 	note := "在本轮已完成操作的基础上继续，保留原目标。以下为当前有效约定及执行期间的引导，用户最新明确要求优先。"
 	if in.Coordination != "" {
@@ -63,7 +73,7 @@ func (c *continuation) resume(in Input, initial []wireMessage) []wireMessage {
 		}
 		note += "\n用户补充：" + in.Guidance
 	}
-	return append(slices.Clone(c.messages), wireMessage{Role: "user", Content: note, Images: in.Images})
+	return append(slices.Clone(c.messages), wireMessage{Role: "user", Content: note, Images: in.Images}), c.base
 }
 
 // A conflict interrupts the lead's work, not its working memory. Expose the

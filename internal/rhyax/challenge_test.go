@@ -6,12 +6,66 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
+
+func TestReworkSelectsOnlyCompletedDirectImports(t *testing.T) {
+	g := &TaskGraph{Task: "t", Lead: "A"}
+	g.bind("module/app", "A", "r", "module/dep", "module/stopped", "contract")
+	g.bind("module/dep", "B", "b", "module/transitive")
+	g.bind("module/second", "A", "r", "module/dep")
+	r := Relay{Round: 2, Team: g, Members: []Contribution{
+		{Worker: "B", Module: "dep", Revision: "b2"}, {Worker: "C", Module: "transitive", Revision: "c"},
+		{Worker: "D", Module: "stopped", Failed: true, Revision: "d"},
+	}}
+	a := &Axon{ID: "A", Request: "r", Relay: "t", Parents: []string{"a"}}
+	if got := r.dependencyHeads(a); !slices.Equal(got, []string{"b2"}) {
+		t.Fatal(got)
+	}
+	for _, change := range []func(){func() { a.Request = "old" }, func() { a.Relay = "other" }, func() { r.Round = 1 }, func() { r.Fallback = "no sandbox" }} {
+		change()
+		if len(r.dependencyHeads(a)) != 0 {
+			t.Fatal("unexpected merge")
+		}
+		a.Request, a.Relay, r.Round = "r", "t", 2
+	}
+}
+
+func TestFastWriterOnlyForInitialCodeGeneration(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p struct {
+			Thinking struct{ Type string }
+			Effort   string `json:"reasoning_effort"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			t.Error(err)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": wireMessage{Role: "assistant", Content: p.Thinking.Type + "-" + p.Effort}}}})
+	}))
+	defer server.Close()
+	m, err := NewChatModel(server.URL, "fixture", "")
+	auditOK(t, err)
+	m.deep = true
+	for _, role := range []string{"design", "spec-audit", "testgen", "update-tests", "challenge-cases"} {
+		for _, fast := range []bool{true, false} {
+			got, err := m.Generate(t.Context(), Input{Role: role, Goal: "test", fastWriter: fast})
+			auditOK(t, err)
+			want := "enabled-high"
+			if fast && (role == "testgen" || role == "update-tests") {
+				want = "disabled-"
+			}
+			if got != want {
+				t.Fatal(role, fast, got)
+			}
+		}
+	}
+}
 
 func TestGreenBuildCannotReleaseUncheckedChallenge(t *testing.T) {
 	e, _ := start(t, "")
@@ -35,6 +89,67 @@ func TestGreenBuildCannotReleaseUncheckedChallenge(t *testing.T) {
 	e.verified(report(&workspace.Strength{Inconclusive: []string{"timeout"}}), nil)
 	if !r.Paused || r.Phase == "review" || a.Latest.Before != original || a.Probe != nil {
 		t.Fatal("inconclusive probe was accepted")
+	}
+}
+
+func TestLateDeliveryReviewCannotReleaseOrDesignAgainstStaleAPI(t *testing.T) {
+	e, _ := start(t, "")
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	x := e.owner()
+	lead := &Axon{ID: "A07", Request: "F10", Relay: "T04", Status: "completed", Applied: 1}
+	x.Axons = append(x.Axons, lead)
+	g := &TaskGraph{Task: lead.Relay, Lead: lead.ID}
+	g.bind("implementation", lead.ID, lead.Request)
+	a := &Acceptance{Auto: true, ByClause: true, Plan: &Blueprint{Modules: []Module{{Name: "lib", Contract: "package lib"}}}, Latest: &workspace.Verification{Build: "pass", Test: "pass", Tests: []string{"TestOld"}, Digest: "old"}}
+	r := &Relay{Phase: "review", Round: 1, Limit: 8, Owner: lead.ID, Team: g, Urgent: true, Released: true, History: []RoundReceipt{{Worker: lead.ID, Request: lead.Request}}, Acceptance: a}
+	tm := &Timer{ID: lead.Relay, Goal: "原始要求", Relay: r}
+	e.state.Timers = []*Timer{tm}
+	for _, note := range []string{"执行时追加", "交付后追加。第二项"} {
+		m := e.state.message(x, "user", note)
+		m.UpdateFor = tm.ID
+		r.Inbox = append(r.Inbox, m.ID)
+	}
+	before := e.requirementsThrough(tm, e.deliveredThrough(tm))
+	if len(before) != 2 || before[1].ID != "U2" || len(e.requirements(tm)) != 4 {
+		t.Fatal(before)
+	}
+	data := map[string]any{}
+	e.acceptanceContext(tm, data)
+	if got := data["postDelivery"].([]Criterion); len(got) != 2 || got[0].ID != "U3" || data["contract"] == nil {
+		t.Fatal(data)
+	}
+	tooLong, _ := json.Marshal(map[string]string{"action": "dispatch", "step": "new API", "ruling": strings.Repeat("文", 801)})
+	e.reviewed(&job{key: tm.ID, input: Input{Output: lead.ID}}, string(tooLong), nil)
+	if r.Paused || r.Phase != "review" || a.RulingRetries != 1 || len(g.Decisions) != 0 {
+		t.Fatal("truncated or lost ruling")
+	}
+	e.reviewed(&job{key: tm.ID, input: Input{Output: lead.ID}}, `{"action":"done","summary":"old result","ruling":"lib.Request 增加 Code string"}`, nil)
+	if r.Phase != "ready" || r.MemberOnly || r.Paused || len(g.Decisions) != 1 || r.Step == "" || e.project(tm.ID) == nil || a.RulingRetries != 0 {
+		t.Fatal(r.Phase, r.Reason, r.Step, g.Decisions)
+	}
+	lead.Applied = len(r.Inbox)
+	if e.deliveredThrough(tm) != 2 || len(uncoveredUpdates(a.Plan, e.requirements(tm))) != 3 {
+		t.Fatal("lost pending additions")
+	}
+	r.Phase = "verify"
+	a.Locked = map[string]string{"suite": "fixed"}
+	a.Probe = &workspace.Strength{Survived: []string{"probe"}}
+	a.ChallengeFor = 4
+	first := a.Plan
+	e.verified(&job{key: tm.ID, verify: &verificationJob{design: true, contractGap: "missing input", draft: "rejected", plan: &Blueprint{}}}, nil)
+	if !e.needsDelivery(tm) || a.Plan != first || a.Locked["suite"] != "fixed" || a.Draft != "" || a.Probe != nil || a.ChallengeFor != 0 || r.Phase != "verify" {
+		t.Fatal("lost or replaced frozen scope")
+	}
+	j := &job{key: tm.ID, verify: &verificationJob{evidence: a.Latest}}
+	e.verified(j, nil)
+	if r.Phase != "review" || !e.needsDelivery(tm) {
+		t.Fatal("contract gap bypassed review")
+	}
+	data = map[string]any{}
+	e.acceptanceContext(tm, data)
+	if data["unobservable"] != "missing input" || data["contract"] == nil {
+		t.Fatal(data)
 	}
 }
 

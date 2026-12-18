@@ -35,6 +35,18 @@ func (s *GoSnapshot) SupplementContract(module, contract string, rulings []strin
 	}
 	structs := map[string]*ast.StructType{}
 	fields := map[string]bool{}
+	// An additive result field may reuse a slice already present on the
+	// public interface. Copy its type from the frozen contract, never from
+	// the implementation. Extra imports and private element types stay out.
+	sliceTypes := map[string]*ast.ArrayType{}
+	ast.Inspect(base, func(node ast.Node) bool {
+		if typ, ok := node.(*ast.ArrayType); ok {
+			if key := publicSliceKey(typ); key != "" {
+				sliceTypes[key] = typ
+			}
+		}
+		return true
+	})
 	for spec := range publicStructs(base) {
 		st := spec.Type.(*ast.StructType)
 		structs[spec.Name.Name] = st
@@ -61,8 +73,12 @@ func (s *GoSnapshot) SupplementContract(module, contract string, rulings []strin
 				continue
 			}
 			for _, f := range spec.Type.(*ast.StructType).Fields.List {
-				id, ok := f.Type.(*ast.Ident)
-				if !ok || !scalar(id.Name) {
+				var typ ast.Expr
+				if id, ok := f.Type.(*ast.Ident); ok && scalar(id.Name) {
+					typ = ast.NewIdent(id.Name)
+				} else if known := sliceTypes[publicSliceKey(f.Type)]; known != nil {
+					typ = known
+				} else {
 					continue
 				}
 				for _, n := range f.Names {
@@ -71,7 +87,7 @@ func (s *GoSnapshot) SupplementContract(module, contract string, rulings []strin
 						continue
 					}
 					fields[key] = true
-					target.Fields.List = append(target.Fields.List, &ast.Field{Names: []*ast.Ident{ast.NewIdent(n.Name)}, Type: ast.NewIdent(id.Name)})
+					target.Fields.List = append(target.Fields.List, &ast.Field{Names: []*ast.Ident{ast.NewIdent(n.Name)}, Type: typ})
 					added = append(added, module+"."+key)
 				}
 			}
@@ -113,6 +129,24 @@ func (s *GoSnapshot) SupplementContract(module, contract string, rulings []strin
 		return contract, nil
 	}
 	return b.String(), added
+}
+
+func publicSliceKey(expr ast.Expr) string {
+	s, ok := expr.(*ast.ArrayType)
+	if !ok || s.Len != nil {
+		return ""
+	}
+	switch item := s.Elt.(type) {
+	case *ast.Ident:
+		if scalar(item.Name) || item.IsExported() {
+			return item.Name
+		}
+	case *ast.SelectorExpr:
+		if pkg, ok := item.X.(*ast.Ident); ok && item.Sel.IsExported() {
+			return pkg.Name + "." + item.Sel.Name
+		}
+	}
+	return ""
 }
 
 func publicStructs(f *ast.File) func(func(*ast.TypeSpec) bool) {

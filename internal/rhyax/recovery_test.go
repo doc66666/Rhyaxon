@@ -224,6 +224,92 @@ func TestRecoveryRepairsOnlyOriginalOwners(t *testing.T) {
 	}
 }
 
+// Separate from the natural-language benchmark. Exercise the actual Go/WASI
+// evidence path, including a regression on a previously repaired branch.
+func TestRecoveryConcurrentAssertionsAcrossDeliveries(t *testing.T) {
+	w, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	names := []string{"rate", "fee", "bill"}
+	owners := map[string]string{"rate": "A2/T1", "fee": "A3/T1", "bill": "A1/T1"}
+	plan := &Blueprint{}
+	for _, name := range names {
+		plan.Modules = append(plan.Modules, Module{Name: name})
+		root := filepath.Join(w.Path(), owners[name], name)
+		if err := os.MkdirAll(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		expect := map[string]string{"rate": "20", "fee": "3", "bill": "23"}[name]
+		// The lead's private test only checks the basic non-negative invariant.
+		predicate := "Value()!=" + expect
+		if name == "bill" {
+			predicate = "Value()<0"
+		}
+		src := "package " + name + "\nimport \"testing\"\nfunc TestValue(t *testing.T){if " + predicate + "{ t.Fatal(Value()) }}"
+		if err := os.WriteFile(filepath.Join(root, "debug_test.go"), []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const frozen = `package acceptance
+	import ("testing"; "project.local/bill")
+	func TestInvoice(t *testing.T) {if bill.Value()!=23 { t.Fatal(bill.Value()) }}`
+	r := &Relay{Owner: "A1", Urgent: true, Members: []Contribution{{Worker: "A2", Module: "rate"}, {Worker: "A3", Module: "fee"}}}
+	var prior []ModuleCheck
+	for i, tc := range []struct{ price, fee, workers, state string }{
+		{"21", "4", "A2 A3", "new"},
+		{"20", "4", "A3", "persisting"},
+		{"21", "3", "A2", "regressed"},
+		{"20", "3", "", "resolved"},
+	} {
+		snap, err := workspace.Probe(names, map[string]string{
+			"rate": "package rate\nfunc Value()int{return " + tc.price + "}",
+			"fee":  "package fee\nfunc Value()int{return " + tc.fee + "}",
+			"bill": `package bill
+			import ("project.local/rate";"project.local/fee")
+			func Value()int{return rate.Value()+fee.Value()}`,
+		}, frozen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := snap.Run(t.Context())
+		if err != nil || v.Build != "pass" || v.Passed() != (tc.workers == "") {
+			t.Fatal(i, err, v)
+		}
+		r.Round = i + 1
+		job := &verificationJob{round: r.Round, owners: owners, plan: plan, prior: prior}
+		if err := job.retest(t.Context(), w, snap); err != nil {
+			t.Fatal(err)
+		}
+		prior = job.modules
+		r.History = append(r.History, RoundReceipt{Check: v, Debug: prior})
+		h := &r.History[i]
+		h.Findings = roundFindings(r.History, owners)
+		key := "module/rate"
+		if i == 1 {
+			key = "module/fee"
+		}
+		if !slices.ContainsFunc(h.Findings, func(f Finding) bool { return f.Key == key && f.State == tc.state }) {
+			t.Fatal(i, h.Findings)
+		}
+		action, step, ds := r.repairModules("done", "", nil)
+		var got []string
+		for _, d := range ds {
+			got = append(got, d.Worker)
+		}
+		if strings.Join(got, " ") != tc.workers || step != "" || (action == "done") != v.Passed() || r.validateDelegation(ds) != nil {
+			t.Fatalf("delivery %d: got %s %v, expected %q, evidence %v", i+1, action, got, tc.workers, h.Findings)
+		}
+		if i == 3 && (!prior[1].Reused || prior[2].Reused) {
+			t.Fatal("unchanged fee expected, bill requires a fresh check", prior)
+		}
+		if testing.Verbose() {
+			t.Logf("delivery %d integration=%s routed=%q %s=%s", r.Round, v.Test, tc.workers, key, tc.state)
+		}
+	}
+}
+
 func TestRecoveryMissingPackageAttribution(t *testing.T) {
 	v := &workspace.Verification{Build: "fail", Output: "no Go files in .\\orders\nno Go files in ./audit\nno Go files in ./external\n"}
 	r := &Relay{Owner: "A1", Urgent: true, Round: 1, Members: []Contribution{{Worker: "A2", Module: "orders"}}, History: []RoundReceipt{{Check: v}}}

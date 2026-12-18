@@ -3,6 +3,8 @@
 param(
     [switch]$Live,
     [switch]$Mesh,
+    [switch]$Basket,
+    [string]$CacheProbe,
     [switch]$ColdChain,
     [string]$ColdFaults,
     [switch]$Mixed,
@@ -19,6 +21,9 @@ $previousPath = $env:Path
 $previousKey = $env:DEEPSEEK_API_KEY
 $previousCold = $env:RHYAX_COLD_LIVE
 $previousMesh = $env:RHYAX_MESH_TRIAL
+$previousScenario = $env:RHYAX_MESH_SCENARIO
+if ($Basket) { $Mesh = $true }
+$previousProbe = $env:RHYAX_CACHE_PROBE
 $previousRoot = $env:RHYAX_COLD_ROOT
 $previousVariant = $env:RHYAX_COLD_VARIANT
 if (($Mixed -or $Blind) -and -not $ColdFaults) { throw 'Use -Mixed or -Blind with -ColdFaults <trial directory>.' }
@@ -36,7 +41,7 @@ try {
     if (Test-Path -LiteralPath "$portable\go.exe") { $env:Path = "$portable;$env:Path" }
     if ([int](node -p 'parseInt(process.versions.node)') -lt 22) { throw 'Node.js 22+ is required.' }
     New-Item -ItemType Directory -Force -Path '.local\api-lab' | Out-Null
-    if (-not ($RailReplay -or $ResumePaused -or $ColdChain -or $ColdFaults -or $Mesh)) {
+    if (-not ($RailReplay -or $ResumePaused -or $ColdChain -or $ColdFaults -or $Mesh -or $CacheProbe)) {
         go build -o ".local\api-lab\$binary" ./cmd/rhyax
         if ($LASTEXITCODE -ne 0) { throw 'Rhyax build failed.' }
     }
@@ -44,7 +49,14 @@ try {
         $secret = Get-Content -LiteralPath "$cache\deepseek.dpapi" -Encoding Ascii | ConvertTo-SecureString
         $env:DEEPSEEK_API_KEY = [Net.NetworkCredential]::new('', $secret).Password.Trim()
     }
+    if ($CacheProbe) {
+        $env:RHYAX_CACHE_PROBE = (Resolve-Path -LiteralPath $CacheProbe).Path
+        go test ./internal/rhyax '-run=^TestLivePrefixProbe$' -count=1 -v -timeout=3m
+        if ($LASTEXITCODE -ne 0) { throw 'Cache probe failed.' }
+        return
+    }
     if ($Mesh) {
+        $env:RHYAX_MESH_SCENARIO = if ($Basket) { 'basket' } else { 'mesh' }
         $env:RHYAX_MESH_TRIAL = (New-Item -ItemType Directory -Path ".local\api-lab\mesh-$PID-$(Get-Date -Format 'HHmmss')").FullName
         Write-Output "Mesh results in $env:RHYAX_MESH_TRIAL"
         go test ./internal/rhyax '-run=^TestLiveMesh$' -count=1 -v -timeout=60m
@@ -93,6 +105,8 @@ try {
     $env:DEEPSEEK_API_KEY = $previousKey
     $env:RHYAX_COLD_LIVE = $previousCold
     $env:RHYAX_MESH_TRIAL = $previousMesh
+    $env:RHYAX_MESH_SCENARIO = $previousScenario
+    $env:RHYAX_CACHE_PROBE = $previousProbe
     $env:RHYAX_COLD_ROOT = $previousRoot
     $env:RHYAX_COLD_VARIANT = $previousVariant
     $env:RHYAX_LIVE_REPLAY = $previousReplay

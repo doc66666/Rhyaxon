@@ -17,6 +17,86 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
+func TestDraftRepairFromChangedExpectations(t *testing.T) {
+	const src = "package acceptance\nimport \"testing\"\nfunc TestLeft(t *testing.T){t.Fatal(7)}\nfunc TestRight(t *testing.T){t.Fatal(9)}"
+	previous := []TestSpec{{Name: "TestLeft", Expect: "7"}, {Name: "TestRight", Expect: "9"}}
+	p := &Blueprint{Cases: append([]TestSpec(nil), previous...)}
+	if p.revisedDraft(src, previous) != nil {
+		t.Fatal("unchanged case matrix")
+	}
+	p.Cases[0].Expect = "11"
+	patch := p.revisedDraft(src, previous)
+	if patch == nil || !patch.Revised || len(patch.Functions) != 1 || patch.Functions[0].Name != "TestLeft" || patch.Cases[0].Expect != "11" {
+		t.Fatal(patch)
+	}
+	body := string(draftInput("repair-tests", patch, nil))
+	if strings.Contains(body, "compiler") || strings.Contains(body, "TestRight") {
+		t.Fatal(body)
+	}
+	out, err := patch.splice("func TestLeft(t *testing.T){t.Fatal(11)}")
+	if err != nil || out != strings.Replace(src, "Fatal(7)", "Fatal(11)", 1) {
+		t.Fatal(err, out)
+	}
+	p.SuiteHash = "locked"
+	if p.revisedDraft(src, previous) != nil {
+		t.Fatal("selected a locked case")
+	}
+	p.SuiteHash = ""
+	if p.revisedDraft(src, previous[:1]) != nil || p.revisedDraft(strings.Replace(src, "TestLeft", "TestRenamed", 1), previous) != nil {
+		t.Fatal("selected mismatched matrix")
+	}
+	for _, other := range []TestSpec{{Name: "TestRight", Expect: "10"}, {Name: "TestRight", Expect: "9", Covers: []string{"U1"}}, {Name: "TestRight", Expect: "9", Kind: "invalid"}, {Name: "TestNew", Expect: "9"}} {
+		p.Cases[1] = other
+		if p.revisedDraft(src, previous) != nil {
+			t.Fatal("structural or extensive change", other)
+		}
+	}
+}
+
+func TestDraftRepairPreservesOtherTestsAndRejectsUnsafeScopes(t *testing.T) {
+	const first = "func TestKeep(t *testing.T) { if api.X()!=1 { t.Fatal(1) } }"
+	const bad = "func TestBroken(t *testing.T) { if api.Y==0 { t.Fatal(2) } }"
+	const fixed = "func TestBroken(t *testing.T) { if api.Y()==0 { t.Fatal(2) } }"
+	const input = "package acceptance\nimport \"testing\"\nimport \"project.local/api\"\n" + first + "\n" + bad + "\n"
+	plan := Blueprint{Modules: []Module{{Name: "api", Contract: "package api"}}, Cases: []TestSpec{{Name: "TestKeep", Expect: "not part of correction"}, {Name: "TestBroken", Expect: "preserve this"}}}
+	for _, prefix := range []string{"acceptance/", "acceptance\\", "./acceptance/"} {
+		p := plan.draftRepair(input, prefix+"spec_test.go:5:37: mismatched type\n"+prefix+"spec_test.go:5:39: another")
+		if p == nil || len(p.Functions) != 1 {
+			t.Fatal("diagnostic selection", p)
+		}
+		body := string(draftInput("repair-tests", p, nil))
+		if strings.Contains(body, "TestKeep") || !strings.Contains(body, "TestBroken") || !strings.Contains(body, "preserve this") {
+			t.Fatal(body)
+		}
+		for _, response := range []string{first, fixed + "\n" + first, "import \"os\"\n" + fixed, "broken"} {
+			if _, err := p.splice(response); err == nil {
+				t.Fatal("accepted unexpected fragment")
+			}
+		}
+		out, err := renderDraft(&p, "testgen", "all", func(role, stage string) (string, error) {
+			if role != "repair-tests" {
+				t.Fatal(role)
+			}
+			return fixed, nil
+		})
+		if err != nil || out != strings.Replace(input, bad, fixed, 1) || p != nil {
+			t.Fatal(out, err)
+		}
+		if _, err := plan.validateTests(out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, diagnostic := range []string{"acceptance/spec_test.go:3:4: import", "other.go:5:30: x", "acceptance/spec_test.go:5:38: too many errors", "acceptance/spec_test.go:4:30: x\nacceptance/spec_test.go:5:31: y"} {
+		if plan.draftRepair(input, diagnostic) != nil {
+			t.Fatal(diagnostic)
+		}
+	}
+	plan.SuiteHash = "locked"
+	if plan.draftRepair(input, "acceptance/spec_test.go:5:34: x") != nil {
+		t.Fatal("frozen test changed")
+	}
+}
+
 func TestDesignWatchFollowsProgressAndStillCancelsStalls(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := &Engine{changed: make(chan struct{})}

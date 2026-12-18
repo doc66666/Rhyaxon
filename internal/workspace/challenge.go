@@ -8,13 +8,18 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
+	"path"
 	"slices"
+	"strconv"
 	"strings"
 )
+
+const CurrentProbeVersion = 1
 
 // These are observations on a fixed snapshot, not a coverage percentage.
 // A mutant counts only when it compiled and an actual test reported failure.
 type Strength struct {
+	ProbeVersion int               `json:"probeVersion,omitempty"`
 	DetectedBy   map[string]string `json:"detectedBy,omitempty"`
 	Killed       []string          `json:"killed,omitempty"`
 	Survived     []string          `json:"survived,omitempty"`
@@ -104,17 +109,106 @@ func indexedComparisons(file *ast.File) map[*ast.BinaryExpr]bool {
 }
 
 func (s *GoSnapshot) mutations() []mutation {
-	var out []mutation
+	active, _ := s.mutationPlan()
+	return active
+}
+
+// Recognise s[:len(k)] == k and its negation. Only expand a simple value
+// and a non-empty constant. Re-evaluating arbitrary calls can introduce a
+// second fault, and a runtime key may deliberately be empty.
+func slicePrefixMutation(b *ast.BinaryExpr) string {
+	if b.Op != token.EQL && b.Op != token.NEQ {
+		return ""
+	}
+	part, key := ast.Unparen(b.X), ast.Unparen(b.Y)
+	if _, ok := part.(*ast.SliceExpr); !ok {
+		part, key = key, part
+	}
+	s, ok := part.(*ast.SliceExpr)
+	if !ok || s.Low != nil || s.High == nil || s.Slice3 || identName(s.X) == "" {
+		return ""
+	}
+	size, ok := ast.Unparen(s.High).(*ast.CallExpr)
+	if !ok || len(size.Args) != 1 {
+		return ""
+	}
+	fn, ok := ast.Unparen(size.Fun).(*ast.Ident)
+	if !ok || fn.Name != "len" || fn.Obj != nil {
+		return ""
+	}
+	arg := ast.Unparen(size.Args[0])
+	var prefix string
+	switch k := key.(type) {
+	case *ast.BasicLit:
+		literal, ok := arg.(*ast.BasicLit)
+		if !ok || k.Kind != token.STRING || k.Value != literal.Value {
+			return ""
+		}
+		prefix = k.Value
+	case *ast.Ident:
+		id, ok := arg.(*ast.Ident)
+		if !ok || id.Obj == nil || id.Obj != k.Obj || id.Obj.Kind != ast.Con {
+			return ""
+		}
+		spec, ok := id.Obj.Decl.(*ast.ValueSpec)
+		if !ok || len(spec.Names) != 1 || len(spec.Values) != 1 {
+			return ""
+		}
+		lit, ok := ast.Unparen(spec.Values[0]).(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return ""
+		}
+		prefix = k.Name
+		key = lit
+	default:
+		return ""
+	}
+	raw, err := strconv.Unquote(key.(*ast.BasicLit).Value)
+	if err != nil || raw == "" || len(raw) > 128 {
+		return ""
+	}
+	neg := ""
+	if b.Op == token.NEQ {
+		neg = "!"
+	}
+	// No extra imports, including in modules that never used strings.
+	return fmt.Sprintf("(%sfunc(v,k string) bool { for i:=0;i+len(k)<=len(v);i++ { if v[i:i+len(k)]==k{return true} };return false }(%s,%s))", neg, identName(s.X), prefix)
+}
+
+// Keep replaced deletions available to offline controls for older receipts.
+// Only active faults enter the acceptance sample or count as detections.
+func (s *GoSnapshot) mutationPlan() (out, replaced []mutation) {
+	return s.versionedPlan(CurrentProbeVersion)
+}
+
+func (s *GoSnapshot) versionedPlan(version int) (out, replaced []mutation) {
+	var extra []mutation
+	sources := map[string]int{}
+	for _, name := range s.names {
+		if strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			sources[path.Dir(name)]++
+		}
+	}
 	for _, name := range s.names {
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
 		fs := token.NewFileSet()
-		file, err := parser.ParseFile(fs, name, s.src[name], parser.SkipObjectResolution)
+		mode := parser.SkipObjectResolution
+		if version >= 1 {
+			mode = 0 // Resolve same-file constants and shadowed builtins.
+		}
+		file, err := parser.ParseFile(fs, name, s.src[name], mode)
 		if err != nil {
 			continue
 		}
 		indexed := indexedComparisons(file)
+		// A sibling source can redefine even predeclared integer types.
+		var ordered map[*ast.BinaryExpr]*ast.BinaryExpr
+		if sources[path.Dir(name)] == 1 {
+			ordered = orderedComparisons(file)
+		}
+		probed := map[*ast.BinaryExpr]bool{}
 		var groups [][]string
 		ast.Inspect(file, func(n ast.Node) bool {
 			if st, ok := n.(*ast.StructType); ok {
@@ -128,13 +222,26 @@ func (s *GoSnapshot) mutations() []mutation {
 			}
 			return true
 		})
-		change := func(n ast.Node, replacement, label string) {
+		candidate := func(n ast.Node, replacement, label string) mutation {
 			pos := fs.PositionFor(n.Pos(), false)
-			out = append(out, mutation{name, fmt.Sprintf("%s:%d:%d %s", name, pos.Line, pos.Column, label), replacement, pos.Offset, fs.PositionFor(n.End(), false).Offset})
+			return mutation{name, fmt.Sprintf("%s:%d:%d %s", name, pos.Line, pos.Column, label), replacement, pos.Offset, fs.PositionFor(n.End(), false).Offset}
+		}
+		change := func(n ast.Node, replacement, label string) {
+			out = append(out, candidate(n, replacement, label))
+		}
+		invert := func(b *ast.BinaryExpr, label string) {
+			pos := fs.PositionFor(b.OpPos, false)
+			op := map[token.Token]string{token.LSS: ">", token.GTR: "<", token.EQL: "!=", token.NEQ: "=="}[b.Op]
+			out = append(out, mutation{name, fmt.Sprintf("%s:%d:%d %s", name, pos.Line, pos.Column, label), op, pos.Offset, pos.Offset + len(b.Op.String())})
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.BinaryExpr:
+				if version >= 1 {
+					if repl := slicePrefixMutation(x); repl != "" {
+						extra = append(extra, candidate(x, repl, "切片前缀放宽为任意位置匹配"))
+					}
+				}
 				// Ignore just one field of a compound identity check.
 				if x.Op != token.LAND && x.Op != token.LOR {
 					return true
@@ -152,13 +259,17 @@ func (s *GoSnapshot) mutations() []mutation {
 					if !ok || l.Sel.Name != r.Sel.Name {
 						continue
 					}
-					if indexed[b] {
-						pos := fs.PositionFor(b.OpPos, false)
-						op := "!="
-						if b.Op == token.NEQ {
-							op = "=="
+					if order := ordered[b]; order != nil {
+						replaced = append(replaced, candidate(b, "true", "忽略单项比较 "+l.Sel.Name))
+						// The same ordering helper may guard multiple equalities.
+						if order == b {
+							invert(b, "反转双向比较的相等判断 "+l.Sel.Name)
+						} else if !probed[order] {
+							probed[order] = true
+							invert(order, "反转排序比较 "+l.Sel.Name)
 						}
-						out = append(out, mutation{name, fmt.Sprintf("%s:%d:%d 反转索引键比较 %s", name, pos.Line, pos.Column, l.Sel.Name), op, pos.Offset, pos.Offset + 2})
+					} else if indexed[b] {
+						invert(b, "反转索引键比较 "+l.Sel.Name)
 					} else {
 						change(b, fmt.Sprint(x.Op == token.LAND), "忽略单项比较 "+l.Sel.Name)
 					}
@@ -224,36 +335,49 @@ func (s *GoSnapshot) mutations() []mutation {
 			return true
 		})
 	}
-	return out
+	return append(out, extra...), replaced
 }
 
 // Challenge runs entirely in disposable WASI snapshots. Never publish a
 // mutation, run unchecked host code or count compiler errors as detections.
 func (s *GoSnapshot) Challenge(ctx context.Context, baseline *Verification) (*Strength, error) {
+	return s.ReplayChallenge(ctx, baseline, CurrentProbeVersion)
+}
+
+// ReplayChallenge preserves the fault set for frozen receipts. Live
+// acceptance always uses Challenge, independent of input metadata.
+func (s *GoSnapshot) ReplayChallenge(ctx context.Context, baseline *Verification, version int) (*Strength, error) {
+	if version < 0 || version > CurrentProbeVersion {
+		return nil, errors.New("未知反例检查版本")
+	}
 	if !baseline.Passed() || baseline.Digest != s.Digest || len(s.modules) == 0 {
 		return nil, errors.New("反例检查需要相同快照的通过记录")
 	}
-	candidates := s.mutations()
+	candidates, _ := s.versionedPlan(version)
 	const limit = 8
-	result := &Strength{Truncated: len(candidates) > limit}
-	for _, m := range candidates[:min(len(candidates), limit)] {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	result := &Strength{ProbeVersion: version, Truncated: len(candidates) > limit}
+	candidates = candidates[:min(len(candidates), limit)]
+	results := make([]*Verification, len(candidates))
+	err := CheckBatch(ctx, len(candidates), func(ctx context.Context, i int) error {
+		m := candidates[i]
 		files := maps.Clone(s.src)
 		orig := files[m.name]
 		files[m.name] = []byte(string(orig[:m.start]) + m.replacement + string(orig[m.end:]))
 		trial, err := projectSnapshot(s.modules, files)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if trial.Digest == s.Digest || !maps.Equal(trial.Tests, s.Tests) {
-			return nil, errors.New("反例快照校验失败")
+			return errors.New("反例快照校验失败")
 		}
-		v, err := trial.Run(ctx)
-		if err != nil {
-			return nil, err
-		}
+		results[i], err = trial.Run(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i, m := range candidates {
+		v := results[i]
 		switch {
 		case v.Passed() && slices.Equal(v.Tests, baseline.Tests):
 			result.Survived = append(result.Survived, m.label)

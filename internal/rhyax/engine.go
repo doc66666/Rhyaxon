@@ -24,8 +24,10 @@ type Model interface {
 }
 
 type Input struct {
+	fastWriter                             bool
 	Network, Health                        string
 	needsSummary                           func() bool
+	debugInProgress                        func() bool
 	evidence                               bool
 	Unsandboxed                            bool
 	Home                                   string
@@ -55,9 +57,15 @@ type Input struct {
 }
 
 type job struct {
+	debugFailed           bool
+	debugReceipt          string
+	reworkMerge           bool
 	designWatch           *time.Timer
 	preflight             bool
 	reviewFailure         string
+	repeatedCases         []TestSpec
+	reviewRules           []Criterion
+	contradiction         string
 	guides                []string
 	scope                 *taskSpace
 	inspectFiles, missing []string
@@ -447,9 +455,11 @@ func (e *Engine) schedule() error {
 			continue
 		}
 		// Restored projects must pass the same independent checks as new ones.
-		if a := r.Acceptance; a != nil && a.Auto && r.Round > 0 && r.Phase == "review" && a.Latest.Passed() && !r.needsDebugRepair() {
+		cursor := e.deliveredThrough(t)
+		pendingDelivery := e.needsDelivery(t)
+		if a := r.Acceptance; a != nil && a.Auto && r.Round > 0 && r.Phase == "review" && !pendingDelivery && a.Latest.Passed() && !r.needsDebugRepair() {
 			strength := a.Latest.Strength
-			if strength == nil || a.ChallengeFor != len(e.requirements(t)) || a.Probe != nil || a.Draft != "" {
+			if strength == nil || strength.ProbeVersion != workspace.CurrentProbeVersion || a.ChallengeFor != len(e.requirements(t)) || a.Probe != nil || a.Draft != "" {
 				r.Phase = "verify"
 			} else if len(strength.Survived)+len(strength.Inconclusive) > 0 {
 				e.blockRelay(t, "仍有反例待核实，未标记完成")
@@ -458,12 +468,12 @@ func (e *Engine) schedule() error {
 		}
 		if a := r.Acceptance; r.Phase == "verify" && e.running[t.ID] == nil && a != nil {
 			v := &verificationJob{dir: a.Dir, locked: a.Locked, plan: a.Plan, draft: a.Draft, design: a.Auto && a.Plan == nil}
-			if a.Auto && a.Plan != nil && a.Locked != nil && a.Draft == "" && len(r.Inbox) > 0 {
-				v.added = uncoveredUpdates(a.Plan, e.requirements(t))
+			if a.Auto && a.Plan != nil && a.Locked != nil && a.Draft == "" && a.ContractGap == "" && len(r.Inbox) > 0 {
+				v.added = uncoveredUpdates(a.Plan, e.requirementsThrough(t, cursor))
 				v.design = len(v.added) > 0
 			}
 			v.supplement = a.Supplement
-			v.challenge = a.Auto && a.Plan != nil && r.Round > 0
+			v.challenge = a.Auto && a.Plan != nil && r.Round > 0 && !pendingDelivery
 			if v.challenge && a.Probe != nil && !v.design && a.Draft == "" {
 				v.design = true
 				v.gaps = a.Probe
@@ -489,7 +499,7 @@ func (e *Engine) schedule() error {
 			}
 			if v.design {
 				designing = true
-				v.required = e.requirements(t)
+				v.required = e.requirementsThrough(t, cursor)
 				if v.plan != nil && len(r.Inbox) > 0 && r.Team != nil {
 					for _, decision := range r.Team.Decisions {
 						v.rulings = append(v.rulings, decision.Ruling)
@@ -557,7 +567,13 @@ func (e *Engine) schedule() error {
 			lead := ""
 			var scope *taskSpace
 			var owned []string
+			parents := a.Parents
+			merge := false
 			if t := e.project(a.Relay); t != nil {
+				if heads := t.Relay.dependencyHeads(a); len(heads) > 0 {
+					parents = e.pool.ReworkParents(x.ID, a.Parents[0], heads)
+					merge = len(parents) > 1
+				}
 				scope = scopeFor(t, a.ID)
 				home = scope.Home
 				lead = t.Relay.Owner
@@ -595,7 +611,7 @@ func (e *Engine) schedule() error {
 					step += "\n你本人负责的模块按依赖顺序为 " + strings.Join(owned, "、") + "。先完成这些模块的实现，再为每个模块分别补齐自测。可用一条 go test -v 命令同时验证多个自有模块。用 read_file 读取其他模块的文件，勿在当前目录拼接其他成员的路径。"
 				}
 			}
-			launch = append(launch, &job{key: a.ID, epoch: a.Epoch, session: x.ID, parents: a.Parents, tags: a.Tags, images: a.Images, timer: a.Timer != "", goDir: goDir, modules: modules, initialProject: initialProject, scope: scope, ownedModules: owned,
+			launch = append(launch, &job{key: a.ID, epoch: a.Epoch, session: x.ID, parents: parents, reworkMerge: merge, tags: a.Tags, images: a.Images, timer: a.Timer != "", goDir: goDir, modules: modules, initialProject: initialProject, scope: scope, ownedModules: owned,
 				input: Input{Role: role, Home: home, Space: scope.describe(), TaskID: a.Relay, Lead: lead, Goal: a.Goal, Step: step, Workspace: e.state.Workspace, Quote: x.exchange(a.Quote), Preference: pref, Output: a.ID, Context: excerpt, MultiProject: len(modules) > 0}})
 			launch[len(launch)-1].input.Unsandboxed = a.Unsandboxed || scope != nil && scope.Unsandboxed
 			if len(owned) == 1 && !scope.Unsandboxed {
@@ -681,6 +697,16 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		return e.model.Generate(j.ctx, in)
 	}
 	if j.review {
+		if len(j.repeatedCases) > 0 {
+			rules, err := checkCaseRules(j.ctx, e.model, j.reviewRules, j.repeatedCases, in.Usage)
+			if err != nil {
+				return "", err
+			}
+			if !rules.OK {
+				j.contradiction = clip(workspace.Redact(rules.Problem), 430)
+				return "", nil
+			}
+		}
 		if in.Inspect && e.space != nil {
 			e.inspectionInput(j, &in)
 		}
@@ -710,7 +736,16 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		in.Stream = func(text string) { e.partial(j, text) }
 		return e.model.Generate(j.ctx, in)
 	}
-	t, err := e.pool.BeginManaged(j.session, j.key, workspace.Redact(in.Goal), j.tags, j.parents)
+	if e.space != nil {
+		if err := j.prepareModules(e.space); err != nil {
+			return "", err
+		}
+	}
+	begin := e.pool.BeginManaged
+	if j.reworkMerge {
+		begin = e.pool.BeginRework
+	}
+	t, err := begin(j.session, j.key, workspace.Redact(in.Goal), j.tags, j.parents)
 	if err != nil {
 		return "", err
 	}
@@ -729,11 +764,14 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		e.mu.Unlock()
 	}
 	in.needsSummary = t.NeedsSummary
+	if in.MultiProject && j.scope != nil && !j.scope.Unsandboxed {
+		in.debugInProgress = j.debugInProgress
+	}
 	in.Compact = func(summary string) (string, error) {
 		if err := t.Compact(workspace.Redact(summary)); err != nil {
 			return "", err
 		}
-		return t.History(), nil
+		return t.History() + j.projectChecklist() + j.debugReceipt, nil
 	}
 	if e.space != nil {
 		if j.initialProject && j.scope == nil {
@@ -782,6 +820,9 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 			}
 			if saveErr := t.RecordTool(workspace.Redact(label), workspace.Redact(body)); saveErr != nil {
 				return "", saveErr
+			}
+			if in.debugInProgress != nil && err == nil {
+				j.noteDebug(f, text)
 			}
 			return text, err
 		}

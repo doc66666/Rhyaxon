@@ -3,13 +3,144 @@ package rhyax
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
+
+func TestCaseAuditNoPriorVerdictOrImplementation(t *testing.T) {
+	clauses := []Criterion{{ID: "R1", Text: "original rule", Evidence: "prior model verdict", VerifiedBy: []string{"secret test"}}, {ID: "U2", Text: "amendment"}}
+	matrix := []TestSpec{{Name: "TestX", Expect: "proposed example", Covers: []string{"U2"}}}
+	for _, bad := range []string{`{"ok":true,"problem":"wrong"}`, `{}`, `{"ok":true,"contract":true}`, `{"ok":true}{}`} {
+		n := 0
+		result, err := checkCaseRules(t.Context(), draftModel(func(in Input) (string, error) {
+			n++
+			if in.Role != "case-audit" || in.Preference != "" || in.Context != "" || in.Tool != nil || in.Lead != "" || !strings.Contains(in.Goal, "original rule") || !strings.Contains(in.Goal, "amendment") || !strings.Contains(in.Goal, "proposed example") || strings.Contains(in.Goal, "prior model") || strings.Contains(in.Goal, "secret test") {
+				t.Fatal(in.Goal)
+			}
+			if n == 1 {
+				return bad, nil
+			}
+			return `{"ok":false,"problem":"conflicts with R1"}`, nil
+		}), clauses, matrix, nil)
+		if err != nil || result.OK || n != 2 || result.Problem != "conflicts with R1" {
+			t.Fatal(n, result, err)
+		}
+	}
+}
+
+func TestCaseAuditWireFormat(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []wireMessage
+			Format   map[string]string `json:"response_format"`
+			Tools    []json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) != 2 || !strings.Contains(req.Messages[0].Content, "JSON") || req.Format["type"] != "json_object" || len(req.Tools) > 0 {
+			t.Error("bad audit request", err)
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"ok\":true}"}}]}`)
+	}))
+	defer server.Close()
+	m, err := NewChatModel(server.URL, "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := checkCaseRules(t.Context(), m, nil, nil, nil)
+	if err != nil || !v.OK {
+		t.Fatal(v, err)
+	}
+}
+
+func TestRemapCaseIDsOnlyTouchesInvalidLinks(t *testing.T) {
+	v := &verificationJob{plan: &Blueprint{}, gaps: &workspace.Strength{}, added: []Criterion{{ID: "R4"}, {ID: "R14"}, {ID: "U18"}}}
+	const raw = `{"cases":[{"name":"TestChallengeA","kind":"integration","covers":["R4","U14"],"expect":"original"},{"name":"TestChallengeB","kind":"boundary","covers":["U18"],"expect":"untouched"}]}`
+	if _, err := v.extraCases(raw); !errors.Is(err, errUnknownClause) {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		reply string
+		ok    bool
+	}{
+		{`{"mappings":[{"name":"TestChallengeA","covers":["R4","R14"],"expect":"changed"}]}`, true},
+		{`{"mappings":[{"name":"TestChallengeA","covers":["R14"]}]}`, false},
+		{`{"mappings":[{"name":"TestChallengeB","covers":["R4","R14"]}]}`, false},
+		{`{"mappings":[{"name":"TestChallengeA","covers":["R4","U14"]}]}`, false},
+		{`{"mappings":[]}`, false},
+	} {
+		got, err := v.remapCases(raw, func(rows []TestSpec) (string, error) {
+			if len(rows) != 1 || rows[0].Name != "TestChallengeA" {
+				t.Fatal(rows)
+			}
+			input := supplementInput("map-cases", map[string]any{"mapAllowed": v.added, "mapCases": rows, "tests": "no source", "risks": "no prior findings"}, v.plan)
+			if len(input) != 2 || input["cases"] == nil || input["allowed"] == nil {
+				t.Fatal(input)
+			}
+			return tc.reply, nil
+		})
+		if (err == nil) != tc.ok {
+			t.Fatal(tc, err)
+		}
+		if tc.ok && (got[0].Expect != "original" || got[1].Expect != "untouched" || strings.Join(got[0].Covers, ",") != "R4,R14" || got[1].Covers[0] != "U18") {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestSupplementSeparatesPlanningWritingAndAudit(t *testing.T) {
+	frozen := &Blueprint{
+		Modules:   []Module{{Name: "api", Contract: "func Measure() int"}},
+		Cases:     []TestSpec{{Name: "TestLocked", Expect: "frozen expectation"}},
+		SuiteHash: "old digest",
+	}
+	delta := &Blueprint{Modules: frozen.Modules, Cases: []TestSpec{{Name: "TestChanged", Expect: "current expectation"}}}
+	data := map[string]any{
+		"requirements": "original", "updates": "new user requirement", "publicAdditions": "Measure",
+		"design": delta, "batch": "audit only", "feedback": "rejected plan", "previousCases": "rejected cases",
+		"revision": "planner only", "testFunctions": []string{"TestChanged"},
+	}
+	for _, role := range []string{"update-cases", "challenge-cases"} {
+		p := supplementInput(role, data, frozen)
+		buf, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := string(buf)
+		for _, key := range []string{"original", "new user requirement", "TestLocked", "func Measure", "rejected plan", "rejected cases"} {
+			if !strings.Contains(body, key) {
+				t.Fatalf("%s missing %s", role, key)
+			}
+		}
+		for _, key := range []string{"frozen expectation", "old digest", "audit only", "TestChanged"} {
+			if strings.Contains(body, key) {
+				t.Fatalf("%s leaked %s", role, key)
+			}
+		}
+	}
+	fresh := supplementInput("update-tests", data, frozen)
+	if fresh["design"] != delta || fresh["feedback"] != nil || fresh["previousCases"] != nil || fresh["batch"] != nil || fresh["testFunctions"] == nil {
+		t.Fatal(fresh)
+	}
+	data["tests"] = "source to correct"
+	data["feedback"] = "compiler error"
+	retry := supplementInput("update-tests", data, frozen)
+	if retry["feedback"] != "compiler error" || retry["tests"] != "source to correct" || retry["batch"] != nil {
+		t.Fatal(retry)
+	}
+	review := supplementInput("spec-audit", data, frozen)
+	if review["batch"] != "audit only" || review["tests"] != "source to correct" || review["feedback"] != nil || review["design"] != delta {
+		t.Fatal(review)
+	}
+	if data["revision"] != "planner only" || data["feedback"] != "compiler error" || frozen.Cases[0].Expect != "frozen expectation" {
+		t.Fatal("mutated shared plan")
+	}
+}
 
 func TestIncrementRequiresIndependentCoverage(t *testing.T) {
 	p := &Blueprint{Cases: []TestSpec{{Name: "TestOld", Covers: []string{"U1"}}}}

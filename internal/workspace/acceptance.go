@@ -12,12 +12,40 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
 )
+
+// CheckBatch runs independent disposable snapshots with at most two
+// compilers per batch. Callers write disjoint slots, then reduce in input
+// order. Never publish partial results, even when the parent is cancelled.
+func CheckBatch(ctx context.Context, count int, check func(context.Context, int) error) error {
+	batch, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var wg sync.WaitGroup
+	var next atomic.Int64
+	for range min(count, 2) {
+		wg.Go(func() {
+			for batch.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= count {
+					return
+				}
+				if err := check(batch, i); err != nil {
+					cancel(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return context.Cause(batch)
+}
 
 // Verification is collected by the runtime. A model cannot submit a verdict.
 type Verification struct {

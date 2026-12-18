@@ -46,13 +46,16 @@ type Session struct {
 }
 
 type Usage struct {
-	CacheHit  int `json:"cacheHit,omitempty"`
-	CacheMiss int `json:"cacheMiss,omitempty"`
-	Summaries int `json:"summaries,omitempty"`
-	Fallbacks int `json:"fallbacks,omitempty"`
-	Calls     int `json:"calls"`
-	Tokens    int `json:"tokens"`
-	Reported  int `json:"reported"`
+	CacheHit      int `json:"cacheHit,omitempty"`
+	CacheMiss     int `json:"cacheMiss,omitempty"`
+	Summaries     int `json:"summaries,omitempty"`
+	SummaryTokens int `json:"summaryTokens,omitempty"`
+	SummaryHit    int `json:"summaryHit,omitempty"`
+	SummaryMiss   int `json:"summaryMiss,omitempty"`
+	Fallbacks     int `json:"fallbacks,omitempty"`
+	Calls         int `json:"calls"`
+	Tokens        int `json:"tokens"`
+	Reported      int `json:"reported"`
 }
 
 type Message struct {

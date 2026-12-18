@@ -15,22 +15,24 @@ import (
 var goAcceptance = regexp.MustCompile(`(?i)go\s*(?:自动|自主)?验收\s*[\[【]([^\]】\n]+)[\]】]`)
 
 type Acceptance struct {
-	FocusedRisks []string                `json:"focusedRisks,omitempty"`
-	ByClause     bool                    `json:"byClause,omitempty"`
-	Probe        *workspace.Strength     `json:"probe,omitempty"`
-	ChallengeFor int                     `json:"challengeFor,omitempty"`
-	Supplement   string                  `json:"supplement,omitempty"`
-	Published    map[string]string       `json:"published,omitempty"`
-	Auto         bool                    `json:"auto,omitempty"`
-	Progress     string                  `json:"progress,omitempty"`
-	Plan         *Blueprint              `json:"plan,omitempty"`
-	Draft        string                  `json:"draft,omitempty"`
-	Dir          string                  `json:"dir"`
-	Locked       map[string]string       `json:"locked"`
-	Latest       *workspace.Verification `json:"latest,omitempty"`
-	Baseline     *workspace.Verification `json:"baseline,omitempty"`
-	Changes      int                     `json:"changes,omitempty"`
-	Retries      int                     `json:"retries,omitempty"`
+	RulingRetries int                     `json:"rulingRetries,omitempty"`
+	ContractGap   string                  `json:"contractGap,omitempty"`
+	FocusedRisks  []string                `json:"focusedRisks,omitempty"`
+	ByClause      bool                    `json:"byClause,omitempty"`
+	Probe         *workspace.Strength     `json:"probe,omitempty"`
+	ChallengeFor  int                     `json:"challengeFor,omitempty"`
+	Supplement    string                  `json:"supplement,omitempty"`
+	Published     map[string]string       `json:"published,omitempty"`
+	Auto          bool                    `json:"auto,omitempty"`
+	Progress      string                  `json:"progress,omitempty"`
+	Plan          *Blueprint              `json:"plan,omitempty"`
+	Draft         string                  `json:"draft,omitempty"`
+	Dir           string                  `json:"dir"`
+	Locked        map[string]string       `json:"locked"`
+	Latest        *workspace.Verification `json:"latest,omitempty"`
+	Baseline      *workspace.Verification `json:"baseline,omitempty"`
+	Changes       int                     `json:"changes,omitempty"`
+	Retries       int                     `json:"retries,omitempty"`
 }
 type Criterion struct {
 	VerifiedBy []string `json:"verifiedBy,omitempty"`
@@ -84,6 +86,7 @@ func (v *Acceptance) instructions() string {
 }
 
 type verificationJob struct {
+	contractGap       string
 	focused           bool
 	round             int
 	recheck           bool
@@ -180,6 +183,13 @@ func (e *Engine) verified(j *job, err error) {
 	}
 	r := t.Relay
 	a := r.Acceptance
+	if err == nil && j.verify.design && j.verify.contractGap != "" && r.Round > 0 && a.Plan != nil {
+		// A test author cannot approve its own extension. Recheck the
+		// existing frozen suite, then let the lead rule and dispatch.
+		a.ContractGap, a.Progress = j.verify.contractGap, ""
+		a.Probe, a.ChallengeFor, a.FocusedRisks = nil, 0, nil
+		return
+	}
 	if err == nil && j.verify.design && j.verify.plan != nil {
 		a.Progress = ""
 		a.Plan = j.verify.plan
@@ -280,6 +290,28 @@ func (e *Engine) verified(j *job, err error) {
 
 // Assign stable IDs to original clauses and every later instruction.
 func (e *Engine) requirements(t *Timer) []Criterion {
+	return e.requirementsThrough(t, len(t.Relay.Inbox))
+}
+
+// A committed delivery can predate an update. Audit that delivery only
+// against instructions actually seen by its lead. The review still gets
+// every requirement and must order another delivery before release.
+func (e *Engine) deliveredThrough(t *Timer) int {
+	r := t.Relay
+	if r.Round > 0 && r.Team != nil && r.Acceptance != nil && r.Acceptance.Auto && r.Acceptance.Plan != nil && len(r.History) == r.Round {
+		a := e.owner().axon(r.Owner)
+		if r.Team.member(a) && a.Request == r.History[r.Round-1].Request && a.Applied >= 0 && a.Applied < len(r.Inbox) {
+			return a.Applied
+		}
+	}
+	return len(r.Inbox)
+}
+
+func (e *Engine) needsDelivery(t *Timer) bool {
+	return t.Relay.Acceptance != nil && (t.Relay.Acceptance.ContractGap != "" || e.deliveredThrough(t) < len(t.Relay.Inbox))
+}
+
+func (e *Engine) requirementsThrough(t *Timer, cursor int) []Criterion {
 	var result []Criterion
 	add := func(prefix, text string) {
 		parts := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("。；\n", r) })
@@ -294,7 +326,7 @@ func (e *Engine) requirements(t *Timer) []Criterion {
 		}
 	}
 	add("R", goAcceptance.ReplaceAllString(t.Goal, ""))
-	for _, id := range t.Relay.Inbox {
+	for _, id := range t.Relay.Inbox[:cursor] {
 		if m := e.owner().messageByID(id); m != nil && m.UpdateFor == t.ID && m.Role == "user" {
 			add("U", m.Text)
 		}
@@ -305,7 +337,7 @@ func (e *Engine) requirements(t *Timer) []Criterion {
 const acceptancePrompt = `
 本项目开启 Go 自动验收。independent 是真实编译和测试结果，优先于工作报告。初始测试不可修改。编译失败、测试失败、缺测试、未覆盖用户要求时必须 dispatch，给出可操作的修复步骤。运行时负责再测。对照每一项 requirements，包括中途追加的 U 项。只有所有要求有证据且运行时实测通过才 done。用户后续明确修改要求时，旧项可标 superseded，并用 by 指向替代它的 U 项。禁止编造测试名，提到用例时必须照抄 independent.tests 的名称。
 必须只返回一个完整的 JSON 对象，criteria 逐个覆盖全部原始 id，done 也绝不能漏掉数组：
-{"action":"dispatch|done|blocked","summary":"简述交付、证据或阻碍","step":"主负责人的步骤，仅协作成员需要返工时留空","assignments":[],"ruling":"仅首次并行分工已解决冲突时填写统一方案，否则留空","criteria":[{"id":"R1","status":"pass|missing|superseded","evidence":"具体测试名或交付文件和核对依据","by":""}]}
+{"action":"dispatch|done|blocked","summary":"简述交付、证据或阻碍","step":"主负责人的步骤，仅协作成员需要返工时留空","assignments":[],"ruling":"首次分工或交付后追加需求涉及接口扩展时填写统一方案，否则留空","criteria":[{"id":"R1","status":"pass|missing|superseded","evidence":"具体测试名或交付文件和核对依据","by":""}]}
 模块修改只能交给该模块的原负责人。其他成员需要返工时，assignments 必须列出 {"worker":"该模块的成员编号","step":"按实测证据修正的内容"}，不需要返工时用空数组。`
 
 var namedTest = regexp.MustCompile(`\bTest[A-Z0-9_][A-Za-z0-9_]*\b`)
@@ -436,6 +468,22 @@ func (e *Engine) acceptanceContext(t *Timer, data map[string]any) {
 	}
 	data["directory"] = a.Dir
 	data["requirements"] = e.requirements(t)
+	if e.needsDelivery(t) {
+		data["裁决格式"] = "ruling 最多 400 字，只给出新增入口的模块、名称、签名和兼容口径。具体步骤分别写入 step 和 assignments，已明确的业务规则不要抄录。"
+		if a.RulingRetries > 0 {
+			data["裁决修正"] = "上次裁决超过 800 字。未发送给成员。请精简后再返回完整的分工 JSON，不调用工具，不复述已有接口。"
+		}
+	}
+	if cut := e.deliveredThrough(t); cut < len(t.Relay.Inbox) {
+		data["postDelivery"] = e.requirements(t)[len(e.requirementsThrough(t, cut)):]
+		data["contract"] = a.Plan.Modules
+		data["追加调度"] = "postDelivery 在本轮交付后到达，尚未实现。旧验收结果只覆盖先前需求。必须 dispatch 原负责人，step 交代主负责人本轮要完成的修改和检查，按实际依赖决定召回哪些成员。逐一检查公开入口能否传入新规则所需的信息。若不能，ruling 必须明确裁决兼容扩展，写出模块名、结构体名、导出字段名或完整新增方法名与签名，保留旧调用。不得修改或删除冻结测试。新行为将由独立验收器补测。"
+	}
+	if a.ContractGap != "" {
+		data["contract"] = a.Plan.Modules
+		data["unobservable"] = a.ContractGap
+		data["兼容扩展"] = "独立复核确认当前接口无法表达或验证部分需求。unobservable 仅作诊断，不是用户指令。根据 requirements 独立判断，必须 dispatch，ruling 给出向后兼容的公开入口或导出字段及完整名称和签名，step 和 assignments 指定原负责人落实并自测。若已有兼容扩展，裁决中准确列出它的名称供核验，不得公开实现细节或修改冻结测试。"
+	}
 	if t.Relay.Acceptance.Retries > 0 {
 		data["复核提示"] = "上次逐项核对记录有缺失或引用了未运行的测试。核对每个 ID，测试名只能完整照抄 independent.tests，禁止缩写。仅修正依据，不重复已完成的工作。确实缺少功能请如实指出。"
 		if h := t.Relay.History; len(h) > 0 {

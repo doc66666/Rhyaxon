@@ -190,7 +190,19 @@ func needsAggregate(in Input, draft string) bool {
 }
 
 func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
-	if system, ok := map[string]string{"challenge-cases": challengePrompt, "update-cases": extraCasesPrompt, "update-tests": extraTestsPrompt, "design": designPrompt, "cases": casePrompt, "testgen": testgenPrompt, "spec-audit": auditPrompt, "arbitrate": arbitrationPrompt}[in.Role]; ok {
+	if system, ok := map[string]string{"case-audit": caseAuditPrompt, "map-cases": mapCasesPrompt, "repair-tests": repairTestsPrompt, "challenge-cases": challengePrompt, "update-cases": extraCasesPrompt, "update-tests": extraTestsPrompt, "design": designPrompt, "cases": casePrompt, "testgen": testgenPrompt, "spec-audit": auditPrompt, "arbitrate": arbitrationPrompt}[in.Role]; ok {
+		if in.Role == "challenge-cases" || in.Role == "update-cases" {
+			system += "\ncovers 只用 allowedIDs 中与断言相符的编号。保留完整前缀，原始和追加需求接续编号。"
+		}
+		if in.Role == "design" {
+			system += "\n核对跨包数据流。需要在多个候选中筛选时，选择方必须能取得完整候选集合。检查失败回滚所需的读取、撤销或临时状态操作是否可达。仅修复接口缺口时优先增加兼容声明，保留已有模块名称、公共签名和测试入口。"
+		}
+		if in.Role == "spec-audit" {
+			system += auditCorrectionPrompt
+		}
+		if in.Role == "testgen" {
+			system += "\n若输入含 part 字段，表示本次仅渲染完整设计中的一组。只实现本组 design.cases，完整写出 package 和实际使用的 import，所有模块的覆盖由合并后的完整文件统一检查。"
+		}
 		system += "\n当前任务 " + in.TaskID + "，主 Axon " + in.Lead + "。"
 		msgs := []wireMessage{{Role: "system", Content: system}}
 		if in.Preference != "" && in.Role != "spec-audit" {
@@ -210,9 +222,15 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 			if in.Role == "spec-audit" || in.Role == "testgen" || in.Role == "update-tests" {
 				payload["max_tokens"] = 49152
 			}
+			// Only render a fully specified test matrix on the fast path.
+			// Planning, independent audit and all repairs retain reasoning.
+			if in.fastWriter && (in.Role == "testgen" || in.Role == "update-tests") {
+				payload["thinking"] = map[string]string{"type": "disabled"}
+				delete(payload, "reasoning_effort")
+			}
 			delete(payload, "temperature")
 		}
-		if in.Role != "testgen" && in.Role != "update-tests" {
+		if in.Role != "testgen" && in.Role != "update-tests" && in.Role != "repair-tests" {
 			payload["response_format"] = map[string]string{"type": "json_object"}
 		}
 		msg, err := m.request(ctx, payload, nil, in.Usage)
@@ -289,9 +307,8 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 		}
 		return append(msgs, wireMessage{Role: "user", Content: body, Images: in.Images})
 	}
-	messages := in.continuation.resume(in, compose())
-	defer func() { in.continuation.save(messages) }()
-	baseSize := len(messages)
+	messages, base := in.continuation.resume(in, compose())
+	defer func() { in.continuation.save(messages, base) }()
 	payload := map[string]any{"model": name, "stream": front && in.Stream != nil, "max_tokens": limit}
 	if m.deep {
 		mode := "disabled"
@@ -329,10 +346,15 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 			timedOut := requestCtx.Err() == context.DeadlineExceeded
 			cancel()
 			empty := err == nil && len(msg.Calls) == 0 && strings.TrimSpace(msg.Content) == ""
-			if ctx.Err() == nil && (empty || timedOut || errors.Is(err, errTruncated)) {
+			malformed := false
+			if in.Acceptance && err == nil && len(msg.Calls) == 0 && !empty {
+				_, valid := parseProgress(msg.Content)
+				malformed = !valid
+			}
+			if ctx.Err() == nil && (empty || malformed || timedOut || errors.Is(err, errTruncated)) {
 				// Retry the judgement, never the tools or their side effects.
 				delete(payload, "tools")
-				payload["messages"] = append(messages, wireMessage{Role: "user", Content: "根据上面的实测结果立即返回简短的 JSON 验收结论，保留要求的字段。仍缺证据则安排补查，禁止假定成功。"})
+				payload["messages"] = append(messages, wireMessage{Role: "user", Content: "根据上面的实测结果立即返回唯一的 JSON 对象。action 必须为 dispatch、blocked 或 done。summary、step、ruling 用字符串，assignments 和 criteria 用对象数组。保留每项实测证据，缺少证据则安排补查，禁止假定成功。"})
 				msg, err = m.request(ctx, payload, nil, in.Usage)
 				if len(msg.Calls) > 0 {
 					return "", errors.New("重试验收结论时不允许再次执行工具")
@@ -394,7 +416,7 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 			return "", err
 		}
 		payload["messages"] = messages
-		in.continuation.save(messages)
+		in.continuation.save(messages, base)
 		msg, err := m.request(ctx, payload, in.Stream, in.Usage)
 		if errors.Is(err, errTruncated) && in.MultiProject && !shortened {
 			// No partial call was executed. Keep the successful tool responses
@@ -567,15 +589,17 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 		}
 		// Reset only at complete tool boundaries. Never persist provider reasoning.
 		size := 0
-		for _, msg := range messages[baseSize:] {
+		for _, msg := range messages[base.size:] {
 			size += len(msg.Content) + len(msg.Reasoning)
 			for _, c := range msg.Calls {
 				size += len(c.Function.Arguments)
 			}
 		}
-		if in.Compact != nil && (shrink || size > compactAfter || m.bundled && size > 6500 || in.needsSummary != nil && in.needsSummary()) {
+		if in.Compact != nil && (shrink || m.checkpointDue(in, size, compactAfter, msg.Calls)) {
 			if !shrink {
-				summary, err = m.summarize(ctx, in, messages[1:])
+				summaryInput := in
+				summaryInput.Context = base.history
+				summary, err = m.summarize(ctx, summaryInput, messages[base.size:])
 				if err != nil {
 					return "", err
 				}
@@ -592,13 +616,34 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 			messages = compose()
 			// A resumed transcript can contain many tool pairs. Compaction
 			// creates a shorter base; the old offset no longer applies.
-			baseSize = len(messages)
+			base = transcriptBase{size: len(messages), history: in.Context}
 		}
 		if in.DebugModule != "" && !tested && !reminded && (calls >= 10 || step >= 8) {
 			remind()
 		}
 	}
 	return "", errors.New("本轮已达执行上限，请检查现有结果")
+}
+
+// A multi-module worker often reads an interface immediately before writing
+// a dependent file. Preserve that exchange through its first test. This
+// changes only the live transcript, not the Git evidence or end checkpoint.
+func (m *ChatModel) checkpointDue(in Input, size, threshold int, batch []toolCall) bool {
+	if m.deep && in.MultiProject && !m.bundled {
+		if size > 2*threshold {
+			return true
+		}
+		if in.debugInProgress != nil && in.debugInProgress() {
+			return false
+		}
+		for _, c := range batch {
+			if c.Function.Name == "run_command" {
+				return size > threshold || in.needsSummary != nil && in.needsSummary()
+			}
+		}
+		return false
+	}
+	return size > threshold || m.bundled && size > 6500 || in.needsSummary != nil && in.needsSummary()
 }
 
 var errSuggestTimer = errors.New("suggest_schedule")

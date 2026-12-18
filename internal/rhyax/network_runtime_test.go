@@ -12,6 +12,7 @@ import (
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
 type rankFunc func(context.Context, c.MemoryQuery) ([]string, error)
@@ -114,7 +115,7 @@ func TestSemanticBoundary(t *testing.T) {
 					}
 					return "retained", nil
 				}})
-			if err != nil || result != "done" || usage.Calls != 3 || !fail && (usage.CacheHit != 21 || usage.CacheMiss != 10 || usage.Summaries != 1) || fail && usage.Fallbacks != 1 {
+			if err != nil || result != "done" || usage.Calls != 3 || !fail && (usage.CacheHit != 21 || usage.CacheMiss != 10 || usage.Summaries != 1 || usage.SummaryTokens != 35 || usage.SummaryHit != 21 || usage.SummaryMiss != 10 || usage.Tokens != 35) || fail && (usage.Fallbacks != 1 || usage.SummaryTokens != 0) {
 				t.Fatal(result, err, usage)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
@@ -123,6 +124,162 @@ func TestSemanticBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestTruncatedSummaryRetriesOnlyReadOnlyRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p struct {
+			Tools    []any
+			Messages []wireMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil || len(p.Tools) != 0 || len(p.Messages) < 2 {
+			t.Error("unsafe summary recovery")
+			return
+		}
+		if len(p.Messages) == 2 {
+			fmt.Fprint(w, `{"usage":{"total_tokens":110,"prompt_cache_miss_tokens":100},"choices":[{"finish_reason":"length","message":{"content":"unfinished"}}]}`)
+			return
+		}
+		fmt.Fprint(w, `{"usage":{"total_tokens":112,"prompt_cache_hit_tokens":98,"prompt_cache_miss_tokens":7},"choices":[{"message":{"content":"correct"}}]}`)
+	}))
+	defer srv.Close()
+	model, err := NewChatModel(srv.URL, "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var u Usage
+	out, err := model.summarize(t.Context(), Input{Goal: "task", Usage: &u}, nil)
+	if err != nil || out != "correct" || u.Calls != 2 || u.Reported != 2 || u.Tokens != 222 || u.SummaryTokens != 222 || u.SummaryHit != 98 || u.SummaryMiss != 107 || u.Fallbacks != 0 || u.Summaries != 1 {
+		t.Fatal(err, out, u)
+	}
+}
+
+func TestProjectPreparationAndCheckpoint(t *testing.T) {
+	w, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	j := job{ctx: t.Context(), initialProject: true, ownedModules: []string{"logic", "ledger"}, scope: &taskSpace{Home: "A1/T1", Source: map[string]string{"logic": "A1/T1", "ledger": "A1/T1", "peer": "A2/T1"}}}
+	if err := j.prepareModules(w); err != nil {
+		t.Fatal(err)
+	}
+	if !w.Exists("A1/T1/logic") || !w.Exists("A1/T1/ledger") || w.Exists("A2/T1") {
+		t.Fatal("directories outside assignment or missing")
+	}
+	if hint := j.scope.describe(); !strings.Contains(hint, "go test -v ./ledger/... ./logic/...") || strings.Contains(hint, "./peer/...") {
+		t.Fatal(hint)
+	}
+	j.outputs = map[string]string{"alias": "A1/T1/logic/main.go", "actual": "A1/T1/logic/main.go", "debug": "A1/T1/ledger/debug_test.go", "peer": "A2/T1/peer/main.go"}
+	progress := j.projectChecklist()
+	if strings.Count(progress, "logic/main.go") != 1 || !strings.Contains(progress, "未见源码写入的模块：[ledger]") || !strings.Contains(progress, "未见自测写入的模块：[logic]") || strings.Contains(progress, "peer") {
+		t.Fatal(progress)
+	}
+	j.ownedModules = []string{"peer"}
+	if err := j.prepareModules(w); err == nil || w.Exists("A1/T1/peer") {
+		t.Fatal("created unassigned module")
+	}
+}
+
+func TestProjectCheckpointDefersPartialAndFailingDebug(t *testing.T) {
+	j := &job{initialProject: true, scope: &taskSpace{Home: "A1/T1"}, ownedModules: []string{"api", "lib"}, outputs: map[string]string{"a": "A1/T1/api/main.go", "b": "A1/T1/api/debug_test.go", "c": "A1/T1/lib/main.go"}}
+	m := ChatModel{deep: true}
+	in := Input{MultiProject: true, debugInProgress: j.debugInProgress}
+	test := functionCall{Name: "run_command", Arguments: `{"command":"go test ./..."}`}
+	batch := []toolCall{{Function: test}}
+	if m.checkpointDue(in, 55000, 48000, batch) {
+		t.Fatal("lost history before all owned tests were written")
+	}
+	j.outputs["d"] = "A1/T1/lib/debug_test.go"
+	if !m.checkpointDue(in, 55000, 48000, batch) {
+		t.Fatal("missed complete boundary")
+	}
+	j.noteDebug(test, "exit 1\n--- FAIL: TestCase\n    debug_test.go:19: expected value\nnot a diagnostic")
+	if m.checkpointDue(in, 55000, 48000, batch) || !m.checkpointDue(in, 97000, 48000, batch) || !strings.Contains(j.debugReceipt, "debug_test.go:19") || strings.Contains(j.debugReceipt, "not a diagnostic") {
+		t.Fatal("unbounded or missing failure context")
+	}
+	j.noteDebug(functionCall{Name: "edit_file"}, "ok")
+	if j.debugReceipt != "" || !j.debugInProgress() {
+		t.Fatal("stale diagnostic")
+	}
+	j.noteDebug(test, "exit 0\nok  project.local/api\n")
+	if !m.checkpointDue(in, 55000, 48000, batch) || !strings.Contains(j.debugReceipt, "project.local/api") {
+		t.Fatal("passing receipt lost")
+	}
+}
+
+func TestProjectCheckpointPreservesReadToWriteWindow(t *testing.T) {
+	m := ChatModel{deep: true}
+	in := Input{MultiProject: true, needsSummary: func() bool { return true }}
+	command := func(name string) []toolCall { return []toolCall{{Function: functionCall{Name: name}}} }
+	for _, name := range []string{"list_files", "read_file", "write_file", "edit_file"} {
+		if m.checkpointDue(in, 55000, 48000, command(name)) || !m.checkpointDue(in, 96001, 48000, command(name)) {
+			t.Fatalf("bad checkpoint boundary for %s", name)
+		}
+	}
+	if !m.checkpointDue(in, 55000, 48000, command("run_command")) {
+		t.Fatal("missed debugging boundary")
+	}
+	in.needsSummary = nil
+	if m.checkpointDue(in, 500, 48000, command("run_command")) {
+		t.Fatal("nothing to summarize")
+	}
+	m.deep = false
+	if !m.checkpointDue(in, 55000, 48000, command("read_file")) {
+		t.Fatal("changed other providers' context budgets")
+	}
+	r := Relay{Round: 2, Step: "implement missing module", Members: []Contribution{{Worker: "A2"}}, Acceptance: &Acceptance{Auto: true, Plan: &Blueprint{}}, History: []RoundReceipt{{Files: []string{"A1/T1/lib/api.go"}}}}
+	step := r.instruction()
+	if !strings.Contains(step, "implement missing module") || !strings.Contains(step, "A1/T1/lib/api.go") || strings.Contains(step, "先 read_file 核对当前内容") {
+		t.Fatal(step)
+	}
+}
+
+func TestResumedSummaryUsesSingleCopyOfToolEvidence(t *testing.T) {
+	// Two sub-threshold tool exchanges separated by a steer exceed the
+	// budget together. The pool preview of the first must not be sent twice.
+	var n int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body struct{ Messages []wireMessage }
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		n++
+		switch n {
+		case 1, 3:
+			fmt.Fprintf(w, `{"choices":[{"message":{"tool_calls":[{"id":"r%d","type":"function","function":{"name":"read_file","arguments":"{}"}}]}}]}`, n)
+		case 4:
+			content := body.Messages[1].Content
+			for _, marker := range []string{"ORIGINAL", "FIRST", "SECOND", "CHANGE"} {
+				if strings.Count(content, marker) != 1 {
+					t.Errorf("expected one copy of %s", marker)
+				}
+			}
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"saved"}}]}`)
+		default:
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"ok"}}]}`)
+		}
+	}))
+	defer server.Close()
+	model, err := NewChatModel(server.URL, "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := Input{Role: "execute", Goal: "work", Context: "ORIGINAL", continuation: &continuation{}, Usage: &Usage{},
+		Compact: func(text string) (string, error) { return text, nil },
+		Tool:    func(context.Context, functionCall) (string, error) { return "FIRST" + strings.Repeat("甲", 4400), nil }}
+	if _, err := model.Generate(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	in.Context += "\nread_file a · FIRST preview"
+	in.Guidance = "CHANGE"
+	in.Tool = func(context.Context, functionCall) (string, error) {
+		return "SECOND" + strings.Repeat("乙", 4400), nil
+	}
+	if _, err := model.Generate(t.Context(), in); err != nil || in.Usage.Summaries != 1 {
+		t.Fatal("lost prior tool budget after a steer", err, in.Usage)
 	}
 }
 

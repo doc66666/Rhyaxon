@@ -73,7 +73,19 @@ func (s *taskSpace) describe() string {
 	b := "你的任务目录 " + s.Home + "/。裸文件名属于自己的任务目录。可互读的任务目录 " + strings.Join(s.Roots, "/、") + "/。读取他人成果须带完整相对路径。仅能修改自己的文件。run_command 使用 " + sandbox.Shell + "。工作目录为自己的任务副本，RHYAX_TASKS 下可读同任务成果。每次启动独立，禁止联网。不要先检查环境、版本或运行 dir，查目录用 list_files。不要在测试命令后追加 echo 或其他命令，退出码由运行时提供。仅成功命令对自己目录中普通文本的新增和修改按文件规则写回，删除、二进制和临时文件不写回。"
 	if len(s.Source) > 0 {
 		mapping, _ := json.Marshal(s.Source)
-		b += " 模块归属 " + string(mapping) + "。按 模块名/文件名.go 读写，运行时按归属定位并在全部成员结束后汇集到 " + s.Project + "。只实现自己的模块。"
+		b += " 模块归属 " + string(mapping) + "。业务模块统一用 模块名/文件名.go 读写，包括读取依赖。运行时自动定位负责人。" + s.Project + " 仅是收工后的汇集目录，不要查找该目录、探查环境或改用其他路径重复读取。只实现自己的模块。"
+		if !s.Unsandboxed {
+			var local []string
+			for mod, owner := range s.Source {
+				if owner == s.Home {
+					local = append(local, "./"+mod+"/...")
+				}
+			}
+			slices.Sort(local)
+			if len(local) > 0 {
+				b += " 开发阶段本人的完整自测命令为 go test -v " + strings.Join(local, " ") + " 。其他成员的模块挂载为依赖，不在当前目录。通过后不再把它们追加到命令中，全项目集成由运行时收工后执行。"
+			}
+		}
 	} else if s.Existing {
 		b += " 已授权的原 Go 项目 " + s.Project + " 由主负责人原位维护，协作成员仅可读取。"
 	}
@@ -81,6 +93,100 @@ func (s *taskSpace) describe() string {
 		b = "已回退至单 Axon，你是唯一负责人。本任务目录 " + s.Home + "。可读目录 " + strings.Join(s.Roots, "、") + "。只写自己的目录，原成员文件仅作交接参考，必要时读取后在本人目录完成全部模块。"
 	}
 	return b
+}
+
+// Only provision directories assigned by the scheduler. The first list or
+// self-test must not fail just because write_file has not been called yet.
+func (j *job) prepareModules(w *workspace.Workspace) error {
+	if !j.initialProject || j.scope == nil || j.scope.Unsandboxed {
+		return nil
+	}
+	for _, mod := range j.ownedModules {
+		if j.scope.Home == "" || j.scope.Source[mod] != j.scope.Home || !workspace.DebugSource(mod, mod+"/debug_test.go") {
+			return errors.New("无法确认模块工作目录")
+		}
+		action, err := w.Prepare("make_dir", workspace.Args{Path: j.scope.Home + "/" + mod})
+		if err != nil {
+			return err
+		}
+		if _, err := w.Execute(j.ctx, action, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Rebuild from acknowledged writes, even if the summary had to fall back.
+// A written file is not a successful test or an acceptance receipt.
+func (j *job) projectChecklist() string {
+	if !j.initialProject || j.scope == nil || j.scope.Unsandboxed || len(j.ownedModules) == 0 {
+		return ""
+	}
+	written, code, tests := j.projectWrites()
+	return fmt.Sprintf("\n运行时本次调用的写入记录（不代表通过测试）：%v。未见源码写入的模块：%v。未见自测写入的模块：%v。优先续写剩余模块，再补自测。仅在修正具体问题或缺少必要接口时读取对应片段，不要为确认写入而重读或遍历目录。\n", written, code, tests)
+}
+
+func (j *job) projectWrites() (written, code, tests []string) {
+	for _, mod := range j.ownedModules {
+		source, debug := false, false
+		for _, file := range j.outputs {
+			rel, ok := strings.CutPrefix(file, j.scope.Home+"/")
+			if !ok || path.Dir(rel) != mod {
+				continue
+			}
+			if workspace.ProjectSource([]string{mod}, rel) {
+				source = true
+			} else if workspace.DebugSource(mod, rel) {
+				debug = true
+			} else {
+				continue
+			}
+			if !slices.Contains(written, rel) {
+				written = append(written, rel)
+			}
+		}
+		if !source {
+			code = append(code, mod)
+		}
+		if !debug {
+			tests = append(tests, mod)
+		}
+	}
+	slices.Sort(written)
+	return
+}
+
+func (j *job) debugInProgress() bool {
+	if j.debugFailed {
+		return true
+	}
+	if !j.initialProject || len(j.ownedModules) < 2 {
+		return false
+	}
+	_, code, tests := j.projectWrites()
+	return len(code)+len(tests) > 0
+}
+
+// A worker's last diagnostic survives an automatic summary. It cannot
+// substitute for the independent verification of the actual delivery.
+func (j *job) noteDebug(f functionCall, text string) {
+	switch f.Name {
+	case "write_file", "edit_file", "trash_file":
+		j.debugReceipt = ""
+	case "run_command":
+		if !strings.Contains(f.Arguments, "go test") {
+			return
+		}
+		j.debugFailed = !strings.HasPrefix(text, "exit 0\n")
+		var evidence []string
+		for line := range strings.SplitSeq(text, "\n") {
+			part := strings.TrimSpace(line)
+			if strings.HasPrefix(part, "exit ") || strings.HasPrefix(part, "ok ") || strings.HasPrefix(part, "FAIL") || strings.HasPrefix(part, "--- FAIL:") || strings.Contains(part, ".go:") {
+				evidence = append(evidence, clip(part, 250))
+			}
+		}
+		j.debugReceipt = "\n最近一次自测命令的输出摘录，仅供本轮定位，不能作为最终验收。已通过本人全部模块自测并完成任务时提交本轮结果，跨模块集成由运行时复验。\n" + clip(workspace.Redact(strings.Join(evidence, "\n")), 1300) + "\n"
+	}
 }
 
 func readOnlyTool(name string) bool {
