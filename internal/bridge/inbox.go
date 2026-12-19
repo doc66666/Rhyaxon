@@ -23,11 +23,13 @@ func hash(data []byte) string  { sum := sha256.Sum256(data); return hex.EncodeTo
 func fingerprint(v any) string { b, _ := json.Marshal(v); return hash(b) }
 
 type fileEntry struct {
-	Key      string
-	Grant    string
-	Expires  time.Time
-	Artifact c.Artifact
-	Receipt  c.Receipt
+	StreamKey string   `json:",omitempty"`
+	Parts     []string `json:",omitempty"`
+	Key       string
+	Grant     string
+	Expires   time.Time
+	Artifact  c.Artifact
+	Receipt   c.Receipt
 }
 
 // OpenCommitted never takes a filename from a peer.
@@ -56,6 +58,7 @@ func (b *Inbox) destination(path string, p c.Principal) string {
 type Inbox struct {
 	mu         sync.Mutex
 	root, node string
+	staging    map[string]bool
 }
 
 func OpenInbox(root, node string) (*Inbox, error) {
@@ -159,7 +162,7 @@ func (b *Inbox) StageApproved(ctx context.Context, p c.Principal, r c.Request, s
 	}
 	entry, err := loadEntry(path, p)
 	if err == nil {
-		if entry.Key != requestKey(r) || entry.Receipt.Status == c.Cancelled {
+		if entry.Key != requestKey(r) || (entry.Receipt.Status != c.Accepted && entry.Receipt.Status != c.Committed) {
 			return "", c.ErrConflict
 		}
 		return entry.Grant, nil
@@ -202,6 +205,21 @@ func (b *Inbox) apply(ctx context.Context, p c.Principal, op c.Operation, r *c.R
 	}
 	if r != nil && (v.Key != requestKey(*r) || r.GrantRef != v.Grant || v.Grant == "") {
 		return c.Receipt{}, c.ErrDenied
+	}
+	if v.Receipt.Status == c.Received {
+		if !cancel && time.Now().Before(v.Expires) {
+			return v.Receipt, nil
+		}
+		v.Receipt.Status = c.Expired
+		if cancel {
+			v.Receipt.Status = c.Cancelled
+		}
+		v.Parts = nil
+		if err = storeEntry(path, v); err != nil {
+			return c.Receipt{}, err
+		}
+		os.Remove(path + ".stage")
+		return v.Receipt, nil
 	}
 	if v.Receipt.Status != c.Accepted {
 		return v.Receipt, nil

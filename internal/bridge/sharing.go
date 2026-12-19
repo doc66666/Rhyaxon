@@ -13,18 +13,19 @@ import (
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
-const ChunkSize = 192 << 10
+const ChunkSize = c.MaxChunkSize
 
 // Share is a live, recipient-specific grant. No grant is restored on restart.
 type Share struct {
-	Profile  *c.Resources `json:"profile,omitempty"`
-	ID       string       `json:"id"`
-	Peer     string       `json:"peer"`
-	Kind     string       `json:"kind"`
-	Task     string       `json:"task"`
-	Guide    bool         `json:"guide,omitempty"`
-	Artifact *c.Artifact  `json:"artifact,omitempty"`
-	Expires  time.Time    `json:"expires"`
+	ViewVersion uint64       `json:"viewVersion,omitempty"`
+	Profile     *c.Resources `json:"profile,omitempty"`
+	ID          string       `json:"id"`
+	Peer        string       `json:"peer"`
+	Kind        string       `json:"kind"`
+	Task        string       `json:"task"`
+	Guide       bool         `json:"guide,omitempty"`
+	Artifact    *c.Artifact  `json:"artifact,omitempty"`
+	Expires     time.Time    `json:"expires"`
 }
 type live struct {
 	Share
@@ -55,7 +56,7 @@ func (h *Host) Share(ctx context.Context, peer, kind, task string, guide bool, d
 	if peer == "" || peer == h.Node || h.Node == "" {
 		return Share{}, c.ErrInvalid
 	}
-	s := Share{ID: nonce(), Peer: peer, Kind: kind, Task: task, Expires: time.Now().Add(15 * time.Minute)}
+	s := Share{ViewVersion: 1, ID: nonce(), Peer: peer, Kind: kind, Task: task, Expires: time.Now().Add(15 * time.Minute)}
 	switch kind {
 	case "task":
 		if h.Store == nil {
@@ -207,24 +208,54 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 	}
 	s, data, updated := v.Share, v.data, v.updated
 	h.mu.Unlock()
+	// Reading the store or encoding a large response can overlap revocation.
+	deliver := func(x any) (c.Receipt, error) {
+		receipt, err := result(x)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.live[s.ID] != v || !time.Now().Before(s.Expires) {
+			return c.Receipt{}, c.ErrDenied
+		}
+		return receipt, err
+	}
 	switch {
 	case r.Capability == "screen.preview" && s.Kind == "screen":
 		if time.Since(updated) > 4*time.Second {
 			return c.Receipt{}, c.ErrOffline
 		}
-		return result(data)
+		return deliver(data)
 	case r.Capability == "artifact.chunk" && s.Kind == "file":
 		var start int
 		if json.Unmarshal(r.Arguments, &start) != nil || start < 0 || start >= len(data) || start%ChunkSize != 0 {
 			return c.Receipt{}, c.ErrInvalid
 		}
-		return result(data[start:min(start+ChunkSize, len(data))])
+		return deliver(data[start:min(start+ChunkSize, len(data))])
+	case r.Capability == "task.events" && s.Kind == "task":
+		var cursor c.EventCursor
+		if json.Unmarshal(r.Arguments, &cursor) != nil || cursor.TaskID != s.Task || cursor.GrantRef != s.ID || cursor.ViewVersion != s.ViewVersion {
+			return c.Receipt{}, c.ErrDenied
+		}
+		events, err := h.Store.After(ctx, h.OwnerFor(s.Task), s.Task, cursor.AfterSeq)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		for _, e := range events {
+			if e.TaskID != s.Task || e.Seq == 0 || e.Seq != cursor.AfterSeq+1 {
+				return c.Receipt{}, c.ErrGap
+			}
+			cursor.AfterSeq = e.Seq
+		}
+		receipt, err := deliver(events)
+		if errors.Is(err, c.ErrInvalid) {
+			return c.Receipt{}, c.ErrGap
+		}
+		return receipt, err
 	case r.Capability == "task.snapshot" && s.Kind == "task":
 		flow, err := h.Store.Flow(ctx, h.OwnerFor(s.Task), s.Task)
 		if err != nil {
 			return c.Receipt{}, err
 		}
-		return result(flow)
+		return deliver(flow)
 	case r.Capability == "task.annotate" && s.Kind == "task":
 		var i c.Intent
 		if json.Unmarshal(r.Arguments, &i) != nil || i.TaskID != s.Task || i.OperationID != r.OperationID || i.PlanVersion != r.PlanVersion || i.AttemptID != r.AttemptID || i.StepID != r.StepID {
@@ -303,18 +334,29 @@ func (h *Host) Receive(ctx context.Context, tr c.Transport, peer c.Principal, s 
 		}
 		return saved, nil
 	}
-	var buf bytes.Buffer
-	for int64(buf.Len()) < s.Artifact.Bytes {
-		var chunk []byte
-		if err := h.Call(ctx, tr, peer.Node, s, "artifact.chunk", buf.Len(), &chunk); err != nil {
-			return c.Receipt{}, err
-		}
-		if len(chunk) != min(ChunkSize, int(s.Artifact.Bytes)-buf.Len()) {
-			return c.Receipt{}, c.ErrInvalid
-		}
-		buf.Write(chunk)
+	// Older hosts issue immutable grants without an explicit view version.
+	version := s.ViewVersion
+	if version == 0 {
+		version = 1
 	}
-	grant, err := h.Inbox.StageApproved(ctx, peer, r, &buf)
+	stream := c.StreamOpen{StreamID: fingerprint([]string{"file", peer.Node, h.Node, s.ID}), Kind: c.StreamArtifact, From: peer.Node, To: h.Node, TaskID: s.Task, AttemptID: r.AttemptID, OperationID: r.OperationID, GrantRef: s.ID, ViewVersion: version, ExpiresAt: s.Expires, Artifact: s.Artifact, ChunkSize: ChunkSize}
+	check := func(ctx context.Context) error {
+		var shares []Share
+		if err := h.Call(ctx, tr, peer.Node, Share{Task: "directory"}, "share.list", nil, &shares); err != nil {
+			return err
+		}
+		for _, live := range shares {
+			if live.ID == s.ID && live.Kind == "file" && live.Peer == h.Node && live.Task == s.Task && live.Expires.Equal(s.Expires) && live.ViewVersion == s.ViewVersion && live.Artifact != nil && *live.Artifact == *s.Artifact {
+				return nil
+			}
+		}
+		return c.ErrDenied
+	}
+	grant, err := h.Inbox.StageStream(ctx, peer, r, stream, check, func(ctx context.Context, cursor c.ArtifactCursor) (c.ArtifactChunk, error) {
+		var data []byte
+		err := h.Call(ctx, tr, peer.Node, s, "artifact.chunk", cursor.NextOffset, &data)
+		return c.ArtifactChunk{StreamID: cursor.StreamID, Offset: cursor.NextOffset, Data: data, Final: cursor.NextOffset+int64(len(data)) == s.Artifact.Bytes}, err
+	})
 	if err != nil {
 		return c.Receipt{}, err
 	}

@@ -7,7 +7,7 @@ try {
   if (!(Test-Path 'internal/mesh/node.go')) {
     New-Item -ItemType Directory -Path 'internal/mesh' -Force | Out-Null
     $root=(Get-Location).Path
-    $ref='7148bea0050dbc79f007f165bacce30a445aea11'
+    $ref='12c56ca3bedaffab606443fcea5db12ffb6444b7'
     $snapshot=Join-Path $root ".local/mesh-$($ref.Substring(0,7))"
     New-Item -ItemType Directory -Path $snapshot -Force | Out-Null
     $path=Join-Path $snapshot 'snapshot.tar'

@@ -77,17 +77,26 @@ func respond(w http.ResponseWriter, result any, err error) {
 	json.NewEncoder(w).Encode(result)
 }
 
+// A gap replaces the complete projection, including its seq. Clients persist
+// the cursor only after rendering the events or installing the snapshot.
+type eventPage struct {
+	Cursor   c.EventCursor `json:"cursor"`
+	Events   []c.Event     `json:"events,omitempty"`
+	Snapshot *c.Flow       `json:"snapshot,omitempty"`
+}
+
 type request struct {
-	Tags    []string
-	Needs   c.Needs
-	Op      string
-	Peer    string
-	ID      string
-	Guide   bool
-	Task    string
-	Payload json.RawMessage
-	Share   bridge.Share
-	Intent  c.Intent
+	AfterSeq uint64
+	Tags     []string
+	Needs    c.Needs
+	Op       string
+	Peer     string
+	ID       string
+	Guide    bool
+	Task     string
+	Payload  json.RawMessage
+	Share    bridge.Share
+	Intent   c.Intent
 }
 
 func (s *station) action(ctx context.Context, a request) (any, error) {
@@ -126,6 +135,34 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		var shares []bridge.Share
 		err := h.Call(ctx, s.link, a.Peer, bridge.Share{Task: "directory"}, "share.list", nil, &shares)
 		return shares, err
+	case "events":
+		var events []c.Event
+		page := eventPage{Cursor: c.EventCursor{TaskID: a.Share.Task, GrantRef: a.Share.ID, ViewVersion: a.Share.ViewVersion, AfterSeq: a.AfterSeq}}
+		err := h.Call(ctx, s.link, a.Peer, a.Share, "task.events", page.Cursor, &events)
+		if err == nil {
+			for _, e := range events {
+				err = page.Cursor.Apply(e, func(ev c.Event) error { page.Events = append(page.Events, ev); return nil })
+				if err != nil {
+					break
+				}
+			}
+		}
+		if errors.Is(err, c.ErrGap) || errors.Is(err, c.ErrUnsupported) {
+			var f c.Flow
+			if err = h.Call(ctx, s.link, a.Peer, a.Share, "task.snapshot", nil, &f); err != nil {
+				return nil, err
+			}
+			if f.TaskID != a.Share.Task {
+				return nil, c.ErrDenied
+			}
+			page.Snapshot = &f
+			page.Events = nil
+			page.Cursor.AfterSeq = f.Seq
+		}
+		if err != nil {
+			return nil, err
+		}
+		return page, nil
 	case "flow":
 		var f c.Flow
 		err := h.Call(ctx, s.link, a.Peer, a.Share, "task.snapshot", nil, &f)
