@@ -1,0 +1,209 @@
+package learning
+
+import (
+	"context"
+	"sort"
+	"strings"
+
+	"github.com/doc66666/Rhyaxon/internal/contracts"
+)
+
+type scored struct {
+	rev   *Revision
+	sec   Section
+	score int
+}
+
+// Search implements the local term-frequency baseline.
+//
+// Version and visibility filtering happens before ranking: a normal query
+// searches only the explicitly selected current revision; a comparison query
+// (Compare non-empty) searches the current revision plus the requested
+// historical revisions, skipping any that are missing or revoked. Results are
+// ordered by score (descending) then source location; ties never depend on map
+// iteration order. No lexical evidence yields a successful empty result.
+func (s *Store) Search(ctx context.Context, p contracts.Principal, q contracts.SearchQuery) ([]contracts.Citation, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.authorize(p); err != nil {
+		return nil, err
+	}
+	if q.Collection == "" || q.Collection != s.cfg.ID {
+		return nil, contracts.ErrInvalid
+	}
+	if strings.TrimSpace(q.Text) == "" || strings.TrimSpace(q.Current) == "" {
+		return nil, contracts.ErrInvalid
+	}
+	query := tokenize(q.Text)
+	if len(query) == 0 {
+		return []contracts.Citation{}, nil
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	cur, ok := s.revs[q.Current]
+	if !ok || cur.Kind != KindGuide {
+		return nil, contracts.ErrNotFound
+	}
+
+	allowed := []*Revision{cur}
+	if len(q.Compare) > 0 {
+		seen := map[string]bool{cur.ID: true}
+		for _, id := range q.Compare {
+			if seen[id] {
+				continue
+			}
+			rev, ok := s.revs[id]
+			if !ok || rev.Kind != KindGuide {
+				continue
+			}
+			seen[id] = true
+			allowed = append(allowed, rev)
+		}
+	}
+
+	out := make([]contracts.Citation, 0, maxResults)
+
+	if len(q.Compare) == 0 {
+		var hits []scored
+		for _, rev := range allowed {
+			for _, sec := range rev.Sections {
+				if sc := matchScore(query, sectionTokens(sec)); sc > 0 {
+					hits = append(hits, scored{rev: rev, sec: sec, score: sc})
+				}
+			}
+		}
+		sort.SliceStable(hits, func(i, j int) bool {
+			if hits[i].score != hits[j].score {
+				return hits[i].score > hits[j].score
+			}
+			return hits[i].sec.Order < hits[j].sec.Order
+		})
+		for _, hit := range hits {
+			if len(out) == maxResults {
+				break
+			}
+			out = append(out, citationFor(hit.rev, hit.sec, query))
+		}
+		return out, nil
+	}
+
+	// Comparison: the best section of each allowed version (score descending,
+	// source location ascending). A version without lexical evidence is skipped
+	// rather than inventing a citation.
+	for _, rev := range allowed {
+		best := scored{rev: rev, score: -1}
+		for _, sec := range rev.Sections {
+			sc := matchScore(query, sectionTokens(sec))
+			if sc > best.score {
+				best = scored{rev: rev, sec: sec, score: sc}
+			}
+		}
+		if best.score <= 0 {
+			continue
+		}
+		out = append(out, citationFor(rev, best.sec, query))
+		if len(out) == maxResults {
+			break
+		}
+	}
+	return out, nil
+}
+
+// ResolveCitation rechecks access and the content digest before returning the
+// source section. A malformed citation or one whose excerpt is not in the
+// stored section is ErrInvalid; a digest mismatch is ErrConflict; a removed
+// revision or section is ErrNotFound. Archived revisions remain resolvable and
+// are marked Current=false so callers can label the old version.
+func (s *Store) ResolveCitation(ctx context.Context, p contracts.Principal, c contracts.Citation) (ResolvedCitation, error) {
+	if err := ctx.Err(); err != nil {
+		return ResolvedCitation{}, err
+	}
+	if err := s.authorize(p); err != nil {
+		return ResolvedCitation{}, err
+	}
+	revID, loc, ok := strings.Cut(c.Source, "/")
+	if !ok || revID == "" || loc == "" {
+		return ResolvedCitation{}, contracts.ErrInvalid
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rev, found := s.revs[revID]
+	if !found || rev.Kind != KindGuide {
+		return ResolvedCitation{}, contracts.ErrNotFound
+	}
+	if c.SHA256 != rev.SHA256 {
+		return ResolvedCitation{}, contracts.ErrConflict
+	}
+	sec, found := sectionAt(rev.Sections, loc)
+	if !found {
+		return ResolvedCitation{}, contracts.ErrNotFound
+	}
+	if c.Excerpt == "" || !strings.Contains(sec.Text, c.Excerpt) {
+		return ResolvedCitation{}, contracts.ErrInvalid
+	}
+	return ResolvedCitation{
+		Source:   c.Source,
+		Revision: rev.ID,
+		Document: rev.DocID,
+		Location: sec.Location,
+		Heading:  sec.Heading,
+		Text:     sec.Text,
+		Excerpt:  c.Excerpt,
+		SHA256:   rev.SHA256,
+		State:    rev.State,
+		Current:  s.current[rev.DocID] == rev.ID,
+	}, nil
+}
+
+func sectionAt(sections []Section, location string) (Section, bool) {
+	for _, sec := range sections {
+		if sec.Location == location {
+			return sec, true
+		}
+	}
+	return Section{}, false
+}
+
+// citationFor builds a citation whose excerpt is the best-scoring sentence of
+// the section. With no sentence-level match the longest sentence is shown (the
+// earliest on ties) so comparison queries can still display the rule text that
+// matched at section/heading level. Excerpts are substrings of the source and
+// are capped for projection length.
+func citationFor(rev *Revision, sec Section, query map[string]int) contracts.Citation {
+	return contracts.Citation{
+		Source:  rev.ID + "/" + sec.Location,
+		SHA256:  rev.SHA256,
+		Excerpt: excerptFor(sec, query),
+	}
+}
+
+func excerptFor(sec Section, query map[string]int) string {
+	sentences := splitSentences(sec.Text)
+	if len(sentences) == 0 {
+		ex := strings.TrimSpace(sec.Text)
+		return capRunes(ex, maxExcerptRunes)
+	}
+	best := 0
+	bestScore := -1
+	bestLen := -1
+	for i, s := range sentences {
+		sc := matchScore(query, tokenize(s))
+		n := len([]rune(s))
+		if sc > bestScore || (sc == bestScore && n > bestLen) {
+			best, bestScore, bestLen = i, sc, n
+		}
+	}
+	return capRunes(sentences[best], maxExcerptRunes)
+}
+
+func capRunes(s string, limit int) string {
+	r := []rune(s)
+	if len(r) <= limit {
+		return s
+	}
+	return string(r[:limit])
+}
