@@ -1,0 +1,120 @@
+# 角色 1 · internal/learning 首个可独立验收切片
+
+对应 [角色 1 任务文档](../../docs/plan/learning.md) 的 **L1 · 资料入口**、**L2 · 可替换 RAG** 与 [公共接口 v1](../../docs/plan/contracts.md)。本目录只依赖 Go 标准库与 `internal/contracts`，不修改 `internal/rhyax`、`internal/pool`、`internal/workspace`、`internal/sandbox`、`internal/bridge`、`internal/mesh`、`cmd/rhyax`、本机 HTTP 入口或共享依赖清单。
+
+## 已实现的真实能力
+
+| 能力 | 实现 | 性质 |
+|---|---|---|
+| 本地资料导入 | `Store.Index` 只读取调用方显式给出的文件；UTF-8 校验；完整字节 SHA-256；记录文档/修订 ID、版本状态、可见范围、来源文件名、采样频率 | 真实实现 |
+| Markdown 切块 | 按 `##` 标题切节，定位取章节号（`2.1`）；片段标识 = 修订 ID + 定位 | 真实实现 |
+| CSV 解析 | 表头、行号、样本 ID 保留；值按原文保留（`30.0` 不会被重排格式）；缺测保留为空；私有列可标记为仅本地 | 真实实现 |
+| 版本状态 | 由用户显式选定生效版本（`MakeCurrent`/`SetCurrent`）；不读取修改时间；导入顺序不改变生效版本；旧版保留并标 `archived` | 真实实现 |
+| L2 检索 | `Search` 先按主体/集合/版本过滤再排序；中文词项 = 字符二元组（单字退化为单字）+ 数字/单位/课程编号；默认最多 3 条；同分按定位排序；比较查询对每个版本取最佳小节 | 真实实现（词频基线，向量检索可替换） |
+| 比较查询 | `SearchQuery.Compare` 非空时加入获准历史版本；缺失或已撤销的版本跳过，不虚构引用 | 真实实现 |
+| 引用解析 | `ResolveCitation` 每次重查权限、修订存在性、完整内容摘要与摘录是否为原文子串；旧版本可解析并标 `Current=false` | 真实实现 |
+| 移除/撤回 | `Remove` 清理切片、索引与清单；移除当前版后检索返回 `ErrNotFound`，不偷偷回退到旧版或缓存 | 真实实现 |
+| `learning.search` Provider | `Provider.List` 仅对 owner 视图返回能力；`Invoke` 严格校验协议/能力/版本/来源/任务，解码 `SearchQuery`，越权返回空结果 + `ErrDenied`；零命中返回空结果（成功） | 真实实现 |
+| `Draft.Export` | 只导出指定修订的指定行/列（按请求顺序）；拒绝仅本地列与未知行列；UTF-8 无 BOM、LF、末行 LF；确定性字节与不透明 `exp-<摘要前 16 位>` 引用 | 真实实现，与 `approved.csv` 逐字节一致 |
+| 离线测试 | 16 个测试入口；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝与修订保留 | 真实实现（离线，无网络、无模型、无真机） |
+
+## 明确仍是模拟、后续或未实现
+
+- **模拟/受控环境**：全部测试使用 `docs/plan/lab` 的合成样本（G1/G2 讲义、`readings.csv`）；固定主体 `A/workstation`；未接真实 Rhyax 运行时、真实模型或跨设备传输。
+- **存储**：当前 `Store` 为进程内存储；`Manifest()` 是确定性的索引清单，宿主（角色 4）可按清单与本地源文件重建，或后续在 #6 约定持久化接口。本包不自行写账本或 SQLite。
+- **未实现**：
+  - 向量/语义检索与外部 embedding（按 #9 明确先不引入；`Search` 的排序步骤可替换为其他检索器，前台与 Provider 不变）；
+  - 实验 07 的规则判定、学习记录修订历史与探头补测（L3/L4 的第二阶段，见后续 PR）；
+  - 单位冲突/双当前版本自动缺口检测（当前双当前不可能出现；单位冲突由校验阶段处理）；
+  - `web/src/learning` 前端视图、Android 字段样图与教学 Skill 内容（后续 PR）；
+  - 对端跨网片段重新生成与传输：本包只产出独立字节与摘要，传输由角色 4/2 按授权完成。
+- **`contracts` 未改动**：`MemoryRetriever`（#9 P1 评估对象）不在本包实现范围；P1 评估另行回帖。
+
+## 文件结构
+
+| 文件 | 职责 |
+|---|---|
+| `doc.go` | 包边界与安全约定 |
+| `types.go` | 修订/章节/表格/清单/解析结果类型与 `IndexSpec` |
+| `store.go` | `Index`/`SetCurrent`/`Remove`/`Manifest`、权限与版本状态 |
+| `chunk.go` | Markdown 切节、句子切分、CSV 解析 |
+| `token.go` | 归一化（小同义词表）、分词（二元组 + ASCII 数字/单位）、词频打分 |
+| `search.go` | `Search`（普通/比较）、`ResolveCitation`、摘录选择 |
+| `export.go` | `Export`（`contracts.Draft`）与 CSV 字节格式 |
+| `provider.go` | `learning.search` 的 `contracts.Provider` |
+| `*_test.go` | 16 个离线测试 |
+
+## 接线点（交给角色 4）
+
+```go
+store := learning.NewStore(learning.Config{ID: "lab-07", Owner: "A"})
+provider := learning.NewProvider(store) // 满足 contracts.Provider
+// store 满足 contracts.Draft（Export）
+
+// 导入（示例，路径由宿主按用户主动加入的文件提供）
+_, _ = store.Index(ctx, owner, learning.IndexSpec{
+    DocID: "guide", Revision: "G1", Path: guideV1, // Kind 缺省按扩展名推断
+})
+_, _ = store.Index(ctx, owner, learning.IndexSpec{
+    DocID: "guide", Revision: "G2", Path: guideV2, MakeCurrent: true,
+})
+_, _ = store.Index(ctx, owner, learning.IndexSpec{
+    DocID: "readings", Revision: "r1", Path: readingsCSV, MakeCurrent: true,
+    LocalOnlyColumns: []string{"private_note"}, SamplingIntervalSeconds: 10,
+})
+```
+
+- **主体**：`Principal{Subject, Node, TaskID, Audience}` 由宿主从已认证连接或本机登录态构造；本包只接受 `Subject == Collection.Owner` 且 `Audience == "owner"`。`Export` 还要求 `TaskID` 非空。
+- **能力注册**：`Provider.List` 返回唯一能力 `learning.search`（`provider=learning`、`version=1`、`kind=read`、`scope=project`）。`contracttest.ReadCatalog` 可直接包装 `NewProvider`。
+- **导出交接**：`Draft.Export` 返回 `Exported{Artifact{Ref, Bytes, SHA256}, Content}`；`Content` 只在本地，批准前不得交给传输层；`Ref` 为不透明引用（`exp-` + 摘要前 16 位），不含路径或 URL。
+- **持久化/审批/账本**：均由角色 4 负责；本包不签发许可、不写账本、不触发外发。
+- **目录字段差异**：`SearchQuery`/`Citation`/`Selection`/`Exported` 完全使用 v1 契约字段，无新增 JSON 字段。
+
+## 关键语义约定
+
+1. **修订不可变**：修订 ID（`G1`、`G2`、`r1`、`r2`…）集合内唯一且不含 `/`；复用 ID 返回 `ErrConflict`。原件变更时以新修订导入并设为当前，旧修订保留为 `archived`，旧引用仍可解析但 `Current=false`。
+2. **生效版本由用户选定**：`MakeCurrent`/`SetCurrent` 是唯一开关；不读取文件修改时间；`G1→G2` 与 `G2→G1` 两种导入顺序得到相同清单、相同检索结果与相同当前版本。
+3. **引用字段**：`Source = 修订ID/定位`（如 `G2/2.1`）；`SHA256` 是整份修订字节的摘要（不是片段摘要）；`Excerpt` 是原文句子子串，上限 240 字符；`ResolveCitation` 打开前重查权限、摘要与摘录包含关系。
+4. **越权与空命中**：不可见主体在目录中无条目；越权调用返回空结果 + `ErrDenied`，且不进入 Provider 实现（`contracttest.ReadCatalog` 先拒绝）；有权但无证据返回成功空结果。
+5. **比较查询**：`Compare` 非空时逐版本取最佳小节，旧版在 `Source` 中明确标出；某个版本没有词项证据时跳过，不补造引用；全部无证据时返回空。
+6. **导出字节**：与 `docs/plan/lab/approved.csv` 一致（49 字节，SHA-256 `5b4913c7033bac4b0e5e1034bc406ab1230496160c7c7458f45ac6049d4abe60`）；UTF-8 无 BOM、LF、末行 LF；值原样输出；含 `LOCAL_ONLY_` 的列标记为仅本地并再次防泄漏拒绝。
+7. **错误语义**：`ErrInvalid`（形状/参数非法）、`ErrUnsupported`（能力/版本未知或非数据修订）、`ErrDenied`（越权/仅本地列/无任务范围）、`ErrNotFound`（文件、修订、小节或当前依据缺失）、`ErrConflict`（重复修订/摘要不一致）、`ErrDisabled`（未配置）。
+
+## 检索基线说明
+
+- 分词前做小写化与口语归一化（`报警`/`警报` → `告警`），查询与正文使用同一规则，不偏袒任一侧。
+- 词项：连续 ASCII 字母数字（保留 `30.0`、`10` 等数字）与独立单位（`°c`、`%`）；CJK 连续串取字符二元组，单字取该字。
+- 打分：查询词项与文档词项的词频乘积之和，单文档词频封顶 3；整数打分，排序完全确定。
+- 普通查询：只搜 `Current` 指定修订，按分数降序、定位升序取前 3；无命中返回空。
+- 比较查询：`Current` + `Compare` 各取最佳小节（分数降序、定位升序），最多 3 条；旧版通过 `Source` 标明。
+- 摘录取节内最匹配句子（分数优先，同分取更长句），无句级命中取最长句；确保是原文子串。
+- 同义表、分词与打分都集中在 `token.go` / `search.go`；替换为向量或其他检索器时，Provider、引用结构与前台不变。
+
+## 验证
+
+```sh
+go test -count=1 -v ./internal/learning/...
+go vet ./internal/learning/...
+go test -count=1 ./internal/learning/... ./internal/contracts/... ./internal/bridge/...
+```
+
+本次运行记录（2026-12-19，Windows x64，Go 1.25.0，离线、无密钥）：
+
+- `go test -count=1 -v ./internal/learning/...`：16 个测试全部通过。
+- `go vet ./internal/learning/...`：通过；`gofmt -l internal/learning`：无输出。
+- `go test -count=1 ./internal/learning/... ./internal/contracts/... ./internal/bridge/...`：通过。
+- 重点样本：
+  - `TestSearchEvidenceViaCatalog`：`G2/2.1`、`G1/2.1` 两条来源的摘要/摘录与 `search-result.json` 完全一致；越权主体被拒且 provider 调用数不增加。
+  - `TestExportMatchesApprovedArtifact`：导出字节与 `approved.csv` 逐字节一致、49 字节、摘要一致；不含 `LOCAL_ONLY_`、`private_note` 与其他读数。
+  - `TestImportOrderDoesNotChangeActiveVersion`：两种导入顺序得到相同清单与相同检索结果，当前版本均为 `G2`。
+  - `TestRevokeGuideLeavesOnlyCurrent`：移除 G1 后仅返回 `G2/2.1`，旧引用解析返回 `ErrNotFound`。
+  - `TestMissingCurrentGuideReportsGap`：移除 G2 后检索报 `ErrNotFound`，不偷偷使用 G1 或缓存。
+  - `TestCitationResolutionRechecks`：篡改摘录/摘要、非法定位、缺失小节、越权均被拒绝。
+  - `TestExportAfterProbeRevisionKeepsOriginal`：追加 `r2`（S3=29.9）并设为当前后，`r2` 导出反映更正，`r1` 原件仍可导出用于审计。
+
+## 已知限制
+
+- 词频基线不做 IDF/语义相似度；`为什么两组报警结论不同` 依赖同义归一化 + 比较查询逐版本取最佳小节；同义改写的更广覆盖留待 #9 P1 评估。
+- CSV 以首列作为行 ID；首列为空时回退为 `row-N`；要求首列 ID 唯一。导出按 `Selection.Rows`/`Columns` 的请求顺序输出。
+- `Store` 进程内存储；跨重启持久化、多集合并发管理与许可证校验由角色 4 的宿主接。
+- 只实现了 L1/L2 与 Provider/Draft；L3 前端、Skill、Android 字段与 L4 实测在后续 PR。
