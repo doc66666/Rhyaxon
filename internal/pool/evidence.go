@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/doc66666/Rhyaxon/internal/redact"
 )
 
 // The ordinary prompt gets a bounded preview. A compression checkpoint
@@ -14,6 +16,7 @@ func (t *Turn) RecordTool(label, body string) error {
 	if t.finished {
 		return errors.New("调用已结束")
 	}
+	label, body = redact.Text(label), redact.Text(body)
 	preview := clip(body, 700)
 	if preview != body {
 		preview += "（仅预览，完整工具结果可用 read_evidence 回读）"

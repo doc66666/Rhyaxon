@@ -32,6 +32,19 @@ var timerWords = regexp.MustCompile(`^(?:请|帮我|请帮我|麻烦|设置一�
 var quotedTimerText = regexp.MustCompile(`“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*"|'[^']*'`)
 var explicitTimer = regexp.MustCompile(`^(?:请|帮我|麻烦|给我|设置|创建|安排|添加|一个|下|在|[，, ]+)*(?:定时(?:任务)?|提醒我|闹钟|倒计时|到时候|稍后提醒|每(?:天|日|早|晚|周[一二三四五六日天]?)(?:$|[^的]))`)
 
+// "统计每隔十分钟产生的日志" describes the input, not a schedule.
+var intervalModifier = regexp.MustCompile(`^\s*(?:产生|采集|生成|记录|收集|采样|更新|保存|上传|发送|出现|上报|抓取|执行|触发|刷新|统计|输出|导出|发生|写入)?(?:一次)?的`)
+
+func scheduledInterval(q string) []string {
+	for _, pos := range intervalPattern.FindAllStringIndex(q, -1) {
+		m := intervalPattern.FindStringSubmatch(q[pos[0]:pos[1]])
+		if (m[1] != "" || m[4] != "") && !intervalModifier.MatchString(q[pos[1]:]) {
+			return m
+		}
+	}
+	return nil
+}
+
 func timerIntent(q string) bool {
 	if anyText(q, "取消定时", "不要定时", "不要提醒", "不用提醒", "停止定时", "不需要提醒") {
 		return false
@@ -40,7 +53,7 @@ func timerIntent(q string) bool {
 	if explicitTimer.MatchString(q) {
 		return true
 	}
-	if m := intervalPattern.FindStringSubmatch(q); m != nil && (m[1] != "" || m[4] != "") {
+	if m := scheduledInterval(q); m != nil {
 		return true
 	}
 	if m := calendarPattern.FindStringSubmatch(q); m != nil {
@@ -73,7 +86,7 @@ func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
 	q := normalizeTime(strings.TrimSpace(raw))
 	var t Timer
 	var span string
-	if m := intervalPattern.FindStringSubmatch(q); m != nil && (m[1] != "" || m[4] != "") {
+	if m := scheduledInterval(q); m != nil {
 		n, _ := strconv.Atoi(m[2])
 		if n < 1 || n > 10000 {
 			return nil, errors.New("请填写有效时间")

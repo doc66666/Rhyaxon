@@ -105,30 +105,63 @@ func CheckAssignments(ctx context.Context, who c.Principal, p c.AssignmentPlan, 
 
 type Hop struct{ Node, Operation, Evidence string }
 
-func SwarmFrozen(history []Hop) bool {
-	var recent []string
-	seen := map[string]bool{}
-	last := ""
+// History starts with the root owner. Only include confirmed handoffs and
+// progress IDs from the verifier, never transport retries or model claims.
+func swarmHistory(history []Hop) (recent []string, seen map[string]bool) {
+	seen = make(map[string]bool)
+	progress := map[string]bool{}
 	for _, h := range history {
 		if h.Node == "" || h.Operation == "" || seen[h.Operation] {
 			continue
 		}
 		seen[h.Operation] = true
-		if h.Evidence != "" && h.Evidence != last {
+		if h.Evidence != "" && !progress[h.Evidence] {
 			recent = nil
-			last = h.Evidence
+			progress[h.Evidence] = true
 		}
 		recent = append(recent, h.Node)
 	}
-	if n := len(recent); n >= 5 && slices.Equal(recent[n-5:n-2], recent[n-3:]) {
-		return true
+	return recent, seen
+}
+
+func SwarmFrozen(history []Hop) bool {
+	recent, _ := swarmHistory(history)
+	return frozenWindow(recent)
+}
+
+func frozenWindow(recent []string) bool {
+	n := len(recent)
+	// Two laps share their middle vertex. Four edges need five vertices.
+	for edges := 2; edges <= 4; edges++ {
+		if n >= 2*edges+1 && slices.Equal(recent[n-2*edges-1:n-edges], recent[n-edges-1:]) {
+			return true
+		}
 	}
-	recent = recent[max(0, len(recent)-8):]
+	if n < 5 {
+		return false
+	}
+	start := max(1, n-8)
 	hits := 0
-	for i, node := range recent {
-		if slices.Contains(recent[:i], node) {
+	for i := start; i < n; i++ {
+		if slices.Contains(recent[:i], recent[i]) {
 			hits++
 		}
 	}
-	return len(recent) >= 4 && hits*4 >= len(recent)*3
+	return hits*4 >= (n-start)*3
+}
+
+// CheckHandoff gates a NEW operation before dispatch. The host must first
+// resolve replays against its ledger and pass the entire root history here.
+func CheckHandoff(history []Hop, bossOnline bool) error {
+	if !bossOnline {
+		return c.ErrOffline
+	}
+	recent, seen := swarmHistory(history)
+	if len(seen) == 0 {
+		return c.ErrInvalid
+	}
+	if len(seen)-1 >= 8 || frozenWindow(recent) {
+		return c.ErrConflict
+	}
+	return nil
 }

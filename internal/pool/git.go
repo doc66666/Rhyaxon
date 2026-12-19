@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/doc66666/Rhyaxon/internal/redact"
 )
 
 type Version struct {
@@ -115,9 +117,11 @@ func Open(path string) (*Store, error) {
 func (s *Store) git(input []byte, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "gc.auto=0"}, args...)...)
+	// Git for Windows 2.56 rejects uppercase NUL as GIT_CONFIG_GLOBAL.
+	nullDevice := strings.ToLower(os.DevNull)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + nullDevice, "-c", "gc.auto=0"}, args...)...)
 	cmd.Dir = s.dir
-	cmd.Env = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
+	cmd.Env = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + nullDevice, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
 	for _, key := range []string{"PATH", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE"} {
 		if v := os.Getenv(key); v != "" {
 			cmd.Env = append(cmd.Env, key+"="+v)
@@ -445,7 +449,7 @@ func (t *Turn) Compact(summary string) error {
 	if t.finished {
 		return errors.New("调用已结束")
 	}
-	return t.compact(summary)
+	return t.compact(redact.Text(summary))
 }
 func (t *Turn) compact(summary string) error {
 	// A tool result written since the last commit must remain reachable
@@ -525,6 +529,7 @@ func (t *Turn) Finish(stage, result string) error {
 		return errors.New("调用已结束")
 	}
 	if result != "" {
+		result = redact.Text(result)
 		t.append("结果 · " + result)
 		if len([]rune(result)) > 1000 {
 			t.blocks[len(t.blocks)-1].Body = result

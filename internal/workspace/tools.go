@@ -19,6 +19,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/doc66666/Rhyaxon/internal/redact"
 )
 
 type Workspace struct {
@@ -86,9 +88,9 @@ func (a Action) Label() string {
 
 var sensitive = regexp.MustCompile(`(?i)(^\.|^node_modules$|^vendor$|^credentials?|^secrets?|^id_(rsa|ed25519)|token|password|api[._-]?key|^desktop\.ini$|\.(env|pem|pfx|p12|key|kdbx|dpapi|exe|dll|lnk|url|reg|gguf|sqlite|db)$)`)
 var protected = regexp.MustCompile(`(?i)(^|/)(web|scripts|cmd|internal)(/|$)|(^|/)(dockerfile|makefile|package(-lock)?\.json|go\.(mod|sum))$|\.(bat|cmd|ps1|psm1|vbs|sh|js|mjs|cjs|html?|svg|hta|wsf|py|css|ya?ml|toml)$`)
-var credential = regexp.MustCompile(`(?i)(sk-[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[_-]?key|passwd|password|access[_-]?token|secret)\s*["']?\s*[:=]\s*["']?[a-z0-9/+_.=-]{8,})`)
+var credential = redact.Credential
 
-func Redact(text string) string { return credential.ReplaceAllString(text, "[已隐藏凭据]") }
+func Redact(text string) string { return redact.Text(text) }
 
 func validPart(p string) bool {
 	return p != "" && !sensitive.MatchString(p) && !strings.ContainsAny(p, ":~\x00\r\n") && !strings.HasSuffix(p, " ") && !strings.HasSuffix(p, ".")

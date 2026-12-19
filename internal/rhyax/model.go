@@ -160,6 +160,7 @@ type wireMessage struct {
 }
 
 func (wm wireMessage) MarshalJSON() ([]byte, error) {
+	wm = redactWireMessage(wm)
 	type flat wireMessage
 	if len(wm.Images) == 0 {
 		return json.Marshal(flat(wm))
