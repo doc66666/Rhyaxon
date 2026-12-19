@@ -271,7 +271,11 @@ func TestStrangerAndForgedEnvelopeCannotReachExecutor(t *testing.T) {
 	}
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(2 * time.Second))
-	tlsConn := tls.Client(raw, clientTLSConfig(stranger.cert))
+	strangerCert, err := stranger.currentCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsConn := tls.Client(raw, clientTLSConfig(strangerCert))
 	if err := tlsConn.Handshake(); err == nil {
 		_ = writeFrame(tlsConn, wireFrame{Version: uint32(c.Version), RPCID: "stranger-rpc", Kind: kindSend, Request: &rC})
 		if reply, err := readReply(tlsConn); err == nil {

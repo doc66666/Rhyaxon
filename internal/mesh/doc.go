@@ -11,6 +11,8 @@
 // Scope of this slice:
 //   - real Ed25519 identities and Ed25519 signatures over pairing records;
 //   - real TLS 1.3 with client and server certificates bound to pinned keys;
+//     ephemeral certificates renew before expiry under a lock while the
+//     long-term device key and trust pins stay unchanged;
 //   - a fresh authenticated connection per RPC, with bounded resend on
 //     transport failure using the same immutable Request;
 //   - explicit offline/direct observations for mesh.peers.

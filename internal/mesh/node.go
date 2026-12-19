@@ -73,7 +73,11 @@ type Node struct {
 	cfg      Config
 	identity *Identity
 	trust    *trustStore
-	cert     tls.Certificate
+
+	certMu        sync.Mutex
+	cert          tls.Certificate
+	certRenewAt   time.Time
+	certRotations int
 
 	pendingMu sync.Mutex
 	pending   map[string]Invitation
@@ -143,18 +147,17 @@ func NewNode(cfg Config) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	cert, err := makeTLSCertificate(id, time.Now())
-	if err != nil {
-		return nil, err
-	}
-	return &Node{
+	n := &Node{
 		cfg:      cfg,
 		identity: id,
 		trust:    trust,
-		cert:     cert,
 		pending:  map[string]Invitation{},
 		conns:    map[net.Conn]struct{}{},
-	}, nil
+	}
+	if _, err := n.currentCertificate(); err != nil {
+		return nil, err
+	}
+	return n, nil
 }
 
 func (n *Node) now() time.Time {
@@ -162,6 +165,29 @@ func (n *Node) now() time.Time {
 		return n.cfg.Now()
 	}
 	return time.Now()
+}
+
+// currentCertificate returns the ephemeral TLS certificate for a new
+// handshake. Once the certificate enters its final six hours (or is already
+// expired, or the clock moved before its validity window), it is renewed
+// lazily under certMu. Renewal keeps the same long-term Ed25519 key and never
+// touches the trust store, so pinned peers remain trusted while strangers are
+// still rejected. Concurrent handshakes share one freshly generated cert.
+func (n *Node) currentCertificate() (tls.Certificate, error) {
+	now := n.now().UTC()
+	n.certMu.Lock()
+	defer n.certMu.Unlock()
+	if leaf := n.cert.Leaf; leaf != nil && !now.Before(leaf.NotBefore) && now.Before(n.certRenewAt) {
+		return n.cert, nil
+	}
+	cert, err := makeTLSCertificate(n.identity, now)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("mesh certificate renewal failed: %w", err)
+	}
+	n.cert = cert
+	n.certRenewAt = cert.Leaf.NotAfter.Add(-certificateRenewBefore)
+	n.certRotations++
+	return cert, nil
 }
 
 // Start listens on the configured address. It does not open any other local
@@ -269,11 +295,15 @@ func (n *Node) serveConn(raw net.Conn) {
 	_ = raw.SetDeadline(deadline)
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
-	tlsConn := tls.Server(raw, serverTLSConfig(n.cert))
+	cert, err := n.currentCertificate()
+	if err != nil {
+		return
+	}
+	tlsConn := tls.Server(raw, serverTLSConfig(cert))
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		return
 	}
-	pub, err := peerPublicKey(tlsConn.ConnectionState())
+	pub, err := peerPublicKey(tlsConn.ConnectionState(), n.now())
 	if err != nil {
 		return
 	}
@@ -407,6 +437,10 @@ func (n *Node) dialPeer(ctx context.Context, target TrustedPeer) (*tls.Conn, err
 	if len(target.Addresses) == 0 {
 		return nil, fmt.Errorf("%w: peer has no reachable address", c.ErrOffline)
 	}
+	cert, err := n.currentCertificate()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", c.ErrOffline, err)
+	}
 	var last error
 	for _, address := range target.Addresses {
 		var dialer net.Dialer
@@ -415,13 +449,13 @@ func (n *Node) dialPeer(ctx context.Context, target TrustedPeer) (*tls.Conn, err
 			last = err
 			continue
 		}
-		tlsConn := tls.Client(raw, clientTLSConfig(n.cert))
+		tlsConn := tls.Client(raw, clientTLSConfig(cert))
 		if err := tlsConn.HandshakeContext(ctx); err != nil {
 			_ = raw.Close()
 			last = err
 			continue
 		}
-		pub, err := peerPublicKey(tlsConn.ConnectionState())
+		pub, err := peerPublicKey(tlsConn.ConnectionState(), n.now())
 		if err != nil || !bytes.Equal(pub, target.PublicKey) {
 			_ = tlsConn.Close()
 			return nil, fmt.Errorf("%w: peer certificate does not match pinned key", c.ErrDenied)
