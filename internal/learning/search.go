@@ -4,7 +4,7 @@ import (
 	"context"
 	"sort"
 	"strings"
-	"unicode/utf8"
+	"unicode"
 
 	"github.com/doc66666/Rhyaxon/internal/contracts"
 )
@@ -143,7 +143,7 @@ func (s *Store) ResolveCitation(ctx context.Context, p contracts.Principal, c co
 	if !found {
 		return ResolvedCitation{}, contracts.ErrNotFound
 	}
-	if c.Excerpt == "" || !(strings.Contains(sec.Text, c.Excerpt) || strings.Contains(sec.Heading+"\n"+sec.Text, c.Excerpt)) {
+	if c.Excerpt == "" || !(strings.Contains(sec.Text, c.Excerpt) || (sec.Heading != "" && strings.Contains(sec.Heading, c.Excerpt))) {
 		return ResolvedCitation{}, contracts.ErrInvalid
 	}
 	return ResolvedCitation{
@@ -207,27 +207,29 @@ func excerptFor(sec Section, query map[string]int) string {
 
 // windowExcerpt returns at most limit runes of sentence. Long sentences are cut
 // around a matching query term so the excerpt contains the evidence that
-// matched; the result is always a substring of sentence.
+// matched; the result is always a substring of sentence. Matching is performed
+// on a per-rune lowercased copy, so ASCII terms such as "gpu" still find "GPU"
+// while the returned window keeps the original casing and text.
 func windowExcerpt(sentence string, query map[string]int, limit int) string {
 	runes := []rune(sentence)
 	if len(runes) <= limit {
 		return sentence
 	}
+	lowerRunes := make([]rune, len(runes))
+	for i, r := range runes {
+		lowerRunes[i] = unicode.ToLower(r)
+	}
 	starts := make(map[int]bool)
 	for term := range query {
-		if term == "" {
+		needle := []rune(term)
+		if len(needle) == 0 {
 			continue
 		}
-		offset := 0
-		for offset < len(sentence) {
-			idx := strings.Index(sentence[offset:], term)
-			if idx < 0 {
-				break
+		for from := 0; from+len(needle) <= len(lowerRunes); from++ {
+			if !runePrefixEqual(lowerRunes[from:from+len(needle)], needle) {
+				continue
 			}
-			pos := offset + idx
-			runePos := utf8.RuneCountInString(sentence[:pos])
-			termRunes := utf8.RuneCountInString(term)
-			start := runePos - (limit-termRunes)/2
+			start := from - (limit-len(needle))/2
 			if start < 0 {
 				start = 0
 			}
@@ -238,7 +240,7 @@ func windowExcerpt(sentence string, query map[string]int, limit int) string {
 				start = 0
 			}
 			starts[start] = true
-			offset = pos + len(term)
+			from += len(needle) - 1
 		}
 	}
 	if len(starts) == 0 {
@@ -258,4 +260,13 @@ func windowExcerpt(sentence string, query map[string]int, limit int) string {
 		}
 	}
 	return string(runes[bestStart : bestStart+limit])
+}
+
+func runePrefixEqual(hay, needle []rune) bool {
+	for i := range needle {
+		if hay[i] != needle[i] {
+			return false
+		}
+	}
+	return true
 }
