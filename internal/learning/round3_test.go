@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	l "github.com/doc66666/Rhyaxon/internal/learning"
@@ -16,6 +17,7 @@ import (
 
 func round3Request(p c.Principal) c.Request {
 	return c.Request{
+		ExpiresAt:       time.Now().Add(time.Minute),
 		ProtocolVersion: c.Version, MessageID: "m", TaskID: p.TaskID, StepID: "s", PlanVersion: 1, AttemptID: "a",
 		OperationID: "op", From: p.Node, To: p.Node, Provider: "learning", Capability: "learning.search", CapabilityVersion: 1,
 		Arguments: []byte(`{"collection":"course","current":"rev","text":"告警"}`),

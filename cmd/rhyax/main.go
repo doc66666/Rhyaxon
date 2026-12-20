@@ -35,6 +35,7 @@ func run() error {
 	llama := flag.String("llama", "", "llama-server executable")
 	gguf := flag.String("gguf", "", "local GGUF file")
 	node := flag.String("node", "", "optional P2 identity e.g. lab/pc")
+	guides := flag.String("guides", "", "optional local guide manifest (JSON, owner read only)")
 	listen := flag.String("mesh-listen", "127.0.0.1:0", "P2 loopback endpoint")
 	flag.Parse()
 	addr := "127.0.0.1:" + strconv.Itoa(*port)
@@ -101,6 +102,13 @@ func run() error {
 	}
 	defer stopNotices()
 	station := localStation(e, *node)
+	if *guides != "" {
+		unmount, err := station.mountGuides(ctx, *guides)
+		if err != nil {
+			return fmt.Errorf("load approved guides: %w", err)
+		}
+		defer unmount()
+	}
 	if *node != "" {
 		if err = station.connect(*db+".network", *listen); err != nil {
 			return err

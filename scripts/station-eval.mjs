@@ -52,6 +52,7 @@ async function node(id) {
       "lab/" + id,
       "-workspace",
       dir,
+      ...(id === "pc" ? ["-guides", resolve("docs/plan/lab/guides.json")] : []),
     ],
     {
       windowsHide: true,
@@ -86,6 +87,19 @@ try {
   await a.post({ op: "complete", payload: acceptance })
   assert.equal((await a.post({ op: "peers" }))[0].online, true)
   console.log("OK paired devices")
+  assert.deepEqual((await a.post({ op: "capabilities" })).map((v) => v.name), ["learning.search", "mesh.peers"])
+  assert.deepEqual((await b.post({ op: "capabilities" })).map((v) => v.name), ["mesh.peers"])
+  const search = {
+    op: "read",
+    payload: {
+      provider: "learning", capability: "learning.search", version: 1,
+      arguments: { collection: "lab-07", current: "G2", compare: ["G1"], text: "为什么两组报警结论不同？" },
+    },
+  }
+  assert.deepEqual((await a.post(search)).result.sources.map((s) => s.source), ["G2/2.1", "G1/2.1"])
+  await assert.rejects(() => b.post(search))
+  await assert.rejects(() => b.post({ ...search, peer: "lab/pc" }))
+  console.log("OK local guide citations, catalog and paired device isolation")
   assert.equal((await b.post({ op: "match", needs: {} })).length, 0)
   const profile = await a.post({ op: "profile", peer: "lab/pad", tags: ["开发", "build"] })
   const ranked = await b.post({ op: "match", needs: { cpu: 1, tags: ["开发"], tools: ["git"] } })

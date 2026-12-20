@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	l "github.com/doc66666/Rhyaxon/internal/learning"
@@ -337,6 +338,7 @@ func TestSelfReviewProviderStrictArguments(t *testing.T) {
 	}
 	provider := l.NewProvider(s)
 	req := c.Request{
+		ExpiresAt:       time.Now().Add(time.Minute),
 		ProtocolVersion: c.Version, MessageID: "m-1", TaskID: p.TaskID, StepID: "s", PlanVersion: 1, AttemptID: "a",
 		OperationID: "op-1", From: p.Node, To: p.Node, Provider: "learning", Capability: "learning.search", CapabilityVersion: 1,
 	}

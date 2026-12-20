@@ -23,6 +23,7 @@ type link interface {
 	Close() error
 }
 type station struct {
+	catalog     bridge.ReadCatalog
 	fingerprint string
 	tools       []string
 	engine      *rhyax.Engine
@@ -101,6 +102,19 @@ type request struct {
 
 func (s *station) action(ctx context.Context, a request) (any, error) {
 	h := s.host
+	if a.Op == "capabilities" || a.Op == "read" {
+		if a.Peer != "" || a.Task != "" || a.ID != "" {
+			return nil, c.ErrDenied
+		}
+		if a.Op == "capabilities" {
+			return s.catalog.List(ctx, h.OwnerFor("directory"))
+		}
+		var q localRead
+		if err := decodeLocal(a.Payload, &q); err != nil {
+			return nil, err
+		}
+		return s.read(ctx, q)
+	}
 	if a.Op == "annotate" && a.Peer == "" {
 		return h.Store.Commit(ctx, h.OwnerFor(a.Intent.TaskID), a.Intent)
 	}

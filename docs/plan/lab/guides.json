@@ -1,0 +1,8 @@
+{
+  "collection": "lab-07",
+  "current": "G2",
+  "guides": {
+    "G1": "guide-v1.md",
+    "G2": "guide-v2.md"
+  }
+}

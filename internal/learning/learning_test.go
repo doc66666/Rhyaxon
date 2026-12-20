@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	ct "github.com/doc66666/Rhyaxon/internal/contracts/contracttest"
@@ -63,6 +64,7 @@ func TestSearchEvidenceViaCatalog(t *testing.T) {
 	store, lab := fixtureStore(t)
 	ctx := context.Background()
 	req := lab.ReadRequest("learning.search", lab.Query)
+	req.ExpiresAt = time.Now().Add(time.Minute)
 	provider := &countingProvider{inner: NewProvider(store)}
 	catalog := ct.ReadCatalog{Provider: provider}
 
@@ -136,6 +138,15 @@ func TestProviderAccessAndErrors(t *testing.T) {
 	}
 
 	req := lab.ReadRequest("learning.search", lab.Query)
+	req.ExpiresAt = time.Now().Add(time.Minute)
+	for _, deadline := range []time.Time{{}, time.Now().Add(-time.Minute)} {
+		expired := req
+		expired.ExpiresAt = deadline
+		res, err := provider.Invoke(ctx, lab.Owner, expired)
+		if !errors.Is(err, c.ErrDenied) || !reflect.DeepEqual(res, c.Result{}) {
+			t.Fatal("expired read returned data", err)
+		}
+	}
 	if _, err := provider.Invoke(ctx, strangerOf(lab), req); !errors.Is(err, c.ErrDenied) {
 		t.Fatalf("stranger invoke: %v", err)
 	}

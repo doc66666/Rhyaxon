@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/contracts"
 )
@@ -42,12 +43,13 @@ func (p *Provider) List(ctx context.Context, who contracts.Principal) ([]contrac
 		return nil, err
 	}
 	return []contracts.Capability{{
-		Name:     CapabilityName,
-		Provider: ProviderName,
-		Version:  p.version,
-		Kind:     "read",
-		Scope:    "project",
-		Online:   true,
+		Name:        CapabilityName,
+		Provider:    ProviderName,
+		Version:     p.version,
+		Kind:        "read",
+		Scope:       "project",
+		Online:      true,
+		InputSchema: json.RawMessage(`{"type":"object","required":["collection","current","text"],"properties":{"collection":{"type":"string"},"current":{"type":"string"},"compare":{"type":"array","items":{"type":"string"}},"text":{"type":"string"}},"additionalProperties":false}`),
 	}}, nil
 }
 
@@ -64,14 +66,11 @@ func (p *Provider) Invoke(ctx context.Context, who contracts.Principal, r contra
 	if err := p.store.authorize(who); err != nil {
 		return contracts.Result{}, contracts.ErrDenied
 	}
-	if r.ProtocolVersion != contracts.Version {
-		return contracts.Result{}, contracts.ErrUnsupported
+	if err := contracts.ValidateLocalRead(who, r, time.Now()); err != nil {
+		return contracts.Result{}, err
 	}
 	if r.Provider != ProviderName || r.Capability != CapabilityName || r.CapabilityVersion != p.version {
 		return contracts.Result{}, contracts.ErrUnsupported
-	}
-	if r.From != who.Node || r.To != who.Node || r.TaskID != who.TaskID {
-		return contracts.Result{}, contracts.ErrDenied
 	}
 	if len(r.Arguments) == 0 {
 		return contracts.Result{}, contracts.ErrInvalid
@@ -88,6 +87,12 @@ func (p *Provider) Invoke(ctx context.Context, who contracts.Principal, r contra
 	sources, err := p.store.Search(ctx, who, q)
 	if err != nil {
 		return contracts.Result{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return contracts.Result{}, err
+	}
+	if !r.ExpiresAt.After(time.Now()) {
+		return contracts.Result{}, contracts.ErrDenied
 	}
 	return contracts.Result{Sources: sources}, nil
 }

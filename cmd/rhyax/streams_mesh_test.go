@@ -79,6 +79,11 @@ func TestMeshStreamResumeAndTaskCursor(t *testing.T) {
 		return out
 	}
 	pair(a, "complete", pair(b, "accept", pair(a, "invite", nil)))
+	peers, err := a.link.Directory(ctx)
+	must(err)
+	if len(peers) != 1 || peers[0].Node != b.host.Node || !peers[0].Online {
+		t.Fatal("catalog did not reach paired peer", peers)
+	}
 	share, err := a.host.Share(ctx, b.host.Node, "task", "T", false, nil)
 	must(err)
 	req := request{Peer: a.host.Node, Op: "events", Share: share, AfterSeq: 4}

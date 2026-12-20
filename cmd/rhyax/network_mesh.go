@@ -16,7 +16,13 @@ import (
 
 type meshLink struct {
 	*mesh.Node
-	host *bridge.Host
+	station *station
+	unmount func()
+}
+
+func (l *meshLink) Close() error {
+	l.unmount()
+	return l.Node.Close()
 }
 
 func (s *station) connect(dir, addr string) error {
@@ -38,7 +44,12 @@ func (s *station) connect(dir, addr string) error {
 		n.Close()
 		return err
 	}
-	s.link = &meshLink{n, h}
+	unmount, err := s.catalog.Mount(bridge.ReadGrant{Principal: h.OwnerFor("directory"), Provider: "mesh", Capability: mesh.CapabilityPeers, Version: 1}, n.Provider())
+	if err != nil {
+		n.Close()
+		return err
+	}
+	s.link = &meshLink{n, s, unmount}
 	return nil
 }
 func (l *meshLink) Pin(id string) string {
@@ -78,14 +89,11 @@ func (l *meshLink) Pair(op string, b json.RawMessage) (any, error) {
 	return nil, c.ErrInvalid
 }
 func (l *meshLink) Directory(ctx context.Context) ([]c.VisiblePeer, error) {
-	p := l.host.OwnerFor("directory")
-	id := time.Now().UTC().Format(time.RFC3339Nano)
-	r := c.Request{ProtocolVersion: c.Version, MessageID: id, OperationID: id, TaskID: p.TaskID, StepID: "directory", AttemptID: id, PlanVersion: 1, From: p.Node, To: p.Node, Provider: "mesh", Capability: "mesh.peers", CapabilityVersion: 1, ExpiresAt: time.Now().Add(10 * time.Second)}
-	v, err := l.Provider().Invoke(ctx, p, r)
+	v, err := l.station.read(ctx, localRead{Provider: "mesh", Capability: mesh.CapabilityPeers, Version: 1})
 	if err != nil {
 		return nil, err
 	}
 	var peers []c.VisiblePeer
-	err = json.Unmarshal(v.Data, &peers)
+	err = json.Unmarshal(v.Result.Data, &peers)
 	return peers, err
 }
