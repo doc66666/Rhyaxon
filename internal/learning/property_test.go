@@ -157,6 +157,22 @@ func TestPropertySplitSentences(t *testing.T) {
 	}
 }
 
+// tokenize keeps standalone percent/degree signs alongside "°C" unit tokens.
+func TestRound3TokenizePercentAndDegree(t *testing.T) {
+	counts := tokenize("湿度 85% 与 30 ° 和 30.0°C")
+	for _, term := range []string{"85", "%", "°", "30.0", "°c"} {
+		if counts[term] == 0 {
+			t.Fatalf("tokenizer dropped %q: %v", term, counts)
+		}
+	}
+	if got := tokenize("   "); len(got) != 0 {
+		t.Fatalf("whitespace tokens = %v", got)
+	}
+	if got := tokenize("ABC"); got["abc"] != 1 {
+		t.Fatalf("lowercase token = %v", got)
+	}
+}
+
 // tokenize must never return empty keys and must keep Han bigrams / ASCII runs.
 func TestPropertyTokenize(t *testing.T) {
 	r := rand.New(rand.NewSource(20261223))

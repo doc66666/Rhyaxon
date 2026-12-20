@@ -17,7 +17,7 @@
 | 移除/撤回 | `Remove` 清理切片、索引与清单；移除当前版后检索返回 `ErrNotFound`，不偷偷回退到旧版或缓存 | 真实实现 |
 | `learning.search` Provider | `Provider.List` 仅对 owner 视图返回能力；`Invoke` 严格校验协议/能力/版本/来源/任务，解码 `SearchQuery`，越权返回空结果 + `ErrDenied`；零命中返回空结果（成功） | 真实实现 |
 | `Draft.Export` | 只导出指定修订的指定行/列（按请求顺序）；单列空值写为 `""` 以保证 CSV 回读保留缺测行；拒绝仅本地列与未知行列；UTF-8 无 BOM、LF、末行 LF；确定性字节与不透明 `exp-<摘要前 16 位>` 引用 | 真实实现，与 `approved.csv` 逐字节一致 |
-| 离线测试 | 37 个测试入口（含 P4 复测、自审边界与属性测试）；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝与修订保留 | 真实实现（离线，无网络、无模型、无真机） |
+| 离线测试 | 52 个测试入口（含 P4 复测、自审边界、第三轮边界与属性测试）；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝与修订保留 | 真实实现（离线，无网络、无模型、无真机） |
 
 ## 明确仍是模拟、后续或未实现
 
@@ -43,7 +43,7 @@
 | `search.go` | `Search`（普通/比较）、`ResolveCitation`、摘录选择 |
 | `export.go` | `Export`（`contracts.Draft`）与 CSV 字节格式 |
 | `provider.go` | `learning.search` 的 `contracts.Provider` |
-| `*_test.go` | 37 个离线测试（`p1_review_test.go` P4 复测回归、`selfreview_test.go` 自审边界、`property_test.go` 属性测试） |
+| `*_test.go` | 52 个离线测试（`p1_review_test.go` P4 复测、`selfreview_test.go` 自审边界、`round3_test.go` 第三轮边界、`property_test.go` 属性测试） |
 
 ## 接线点（交给角色 4）
 
@@ -96,19 +96,22 @@ _, _ = store.Index(ctx, owner, learning.IndexSpec{
 
 ```sh
 go test -count=1 -v ./internal/learning/...
-go test -count=1 -run '^(TestReviewPR15|TestSelfReview|TestProperty)' -v ./internal/learning
+go test -count=1 -run '^(TestReviewPR15|TestSelfReview|TestRound3|TestProperty)' -v ./internal/learning
 go vet ./internal/learning/...
 gofmt -l internal/learning
 go test -count=1 ./internal/learning/... ./internal/contracts/... ./internal/bridge/...
 go test -count=3 ./internal/learning/...
+go test -count=2 -shuffle=on ./internal/learning/...
+go test -count=1 -coverprofile=cover.out ./internal/learning/...   # 语句覆盖 99.0%
 ```
 
-本次运行记录（2026-12-20，Windows x64，Go 1.25.0，离线、无密钥；含 P4 复测修复与自审第二轮）：
+本次运行记录（2026-12-20，Windows x64，Go 1.25.0，离线、无密钥；含 P4 复测修复、自审第二轮与第三轮）：
 
-- `go test -count=1 -v ./internal/learning/...`：37 个测试全部通过（含 `p1_review_test.go` 4 项、`selfreview_test.go` 13 项、`property_test.go` 4 项）。
-- `go test -count=3 ./internal/learning/...`：连续 3 次通过，无抖动。
+- `go test -count=1 -v ./internal/learning/...`：52 个测试全部通过（含 `p1_review_test.go` 4 项、`selfreview_test.go` 13 项、`round3_test.go` 16 项、`property_test.go` 5 项）。
+- `go test -count=3 ./internal/learning/...` 与 `go test -count=2 -shuffle=on ./internal/learning/...`：连续通过，无抖动、无顺序依赖。
 - `go vet ./internal/learning/...`：通过；`gofmt -l internal/learning`：无输出。
 - `go test -count=1 ./internal/learning/... ./internal/contracts/... ./internal/bridge/...`：通过（`contracttest` 与 `bridge` 基线无回归）。
+- 语句覆盖率 **99.0%**（`go tool cover -func`；剩余仅防御性不可达分支）。
 - 重点样本：
   - `TestSearchEvidenceViaCatalog`：`G2/2.1`、`G1/2.1` 两条来源的摘要/摘录与 `search-result.json` 完全一致；越权主体被拒且 provider 调用数不增加。
   - `TestExportMatchesApprovedArtifact`：导出字节与 `approved.csv` 逐字节一致、49 字节、摘要一致；不含 `LOCAL_ONLY_`、`private_note` 与其他读数。
@@ -136,6 +139,18 @@ go test -count=3 ./internal/learning/...
 2. **引用摘录跨标题/正文边界被接受**：`ResolveCitation` 原先用 `Heading+"\n"+Text` 整体判断，会接受 `备\n温` 这类伪摘录。改为分别校验摘录是否在正文或标题中，跨边界串返回 `ErrInvalid`；仅标题证据仍可解析。
 
 自审覆盖并保留：长句仅命中大写 ASCII 词、长标题证据、三个重复小节的后缀（`2.1`、`2.1#2`、`2.1#3`）、`Manifest` 隔离、多字段 CSV 引号/逗号/空值回读、导出预览深层隔离、未标记私有列的 `LOCAL_ONLY_` 字节防线、数字与单位查询、空标题文档、比较模式上限与顺序、严格参数、禁用存储，以及窗口/切节/句切分/分词的不变量属性测试（固定种子）。
+
+### 第三轮（边界与分支覆盖）
+
+按覆盖率与随机顺序再补一轮 `round3_test.go`（16 项）与 `property_test.go`（1 项编码器边界）：
+
+- **上下文取消**：`Index`/`Search`/`SetCurrent`/`Remove`/`Manifest`/`ResolveCitation`/`Export`/`Provider.List`/`Provider.Invoke` 均原样返回 `ctx.Err()`；`SetCurrent` 越权返回 `ErrDenied`。
+- **Provider 边界**：nil provider 返回 `ErrDisabled`；`To`/`From`/`TaskID` 不匹配返回 `ErrDenied`。
+- **检索边界**：空/空格文本与当前版本 `ErrInvalid`；纯标点查询成功空结果；`Current` 指向数据修订 `ErrNotFound`；比较查询去重、跳过缺失/非指南/无证据版本；当前版无证据但历史版有时仍引用历史版；普通检索按分数排序、同分按定位、最多 3 条。
+- **导入/编码**：无来源 `ErrInvalid`、负采样间隔 `ErrInvalid`、空白 DocID/修订 `ErrInvalid`；按 `.md`/`.txt`/`.MD`/`.csv` 推断类型，`.json` 返回 `ErrUnsupported`；来源只保留文件名；BOM+CRLF CSV；首列为空回退 `row-N`；空/仅表头/空表头/错列/重复行 ID 均 `ErrInvalid`。
+- **导出/引用**：多列空值与列顺序按选择输出；空白收件人 `ErrInvalid`；未标记私有列的 `LOCAL_ONLY_` 字节防线；`rev/`、`/1.1`、`rev/1.1/extra`、`rev/9.9`、数据修订引用、空白摘录分别被拒；移除后重复使用修订 ID 时旧摘要 `ErrConflict`、新引用可解析。
+- **编码器**：`%`、独立 `°`、`30.0°C` 词项；空白输入无词项；ASCII 小写归一。
+- 顺带清理两处不可达分支（无句子回退、窗口 clamp 后的负值判断），覆盖率由 92.7% 提升到 99.0%。
 
 ## 已知限制
 

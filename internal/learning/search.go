@@ -184,9 +184,6 @@ func citationFor(rev *Revision, sec Section, query map[string]int) contracts.Cit
 
 func excerptFor(sec Section, query map[string]int) string {
 	sentences := splitSentences(sec.Text)
-	if len(sentences) == 0 {
-		return windowExcerpt(strings.TrimSpace(sec.Text), query, maxExcerptRunes)
-	}
 	best := 0
 	bestScore := -1
 	bestLen := -1
@@ -235,9 +232,6 @@ func windowExcerpt(sentence string, query map[string]int, limit int) string {
 			}
 			if start+limit > len(runes) {
 				start = len(runes) - limit
-			}
-			if start < 0 {
-				start = 0
 			}
 			starts[start] = true
 			from += len(needle) - 1
