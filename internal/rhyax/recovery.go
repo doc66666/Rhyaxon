@@ -47,8 +47,52 @@ func (r *Relay) needsDebugRepair() bool {
 	return r.Fallback == "" && r.Urgent && len(r.History) > 0 && debugIncomplete(r.History[len(r.History)-1].Debug)
 }
 
+// A second identical delivery where every failure disappears in isolation
+// is evidence of order sensitivity, never a successful delivery.
+func (r *Relay) unchangedOrderFailure() bool {
+	n := len(r.History)
+	if n < 2 || r.Acceptance == nil || r.Acceptance.Plan == nil {
+		return false
+	}
+	v := r.Acceptance.Latest
+	if v == nil || v.Digest == "" || len(v.FailedTests) == 0 || v.Test != "fail" {
+		return false
+	}
+	for _, h := range r.History[n-2:] {
+		c := h.Check
+		if c == nil || c.Digest != v.Digest || c.Test != "fail" || !slices.Equal(c.FailedTests, v.FailedTests) || !slices.Equal(c.PassedAlone, c.FailedTests) {
+			return false
+		}
+	}
+	return true
+}
+
+// A repeated red assertion might be a bad expectation. Recheck only those
+// examples against the user's clauses, without showing the reviewer the
+// observed result. Never unlock the suite or grant a pass on disagreement.
+func (r *Relay) repeatedFailedCases() []TestSpec {
+	n := len(r.History)
+	if n < 2 || r.Acceptance == nil || r.Acceptance.Plan == nil {
+		return nil
+	}
+	prev, last := r.History[n-2].Check, r.History[n-1].Check
+	if prev == nil || last == nil || prev.Build != "pass" || last.Build != "pass" || prev.Test != "fail" || last.Test != "fail" {
+		return nil
+	}
+	var cases []TestSpec
+	for _, c := range r.Acceptance.Plan.Cases {
+		if slices.Contains(prev.FailedTests, c.Name) && slices.Contains(last.FailedTests, c.Name) {
+			cases = append(cases, c)
+		}
+	}
+	return cases
+}
+
 func (v *verificationJob) retest(ctx context.Context, w *workspace.Workspace, project *workspace.GoSnapshot) error {
-	for _, name := range v.plan.names() {
+	names := v.plan.names()
+	checks := make([]ModuleCheck, len(names))
+	err := workspace.CheckBatch(ctx, len(names), func(ctx context.Context, i int) error {
+		name := names[i]
 		root := v.owners[name]
 		actor, _, _ := strings.Cut(root, "/")
 		m := ModuleCheck{Module: name, Owner: actor, Status: "missing"}
@@ -88,8 +132,13 @@ func (v *verificationJob) retest(ctx context.Context, w *workspace.Workspace, pr
 		} else {
 			m.Detail = "缺少模块自测 debug_test.go"
 		}
-		v.modules = append(v.modules, m)
+		checks[i] = m
+		return nil
+	})
+	if err != nil {
+		return err
 	}
+	v.modules = checks
 	return nil
 }
 
@@ -284,7 +333,8 @@ func (r *Relay) repairModules(action, step string, ds []Directive) (string, stri
 	}
 	// A compiler location identifies the consumer, not necessarily the
 	// owner who changed a contract. Only route on corroborated API drift.
-	if !h.Check.Passed() {
+	green := h.Check.Passed()
+	if !green {
 		for _, f := range h.Findings {
 			if f.State == "resolved" || f.State == "unverified" {
 				continue
@@ -295,12 +345,15 @@ func (r *Relay) repairModules(action, step string, ds []Directive) (string, stri
 				queue(f.Owner, "实测接口偏差："+f.Detail+"。比对调用方与最新裁决，修复兼容性并自测。")
 			}
 		}
-		return action, strings.TrimSpace(step), ds
 	}
 	for _, m := range h.Debug {
-		if m.Status != "pass" {
-			queue(m.Owner, fmt.Sprintf("复核 %s 的模块自测（%s）。按原需求和最新裁决修复实现或错误的自测，保留冻结验收。%s", m.Module, m.Status, clip(m.Detail, 180)))
+		// An independent, executed assertion is actionable even while
+		// integration is red. A dependency build error or missing test is
+		// not proof that the downstream consumer needs a separate rewrite.
+		if m.Status == "pass" || !green && (m.Status != "fail" || len(m.Failed) == 0 || m.Reused) {
+			continue
 		}
+		queue(m.Owner, fmt.Sprintf("复核 %s 的模块自测（%s）。按原需求和最新裁决修复实现或错误的自测，保留冻结验收。若根因在其他模块则请求主负责人协调，勿改写其他成员成果。%s", m.Module, m.Status, clip(m.Detail, 180)))
 	}
 	return action, strings.TrimSpace(step), ds
 }

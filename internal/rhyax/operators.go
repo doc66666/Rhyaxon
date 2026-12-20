@@ -48,6 +48,7 @@ func (e *Engine) partial(j *job, text string) {
 		return
 	}
 	j.previewAt = time.Now()
+	text = consoleText(text)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.stopped && e.running[j.key] == j {
@@ -124,7 +125,7 @@ func scopedTools(canCompact, project, isolated, inspect, fallback bool) []any {
 	}
 	spec("list_files", "列出相对目录的直接子项，根目录为 .", "path?")
 	if canCompact {
-		spec("compress_context", "压缩本次上下文并生成可回退的 Git 版本。text 保留目标、约束、已有成果与下一步。", "text")
+		spec("compress_context", "仅当用户明确要求压缩本次上下文时调用，生成可回退的版本。text 保留目标、约束、已有成果与下一步。", "text")
 	}
 	spec("suggest_preference", "仅在用户明确表达习惯或纠正重复失败时，请前台询问是否为当前执行器保留偏好。text 为给用户确认的简短建议，不得包含文件内容。", "text")
 	spec("search_text", "在指定目录下按关键词检索文件，返回路径和行号", "query", "path?")
@@ -190,12 +191,6 @@ func (e *Engine) authorize(j *job, action workspace.Action) (chan bool, error) {
 	a := x.axon(j.key)
 	if a == nil || e.running[j.key] != j || a.Epoch != j.epoch || a.Status != "running" || e.stopped || j.ctx.Err() != nil || e.superseded(j, a) {
 		return nil, context.Canceled
-	}
-	// Multi-module work is already guarded by the no-progress window in
-	// Generate. Actions is cumulative across a resumed turn and includes
-	// failed reads. Never reject the next repair because of that counter.
-	if !j.input.MultiProject && a.Actions >= 24 {
-		return nil, errors.New("本任务累计工具预算已用完")
 	}
 	if action.Tool == "write_file" || action.Tool == "edit_file" || action.Tool == "trash_file" {
 		for _, timer := range e.state.Timers {
@@ -422,6 +417,11 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 	}
 	started := time.Now()
 	text, err := e.space.Execute(j.ctx, action, own || gate != nil)
+	// Only use the actual resolved path, after task authorization and a fresh read.
+	if err == nil && action.Tool == "read_file" {
+		j.lastTool.path = filepath.ToSlash(filepath.Clean(action.Args.Path))
+		j.lastTool.start = max(1, action.Args.Start)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	x := e.state.session(j.session)
@@ -450,6 +450,9 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 			delete(t.Relay.Created, args.Path)
 		}
 		t.Relay.observeCommand(action, text, err)
+	}
+	if err == nil && x == e.owner() && a.Epoch == j.epoch {
+		e.recordDelivery(a, action)
 	}
 	if err == nil && a.Relay != "" && a.Epoch == j.epoch {
 		path := workspace.Redact(strings.ReplaceAll(action.Args.Path, "\\", "/"))

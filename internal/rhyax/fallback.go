@@ -14,7 +14,7 @@ import (
 // reusable Axon, the workspace or the whole device.
 func (e *Engine) warnSingle(task string, err error) string {
 	reason := clip(workspace.Redact(err.Error()), 220)
-	e.notice("**沙箱不可用，已切换为单 Axon**\n\n任务「"+clip(task, 64)+"」由一位负责人继续。已保留现有成果。后续本机命令没有沙箱隔离，执行前会显示命令并请求确认。其他任务不受影响。\n\n原因："+reason, nil)
+	e.notice("**隔离环境不可用，已关闭并行处理**\n\n任务「"+clip(task, 64)+"」会保留现有成果。后续命令将直接在本机运行，执行前会显示命令并请求确认。其他任务不受影响。", nil)
 	return reason
 }
 
@@ -33,6 +33,10 @@ func (e *Engine) singleMode(t *Timer, cause error) {
 		g.Pending = nil
 	}
 	if r.Round == 0 {
+		if r.Simple {
+			r.Step = "直接处理用户需求。"
+			r.Phase = "ready"
+		}
 		return
 	}
 	// Stop all writers, including anyone waiting on a tool or a ruling. Old

@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -16,7 +17,8 @@ import (
 // constants, field tags, local tests or extra imports to the test author.
 var symbolWord = regexp.MustCompile(`[a-zA-Z_][a-zA-Z_0-9]*`)
 
-func (s *GoSnapshot) SupplementContract(module, contract string, rulings []string) (string, []string) {
+func (s *GoSnapshot) SupplementContract(module string, contracts map[string]string, rulings []string) (string, []string) {
+	contract := contracts[module]
 	base, err := parser.ParseFile(token.NewFileSet(), "contract.go", contract, parser.SkipObjectResolution|parser.ParseComments)
 	if err != nil || base.Name.Name != module || len(rulings) == 0 {
 		return contract, nil
@@ -35,6 +37,18 @@ func (s *GoSnapshot) SupplementContract(module, contract string, rulings []strin
 	}
 	structs := map[string]*ast.StructType{}
 	fields := map[string]bool{}
+	// An additive result field may reuse a slice already present on the
+	// public interface. Copy its type from the frozen contract, never from
+	// the implementation. Extra imports and private element types stay out.
+	sliceTypes := map[string]*ast.ArrayType{}
+	ast.Inspect(base, func(node ast.Node) bool {
+		if typ, ok := node.(*ast.ArrayType); ok {
+			if key := publicSliceKey(typ); key != "" {
+				sliceTypes[key] = typ
+			}
+		}
+		return true
+	})
 	for spec := range publicStructs(base) {
 		st := spec.Type.(*ast.StructType)
 		structs[spec.Name.Name] = st
@@ -44,6 +58,7 @@ func (s *GoSnapshot) SupplementContract(module, contract string, rulings []strin
 			}
 		}
 	}
+	namedScalars := frozenScalars(base, contracts)
 	known := declaredArity([]byte(contract))
 	var added []string
 	for _, path := range s.names {
@@ -54,6 +69,7 @@ func (s *GoSnapshot) SupplementContract(module, contract string, rulings []strin
 		if err != nil || file.Name.Name != module {
 			continue
 		}
+		imports := projectImports(file)
 		for spec := range publicStructs(file) {
 			group := spec.Name.Name
 			target := structs[group]
@@ -61,8 +77,14 @@ func (s *GoSnapshot) SupplementContract(module, contract string, rulings []strin
 				continue
 			}
 			for _, f := range spec.Type.(*ast.StructType).Fields.List {
-				id, ok := f.Type.(*ast.Ident)
-				if !ok || !scalar(id.Name) {
+				var typ ast.Expr
+				if id, ok := f.Type.(*ast.Ident); ok && scalar(id.Name) {
+					typ = ast.NewIdent(id.Name)
+				} else if named := namedScalars[scalarKey(f.Type, module, imports)]; named != nil {
+					typ = named
+				} else if known := sliceTypes[publicSliceKey(f.Type)]; known != nil {
+					typ = known
+				} else {
 					continue
 				}
 				for _, n := range f.Names {
@@ -71,7 +93,7 @@ func (s *GoSnapshot) SupplementContract(module, contract string, rulings []strin
 						continue
 					}
 					fields[key] = true
-					target.Fields.List = append(target.Fields.List, &ast.Field{Names: []*ast.Ident{ast.NewIdent(n.Name)}, Type: ast.NewIdent(id.Name)})
+					target.Fields.List = append(target.Fields.List, &ast.Field{Names: []*ast.Ident{ast.NewIdent(n.Name)}, Type: typ})
 					added = append(added, module+"."+key)
 				}
 			}
@@ -113,6 +135,90 @@ func (s *GoSnapshot) SupplementContract(module, contract string, rulings []strin
 		return contract, nil
 	}
 	return b.String(), added
+}
+
+// An approved field can use a named scalar from a frozen module. Only use
+// imports already in the contract. Resolve implementation aliases separately
+// and rebuild the type from public declarations, never implementation text.
+func projectImports(file *ast.File) map[string]string {
+	imports := map[string]string{}
+	for _, imp := range file.Imports {
+		path, err := strconv.Unquote(imp.Path.Value)
+		module, ok := strings.CutPrefix(path, "project.local/")
+		if err != nil || !ok || !token.IsIdentifier(module) {
+			continue
+		}
+		name := module
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		if token.IsIdentifier(name) && name != "_" {
+			imports[name] = module
+		}
+	}
+	return imports
+}
+
+func frozenScalars(base *ast.File, contracts map[string]string) map[string]ast.Expr {
+	types := map[string]ast.Expr{}
+	add := func(file *ast.File, alias string) {
+		for _, decl := range file.Decls {
+			group, ok := decl.(*ast.GenDecl)
+			if !ok || group.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range group.Specs {
+				def := spec.(*ast.TypeSpec)
+				underlying, ok := def.Type.(*ast.Ident)
+				if !ok || !scalar(underlying.Name) || !def.Name.IsExported() || def.TypeParams != nil {
+					continue
+				}
+				var typ ast.Expr = ast.NewIdent(def.Name.Name)
+				if alias != "" {
+					typ = &ast.SelectorExpr{X: ast.NewIdent(alias), Sel: ast.NewIdent(def.Name.Name)}
+				}
+				types[file.Name.Name+"."+def.Name.Name] = typ
+			}
+		}
+	}
+	add(base, "")
+	for alias, module := range projectImports(base) {
+		dep, err := parser.ParseFile(token.NewFileSet(), "dependency.go", contracts[module], parser.SkipObjectResolution)
+		if err == nil && dep.Name.Name == module {
+			add(dep, alias)
+		}
+	}
+	return types
+}
+
+func scalarKey(expr ast.Expr, module string, imports map[string]string) string {
+	switch x := expr.(type) {
+	case *ast.Ident:
+		return module + "." + x.Name
+	case *ast.SelectorExpr:
+		if pkg, ok := x.X.(*ast.Ident); ok && imports[pkg.Name] != "" {
+			return imports[pkg.Name] + "." + x.Sel.Name
+		}
+	}
+	return ""
+}
+
+func publicSliceKey(expr ast.Expr) string {
+	s, ok := expr.(*ast.ArrayType)
+	if !ok || s.Len != nil {
+		return ""
+	}
+	switch item := s.Elt.(type) {
+	case *ast.Ident:
+		if scalar(item.Name) || item.IsExported() {
+			return item.Name
+		}
+	case *ast.SelectorExpr:
+		if pkg, ok := item.X.(*ast.Ident); ok && item.Sel.IsExported() {
+			return pkg.Name + "." + item.Sel.Name
+		}
+	}
+	return ""
 }
 
 func publicStructs(f *ast.File) func(func(*ast.TypeSpec) bool) {

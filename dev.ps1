@@ -3,6 +3,8 @@ param(
     [switch]$DeepSeek,
     [string]$Workspace = '.',
     [int]$Port = 47831,
+    [string]$Node = '',
+    [string]$MeshListen = '127.0.0.1:0',
     [string]$StatePath = '.local\state.json'
 )
 $ErrorActionPreference = 'Stop'
@@ -55,11 +57,18 @@ if ($Setup -or -not (Test-Path 'node_modules\.bin\tsc.cmd')) {
     npm.cmd ci --ignore-scripts --no-audit --no-fund
     if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
 }
-npm.cmd run build
-if ($LASTEXITCODE -ne 0) { throw 'TypeScript build failed' }
-go build -o .local\rhyax.exe ./cmd/rhyax
+$binary = '.\.local\rhyax.exe'
+if ($Node) {
+    & .\scripts\with-mesh.ps1 build
+    $binary = '.\.local\rhyax-mesh.exe'
+} else {
+    npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw 'TypeScript build failed' }
+    go build -o .local\rhyax.exe ./cmd/rhyax
+}
 if ($LASTEXITCODE -ne 0) { throw 'Go build failed. Stop any running instance before rebuilding.' }
 $flags = @('-port', $Port, '-state', $StatePath)
+if ($Node) { $flags += @('-node', $Node, '-mesh-listen', $MeshListen) }
 if ($PSBoundParameters.ContainsKey('Workspace')) { $flags += @('-workspace', $Workspace) }
 if (-not $useCloud) {
     if (-not (Test-Path -LiteralPath $llama) -or -not (Test-Path -LiteralPath $model)) {
@@ -74,11 +83,11 @@ if ($DeepSeek -and -not $env:DEEPSEEK_API_KEY) {
     try {
         $env:DEEPSEEK_API_KEY = [Net.NetworkCredential]::new('', $secret).Password.Trim()
         if (-not $env:DEEPSEEK_API_KEY) { throw 'The saved DeepSeek key is empty.' }
-        & .\.local\rhyax.exe @flags
+        & $binary @flags
     } finally {
         $secret.Dispose()
         Remove-Item Env:DEEPSEEK_API_KEY -ErrorAction SilentlyContinue
     }
 } else {
-    & .\.local\rhyax.exe @flags
+    & $binary @flags
 }

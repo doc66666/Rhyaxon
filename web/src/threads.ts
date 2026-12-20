@@ -1,96 +1,60 @@
 import { icon } from "./art"
 
-const tau = 2 * Math.PI
-const { sin, cos } = Math
-
-// One family of closed curves. The 1:2 frequency ratio forms the crossing.
-// Offset each path by its position through the bundle, never by random noise.
-function weave(
-  g: CanvasRenderingContext2D,
-  height: number,
-  t: number,
-  compact: boolean,
-  lanes: number,
-) {
-  const count = compact ? 11 : height < 152 ? 24 : 34
-  const steps = compact ? 120 : 264
-  const scale = height / 219
-  const phase = 0.12 + 0.19 * sin(0.55 * t)
-  const twist = 2.4 + 0.32 * sin(0.39 * t)
-  const spread = 1.55 + 0.21 * sin(0.72 * t)
-  const xAt = (a: number, u: number) => 150 * cos(a) + u * 82 * sin(2 * a + twist)
-  const yAt = (a: number, u: number) =>
-    46 * sin(2 * a + phase + spread * u) + u * 88 * sin(a - 0.23)
-
-  g.save()
-  g.scale(scale, scale)
-  g.lineWidth = (compact ? 0.74 : 0.79) / Math.sqrt(scale)
-  for (let n = 0; n < count; n++) {
-    const u = n / (count - 1) - 0.5
-    const shine = (1 + cos(t * 0.83 - 4.7 * u)) * 0.075
-    const opacity = (compact ? 0.39 : 0.3) + Math.abs(u) * 0.96 + shine
-    g.strokeStyle = `rgba(241,241,241,${opacity})`
+// A cross section of the same ribbon on the welcome screen and in the
+// navigation rail. Only the curve changes. Stroke colour and alpha are fixed.
+function tide(g: CanvasRenderingContext2D, w: number, h: number, t: number, compact: boolean) {
+  const { sin, cos } = Math
+  const count = compact ? 14 : Math.max(15, Math.min(31, Math.floor(w / 15)))
+  const ink = g.createLinearGradient(-w * 0.5, 0, w * 0.5, 0)
+  ink.addColorStop(0, compact ? "#8795ad30" : "#a9bad300")
+  ink.addColorStop(0.21, "#a9bad361")
+  ink.addColorStop(0.54, compact ? "#90a4c280" : "#b6c5d8ab")
+  ink.addColorStop(0.8, "#d6deed95")
+  ink.addColorStop(1, compact ? "#8698b024" : "#abb9cf00")
+  g.strokeStyle = ink
+  g.lineWidth = compact ? 0.73 : 0.86
+  for (let i = 0; i < count; i++) {
+    const u = i / (count - 1),
+      v = u - 0.5
+    const a = sin(t * 0.32 + u * 1.4),
+      b = cos(t * 0.24 + u * 1.3)
+    // Adjacent segments share a tangent, including while the weave moves.
+    const x = -0.11 + 0.135 * v + 0.022 * a,
+      y = 0.05 + 0.49 * v + 0.04 * b
+    const dx = 0.12 - 0.07 * v,
+      dy = 0.26 - 0.28 * v + 0.09 * a
+    const p = 0.286 - 0.089 * v + 0.03 * b,
+      q = -0.12 + 0.255 * v - 0.085 * a
+    const tx = 0.09 + 0.036 * v,
+      ty = 0.21 - 0.25 * v - 0.05 * b
     g.beginPath()
-    for (let i = 0; i < steps; i++) {
-      const angle = (tau * i) / steps
-      g.lineTo(xAt(angle, u), yAt(angle, u))
-    }
-    g.closePath()
+    g.moveTo(-w * 0.51, h * (0.12 + 0.14 * v))
+    g.bezierCurveTo(-w * 0.3, h * (0.22 - 0.33 * v), w * (x - dx), h * (y - dy), w * x, h * y)
+    g.bezierCurveTo(
+      w * (x + dx),
+      h * (y + dy),
+      w * (-0.022 + 0.1 * v),
+      h * (0.51 - 0.32 * v + 0.12 * b),
+      w * (0.065 + 0.102 * v),
+      h * (0.01 - 0.1 * v),
+    )
+    g.bezierCurveTo(
+      w * (0.152 + 0.104 * v),
+      h * (-0.49 + 0.12 * v - 0.12 * b),
+      w * (p - tx),
+      h * (q - ty),
+      w * p,
+      h * q,
+    )
+    g.bezierCurveTo(
+      w * (p + tx),
+      h * (q + ty),
+      w * 0.46,
+      h * (0.18 - 0.08 * v),
+      w * 0.51,
+      h * (0.07 - 0.09 * v),
+    )
     g.stroke()
-  }
-  // One moving point for each running worker. Numbers and statuses remain
-  // available in the task strip regardless of how much room the symbol has.
-  for (let n = 0; n < lanes; n++) {
-    const a = t * 1.44 + (n * tau) / lanes
-    const u = (n + 0.5) / lanes - 0.5
-    g.beginPath()
-    g.arc(xAt(a, u), yAt(a, u), (compact ? 1.45 : 2.35) / scale, 0, tau)
-    g.fillStyle = "white"
-    g.strokeStyle = "#080808"
-    g.lineWidth = 1.5 / scale
-    g.stroke()
-    g.fill()
-  }
-  g.restore()
-}
-
-function tracks(
-  g: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  small: boolean,
-  sending: boolean,
-  t: number,
-) {
-  const start = height * (small ? 1.16 : 1.08)
-  const length = width / 2 - start
-  if (length < 26) return
-  for (const side of [-1, 1]) {
-    g.save()
-    g.scale(side, 1)
-    const rail = g.createLinearGradient(start, 0, start + length, 0)
-    rail.addColorStop(0, "#555")
-    rail.addColorStop(1, "#15151500")
-    g.fillStyle = rail
-    g.fillRect(start, -0.5, length, 1)
-    if (!small && length > 125) {
-      for (let i = 1; i <= 8; i++) {
-        const h = i === 4 ? 9 : 4
-        const x = start + length * 0.18 + 7 * i
-        g.fillRect(x, -h / 2, 0.9, h)
-      }
-    }
-    g.fillStyle = "#aaa"
-    const size = small ? 2 : 3
-    g.fillRect(start - size / 2, -size / 2, size, size)
-    if (sending) {
-      const fraction = (t * 0.7) % 1
-      const dx = side === 1 ? fraction : 1 - fraction
-      g.globalAlpha = sin(fraction * Math.PI)
-      g.fillStyle = "white"
-      g.fillRect(start + length * dx - 4, -0.8, 8, 1.6)
-    }
-    g.restore()
   }
 }
 
@@ -111,7 +75,6 @@ export function threads(canvas: HTMLCanvasElement, toggle: HTMLElement) {
   let clock = 0,
     last = 0,
     timer = 0
-  let movement: Animation | undefined
   function frame() {
     window.clearTimeout(timer)
     if (!ctx || document.hidden || !width || !height) return
@@ -120,10 +83,8 @@ export function threads(canvas: HTMLCanvasElement, toggle: HTMLElement) {
     if (moving && last) clock += Math.min(now - last, 100) * 0.001
     last = now
     ctx.clearRect(-width / 2, -height / 2, width, height)
-    const h = Math.min(height, width * 0.4)
-    tracks(ctx, width, h, compact, pending, clock)
-    weave(ctx, h, clock, compact, lanes)
-    if (moving) timer = window.setTimeout(frame, 40)
+    tide(ctx, width, Math.min(height * 0.86, width * 0.38), clock, compact)
+    if (moving) timer = window.setTimeout(frame, compact ? 80 : 50)
   }
   function resize() {
     width = canvas.clientWidth
@@ -141,7 +102,6 @@ export function threads(canvas: HTMLCanvasElement, toggle: HTMLElement) {
     toggle.hidden = reduce.matches
     toggle.title = toggle.ariaLabel = stopped ? "开启动效" : "暂停动效"
     toggle.innerHTML = icon(stopped ? "play" : "tide")
-    if (stopped || reduce.matches) movement?.cancel()
     frame()
   }
   toggle.onclick = () => {
@@ -164,19 +124,10 @@ export function threads(canvas: HTMLCanvasElement, toggle: HTMLElement) {
       pending = waiting
       frame()
     },
-    dock(before: DOMRect | null, reading: boolean) {
+    dock(reading: boolean) {
       if (reading === compact) return
       compact = reading
-      movement?.cancel()
       resize()
-      if (!before?.height || !height || !width) return
-      const next = canvas.getBoundingClientRect()
-      const y = before.top + before.height / 2 - next.top - next.height / 2
-      const scale = before.height / next.height
-      movement = canvas.animate(
-        [{ transform: `translateY(${y}px) scale(${scale})` }, { transform: "none" }],
-        { duration: 480, easing: "cubic-bezier(.23,.78,.22,1)" },
-      )
     },
   }
 }

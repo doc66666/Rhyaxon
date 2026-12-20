@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"path/filepath"
 	"slices"
@@ -54,9 +55,7 @@ func (s *State) unify() {
 		s.Legacy = append(s.Legacy, x.ID)
 		root.Messages = append(root.Messages, x.Messages...)
 		root.Axons = append(root.Axons, x.Axons...)
-		root.Usage.Calls += x.Usage.Calls
-		root.Usage.Tokens += x.Usage.Tokens
-		root.Usage.Reported += x.Usage.Reported
+		root.Usage.merge(x.Usage)
 	}
 	slices.SortStableFunc(root.Messages, func(a, b *Message) int { return cmp.Compare(a.At, b.At) })
 	s.Sessions = rest
@@ -92,7 +91,7 @@ func (e *Engine) hasCard(kind string) bool {
 	return false
 }
 func (e *Engine) idle() bool {
-	if len(e.running) > 0 {
+	if len(e.running) > 0 || e.planSlots > 0 {
 		return false
 	}
 	for _, x := range e.state.Sessions {
@@ -118,7 +117,7 @@ func (e *Engine) Console() []byte {
 	var visible []*Message
 	for _, m := range x.Messages {
 		if !m.Archived {
-			visible = append(visible, m)
+			visible = append(visible, consoleMessage(m))
 		}
 	}
 	var days []string
@@ -127,22 +126,11 @@ func (e *Engine) Console() []byte {
 	}
 	slices.Sort(days)
 	slices.Reverse(days)
-	// Keep the restartable compiler input private. The panel only needs the
-	// test matrix and its fingerprint, not a transient copy of the Go code.
-	timers := slices.Clone(s.Timers)
-	for i, t := range timers {
-		if t.Relay == nil || t.Relay.Acceptance == nil || !t.Relay.Acceptance.Auto {
-			continue
-		}
-		item, relay, a := *t, *t.Relay, *t.Relay.Acceptance
-		a.Plan = a.Plan.summary()
-		a.Draft = ""
-		relay.Acceptance = &a
-		item.Relay = &relay
-		timers[i] = &item
-	}
-	b, _ := json.Marshal(map[string]any{"version": s.Version, "model": s.Model, "provider": s.Provider, "workspace": s.Workspace,
-		"messages": visible, "axons": x.Axons, "usage": x.Usage, "day": s.Day, "days": days, "timers": timers, "preferences": s.Preferences, "used": e.used(), "limit": s.Limit})
+	timers := consoleTimers(s.Timers)
+	usage := x.Usage
+	usage.Reuse = reuseStats{}
+	b, _ := json.Marshal(map[string]any{"version": s.Version, "model": s.Model, "provider": s.Provider, "workspace": s.Workspace, "contextWindow": e.contextSettings(),
+		"deliveries": e.visibleDeliveries(), "messages": visible, "tasks": consoleTasks(x), "usage": usage, "day": s.Day, "days": days, "timers": timers, "preferences": s.Preferences, "used": e.used(), "limit": s.Limit})
 	e.console = b
 	return e.console
 }
@@ -180,6 +168,27 @@ func (e *Engine) settings(c Command) (string, error) {
 		e.space = w
 		e.owned = true
 		return e.owner().ID, nil
+	case "contextWindow":
+		w := e.contextSettings()
+		if w == nil || c.ContextTokens == nil {
+			return "", errors.New("当前模型无法设置任务上下文")
+		}
+		n := *c.ContextTokens
+		if n != 0 && n < 1024 {
+			return "", errors.New("请输入至少 1024 个 Token，或留空恢复自动")
+		}
+		if w.Capacity > 0 && n > w.Capacity {
+			return "", fmt.Errorf("当前模型的上下文上限为 %d 个 Token", w.Capacity)
+		}
+		key := e.model.(*ChatModel).windowKey()
+		if n == 0 {
+			delete(s.ContextWindows, key)
+		} else {
+			if s.ContextWindows == nil {
+				s.ContextWindows = make(map[string]int)
+			}
+			s.ContextWindows[key] = n
+		}
 	case "limit":
 		if c.MiB < 1 || c.MiB > 1048576 {
 			return "", errors.New("容量须在 1 到 1048576 MiB 之间")
@@ -247,6 +256,7 @@ func (e *Engine) tick(now time.Time) error {
 	return nil
 }
 func (e *Engine) maintenance(now time.Time, startup bool) error {
+	e.pruneTranscripts(now)
 	s := &e.state
 	changed := startup && slices.ContainsFunc(s.Timers, func(t *Timer) bool {
 		return t.Relay != nil && !t.Relay.Paused && (t.Relay.Phase == "review" || t.Relay.Phase == "ready" || t.Relay.Phase == "verify")
@@ -285,6 +295,14 @@ func (e *Engine) maintenance(now time.Time, startup bool) error {
 			changed = true
 		}
 		e.checked = s.Version
+	}
+	if startup {
+		e.patrol = now.Add(time.Minute)
+	} else if !now.Before(e.patrol) {
+		e.patrol = now.Add(time.Minute)
+		if (doctorAxon{}).inspect(e, now, false) {
+			changed = true
+		}
 	}
 	if changed {
 		return e.schedule()

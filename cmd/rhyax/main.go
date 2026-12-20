@@ -34,6 +34,9 @@ func run() error {
 	dir := flag.String("workspace", ".", "local tool root")
 	llama := flag.String("llama", "", "llama-server executable")
 	gguf := flag.String("gguf", "", "local GGUF file")
+	node := flag.String("node", "", "optional P2 identity e.g. lab/pc")
+	guides := flag.String("guides", "", "optional local guide manifest (JSON, owner read only)")
+	listen := flag.String("mesh-listen", "127.0.0.1:0", "P2 loopback endpoint")
 	flag.Parse()
 	addr := "127.0.0.1:" + strconv.Itoa(*port)
 	l, err := net.Listen("tcp", addr)
@@ -73,6 +76,10 @@ func run() error {
 	if err = m.Configure(os.Getenv("RHYAX_WORKER_MODEL"), os.Getenv("RHYAX_EFFORT"), bundled); err != nil {
 		return err
 	}
+	if !bundled && strings.EqualFold(os.Getenv("RHYAX_API"), "responses") {
+		m.UseResponses(true)
+	}
+	m.DiscoverContext(ctx)
 	w, err := workspace.Open(*dir)
 	if err != nil {
 		return err
@@ -94,7 +101,24 @@ func run() error {
 		return err
 	}
 	defer stopNotices()
-	srv := http.Server{Handler: handler(e, addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	station := localStation(e, *node)
+	if *guides != "" {
+		unmount, err := station.mountGuides(ctx, *guides)
+		if err != nil {
+			return fmt.Errorf("load approved guides: %w", err)
+		}
+		defer unmount()
+	}
+	if *node != "" {
+		if err = station.connect(*db+".network", *listen); err != nil {
+			return err
+		}
+		defer station.link.Close()
+		watchCtx, done := context.WithCancel(ctx)
+		defer done()
+		go station.watch(watchCtx)
+	}
+	srv := http.Server{Handler: station.handler(e, addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	log.Printf("Rhyaxon · 潮生  http://%s  ·  %s", addr, name)
 	err = srv.Serve(l)
@@ -155,9 +179,14 @@ func startModel(ctx context.Context, path, file string) (string, string, func(),
 }
 
 func handler(e *rhyax.Engine, addr string) http.Handler {
+	return localStation(e, "").handler(e, addr)
+}
+func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 	mux := http.NewServeMux()
+	s.mount(mux)
+	mountFiles(mux, e)
 	for route, file := range map[string]string{
-		"/{$}": "web/index.html", "/app.js": "web/dist/app.js", "/style.css": "web/style.css", "/beacons.svg": "assets/beacons.svg",
+		"/{$}": "web/index.html", "/app.js": "web/dist/app.js", "/shell.css": "web/shell.css", "/station.css": "web/station.css", "/style.css": "web/style.css", "/beacons.svg": "assets/beacons.svg",
 	} {
 		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, file) })
 	}
@@ -233,7 +262,7 @@ func handler(e *rhyax.Engine, addr string) http.Handler {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		mux.ServeHTTP(w, r)
 	})
 }

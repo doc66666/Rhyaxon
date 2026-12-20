@@ -19,6 +19,7 @@ import (
 )
 
 const SuitePath = "acceptance/spec_test.go"
+const maxProjectFiles = 80
 
 var supplementPath = regexp.MustCompile(`^acceptance/update_[1-9][0-9]*_test\.go$`)
 
@@ -44,8 +45,13 @@ var moduleName = regexp.MustCompile("^[a-z][a-z0-9]{1,29}$")
 // Only the runtime creates module manifests. Never import arbitrary go.work,
 // go.mod, replace directives or user build configuration into the compiler.
 func projectFiles(modules []string) (map[string][]byte, error) {
-	if len(modules) < 3 || len(modules) > 6 {
-		return nil, errors.New("需设计 3 至 6 个业务模块")
+	// Each module needs a manifest and at least one source file. Reserve
+	// go.work, the acceptance manifest and the frozen suite as well.
+	if len(modules) < 2 {
+		return nil, errors.New("多模块项目至少需要两个业务模块")
+	}
+	if len(modules) > (maxProjectFiles-3)/2 {
+		return nil, errors.New("模块清单和源码超出项目文件上限")
 	}
 	files := map[string][]byte{}
 	work := "go 1.25.0\n\nuse (\n"
@@ -65,7 +71,7 @@ func projectSnapshot(modules []string, files map[string][]byte) (*GoSnapshot, er
 	total := 0
 	for name, b := range files {
 		total += len(b)
-		if total > 2<<20 || len(files) > 80 || len(b) > maxBytes || credential.Match(b) || testOverride.Match(b) || bytes.Contains(b, []byte("//go:")) || bytes.Contains(b, []byte("// +build")) {
+		if total > 2<<20 || len(files) > maxProjectFiles || len(b) > maxBytes || credential.Match(b) || testOverride.Match(b) || bytes.Contains(b, []byte("//go:")) || bytes.Contains(b, []byte("// +build")) {
 			return nil, errors.New("项目文件过大、含凭据、测试入口或编译指令")
 		}
 		s.names = append(s.names, name)

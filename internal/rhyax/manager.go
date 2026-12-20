@@ -13,15 +13,40 @@ import (
 )
 
 type Command struct {
-	Request string   `json:"request"`
-	MiB     int64    `json:"mib"`
-	Scope   string   `json:"scope"`
-	Session string   `json:"session"`
-	Op      string   `json:"op"`
-	Text    string   `json:"text"`
-	Target  string   `json:"target"`
-	Confirm string   `json:"confirm"`
-	Images  []string `json:"images"`
+	AttachmentRoot string       `json:"attachmentRoot,omitempty"`
+	ContextTokens  *int         `json:"contextTokens,omitempty"`
+	Work           *WorkOptions `json:"work,omitempty"`
+	Request        string       `json:"request"`
+	MiB            int64        `json:"mib"`
+	Scope          string       `json:"scope"`
+	Session        string       `json:"session"`
+	Op             string       `json:"op"`
+	Text           string       `json:"text"`
+	Target         string       `json:"target"`
+	Confirm        string       `json:"confirm"`
+	Images         []string     `json:"images"`
+}
+
+// WorkOptions is a per-submission choice. It is never inferred from model
+// output, inherited by the next request, or applied to a steering message.
+type WorkOptions struct {
+	Strict   bool `json:"strict"`
+	Parallel bool `json:"parallel"`
+}
+
+func (w WorkOptions) enabled() bool { return w.Strict || w.Parallel }
+
+func workOptions(q string, requested *WorkOptions) WorkOptions {
+	// Legacy clients can opt in explicitly with the old command syntax.
+	// A project description alone never enables autonomous Go acceptance.
+	w := WorkOptions{Strict: goAcceptance.MatchString(q), Parallel: allowSplit(q)}
+	if requested != nil {
+		w = *requested
+	}
+	if anyText(q, "不要拆分", "不允许拆分", "禁止拆分", "无需拆分", "不要并行", "禁止并行", "只用一个 Axon") {
+		w.Parallel = false
+	}
+	return w
 }
 
 // Manager is a pure assignment policy. No transcript or state survives a call.
@@ -174,7 +199,7 @@ func (m Manager) dispatchMembers(e *Engine, t *Timer) {
 			for _, name := range modules[:min(3, len(modules)-1)] {
 				ds = append(ds, Directive{Step: "实现并自查 " + name + " 模块，遵守统一接口。"})
 			}
-		} else if len(ds) == 0 {
+		} else if len(ds) == 0 && !r.Simple {
 			ds = []Directive{{Step: "按用户分工完成协作部分，独立核对边界与接口。用户只要求分析时在报告中交付。"}}
 		}
 	}
@@ -265,7 +290,7 @@ func (e *Engine) dispatch(x *Session, m *Message, goal string) error {
 		quote = ""
 		m.Local = true
 	}
-	candidates, err := e.candidates(x, query)
+	candidates, err := e.selected(x, m, query)
 	if err != nil {
 		return err
 	}
@@ -315,7 +340,7 @@ func obviousWork(q string) bool {
 		anyText(q, "查", "看", "读", "修改", "搜索", "分析", "整理", "删除", "运行", "列出", "审查", "打开") && anyText(q, "目录", "文件", "代码库", "工作区", "项目", ".go", ".md", ".txt", ".ts", ".json", ".py", ".csv", ".log", "本机", "仓库")
 }
 
-func (e *Engine) submit(x *Session, text string, images []string, peer bool) error {
+func (e *Engine) submit(x *Session, text string, images []string, peer bool, requested *WorkOptions) error {
 	q := strings.TrimSpace(text)
 	if q == "" && len(images) == 0 {
 		return errors.New("请输入内容或添加图片")
@@ -336,14 +361,23 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool) err
 		}
 	}
 	m := e.state.message(x, "user", q)
+	m.ranked = e.prepared
 	m.Images = images
 	if !peer {
+		if requested != nil {
+			options := workOptions(q, requested)
+			m.Work = &options
+		}
 		m.Candidates = e.targets(x)
 		if len(m.Candidates) > 0 && correction(q) {
 			return e.forward(x, m, "")
 		}
 	}
 	reply := func(result string) { e.state.message(x, "assistant", result).ReplyTo = m.ID }
+	if !peer && (workOptions(q, m.Work).enabled() || len(images) == 0 && timerIntent(q)) {
+		e.proposeTimer(q, m.ID, time.Now())
+		return nil
+	}
 	if !peer && len(images) == 0 {
 		plain := strings.TrimRight(q, " ?？。！!")
 		if d := dateMention.FindString(q); d != "" && anyText(q, "找回", "载入", "恢复", "回忆", "调回", "查看暂存", "读取暂存", "调取") {
@@ -357,10 +391,6 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool) err
 		if plain == "清理上下文" || plain == "查看清理建议" {
 			_, err := e.settings(Command{Op: "review"})
 			return err
-		}
-		if autonomousProject(q) || timerIntent(q) || allowSplit(q) {
-			e.proposeTimer(q, m.ID, time.Now())
-			return nil
 		}
 		if preferenceIntent(q) && !e.hasCard("preference") {
 			m.Reviewed = true
@@ -416,7 +446,7 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool) err
 			return nil
 		}
 	}
-	if peer || obviousWork(q) || verbatimPath(q) != "" {
+	if peer || autonomousProject(q) || obviousWork(q) || verbatimPath(q) != "" {
 		return e.dispatch(x, m, q)
 	}
 	count := 0
@@ -467,8 +497,11 @@ func (e *Engine) command(c Command, images []string) (string, error) {
 		return "", errors.New("找不到会话")
 	}
 	switch c.Op {
+	case "inspect":
+		(doctorAxon{}).inspect(e, time.Now(), true)
+		return x.ID, nil
 	case "chat":
-		return x.ID, e.submit(x, c.Text, images, false)
+		return x.ID, e.submit(x, c.Text, images, false, c.Work)
 	case "steer":
 		q := strings.TrimSpace(c.Text)
 		if utf8.RuneCountInString(q) > maxText || q == "" && len(images) == 0 {
@@ -521,7 +554,7 @@ func (e *Engine) SubmitPeer(peer, task string) (string, error) {
 		x = e.state.newSession()
 		x.Peer = peer
 	}
-	if err := e.submit(x, task, nil, true); err != nil {
+	if err := e.submit(x, task, nil, true, nil); err != nil {
 		e.rollback()
 		return "", err
 	}
