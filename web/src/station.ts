@@ -1,3 +1,5 @@
+import { icon } from "./art"
+
 type Step = { stepId: string; attemptId: string; state: string }
 type Mark = { author: string; stepId: string; kind: string; text: string; at: number }
 type Flow = {
@@ -24,29 +26,58 @@ type Profile = {
   os: string
   files?: unknown[]
 }
-type Peer = { node: string; online: boolean; route: string }
+type Peer = { subject?: string; node: string; online: boolean; route: string }
 type Share = {
+  project?: boolean
+  boundTask?: string
   id: string
-  kind: "task" | "screen" | "file" | "profile"
+  kind: "task" | "screen" | "file" | "profile" | "plan"
   task: string
   peer: string
   guide?: boolean
   expires: string
+  profile?: Profile
   artifact?: { bytes: number; sha256: string }
 }
+type Plan = {
+  project?: boolean
+  folder?: string
+  checks?: string[]
+  revision?: number
+  round?: number
+  required?: Record<string, number>
+  applied?: Record<string, number>
+  changes?: { revision: number; text: string; affected: string[] }[]
+  targets?: Record<string, string>
+  id: string
+  goal: string
+  phase: string
+  updated: number
+  answer: string
+  steps: { id: string; node: string; check: string; depends: string[] | null }[] | null
+  partial?: Record<string, string>
+  state: Record<string, string>
+  events: string[] | null
+}
 type Device = {
+  plans?: Plan[] | null
+  guides?: { collection: string; current: string }
   resources: Profile
   node: string
   enabled: boolean
   shares: Share[]
   flows: Flow[] | null
 }
-type View = { flow: Flow; peer: string; share?: Share }
+type View = { flow: Flow; peer: string; share?: Share; plan?: Plan }
 const el = (id: string) => document.getElementById(id)!
 const box = (id: string) => el(id) as HTMLTextAreaElement
 const sel = (id: string) => el(id) as HTMLSelectElement
 const dlg = () => el("station") as HTMLDialogElement
 const label: Record<string, string> = {
+  planning: "正在分工",
+  blocked: "遇到阻碍",
+  recovering: "查询回执",
+  uncertain: "待核对",
   running: "执行中",
   working: "协作中",
   ready: "就绪",
@@ -118,6 +149,7 @@ let current = "",
   selected = "",
   sig = "",
   pinned: View | undefined
+let lastPoll = 0
 let polling = false,
   refreshing = false,
   pending = false,
@@ -137,8 +169,20 @@ function options(id: string, values: string[]) {
   replace(id, values.map((v) => `<option>${esc(v)}</option>`).join(""))
   if (values.includes(prev)) x.value = prev
 }
+export function phaseIcon(state: string) {
+  const symbol =
+    state === "completed"
+      ? "check"
+      : state === "paused"
+        ? "pause"
+        : state === "failed" || state === "cancelled"
+          ? "close"
+          : ""
+  return `<i class="phase" data-phase="${esc(state)}" aria-hidden="true">${symbol ? icon(symbol) : ""}</i>`
+}
 // Each column represents a dependency depth. Keep back edges visible.
-function graph(f: Flow) {
+export function graph(f: Flow, root = el("diagram"), choose?: (step: string) => void) {
+  const marker = choose ? "dockArrow" : "flowArrow"
   const steps = f.steps.slice(0, 128)
   const positions = new Map<string, { x: number; y: number }>()
   const layers = new Map<string, number>(),
@@ -156,33 +200,44 @@ function graph(f: Flow) {
   }
   for (const s of steps) {
     const d = layers.get(s.stepId) ?? 0
-    positions.set(s.stepId, { x: 14 + d * 185, y: 15 + (rows[d] ?? 0) * 86 })
+    positions.set(s.stepId, { x: d * 160, y: 9 + (rows[d] ?? 0) * 90 })
     rows[d] = (rows[d] ?? 0) + 1
   }
-  const width = Math.max(1, rows.length) * 185,
-    height = Math.max(1, ...rows.filter(Boolean)) * 86 + 16
+  const count = Math.max(1, ...rows.filter(Boolean))
+  for (const step of steps) {
+    const pos = positions.get(step.stepId)!
+    pos.y += (count - rows[layers.get(step.stepId) ?? 0]) * 45
+  }
+  const width = Math.max(1, rows.length) * 160,
+    height = Math.max(1, ...rows.filter(Boolean)) * 90
   const edges = steps
     .flatMap((s) =>
       (f.links[s.stepId] ?? []).map((dep) => {
         const a = positions.get(dep),
           b = positions.get(s.stepId)!
         if (!a) return ""
-        const x = a.x + 145,
-          y = a.y + 31
-        return `<path d="M${x} ${y} C${x + 24} ${y} ${b.x - 24} ${b.y + 31} ${b.x} ${b.y + 31}" marker-end="url(#flowArrow)"/>`
+        const x = a.x + 80,
+          y = a.y + 12
+        const to = b.x + 80,
+          end = b.y + 12
+        // Edges connect the status symbols, leaving both labels clear.
+        const curve =
+          to > x
+            ? `M${x + 19} ${y} C${(to + x) / 2} ${y} ${(to + x) / 2} ${end} ${to - 19} ${end}`
+            : `M${x - 18} ${y} C${x - 83} ${y} ${to - 83} ${end} ${to - 18} ${end}`
+        return `<path d="${curve}" marker-end="url(#${marker})"/>`
       }),
     )
     .join("")
   const nodes = steps
     .map((s, i) => {
       const marked = f.marks?.some((m) => m.stepId === s.stepId)
-      return `<button data-step="${i}" aria-pressed="${s.stepId === selected}" class="step" data-state="${esc(s.state)}" title="${esc(stepTitle(s.stepId, i))}"><b>${marked ? "◆ " : ""}${esc(stepTitle(s.stepId, i))}</b><small>${esc(title(s.state))}</small></button>`
+      return `<button data-step="${i}" aria-pressed="${s.stepId === selected}" class="step" data-state="${esc(s.state)}" title="${esc(stepTitle(s.stepId, i))}">${phaseIcon(s.state)}<b>${esc(stepTitle(s.stepId, i))}${marked ? icon("bookmark") : ""}</b><small>${esc(title(s.state))}</small></button>`
     })
     .join("")
-  const root = el("diagram"),
-    left = root.scrollLeft,
+  const left = root.scrollLeft,
     top = root.scrollTop
-  root.innerHTML = `<div class="graph"><svg width="${width}" height="${height}" aria-hidden="true"><defs><marker id="flowArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="#9ba6b8"/></marker></defs>${edges}</svg>${nodes}</div>`
+  root.innerHTML = `<div class="graph"><svg width="${width}" height="${height}" aria-hidden="true"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" stroke="#767c84" stroke-width="1.6" fill="none"/></marker></defs>${edges}</svg>${nodes}</div>`
   const canvas = root.querySelector<HTMLElement>(".graph")!
   canvas.style.width = width + "px"
   canvas.style.height = height + "px"
@@ -196,6 +251,7 @@ function graph(f: Flow) {
   root.querySelectorAll<HTMLElement>("[data-step]").forEach(
     (btn, i) =>
       (btn.onclick = () => {
+        if (choose) return choose(steps[i].stepId)
         if (
           steps[i].stepId !== selected &&
           box("note").value &&
@@ -283,9 +339,7 @@ async function annotate(kind: string) {
   if (!s) throw new Error("该步骤已变化")
   if (
     pinned &&
-    (pinned.flow.revision !== f.revision ||
-      pinned.share?.id !== v.share?.id ||
-      key(v) !== key(pinned))
+    (pinned.flow.revision !== f.revision || pinned.share?.id !== v.share?.id || key(v) !== key(pinned))
   ) {
     pinned = v
     throw new Error("任务状态已变化，请核对后重新提交")
@@ -385,7 +439,7 @@ function describe(p: Profile) {
     p.os + "/" + p.arch,
     p.cpu + " 线程",
     p.slots + " 空闲槽",
-    p.tools.join(" · "),
+    p.tools?.join(" · "),
     p.tags?.join(" · "),
     p.files?.length ? p.files.length + " 份文件" : "",
   ]
@@ -398,12 +452,105 @@ const tagsOf = (id: string) =>
     .toLowerCase()
     .split(/[,，、\s]+/)
     .filter(Boolean)
+// Plan projections are read-only and local to the coordinator. Never offer
+// them to the task annotation or grant endpoints for the regular task store.
+function planViews(): View[] {
+  return (device?.plans ?? []).map((plan) => {
+    const steps = plan.steps ?? []
+    return {
+      peer: "",
+      plan,
+      flow: {
+        taskId: plan.id,
+        phase: plan.phase,
+        round: plan.round || 1,
+        revision: plan.updated,
+        planVersion: plan.revision || 1,
+        updated: plan.updated,
+        steps: steps.map((s) => ({ stepId: s.id, attemptId: "", state: plan.state[s.id] || "queued" })),
+        workers: Object.fromEntries(steps.map((s) => [s.id, s.node])),
+        links: Object.fromEntries(steps.map((s) => [s.id, s.depends ?? []])),
+      },
+    }
+  })
+}
+const projectMode = () => (el("planProject") as HTMLInputElement).checked
+function planSteps(p: Plan) {
+  return (p.steps ?? [])
+    .map((s) => {
+      const wanted = p.required?.[s.id] ?? 1
+      const version = p.applied?.[s.id] === wanted ? "已交付" : "目标"
+      const initial =
+        wanted > 1
+          ? `<details><summary>查看初始分工 · v1</summary><p>${esc(s.check)}</p></details>`
+          : `<p>${esc(s.check)}</p>`
+      const result =
+        p.partial && Object.hasOwn(p.partial, s.id)
+          ? `<details><summary>查看已交付内容</summary><p>${esc(p.partial[s.id])}</p></details>`
+          : ""
+      return `<p><b>${esc(s.id)} · ${esc(s.node)} · ${esc(title(p.state[s.id] || "queued"))} · ${version} v${Number(wanted)}</b></p>${initial}${result}`
+    })
+    .join("")
+}
+function drawPlans() {
+  el("planBoard").hidden = !device.enabled
+  if (!device.enabled) return
+  const choices = el("planChoices")
+  const checked = new Set(
+    Array.from(choices.querySelectorAll<HTMLInputElement>("input:checked"), (i) => i.value),
+  )
+  const list = offers.filter(
+    (o) =>
+      o.share.kind === "plan" &&
+      !!o.share.project === projectMode() &&
+      !o.share.boundTask &&
+      Date.parse(o.share.expires) > Date.now(),
+  )
+  replace(
+    "planChoices",
+    list
+      .map(
+        ({ peer, share }) =>
+          `<label><input type="checkbox" value="${esc(peer)}"> ${esc(peer)} <small>${esc(share.profile?.tags?.join(" · "))} · ${share.profile?.slots ? "空闲 " + Number(share.profile.slots) : "忙碌"}</small></label>`,
+      )
+      .join("") ||
+      "<small>暂无可选设备。请在协作设备的「能力档案与委托候选」中选择本机并授权相应类型的计划。</small>",
+  )
+  choices.querySelectorAll("input").forEach((i) => (i.checked = checked.has(i.value)))
+  const target = sel("planTarget")
+  const prev = target.value
+  const tasks = (device.plans ?? []).flatMap((p) =>
+    (p.steps ?? [])
+      .filter((s) => p.phase === "running" && p.state[s.id] === "running" && p.targets?.[s.id])
+      .map(
+        (s) =>
+          `<option value="${esc(JSON.stringify([p.id, s.id, s.node, p.targets?.[s.id]]))}">${esc(p.goal.slice(0, 24))} · ${esc(s.id)} · ${esc(s.node)}</option>`,
+      ),
+  )
+  replace("planTarget", '<option value="">选择要补充的步骤</option>' + tasks.join(""))
+  if (prev) target.value = prev
+  el("planAdjust").hidden = !tasks.length && !box("planGuide").value
+  replace(
+    "planHistory",
+    [...(device.plans ?? [])]
+      .reverse()
+      .map((p) => {
+        const active = ["planning", "running", "review"].includes(p.phase)
+        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${esc(title(p.phase))} · ${p.project ? "工程" : "文本"} v${Number(p.revision || 1)}</strong>${active ? `<button data-stop="${esc(p.id)}">停止派发</button>` : ""}</div>
+      <p>${esc(p.goal)}</p>${(p.changes ?? []).map((c) => `<p>v${Number(c.revision)} · ${esc(c.text)}<br><small>同步范围　${esc(c.affected.join("、"))}</small></p>`).join("")}${planSteps(p)}
+      ${(p.checks ?? []).map((log, i) => `<details><summary>第 ${i + 1} 轮集成 · ${esc(log.split("\n")[0])}</summary><pre>${esc(log)}</pre></details>`).join("")}
+      <small>${(p.events ?? []).map(esc).join("　/　")}</small><p>${esc(p.answer)}</p></article>`
+      })
+      .join(""),
+  )
+}
 function devices() {
   if (!device) return
+  drawPlans()
   el("hostName").textContent = device.node
   el("connectHint").textContent = device.enabled
     ? "仅与已配对节点交换授权内容，窗口预览只读。"
-    : "本机独立运行。使用启用 P2 的构建并指定 -node 后可配对。"
+    : "本机独立运行。启动网络节点后可配对其他设备。"
   el("pair").hidden = !device.enabled
   el("localResources").textContent = describe(device.resources)
   el("profileTools").hidden = !peers.length
@@ -430,7 +577,7 @@ function devices() {
     device.shares
       .map(
         (v) =>
-          `<div class="row">${v.kind === "task" ? "任务 " + esc(v.task) : title(v.kind)} → ${esc(v.peer)} · 至 ${stamp(Date.parse(v.expires))}<button>撤回</button></div>`,
+          `<div class="row">${v.kind === "task" ? "任务 " + esc(v.task) : v.kind === "plan" ? (v.project ? "工程授权" : "计划授权") + (v.boundTask ? " · 已使用" : "") : title(v.kind)} → ${esc(v.peer)} · 至 ${stamp(Date.parse(v.expires))}<button>撤回</button></div>`,
       )
       .join(""),
   )
@@ -464,13 +611,7 @@ function devices() {
         (btn.onclick = async () => {
           btn.disabled = true
           try {
-            const r = await fetch("/api/station", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ ...files[i], op: "receive" }),
-            })
-            if (!r.ok) throw new Error(await r.text())
-            const url = URL.createObjectURL(await r.blob()),
+            const url = URL.createObjectURL(await receiveFile(files[i].peer, files[i].share)),
               a = document.createElement("a")
             a.href = url
             a.download = "rhyaxon-" + files[i].share.artifact!.sha256.slice(0, 12) + ".bin"
@@ -486,8 +627,9 @@ function devices() {
     )
 }
 async function poll() {
-  if (!dlg().open || !device?.enabled || polling) return
+  if (!device?.enabled || polling || document.hidden) return
   polling = true
+  lastPoll = Date.now()
   const gen = epoch
   try {
     const list = await call<Peer[]>("peers")
@@ -495,16 +637,16 @@ async function poll() {
       items: typeof offers = []
     const screens: { peer: string; data: string }[] = []
     await Promise.all(
-      list
+      (list ?? [])
         .filter((p) => p.online)
         .map(async (p) => {
           const peer = p.node
-          const shares = await call<Share[]>("list", { peer })
+          const shares = (await call<Share[]>("list", { peer })) ?? []
           await Promise.all(
             shares
               .slice(0, 64)
               .map(async (share) => {
-                if (share.peer !== device.node || Date.parse(share.expires) <= Date.now()) return
+                if (share.peer !== device.node || !(Date.parse(share.expires) > Date.now())) return
                 items.push({ peer, share })
                 if (share.kind === "task") {
                   const flow = await call<Flow>("flow", { peer, share })
@@ -516,10 +658,12 @@ async function poll() {
                     flow.links
                   )
                     views.push({ peer, share, flow })
-                } else if (share.kind === "screen" && !el("deviceBoard").hidden) {
+                } else if (
+                  share.kind === "screen" &&
+                  ((dlg().open && !el("deviceBoard").hidden) || viewScreen(peer))
+                ) {
                   const data = await call<string>("preview", { peer, share })
-                  if (typeof data === "string" && data.startsWith("/9j/"))
-                    screens.push({ peer, data })
+                  if (typeof data === "string" && data.startsWith("/9j/")) screens.push({ peer, data })
                 }
               })
               .map((p) => p.catch(() => {})),
@@ -528,9 +672,10 @@ async function poll() {
         .map((p) => p.catch(() => {})),
     )
     if (gen !== epoch) return
-    peers = list
-    offers = items
-    remote = views
+    frames = new Map(screens.map((s) => [s.peer, s.data]))
+    peers = list ?? []
+    offers = items.sort((a, b) => a.share.id.localeCompare(b.share.id))
+    remote = views.sort((a, b) => key(a).localeCompare(key(b)))
     devices()
     draw()
     el("screens").replaceChildren(
@@ -549,16 +694,17 @@ async function poll() {
     el("screens").replaceChildren()
     remote = []
     offers = []
+    frames.clear()
     peers = []
     devices()
     draw()
     note("连接中断，已清空远端视图")
   } finally {
     polling = false
+    refreshWorkspace()
   }
 }
 export function refreshStation() {
-  if (!dlg()?.open) return
   if (refreshing) {
     pending = true
     return
@@ -567,11 +713,21 @@ export function refreshStation() {
   void json<Device>("/api/flows")
     .then((data) => {
       device = data
+      device.shares ??= []
       devices()
       draw()
-      if (!peers.length) void poll()
+      refreshWorkspace()
+      if (!peers.length && Date.now() - lastPoll > 1400) void poll()
     })
-    .catch(() => note("同步失败"))
+    .catch(() => {
+      epoch++
+      peers = []
+      offers = []
+      remote = []
+      frames.clear()
+      note("同步失败")
+      refreshWorkspace()
+    })
     .finally(() => {
       refreshing = false
       if (pending) {
@@ -589,18 +745,10 @@ export function setupStation() {
     if (tasks) el("screens").replaceChildren()
     else void poll()
   }
-  on("stationOpen", () => {
-    dlg().showModal()
-    refreshStation()
-    void poll()
-  })
+  on("stationOpen", () => showStation("tasks"))
   on("closeStation", () => dlg().close())
   dlg().onclose = () => {
-    epoch++
     el("matches").replaceChildren()
-    remote = []
-    peers = []
-    offers = []
     el("screens").replaceChildren()
     box("pairData").value = ""
   }
@@ -651,14 +799,92 @@ export function setupStation() {
       tags = tagsOf("profileTags")
     if (
       !peer ||
-      !confirm(
-        "向 " + peer + " 共享此设备档案 15 分钟？\\n" + describe({ ...device.resources, tags }),
-      )
+      !confirm("向 " + peer + " 共享此设备档案 15 分钟？\\n" + describe({ ...device.resources, tags }))
     )
       return
     await call("profile", { peer, tags })
     note("已发布能力档案")
     refreshStation()
+  })
+  on("allowPlan", async () => {
+    const peer = sel("recipient").value,
+      tags = tagsOf("profileTags")
+    if (
+      !peer ||
+      !confirm(
+        `允许 ${peer} 在 15 分钟内发起一次文本计划？\n将共享本机档案和能力标签。最多接收 16 项分工、补充或返工，可能产生模型费用。本机保留本次任务记录，不共享工具和私有历史。\n${describe({ ...device.resources, tags })}`,
+      )
+    )
+      return
+    await call("allowPlan", { peer, tags })
+    refreshStation()
+    note("已允许这台设备发起一次计划")
+  })
+  el("planProject").addEventListener("change", drawPlans)
+  on("allowProject", async () => {
+    const peer = sel("recipient").value,
+      tags = tagsOf("profileTags")
+    if (
+      !peer ||
+      !confirm(
+        `允许 ${peer} 在 15 分钟内发起一次工程计划？\n将替换此前对该设备的计划授权，分享本机档案，接收源码并在沙箱中运行 Node.js。工程内容会发送给本机模型，产出会交回对方。最多 16 项分工、补充或返工，可能产生模型费用。\n${describe({ ...device.resources, tags })}`,
+      )
+    )
+      return
+    await call("allowProject", { peer, tags })
+    refreshStation()
+    note("已授权一次工程协作")
+  })
+  on("runPlan", async () => {
+    const checked = Array.from(
+      el("planChoices").querySelectorAll<HTMLInputElement>("input:checked"),
+      (i) => i.value,
+    )
+    const goal = box("planGoal").value.trim()
+    if (!goal || !checked.length) throw Error("请填写目标并勾选参与设备")
+    const project = projectMode()
+    if (
+      !confirm(
+        (project
+          ? "允许在沙箱运行交付的代码，并向以下设备及其模型分发任务、依赖文件和补充要求？\n"
+          : "允许向以下设备分发任务内容和相关结果？\n") + checked.join("、"),
+      )
+    )
+      return
+    const button = el("runPlan") as HTMLButtonElement
+    button.disabled = true
+    try {
+      await call("plan", { payload: { goal, peers: checked, project } })
+      if (box("planGoal").value.trim() === goal) box("planGoal").value = ""
+      note("计划已启动，可以继续对话")
+      refreshStation()
+    } finally {
+      button.disabled = false
+    }
+  })
+  on("sendPlanGuide", async () => {
+    const target = sel("planTarget").value
+    const text = box("planGuide").value.trim()
+    if (!target || !text) throw Error("请选择正在执行的步骤并填写补充要求")
+    const [id, task, peer, attempt] = JSON.parse(target)
+    const button = el("sendPlanGuide") as HTMLButtonElement
+    button.disabled = true
+    try {
+      await call("guidePlan", { id, task, peer, payload: { attempt, text } })
+      if (box("planGuide").value.trim() === text) box("planGuide").value = ""
+      note("补充已送达")
+      refreshStation()
+    } finally {
+      button.disabled = false
+    }
+  })
+  el("planHistory").addEventListener("click", (e) => {
+    const id = (e.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.stop
+    if (id && confirm("停止继续派发？已接单的设备可能仍在完成当前步骤。")) {
+      void call("stopPlan", { id })
+        .then(refreshStation)
+        .catch((err) => note(String(err)))
+    }
   })
   on("matchNodes", async () => {
     const needs = {
@@ -704,17 +930,147 @@ export function setupStation() {
         (v) => v.toString(16).padStart(2, "0"),
       ).join("")
       if (confirm(`向 ${peer} 共享 ${f.name}（${f.size} 字节）15 分钟？\nSHA256 ${digest}`)) {
-        await binary("file?peer=" + encodeURIComponent(peer), f)
-        refreshStation()
+        await offerFile(peer, f)
       }
     } catch (e) {
       note(String(e))
     }
   }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      refreshStation()
+      void poll()
+    }
+  })
   setInterval(() => {
-    if (dlg().open) {
+    if (!document.hidden && device?.enabled) {
       void poll()
       refreshStation()
     }
   }, 1500)
 }
+
+let refreshWorkspace: () => void = () => {}
+let viewScreen: (peer: string) => boolean = () => false
+let frames = new Map<string, string>()
+export function connectWorkspace(change: () => void, watching: (peer: string) => boolean) {
+  refreshWorkspace = change
+  viewScreen = watching
+  refreshStation()
+}
+type Transfer = { name: string; peer: string; at: number; status: string; grant?: string }
+const transfers: Transfer[] = []
+export const stationView = () => ({
+  device,
+  peers,
+  offers,
+  frames,
+  transfers,
+  views: [...all(), ...planViews()],
+  capture: capture?.stream,
+})
+export function showStation(
+  section: "tasks" | "devices" | "pair" | "files" | "profile" | "plans",
+  peer = "",
+) {
+  if (!dlg().open) dlg().showModal()
+  el(section === "tasks" ? "tasksTab" : "devicesTab").click()
+  if (peer && peers.some((p) => p.node === peer)) sel("recipient").value = peer
+  const target = {
+    tasks: "taskBoard",
+    devices: "deviceBoard",
+    profile: "profileTools",
+    plans: "planBoard",
+    files: "sharing",
+    pair: "pair",
+  }[section]
+  if (el(target) instanceof HTMLDetailsElement) (el(target) as HTMLDetailsElement).open = true
+  requestAnimationFrame(() => el(target).scrollIntoView({ block: "nearest" }))
+  refreshStation()
+}
+export function openFlow(id: string, step = "") {
+  const plan = planViews().find((v) => key(v) === id)?.plan
+  if (plan) {
+    showStation("plans")
+    requestAnimationFrame(() =>
+      Array.from(el("planHistory").querySelectorAll<HTMLElement>("article"))
+        .find((x) => x.dataset.plan === plan.id)
+        ?.scrollIntoView({ block: "nearest" }),
+    )
+    return
+  }
+  const v = all().find((v) => key(v) === id)
+  if (!v) return
+  if (box("note").value && (current !== id || (step && step !== selected))) {
+    if (!confirm("切换后将清空未发送的批注，继续吗？")) return
+    box("note").value = ""
+    pinned = undefined
+  }
+  if (current !== id || step) selected = step
+  current = id
+  sig = ""
+  showStation("tasks")
+  draw()
+}
+// The local HTTP leg reports bytes. An upload creates a grant, not proof that
+// the other device downloaded it. The bridge verifies incoming bytes first.
+async function transfer(peer: string, data: File | Share): Promise<Blob> {
+  const upload = data instanceof File
+  const entry: Transfer = {
+    name: upload ? data.name : "收件-" + data.artifact!.sha256.slice(0, 10),
+    peer,
+    at: Date.now(),
+    status: upload ? "正在上传" : "正在接收与校验",
+  }
+  transfers.unshift(entry)
+  if (transfers.length > 100) transfers.pop()
+  refreshWorkspace()
+  try {
+    const result = await new Promise<Blob>((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open("POST", upload ? "/api/station/file?peer=" + encodeURIComponent(peer) : "/api/station")
+      xhr.setRequestHeader("Content-Type", upload ? "application/octet-stream" : "application/json")
+      xhr.responseType = "blob"
+      const progress = upload ? xhr.upload : xhr
+      const size = upload ? data.size : data.artifact!.bytes
+      progress.onprogress = (ev) => {
+        if (!size || xhr.status >= 400) return
+        const percent = Math.min(100, Math.floor((100 * ev.loaded) / size))
+        const status = (upload ? "上传到本机 " : "本机接收 ") + percent + "%"
+        if (entry.status !== status) {
+          entry.status = status
+          refreshWorkspace()
+        }
+      }
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response)
+        else reject(Error("文件传输失败，请检查连接与共享授权"))
+      }
+      xhr.onerror = xhr.onabort = () => reject(Error("文件传输中断"))
+      xhr.send(upload ? data : JSON.stringify({ op: "receive", peer, share: data }))
+    })
+    if (upload) entry.grant = (JSON.parse(await result.text()) as Share).id
+    entry.status = upload ? "已发出共享授权" : "校验通过"
+    return result
+  } catch (e) {
+    entry.status = "未完成"
+    throw e
+  } finally {
+    refreshWorkspace()
+  }
+}
+export function receiveFile(peer: string, share: Share) {
+  return transfer(peer, share)
+}
+export async function revokeShare(id: string) {
+  if (capture?.id === id) stop()
+  else await call("revoke", { id })
+  refreshStation()
+}
+export async function offerFile(peer: string, file: File) {
+  if (file.size > 64 * 1024 * 1024) throw new Error("单个文件最大 64 MiB")
+  await transfer(peer, file)
+  refreshStation()
+}
+export { key as flowKey, esc, call, title, stepTitle }
+export type { Device, Peer, View, Share, Profile }

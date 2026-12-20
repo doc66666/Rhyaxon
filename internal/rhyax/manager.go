@@ -13,17 +13,18 @@ import (
 )
 
 type Command struct {
-	ContextTokens *int         `json:"contextTokens,omitempty"`
-	Work          *WorkOptions `json:"work,omitempty"`
-	Request       string       `json:"request"`
-	MiB           int64        `json:"mib"`
-	Scope         string       `json:"scope"`
-	Session       string       `json:"session"`
-	Op            string       `json:"op"`
-	Text          string       `json:"text"`
-	Target        string       `json:"target"`
-	Confirm       string       `json:"confirm"`
-	Images        []string     `json:"images"`
+	AttachmentRoot string       `json:"attachmentRoot,omitempty"`
+	ContextTokens  *int         `json:"contextTokens,omitempty"`
+	Work           *WorkOptions `json:"work,omitempty"`
+	Request        string       `json:"request"`
+	MiB            int64        `json:"mib"`
+	Scope          string       `json:"scope"`
+	Session        string       `json:"session"`
+	Op             string       `json:"op"`
+	Text           string       `json:"text"`
+	Target         string       `json:"target"`
+	Confirm        string       `json:"confirm"`
+	Images         []string     `json:"images"`
 }
 
 // WorkOptions is a per-submission choice. It is never inferred from model

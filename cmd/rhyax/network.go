@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +14,10 @@ import (
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
+
+func userShares(items []bridge.Share) []bridge.Share {
+	return slices.DeleteFunc(items, func(s bridge.Share) bool { return s.Kind == "file" && s.Project })
+}
 
 type link interface {
 	Pin(string) string
@@ -23,6 +28,8 @@ type link interface {
 	Close() error
 }
 type station struct {
+	plans       planBook
+	guides      map[string]string
 	catalog     bridge.ReadCatalog
 	fingerprint string
 	tools       []string
@@ -38,6 +45,7 @@ func localStation(e *rhyax.Engine, node string) *station {
 	owner, _, _ := strings.Cut(node, "/")
 	s := &station{engine: e, tools: discoverTools(), host: &bridge.Host{Node: node, Owner: owner, Store: e.TaskStore(node)}}
 	s.host.Profile = s.localResources
+	s.host.OpenText = s.openText
 	return s
 }
 func (s *station) watch(ctx context.Context) {
@@ -122,6 +130,22 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		return nil, c.ErrDisabled
 	}
 	switch a.Op {
+	case "plan":
+		var input planInput
+		if decodeLocal(a.Payload, &input) != nil {
+			return nil, c.ErrInvalid
+		}
+		return s.startPlan(input)
+	case "plans":
+		return s.plans.list(), nil
+	case "guidePlan":
+		var guide struct{ Attempt, Text string }
+		if json.Unmarshal(a.Payload, &guide) != nil {
+			return nil, c.ErrInvalid
+		}
+		return true, s.guidePlan(ctx, a.ID, a.Task, a.Peer, guide.Attempt, guide.Text)
+	case "stopPlan":
+		return true, s.plans.stop(a.ID)
 	case "invite", "accept", "complete":
 		return s.link.Pair(a.Op, a.Payload)
 	case "revoke":
@@ -130,13 +154,33 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	case "match":
 		return s.Candidates(ctx, h.OwnerFor("directory"), a.Needs)
 	case "peers":
-		return s.link.Directory(ctx)
+		list, err := s.link.Directory(ctx)
+		if err != nil {
+			return nil, err
+		}
+		// Group only identities already in our paired directory. A subject label
+		// is for display, never a substitute for the per-device grant.
+		type peerView struct {
+			c.VisiblePeer
+			Subject string `json:"subject"`
+		}
+		out := make([]peerView, 0, len(list))
+		for _, item := range list {
+			if principal, ok := s.link.Identity(item.Node); ok && principal.Node == item.Node {
+				out = append(out, peerView{item, principal.Subject})
+			}
+		}
+		return out, nil
 	}
 	p, ok := s.link.Identity(a.Peer)
 	if !ok {
 		return nil, c.ErrDenied
 	}
 	switch a.Op {
+	case "allowPlan":
+		return h.AllowPlan(ctx, a.Peer, a.Tags)
+	case "allowProject":
+		return s.allowProject(ctx, a.Peer, a.Tags)
 	case "profile":
 		return h.Publish(ctx, a.Peer, a.Tags)
 	case "share", "screen":
@@ -148,7 +192,7 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	case "list":
 		var shares []bridge.Share
 		err := h.Call(ctx, s.link, a.Peer, bridge.Share{Task: "directory"}, "share.list", nil, &shares)
-		return shares, err
+		return userShares(shares), err
 	case "events":
 		var events []c.Event
 		page := eventPage{Cursor: c.EventCursor{TaskID: a.Share.Task, GrantRef: a.Share.ID, ViewVersion: a.Share.ViewVersion, AfterSeq: a.AfterSeq}}
@@ -194,7 +238,7 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 }
 func (s *station) mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/flows", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, map[string]any{"resources": s.localResources(), "flows": s.engine.Flows(), "node": s.host.Node, "enabled": s.link != nil, "shares": s.host.List("")}, nil)
+		respond(w, map[string]any{"guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.plans.list(), "node": s.host.Node, "enabled": s.link != nil, "shares": userShares(s.host.List(""))}, nil)
 	})
 	mux.HandleFunc("POST /api/station", func(w http.ResponseWriter, r *http.Request) {
 		if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {

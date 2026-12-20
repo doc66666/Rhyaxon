@@ -16,7 +16,9 @@ const arbitrationPrompt = `你是本任务的主 Axon，临时中断工作处理
 
 func workerTools(in Input, compact bool) []any {
 	var specs []any
-	if in.Tool != nil {
+	if in.projectTurn != nil {
+		specs = projectTools()
+	} else if in.Tool != nil {
 		specs = scopedTools(compact, in.MultiProject, !in.Unsandboxed && (in.Space != "" || in.Home != ""), in.Inspect, in.Unsandboxed)
 	}
 	if in.evidence && !in.Inspect && in.Tool != nil {

@@ -9,17 +9,19 @@
     <link rel="icon" href="/beacons.svg" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/station.css" />
+    <link rel="stylesheet" href="/shell.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <header>
+      <button class="mobileNav" data-ui="nav" aria-label="打开对话列表" data-icon="menu"></button>
       <button class="brand" data-act="home" title="潮生" aria-label="潮生">
         <span data-mark></span>
         Rhyaxon<span class="wordmark">潮生</span>
       </button>
+      <div class="roomHead" id="roomHead"></div>
       <button id="back" data-act="back" hidden><span data-icon="back"></span>回到对话</button>
       <div class="spacer"></div>
-      <div id="mast" aria-hidden="true"></div>
       <button id="screenStop" hidden>停止共享</button>
       <button id="stationOpen" title="任务图与设备" aria-label="任务图与设备">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><rect x="9" y="2" width="6" height="6" rx="2"/><rect x="2" y="16" width="6" height="6" rx="2"/><rect x="16" y="16" width="6" height="6" rx="2"/><path d="M12 8v4M5 16v-4h14v4"/></svg>
@@ -27,6 +29,8 @@
       <button id="activity" data-act="activity" title="查看本机工作">
         <i id="dot"></i><span id="connection">连接中</span><span data-icon="down"></span>
       </button>
+      <button data-ui="inbox" id="alerts" data-icon="bell" aria-label="待处理" title="待处理"></button>
+      <button data-ui="aside" id="asideToggle" data-icon="side" aria-label="桌面与日程" title="桌面与日程"></button>
       <button id="motion" aria-label="暂停动效" title="暂停动效"></button>
       <button
         data-act="settings"
@@ -35,7 +39,21 @@
         data-icon="settings"
       ></button>
     </header>
-    <main>
+    <div id="shell">
+      <button id="veil" data-ui="dismiss" aria-label="关闭侧栏" hidden></button>
+      <aside id="channels" aria-label="对话与网络">
+        <nav id="scope" class="segments" aria-label="网络范围">
+          <button data-ui="scope" data-value="own" aria-pressed="true">我的子网</button>
+          <button data-ui="scope" data-value="people" aria-pressed="false">用户网络</button>
+        </nav>
+        <div id="channelsList"></div>
+        <div id="mast" aria-hidden="true"></div>
+        <button class="identity" data-ui="profile" id="identity"></button>
+      </aside>
+      <section id="center">
+        <section id="channelsView" hidden aria-label="设备通信"></section>
+        <section id="privateRoom" hidden aria-label="私聊"></section>
+        <main id="local">
       <section id="thread" aria-label="对话">
         <div id="messages"></div>
         <div id="partial" hidden></div>
@@ -43,7 +61,7 @@
       <footer>
         <div id="welcome" hidden>
           <canvas id="loom" aria-hidden="true"></canvas>
-          <h1>Rhyaxon · 潮生</h1>
+          <div class="greeting"><h1 id="hello">你好</h1><time id="today"></time></div>
         </div>
         <div id="work" aria-label="进行中的工作" hidden></div>
         <div id="approvals" role="status" hidden></div>
@@ -55,7 +73,7 @@
             maxlength="6000"
             rows="1"
             aria-label="给 Rhyax 发消息"
-            placeholder="给 Rhyax 发消息，或粘贴图片…"
+            placeholder="给本机发消息，或拖入文件…"
             autofocus
           ></textarea>
           <div class="bar">
@@ -69,10 +87,12 @@
             <button
               type="button"
               data-act="upload"
-              data-icon="attach"
+              data-icon="picture"
               aria-label="添加图片"
               title="添加图片"
             ></button>
+            <button type="button" data-ui="attach" data-icon="attach" aria-label="添加视频或文件" title="添加视频或文件"></button>
+            <input type="file" id="documents" multiple hidden>
             <button type="button" id="root" data-act="settings" aria-label="工作目录">
               <span data-icon="folder"></span><span id="folderName"></span>
             </button>
@@ -113,6 +133,25 @@
         </div>
       </footer>
     </main>
+      </section>
+      <aside id="inspector" aria-label="当前对话的设备与计划">
+        <div id="screenTitle" class="railLabel"></div>
+        <div id="monitors"></div>
+        <section id="schedule"></section>
+        <section id="quickLinks"></section>
+      </aside>
+      <section id="dock" aria-label="全局面板">
+        <div class="dockHead">
+          <nav id="dockTabs" aria-label="全局视图"></nav>
+          <button data-ui="expand" aria-label="展开全局面板" title="展开全局面板" data-icon="expand"></button>
+          <button data-ui="collapse" aria-label="收起全局面板" title="收起全局面板" data-icon="down"></button>
+        </div>
+        <div id="dockBody"></div>
+      </section>
+      <section id="studio" aria-label="文件预览" hidden></section>
+    </div>
+    <input type="file" multiple id="inspectFiles" hidden>
+    <dialog id="bigScreen" aria-label="放大画面"><header><strong></strong><span class="spacer"></span><small>只读</small><button data-ui="exitScreen" data-icon="close" aria-label="关闭预览"></button></header><div></div></dialog>
     <dialog id="panel" aria-labelledby="heading">
       <header>
         <b id="heading"></b>
@@ -147,6 +186,20 @@
           <div class="row"><button id="invite">创建邀请</button><button id="accept">接受邀请</button><button id="complete">完成配对</button></div>
         </details>
         <div id="peers"></div>
+        <details id="planBoard" hidden>
+          <summary>司南 · 多节点计划</summary>
+          <p>选择已授权的设备。补充要求会同步到依赖该步骤的后续工作。</p>
+          <label><input id="planProject" type="checkbox"> Node.js 工程协作</label>
+          <small>开启后会转发依赖文件，在沙箱中运行测试，通过后写入工作区的新目录。</small>
+          <div id="planChoices"></div>
+          <textarea id="planGoal" maxlength="5000" aria-label="计划目标" placeholder="这次想让设备一起完成什么？"></textarea>
+          <div class="row"><button id="runPlan">启动计划</button><small>会调用所选设备和本机的模型</small></div>
+          <div id="planAdjust" hidden>
+            <div class="row"><select id="planTarget" aria-label="补充给哪个步骤"></select><button id="sendPlanGuide">发送补充</button></div>
+            <textarea id="planGuide" maxlength="1200" aria-label="给执行中步骤补充要求" placeholder="补充给正在工作的设备，保留之前的进度"></textarea>
+          </div>
+          <div id="planHistory"></div>
+        </details>
         <section id="sharing" hidden>
           <div class="row"><label>接收节点 <select id="recipient"></select></label><button id="shareScreen">共享窗口</button>
           <button id="shareFile">发送文件</button><input type="file" hidden id="outgoing"></div>
@@ -156,6 +209,8 @@
         <details id="profileTools"><summary>能力档案与委托候选</summary>
           <p>仅向所选节点展示本机身份、系统、逻辑处理器数、可用执行槽、已检测工具与能力标签。文件另行授权。</p>
           <div class="row"><input id="profileTags" placeholder="标签，如 开发、编译" aria-label="本机能力标签"/><button id="publishProfile">共享档案 15 分钟</button></div>
+          <div class="row"><button id="allowPlan">允许接收一次计划</button><small>向所选设备共享档案并接受文本工作</small></div>
+          <div class="row"><button id="allowProject">允许接收一次工程计划</button><small>接收依赖文件，运行隔离的 Node.js 任务并交回产出</small></div>
           <div class="row"><input id="needTags" placeholder="需要的能力标签" aria-label="需要的能力标签"/><input id="needTools" placeholder="依赖，如 go、git" aria-label="所需工具"/><input type="number" id="needCPU" placeholder="最少 CPU 线程" min="0" aria-label="最少 CPU 线程"/></div>
           <div class="row"><input id="needFile" placeholder="已共享文件的 SHA256（选填）" aria-label="所需文件摘要"/><button id="matchNodes">筛选可用节点</button></div>
           <div id="matches"></div>

@@ -252,6 +252,26 @@ async function run(width, height, fallback = false) {
     const shot = (name) => page.screenshot({ path: path.join(root, width + "-" + name + ".png") })
     await page.goto(url)
     await text("#connection", "本机在线")
+    await page.evaluate(async () => { await document.fonts.ready })
+    await shot("home")
+    checks("empty dock leaves room for the conversation", await loc("#dockBody").isHidden())
+    if (width === 1366) {
+      const original = page.viewportSize()
+      for (const w of [320, 768, 820, 1024, 1440, 2560]) {
+        await page.setViewportSize({ width: w, height: 820 })
+        checks("navigation fits at " + w, await page.evaluate(() =>
+          ["body > header", "#dockTabs", "#compose .bar", "#scope"].every(s => {
+            const element = document.querySelector(s)
+            return !element.clientWidth || element.scrollWidth <= element.clientWidth + 1
+          })
+        ))
+      }
+      await page.setViewportSize(original)
+      await page.emulateMedia({ reducedMotion: "reduce" })
+      await loc("#motion").waitFor({ state: "hidden" })
+      await page.emulateMedia({ reducedMotion: "no-preference" })
+      await loc("#motion").waitFor({ state: "visible" })
+    }
     checks("simple by default", (await loc("#workMode").innerText()) === "简约")
     await click("#workMode")
     checks("usage warning", (await loc("#workWarning").innerText()).includes("缓存命中率"))
@@ -349,6 +369,10 @@ async function run(width, height, fallback = false) {
     await send("使用中文")
     await text("#work", "下轮")
     checks("steering interrupted held worker", firstWorker && reviews === 2)
+    await loc("#notice").waitFor({ state: "hidden" })
+    await loc("#miniGraph .phase").first().waitFor()
+    checks("chat radius", await loc(".mine .bubble").last().evaluate(el =>
+      getComputedStyle(el).borderRadius === "17px"))
     await shot("waiting")
     await click("#work [data-act=relay]")
     await text("#panel .round", "已整理接口")
@@ -392,6 +416,35 @@ async function run(width, height, fallback = false) {
     await loc("#panel [data-act=version]").last().click()
     checks("branch from first round", (await loc("#input").inputValue()).startsWith("从版本 "))
     await loc("#input").fill("")
+    await click('[data-ui=tab][data-value=results]')
+    const result=loc('#dockBody [data-ui=output]').filter({hasText:"接口说明.md"})
+    await result.first().click()
+    checks("verified workspace output", await loc("#studio textarea").inputValue()==="使用中文")
+    await click("[data-preview=close]")
+    await click('[data-ui=tab][data-value=tasks]')
+    await loc("#documents").setInputFiles({
+      name: "draft.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(
+        '<h1>First</h1><script>parent.invalid=true</script><img src="/must-never-load" onerror="alert(1)"/>',
+      ),
+    })
+    await click("[data-act=docView]")
+    checks(
+      "static preview inert",
+      (await loc(".paper h1").innerText()) === "First" &&
+        (await loc(".paper :is(img,script)").count()) === 0,
+    )
+    await click("[data-preview=both]")
+    await loc("#studio textarea").fill("<h1>Second</h1>")
+    await text(".paper h1", "Second")
+    page.once("dialog", (d) => d.accept())
+    await click('[data-preview=close]')
+    checks("draft survives preview",await loc('[data-act=docRemove]').count()===1)
+    await click('[data-act=docRemove]')
+    await click('[data-ui=tab][data-value=network]')
+    await page.locator(".netMap").waitFor()
+    await click('[data-ui=tab][data-value=tasks]')
     await page.evaluate(() => {
       const canvas = document.createElement("canvas")
       canvas.width = 120

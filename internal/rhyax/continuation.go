@@ -12,10 +12,11 @@ import (
 // This log never leaves process memory. An interrupted HTTP request loses
 // partial tokens, never the last complete assistant/tool exchange.
 type continuation struct {
-	mu       sync.Mutex
-	messages []wireMessage
-	base     transcriptBase
-	rework   bool
+	mu           sync.Mutex
+	messages     []wireMessage
+	base         transcriptBase
+	rework       bool
+	previousPlan string
 }
 
 // A steer keeps the current transcript. Only compaction resets the start
@@ -159,6 +160,10 @@ func (c *continuation) resume(in Input, initial []wireMessage) ([]wireMessage, t
 			in.Usage.Reuse.Reworks++
 		}
 		note = "继续同一任务。此前工具结果仅反映当时状态，以下为本轮工作，冲突时以最新要求为准。\n" + in.Step
+		if in.planPrompt != "" {
+			note = planUpdate(c.previousPlan, in.Goal)
+			c.previousPlan = ""
+		}
 		c.rework = false
 	}
 	if in.Coordination != old.coordination {

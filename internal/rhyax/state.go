@@ -22,6 +22,7 @@ const (
 )
 
 type State struct {
+	Deliveries     []Delivery              `json:"deliveries,omitempty"`
 	ContextWindows map[string]int          `json:"contextWindows,omitempty"`
 	Flows          map[string]*progressLog `json:"flows,omitempty"`
 	Resident

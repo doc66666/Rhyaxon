@@ -32,6 +32,21 @@ func Labels(tags []string) ([]string, error) {
 	return out, nil
 }
 func (h *Host) Publish(ctx context.Context, peer string, tags []string) (Share, error) {
+	return h.publish(ctx, peer, tags, "profile", false)
+}
+func (h *Host) AllowPlan(ctx context.Context, peer string, tags []string) (Share, error) {
+	if h.OpenText == nil {
+		return Share{}, c.ErrDisabled
+	}
+	return h.publish(ctx, peer, tags, "plan", false)
+}
+func (h *Host) AllowProject(ctx context.Context, peer string, tags []string) (Share, error) {
+	if h.OpenText == nil || h.Inbox == nil {
+		return Share{}, c.ErrDisabled
+	}
+	return h.publish(ctx, peer, tags, "plan", true)
+}
+func (h *Host) publish(ctx context.Context, peer string, tags []string, kind string, project bool) (Share, error) {
 	if h.Profile == nil || peer == "" || peer == h.Node {
 		return Share{}, c.ErrInvalid
 	}
@@ -45,7 +60,7 @@ func (h *Host) Publish(ctx context.Context, peer string, tags []string) (Share, 
 	r := h.Profile()
 	r.Tags = tags
 	r.Files = nil
-	s := Share{ID: nonce(), Kind: "profile", Peer: peer, Expires: time.Now().Add(15 * time.Minute), Profile: &r}
+	s := Share{ID: nonce(), Kind: kind, Peer: peer, Expires: time.Now().Add(15 * time.Minute), Profile: &r, Project: project}
 	s.Task = s.ID
 	r.Expires = s.Expires
 	h.mu.Lock()
@@ -55,8 +70,8 @@ func (h *Host) Publish(ctx context.Context, peer string, tags []string) (Share, 
 		h.live = map[string]*live{}
 	}
 	for id, v := range h.live {
-		if v.Kind == "profile" && v.Peer == peer {
-			delete(h.live, id)
+		if v.Kind == kind && v.Peer == peer {
+			h.drop(id)
 		}
 	}
 	if len(h.live) >= 64 {

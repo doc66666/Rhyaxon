@@ -24,6 +24,8 @@ type Model interface {
 }
 
 type Input struct {
+	projectTurn     *ProjectTurn
+	planPrompt      string
 	contextOverride int
 	patrol          *operationPatrol
 	Simple          bool
@@ -64,6 +66,7 @@ type Input struct {
 }
 
 type job struct {
+	plan                  *PlanLane
 	debugFailed           bool
 	debugReceipt          string
 	reworkMerge           bool
@@ -141,6 +144,7 @@ type Engine struct {
 	changed         chan struct{}
 	path            string
 	model           Model
+	planSlots       int
 	running         map[string]*job
 	stopped         bool
 	wg              sync.WaitGroup
@@ -255,10 +259,14 @@ func NewAt(path string, model Model, w *workspace.Workspace, explicit bool) (*En
 func (e *Engine) FreeSlots() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.freeLocked()
+}
+
+func (e *Engine) freeLocked() int {
 	if e.stopped {
 		return 0
 	}
-	free := backgroundSlots
+	free := backgroundSlots - e.planSlots
 	for _, j := range e.running {
 		if j.message == "" && j.verify == nil && j.dispute == "" && !j.preflight && !j.review && j.gate == nil && !j.parked {
 			free--
@@ -320,6 +328,9 @@ func (e *Engine) Send(c Command) (string, error) {
 	if e.stopped {
 		return "", errors.New("服务已停止")
 	}
+	if c.AttachmentRoot != "" && c.AttachmentRoot != e.state.Workspace {
+		return "", errors.New("工作目录已变化，请重新添加附件")
+	}
 	if c.Session == "" {
 		c.Session = e.owner().ID
 	}
@@ -373,7 +384,7 @@ func (e *Engine) schedule() error {
 	var launch, stop []*job
 	var wake []*job
 	var resume []*job
-	fore, bg := 0, 0
+	fore, bg := 0, e.planSlots
 	reviewing := false
 	verifying := false
 	designing := false
@@ -766,7 +777,7 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		in.Stream = func(text string) { e.partial(j, text) }
 		return e.model.Generate(j.ctx, in)
 	}
-	if e.space != nil {
+	if j.plan == nil && e.space != nil {
 		if err := j.prepareModules(e.space); err != nil {
 			return "", err
 		}
@@ -780,6 +791,53 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		return "", err
 	}
 	j.turn = t
+	if p := in.projectTurn; p != nil {
+		p.upstream, err = p.Load(j.ctx)
+		if err == nil {
+			_, err = p.tree()
+		}
+		if err != nil {
+			_ = t.Finish("interrupted", "")
+			return "", err
+		}
+		in.lastTool = &j.lastTool
+		in.evidence = true
+		in.Tool = func(ctx context.Context, f functionCall) (string, error) {
+			j.lastTool = toolObservation{}
+			if f.Name == "read_evidence" {
+				var q struct {
+					ID    string
+					Start int
+				}
+				if json.Unmarshal([]byte(f.Arguments), &q) != nil {
+					return "", errors.New("证据参数无效")
+				}
+				return t.Evidence(q.ID, q.Start)
+			}
+			out, callErr := p.invoke(ctx, f)
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			record := out
+			if p.record != "" {
+				record = p.record
+			}
+			if f.Name == "read_file" && callErr == nil {
+				var q struct{ Path string }
+				_ = json.Unmarshal([]byte(f.Arguments), &q)
+				j.lastTool.path = strings.TrimPrefix(q.Path, "./")
+			}
+			if callErr != nil {
+				record = callErr.Error()
+			}
+			id, err := t.RecordToolID(f.Name, workspace.Redact(record))
+			j.lastTool.id = id
+			if err != nil {
+				return "", err
+			}
+			return out, callErr
+		}
+	}
 	if in.TaskID != "" && in.Lead != "" && !in.Unsandboxed {
 		in.Coordinate = func(ctx context.Context, call functionCall) error { return e.coordinate(ctx, j, call) }
 	}
@@ -804,7 +862,7 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		return history + j.projectChecklist() + j.debugReceipt, nil
 	}
 	in.Compact = func(summary string) (string, error) { return in.compactRecent(summary, nil) }
-	if e.space != nil {
+	if j.plan == nil && e.space != nil {
 		if j.initialProject && j.scope == nil {
 			in.ReadyToVerify = j.initialSourcesWritten
 		}
@@ -882,6 +940,9 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		err = j.ctx.Err()
 	}
 	result = strings.TrimSpace(result)
+	if j.plan != nil && err == nil && (len(result) > 32<<10 || workspace.Redact(result) != result) {
+		err = c.ErrInvalid
+	}
 	if len(result) > 1<<20 && err == nil {
 		result = ""
 		err = errors.New("回复超过 1 MiB，未将截断的内容标为完成，请分段生成")
@@ -894,7 +955,7 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		stage = "scheduled"
 	}
 	record := workspace.Redact(result)
-	if _, direct := directTool(in.Goal); err == nil && !direct && in.Simple && declaresIncomplete(result) {
+	if _, direct := directTool(in.Goal); j.plan == nil && err == nil && !direct && in.Simple && declaresIncomplete(result) {
 		err = errIncompleteWork
 	}
 	if err != nil {
@@ -904,7 +965,7 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 			record = workspace.Redact(result)
 		}
 	}
-	if _, direct := directTool(in.Goal); direct && len(in.Images) == 0 && err == nil {
+	if _, direct := directTool(in.Goal); j.plan == nil && direct && len(in.Images) == 0 && err == nil {
 		stage = "local"
 		record = "本机操作完成"
 	}

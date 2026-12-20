@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image/jpeg"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,11 +18,13 @@ const ChunkSize = c.MaxChunkSize
 
 // Share is a live, recipient-specific grant. No grant is restored on restart.
 type Share struct {
+	Project     bool         `json:"project,omitempty"`
 	ViewVersion uint64       `json:"viewVersion,omitempty"`
 	Profile     *c.Resources `json:"profile,omitempty"`
 	ID          string       `json:"id"`
 	Peer        string       `json:"peer"`
 	Kind        string       `json:"kind"`
+	BoundTask   string       `json:"boundTask,omitempty"`
 	Task        string       `json:"task"`
 	Guide       bool         `json:"guide,omitempty"`
 	Artifact    *c.Artifact  `json:"artifact,omitempty"`
@@ -29,17 +32,21 @@ type Share struct {
 }
 type live struct {
 	Share
+	bound   string
+	turns   map[string]*turn
+	workers map[string]TextWorker
 	data    []byte
 	updated time.Time
 }
 type Host struct {
-	Profile func() c.Resources
-	Node    string
-	Owner   string
-	Store   c.FlowStore
-	Inbox   *Inbox
-	mu      sync.Mutex
-	live    map[string]*live
+	OpenText func() TextWorker
+	Profile  func() c.Resources
+	Node     string
+	Owner    string
+	Store    c.FlowStore
+	Inbox    *Inbox
+	mu       sync.Mutex
+	live     map[string]*live
 }
 
 func (h *Host) OwnerFor(task string) c.Principal {
@@ -48,15 +55,24 @@ func (h *Host) OwnerFor(task string) c.Principal {
 func (h *Host) prune() {
 	for id, v := range h.live {
 		if !v.Expires.After(time.Now()) {
-			delete(h.live, id)
+			h.drop(id)
 		}
 	}
 }
 func (h *Host) Share(ctx context.Context, peer, kind, task string, guide bool, data []byte) (Share, error) {
+	return h.share(ctx, peer, kind, task, guide, data, false)
+}
+
+// Project bundles use the same verified transfer, but are presented in
+// the plan that owns them, not as unsolicited user chat attachments.
+func (h *Host) ShareProject(ctx context.Context, peer string, data []byte) (Share, error) {
+	return h.share(ctx, peer, "file", "", false, data, true)
+}
+func (h *Host) share(ctx context.Context, peer, kind, task string, guide bool, data []byte, project bool) (Share, error) {
 	if peer == "" || peer == h.Node || h.Node == "" {
 		return Share{}, c.ErrInvalid
 	}
-	s := Share{ViewVersion: 1, ID: nonce(), Peer: peer, Kind: kind, Task: task, Expires: time.Now().Add(15 * time.Minute)}
+	s := Share{Project: project, ViewVersion: 1, ID: nonce(), Peer: peer, Kind: kind, Task: task, Expires: time.Now().Add(15 * time.Minute)}
 	switch kind {
 	case "task":
 		if h.Store == nil {
@@ -103,7 +119,7 @@ func (h *Host) Share(ctx context.Context, peer, kind, task string, guide bool, d
 	h.live[s.ID] = &live{Share: s, data: slices.Clone(data)}
 	return s, nil
 }
-func (h *Host) Revoke(id string) { h.mu.Lock(); defer h.mu.Unlock(); delete(h.live, id) }
+func (h *Host) Revoke(id string) { h.mu.Lock(); defer h.mu.Unlock(); h.drop(id) }
 func (h *Host) Frame(id string, data []byte) error {
 	if len(data) > ChunkSize || len(data) == 0 {
 		return c.ErrInvalid
@@ -134,6 +150,7 @@ func (h *Host) List(peer string) []Share {
 	for _, v := range h.live {
 		if peer == "" || peer == v.Peer {
 			s := v.Share
+			s.BoundTask = v.bound
 			if s.Profile != nil {
 				r := *s.Profile
 				r.Slots = slots
@@ -147,6 +164,9 @@ func (h *Host) List(peer string) []Share {
 }
 func (h *Host) files() External { return NewExternal(h.Node, h.Inbox) }
 func (h *Host) Lookup(ctx context.Context, p c.Principal, op c.Operation) (c.Receipt, error) {
+	if strings.HasPrefix(op.OperationID, PlanPrefix) {
+		return h.lookupTurn(ctx, p, op)
+	}
 	if p.Subject != "" && p.Node != "" && p.Audience != "" && op.To == h.Node && op.OperationID != "" {
 		for _, s := range h.List(p.Node) {
 			if s.Kind == "task" && s.Task == p.TaskID {
@@ -199,6 +219,12 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 	}
 	if r.Capability == "share.list" && r.TaskID == "directory" {
 		return result(h.List(p.Node))
+	}
+	if r.Capability == PlanCapability || r.Capability == ProjectCapability {
+		return h.acceptTurn(ctx, p, r)
+	}
+	if r.Capability == GuideCapability {
+		return h.guideTurn(p, r)
 	}
 	h.mu.Lock()
 	v := h.live[r.GrantRef]

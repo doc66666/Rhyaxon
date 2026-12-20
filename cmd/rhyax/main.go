@@ -184,8 +184,9 @@ func handler(e *rhyax.Engine, addr string) http.Handler {
 func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 	mux := http.NewServeMux()
 	s.mount(mux)
+	mountFiles(mux, e)
 	for route, file := range map[string]string{
-		"/{$}": "web/index.html", "/app.js": "web/dist/app.js", "/station.css": "web/station.css", "/style.css": "web/style.css", "/beacons.svg": "assets/beacons.svg",
+		"/{$}": "web/index.html", "/app.js": "web/dist/app.js", "/shell.css": "web/shell.css", "/station.css": "web/station.css", "/style.css": "web/style.css", "/beacons.svg": "assets/beacons.svg",
 	} {
 		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, file) })
 	}
@@ -261,7 +262,7 @@ func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		mux.ServeHTTP(w, r)
 	})
 }

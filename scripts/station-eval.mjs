@@ -1,4 +1,4 @@
-// Two real mesh processes, fake chat endpoint, synthetic display source.
+// Three real mesh processes, fake chat endpoint, synthetic display source.
 // Build with scripts/with-mesh.ps1 build first. No credentials or desktop capture.
 import { chromium } from "playwright-core"
 import { spawn } from "node:child_process"
@@ -19,10 +19,98 @@ const listen = async (server) => {
   await once(server, "listening")
   return server.address().port
 }
+let storeStarted = false,
+  resumed = false,
+  reviewed = false
 const fake = createServer(async (req, res) => {
   if (req.method === "GET" && req.url === "/models") return res.end('{"data":[]}')
   let data = ""
   for await (const chunk of req) data += chunk
+  const answer = (content) => res.end(JSON.stringify({ choices: [{ message: { content } }] }))
+  if (data.includes("本次是离线 Node.js 工程")) {
+    const msgs = JSON.parse(data).messages
+    if (msgs.at(-1).content.includes("integration"))
+      return answer(
+        JSON.stringify(
+          msgs.at(-1).content.includes("# pass 1")
+            ? { answer: "工程已验证" }
+            : { blocked: "未通过集成" },
+        ),
+      )
+    return answer(
+      JSON.stringify({
+        steps: [
+          { id: "代码", node: "lab/pad", check: "PROJECT-SRC" },
+          { id: "测试", node: "other/studio", depends: ["代码"], check: "PROJECT-TEST" },
+        ],
+      }),
+    )
+  }
+  if (data.includes("PROJECT-SRC") || data.includes("PROJECT-TEST")) {
+    const msgs = JSON.parse(data).messages
+    if (msgs.at(-1).role === "tool") return answer("saved")
+    const body = data.includes("PROJECT-TEST")
+      ? {
+          path: "integration.test.mjs",
+          text: "import test from 'node:test';import assert from 'node:assert/strict';import x from './value.mjs';test('delivery',()=>assert.equal(x,42))",
+        }
+      : { path: "value.mjs", text: "export default 42" }
+    return res.end(
+      JSON.stringify({
+        choices: [
+          {
+            finish_reason: "tool_calls",
+            message: {
+              role: "assistant",
+              tool_calls: [
+                {
+                  id: "save",
+                  type: "function",
+                  function: { name: "write_file", arguments: JSON.stringify(body) },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    )
+  }
+  if (data.includes("本次只做文本任务")) {
+    const msgs = JSON.parse(data).messages
+    const latest = msgs.at(-1).content
+    const last = JSON.parse(latest.slice(latest.indexOf("{")))
+    if (last.stage === "reconcile") {
+      reviewed =
+        msgs.some((m) => m.role === "assistant" && m.content.includes("TRIAL-CHECK")) &&
+        last.results?.复核 === "verified 44" &&
+        last.changes?.核算?.includes("加上 2")
+      return answer(
+        JSON.stringify(reviewed ? { answer: "已核对 44" } : { blocked: "未收到复核结果或补充" }),
+      )
+    }
+    return answer(
+      JSON.stringify({
+        steps: [
+          { id: "核算", node: "lab/pad", check: "TRIAL-EAST", depends: [] },
+          { id: "复核", node: "other/studio", check: "TRIAL-CHECK", depends: ["核算"] },
+        ],
+      }),
+    )
+  }
+  if (data.includes("TRIAL-EAST")) {
+    storeStarted = true
+    const msgs = JSON.parse(data).messages
+    if (!data.includes("加上 2")) return
+    resumed =
+      msgs[1]?.content.includes("TRIAL-EAST") &&
+      msgs.at(-1)?.content.includes("加上 2") &&
+      msgs.length === 3
+    return answer("east = 44")
+  }
+  if (data.includes("TRIAL-CHECK"))
+    return answer(
+      data.includes("east = 44") && data.includes("加上 2") ? "verified 44" : "BLOCKED: missing input",
+    )
   if (data.includes("DELTA-42"))
     res.end(JSON.stringify({ choices: [{ message: { content: "修订已送达" } }] }))
   // Other synthetic workers stay active until the test ends.
@@ -35,7 +123,7 @@ const wait = async (fn) => {
   }
   throw new Error("condition timed out")
 }
-async function node(id) {
+async function node(id, owner = "lab") {
   const tmp = createServer(),
     port = await listen(tmp)
   await new Promise((done) => tmp.close(done))
@@ -49,7 +137,7 @@ async function node(id) {
       "-port",
       String(port),
       "-node",
-      "lab/" + id,
+      owner + "/" + id,
       "-workspace",
       dir,
       ...(id === "pc" ? ["-guides", resolve("docs/plan/lab/guides.json")] : []),
@@ -87,16 +175,32 @@ try {
   await a.post({ op: "complete", payload: acceptance })
   assert.equal((await a.post({ op: "peers" }))[0].online, true)
   console.log("OK paired devices")
-  assert.deepEqual((await a.post({ op: "capabilities" })).map((v) => v.name), ["learning.search", "mesh.peers"])
-  assert.deepEqual((await b.post({ op: "capabilities" })).map((v) => v.name), ["mesh.peers"])
+  assert.deepEqual(
+    (await a.post({ op: "capabilities" })).map((v) => v.name),
+    ["learning.search", "mesh.peers"],
+  )
+  assert.deepEqual(
+    (await b.post({ op: "capabilities" })).map((v) => v.name),
+    ["mesh.peers"],
+  )
   const search = {
     op: "read",
     payload: {
-      provider: "learning", capability: "learning.search", version: 1,
-      arguments: { collection: "lab-07", current: "G2", compare: ["G1"], text: "为什么两组报警结论不同？" },
+      provider: "learning",
+      capability: "learning.search",
+      version: 1,
+      arguments: {
+        collection: "lab-07",
+        current: "G2",
+        compare: ["G1"],
+        text: "为什么两组报警结论不同？",
+      },
     },
   }
-  assert.deepEqual((await a.post(search)).result.sources.map((s) => s.source), ["G2/2.1", "G1/2.1"])
+  assert.deepEqual(
+    (await a.post(search)).result.sources.map((s) => s.source),
+    ["G2/2.1", "G1/2.1"],
+  )
   await assert.rejects(() => b.post(search))
   await assert.rejects(() => b.post({ ...search, peer: "lab/pc" }))
   console.log("OK local guide citations, catalog and paired device isolation")
@@ -136,14 +240,19 @@ try {
   assert.equal(marked.marks.length, 1)
   const delta = await b.post({ op: "events", peer, share, afterSeq: before.seq })
   assert.equal(delta.cursor.afterSeq, marked.seq)
-  assert.deepEqual(delta.events.map((e) => [e.taskId, e.kind]), [[task.taskId, "note"]])
+  assert.deepEqual(
+    delta.events.map((e) => [e.taskId, e.kind]),
+    [[task.taskId, "note"]],
+  )
   const gap = await b.post({ op: "events", peer, share, afterSeq: marked.seq + 1 })
   assert.equal(gap.snapshot.seq, marked.seq)
   assert.equal(gap.snapshot.marks.length, 1)
   const grant = await a.post({ op: "share", peer: "lab/pad", task: task.taskId, guide: true })
   await assert.rejects(() => b.post({ op: "flow", peer, share }))
   await assert.rejects(() => b.post({ op: "events", peer, share, afterSeq: before.seq }))
-  console.log("OK task isolation, event delta, snapshot fallback, idempotent notes, revoked and denied grants")
+  console.log(
+    "OK task isolation, event delta, snapshot fallback, idempotent notes, revoked and denied grants",
+  )
   const data = Buffer.alloc(520000, 97)
   const file = await a.post(data, "/api/station/file?peer=lab%2Fpad", true)
   assert.deepEqual(await b.post({ op: "receive", peer, share: file }), data)
@@ -206,6 +315,135 @@ try {
   await left.click("#shareScreen")
   await img.waitFor({ state: "detached" })
   await wait(async () => !(await a.flows()).shares.some((s) => s.kind === "screen"))
+  await left.click("#closeStation")
+  await right.click("#closeStation")
+  const clickUI = (op, v) =>
+    left
+      .locator('[data-ui="' + op + '"]' + (v ? '[data-value="' + v + '"]' : ""))
+      .first()
+      .click()
+  await clickUI("tab", "memory")
+  await left.locator("#guideText").fill("为什么两组报警结论不同？")
+  await clickUI("search")
+  await left.locator("#citations").filter({ hasText: "G2/2.1" }).waitFor()
+  await clickUI("tab", "tasks")
+  await clickUI("nodes", "lab/pad")
+  assert.match(await left.locator("#schedule").innerText(), /对方未共享日程/)
+  assert.equal(await left.locator("#center textarea:visible").count(), 0)
+  await left.locator(".taskRef").first().click()
+  assert.equal((await left.locator("#miniGraph .step").count()) > 0, true)
+  await left.screenshot({ path: resolve(root, "conversation.png") })
+  await clickUI("local")
+  await left.fill("#input", "保留这份草稿")
+  await clickUI("startLocal")
+  await clickUI("enlarge")
+  await left.locator("#bigScreen video").waitFor()
+  await clickUI("exitScreen")
+  await clickUI("stopLocal")
+  console.log("OK guide search, read-only conversation, task focus and private display preview")
+
+  const c = await node("studio", "other")
+  const request = await a.post({ op: "invite" })
+  await a.post({ op: "complete", payload: await c.post({ op: "accept", payload: request }) })
+  await clickUI("scope", "people")
+  await clickUI("direct", "other/studio")
+  assert.equal(await left.locator("#privateRoom textarea").isDisabled(), true)
+  const picker = left.waitForEvent("filechooser")
+  left.once("dialog", (d) => d.accept())
+  await clickUI("offer", "other/studio")
+  await (
+    await picker
+  ).setFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("hello") })
+  await wait(async () => (await c.post({ op: "list", peer })).some((s) => s.kind === "file"))
+  await clickUI("nodes", "other/studio")
+  assert.equal(await left.locator("#center textarea:visible").count(), 0)
+  await clickUI("split")
+  assert.equal(await left.locator("#channelsView .scrollChat").count(), 2)
+  await clickUI("focus", "lab/pad")
+  await left.locator(".taskRef").first().waitFor()
+  await clickUI("focus", "other/studio")
+  await clickUI("split")
+  await clickUI("tab", "network")
+  await clickUI("map", "people")
+  assert.match(await left.locator(".networkLines").innerText(), /other/)
+  await left.locator("#notice").waitFor({ state: "hidden" })
+  await left.screenshot({ path: resolve(root, "network.png") })
+  const incoming = await c.post(Buffer.from("<h1>OK</h1>"), "/api/station/file?peer=lab%2Fpc", true)
+  await clickUI("tab", "transfers")
+  await left.locator("#dockBody").filter({ hasText: "已发出共享授权" }).waitFor()
+  await clickUI("receive")
+  await left.locator("#studio textarea").waitFor()
+  assert.equal(await left.locator("#studio textarea").inputValue(), "<h1>OK</h1>")
+  await left.click("[data-preview=close]")
+  await left.locator("#dockBody").filter({ hasText: "校验通过" }).waitFor()
+  await c.post({ op: "revoke", id: incoming.id })
+  await left.locator("#dockBody [data-ui=receive]").waitFor({ state: "detached" })
+  await clickUI("scope", "own")
+  await clickUI("local")
+  assert.equal(await left.inputValue("#input"), "保留这份草稿")
+  await right.click("#stationOpen")
+  await right.click("#devicesTab")
+  await right.locator("#profileTools").evaluate((el) => (el.open = true))
+  await right.selectOption("#recipient", peer)
+  await right.fill("#profileTags", "东店")
+  right.once("dialog", (d) => d.accept())
+  await right.click("#allowPlan")
+  await right.locator("#grants").filter({ hasText: "计划" }).waitFor()
+  await right.click("#closeStation")
+  await c.post({ op: "allowPlan", peer, tags: ["财务"] })
+  await clickUI("plans")
+  await left.locator("#planChoices input[value='lab/pad']").check()
+  await left.locator("#planChoices input[value='other/studio']").check()
+  await left.fill("#planGoal", "东店核算，交财务复核")
+  left.once("dialog", (d) => d.accept())
+  await left.click("#runPlan")
+  await wait(() => storeStarted)
+  await left.selectOption("#planTarget", { index: 1 })
+  await left.fill("#planGuide", "加上 2")
+  await left.click("#sendPlanGuide")
+  await left.locator("#planHistory").filter({ hasText: "已核对 44" }).waitFor()
+  assert.ok(resumed && reviewed)
+  assert.equal(await left.locator("#planHistory b").filter({ hasText: "已交付 v2" }).count(), 2)
+  await left.click("#closeStation")
+  await clickUI("tab", "tasks")
+  await left.locator(".taskRail button").filter({ hasText: "东店核算" }).click()
+  await left.locator("#miniGraph .step").filter({ hasText: "复核" }).waitFor()
+  assert.equal(await left.inputValue("#input"), "保留这份草稿")
+  await left.locator("#messages").filter({ hasText: "已核对 44" }).waitFor()
+  await left.screenshot({ path: resolve(root, "plan.png") })
+  console.log(
+    "OK Sinan grant, live P2P steering, resumed worker and coordinator, handoff, graph and chat draft",
+  )
+  await right.click("#stationOpen")
+  await right.click("#devicesTab")
+  await right.locator("#profileTools").evaluate((el) => (el.open = true))
+  await right.selectOption("#recipient", peer)
+  right.once("dialog", (d) => d.accept())
+  await right.click("#allowProject")
+  await right.locator("#grants").filter({ hasText: "工程授权" }).waitFor()
+  await right.click("#closeStation")
+  await c.post({ op: "allowProject", peer, tags: ["测试"] })
+  await clickUI("plans")
+  await left.check("#planProject")
+  await left.locator("#planChoices input[value='lab/pad']").check()
+  await left.locator("#planChoices input[value='other/studio']").check()
+  await left.fill("#planGoal", "联调工程交付")
+  left.once("dialog", (d) => d.accept())
+  await left.click("#runPlan")
+  await left.locator("#planHistory").filter({ hasText: "工程已验证" }).waitFor()
+  await left.locator("#planHistory summary").filter({ hasText: "node --test exit 0" }).waitFor()
+  await left.click("#closeStation")
+  assert.equal(await left.inputValue("#input"), "保留这份草稿")
+  console.log("OK project grants, cross-device files, sandbox and integration evidence")
+  await left
+    .locator("#documents")
+    .setInputFiles({ name: "report.txt", mimeType: "text/plain", buffer: Buffer.from("附件测试") })
+  await left.click("#send")
+  await left.locator("[data-act=recentFile]").last().click()
+  assert.equal(await left.locator("#studio textarea").inputValue(), "附件测试")
+  await left.click("[data-preview=close]")
+  console.log("OK local attachment submit and reopen from chat")
+  console.log("OK cross-subnet identity, scoped attachments, revoke and draft isolation")
   assert.deepEqual(errors, [])
   console.log("OK read-only preview, stop and revocation", root)
 } finally {

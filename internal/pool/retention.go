@@ -34,12 +34,19 @@ func (s *Store) addRun(v Version) {
 }
 
 func (s *Store) Bytes() int64 { s.mu.RLock(); defer s.mu.RUnlock(); return s.total }
+
+// Cleanup belongs to the local owner, including isolated plan scopes.
+// Reading, merging and selecting versions still require exact scope equality.
+func retainedBy(scope, owner string) bool {
+	return scope == owner || strings.HasPrefix(scope, owner+"/plan/")
+}
+
 func (s *Store) Runs(scope string) []Run {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var out []Run
 	for _, r := range s.runs {
-		if r.Scope == scope {
+		if retainedBy(r.Scope, scope) {
 			out = append(out, r)
 		}
 	}
@@ -93,7 +100,7 @@ func (s *Store) PlanRemoval(scope string, runs []string) (map[string]string, err
 	heads := make(map[string]string, len(runs))
 	for _, id := range runs {
 		r, ok := s.runs[id]
-		if !ok || r.Scope != scope || r.Linked || !validRef(id, r.Head) {
+		if !ok || !retainedBy(r.Scope, scope) || r.Linked || !validRef(id, r.Head) {
 			return nil, errors.New("所选任务仍有引用或已过期")
 		}
 		heads[id] = r.Head
@@ -114,7 +121,7 @@ func (s *Store) Hide(scope string, heads map[string]string) error {
 	defer s.mu.Unlock()
 	for id, head := range heads {
 		r, ok := s.runs[id]
-		if !validRef(id, head) || ok && (r.Scope != scope || r.Linked || r.Head != head) {
+		if !validRef(id, head) || ok && (!retainedBy(r.Scope, scope) || r.Linked || r.Head != head) {
 			return errors.New("清理目标已变化，保留现有版本")
 		}
 	}

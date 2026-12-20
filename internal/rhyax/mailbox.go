@@ -215,6 +215,13 @@ func (x *Session) instructions(a *Axon) (string, []string, error) {
 	return b.String(), imgs, nil
 }
 
+func (e *Engine) workSession(j *job) *Session {
+	if j.plan != nil {
+		return &j.plan.session
+	}
+	return e.state.session(j.session)
+}
+
 // Only cancel the model attempt. A tool already executing uses the parent
 // job context, records its effects, and then returns to this loop.
 func (e *Engine) attempt(j *job) (context.Context, string, []string, error) {
@@ -251,7 +258,7 @@ func (e *Engine) attempt(j *job) (context.Context, string, []string, error) {
 		}
 		e.mu.Lock()
 	}
-	x := e.state.session(j.session)
+	x := e.workSession(j)
 	a := x.axon(j.key)
 	if a == nil || a.Epoch != j.epoch || e.stopped || j.ctx.Err() != nil {
 		return nil, "", nil, context.Canceled
@@ -335,7 +342,7 @@ func (e *Engine) executeTurn(j *job, in Input) (string, error) {
 		e.mu.Lock()
 		j.interrupt()
 		j.interrupt = nil
-		a := e.state.session(j.session).axon(j.key)
+		a := e.workSession(j).axon(j.key)
 		retry := a != nil && a.Epoch == j.epoch && e.superseded(j, a) && j.ctx.Err() == nil
 		j.finishing = !retry
 		e.mu.Unlock()

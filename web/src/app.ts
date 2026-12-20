@@ -1,3 +1,4 @@
+import { createShell, studio } from "./shell"
 import { setupStation, refreshStation } from "./station"
 import { beacons, icon } from "./art"
 import { threads } from "./threads"
@@ -137,7 +138,8 @@ type Actor = {
   revision?: string
   approval?: { id: string; tool: string; reason: string; preview: string }
 }
-type State = {
+export type State = {
+  deliveries?: { id: string; task: string; path: string; at: number }[] | null
   contextWindow?: {
     model: string
     source: "api" | "reference" | "service" | "unknown"
@@ -273,6 +275,52 @@ function notify(e: unknown) {
   clearTimeout(timer)
   timer = window.setTimeout(() => ($("notice").hidden = true), 4200)
 }
+type PendingFile = { file: File; path?: string; root?: string }
+const documents = $("documents") as HTMLInputElement
+const pendingFiles: PendingFile[] = []
+const recentFiles = new Map<string, File>()
+let recentRoot = ""
+async function uploadDocuments(root: string) {
+  const paths: string[] = []
+  for (const d of pendingFiles) {
+    if (d.path && d.root !== root) throw Error("工作目录已变化，请移除后重新添加附件")
+    if (!d.path) {
+      const q = new URLSearchParams({ root, name: d.file.name })
+      const res = await fetch("/api/attachments?" + q, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: d.file,
+      })
+      if (!res.ok) throw Error(await res.text())
+      d.path = (await res.json()).path as string
+      d.root = root
+    }
+    if (recentRoot !== root) {
+      recentFiles.clear()
+      recentRoot = root
+    }
+    recentFiles.set(d.path, d.file)
+    while (recentFiles.size > 64) recentFiles.delete(recentFiles.keys().next().value!)
+    paths.push(d.path)
+  }
+  return paths
+}
+function addFiles(files: File[]) {
+  if (!files.length || busy || uploading) return
+  if (files.some((f) => f.size > 64 * 1024 * 1024)) return notify("单个文件最大 64 MiB")
+  pendingFiles.push(...files.map((file) => ({ file })))
+  thumbnails()
+}
+function attachAll(files: File[]) {
+  const photo = (f: File) => ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(f.type)
+  addFiles(files.filter((f) => !photo(f)))
+  void attach(files.filter(photo))
+}
+documents.onchange = () => {
+  addFiles(Array.from(documents.files ?? []))
+  documents.value = ""
+}
+
 function controls() {
   workMode.hidden = !!target
   strictWork.disabled = parallelWork.disabled = busy
@@ -283,7 +331,7 @@ function controls() {
     uploading ||
     !online ||
     (!!target && !currentTask()) ||
-    (!input.value.trim() && !draft().images.length)
+    (!input.value.trim() && !draft().images.length && !pendingFiles.length)
   if (!state) return
   const x = state,
     n = workItems().length
@@ -307,13 +355,22 @@ function controls() {
 }
 function thumbnails() {
   const images = draft().images
-  $("images").hidden = !images.length
+  $("images").hidden = !images.length && !pendingFiles.length
   $("images").innerHTML = images
     .map(
       (url, i) =>
         `<div class="thumbnail"><img alt="待发送图片" src="${url}"><button type="button" data-act="remove" data-id="${i}" aria-label="移除图片">${icon("close")}</button></div>`,
     )
     .join("")
+  $("images").insertAdjacentHTML(
+    "beforeend",
+    pendingFiles
+      .map(
+        (d, i) =>
+          `<div class="docChip">${button("docView", icon("file") + esc(d.file.name), String(i))}${button("docRemove", icon("close"), String(i))}</div>`,
+      )
+      .join(""),
+  )
   controls()
 }
 function follow() {
@@ -360,8 +417,7 @@ function layout() {
     start === document.body.classList.contains("reading") &&
     !document.body.classList.contains("still") &&
     !matchMedia("(prefers-reduced-motion: reduce)").matches
-  const before = animate ? compose.getBoundingClientRect() : null
-  const position = animate ? $("loom").getBoundingClientRect() : null
+  const before = animate && !$("local").hidden ? compose.getBoundingClientRect() : null
   const brand = document.querySelector<HTMLButtonElement>(".brand")!
   brand.title = brand.ariaLabel = hasMessages ? (start ? "回到对话" : "回到起始页") : "潮生"
   $("back").hidden = !hasMessages || !start
@@ -370,7 +426,7 @@ function layout() {
   document.body.classList.toggle("reading", !start)
   const slot = start ? $("welcome") : $("mast")
   if ($("loom").parentElement !== slot) slot.prepend($("loom"))
-  signal.dock(position, !start)
+  signal.dock(!start)
   placeholder()
   if (before) {
     transition?.cancel()
@@ -389,7 +445,7 @@ function layout() {
 }
 function placeholder() {
   if (target) input.placeholder = "补充要求，或粘贴参考图片…"
-  else if ($("welcome").hidden) input.placeholder = "给 Rhyax 发消息，或粘贴图片…"
+  else if ($("welcome").hidden) input.placeholder = "发消息给本机，或拖入文件…"
   else {
     const hour = new Date().getHours()
     const greeting =
@@ -402,7 +458,10 @@ function placeholder() {
             : hour < 18
               ? "下午好"
               : "晚上好"
-    input.placeholder = greeting + "，想做些什么？"
+    const now = new Date()
+    $("hello").textContent = greeting
+    $("today").textContent = now.toLocaleDateString("zh-CN", {month:"long",day:"numeric"})+"　"+now.toLocaleDateString("zh-CN",{weekday:"long"})
+    input.placeholder = "想做些什么？"
   }
 }
 window.setInterval(placeholder, 60000)
@@ -496,6 +555,7 @@ function renderMessages(msgs: Msg[]) {
     const day = d === previous ? "" : state.day === d ? "今天" : d
     previous = d
     const key =
+      (m.role === "user" ? state.workspace : "") +
       day +
       "|" +
       (m.updateFor ?? "") +
@@ -524,9 +584,18 @@ function renderMessages(msgs: Msg[]) {
       hour12: false,
     })
     if (m.role === "user") {
+      const display = m.text
+        .split("\n")
+        .map((part) => {
+          const file = recentRoot === state.workspace ? recentFiles.get(part) : undefined
+          return file
+            ? button("recentFile", icon("file") + esc(file.name), part, "sharedFile")
+            : esc(part)
+        })
+        .join("\n")
       node.innerHTML =
         divider +
-        `<div class="message mine">${photos ? `<div class="photos">${photos}</div>` : ""}<div class="bubble" title="${when}">${m.updateFor ? `<span class="guided">${icon("steer")}补充</span>` : ""}${esc(m.text)}</div></div>`
+        `<div class="message mine">${photos ? `<div class="photos">${photos}</div>` : ""}<div class="bubble" title="${when}">${m.updateFor ? `<span class="guided">${icon("steer")}补充</span>` : ""}${display}</div></div>`
     } else {
       const text = m.local ? `<pre>${esc(m.text)}</pre>` : md.render(m.text)
       const rounds = m.rounds?.length
@@ -536,6 +605,7 @@ function renderMessages(msgs: Msg[]) {
         divider +
         `<div class="message reply"><div class="sender">${beacons}<b>Rhyax</b><time>${when}</time>${m.text ? iconButton("copy", "copy", "复制回复", m.id) : ""}</div><div class="md">${text}</div>${rounds}${inlineCard(m)}</div>`
     }
+    node.dataset.msg = m.id
     if (!entry) host.append(node)
     timeline.set(m.id, { node, key })
   }
@@ -544,6 +614,7 @@ function render() {
   const msgs = (state.messages ?? []).filter((m) => !m.archived)
   const bottom = first || follow()
   if (msgs.some((m) => !timeline.has(m.id))) showHome = false
+  shell.update(state)
   renderMessages(msgs)
   tasks()
   const approvals = (state.tasks ?? []).filter((a) => a.approval)
@@ -924,6 +995,10 @@ async function action(act: string, id: string) {
   }
   if (!state) return
   if (act === "home" || act === "back") {
+    if (!shell.local()) {
+      shell.goHome()
+      return
+    }
     showHome = act === "home" && timeline.size > 0 && !showHome
     layout()
     input.focus({ preventScroll: true })
@@ -1007,6 +1082,21 @@ async function action(act: string, id: string) {
   }
   if (act === "relay") {
     relayDetails(id)
+    return
+  }
+  if (act === "recentFile") {
+    const file = recentFiles.get(id)
+    if (!file || recentRoot !== state.workspace) throw Error("请选择工作目录中的原文件")
+    await studio.open(file)
+    return
+  }
+  if (act === "docRemove" && !busy) {
+    pendingFiles.splice(Number(id), 1)
+    thumbnails()
+    return
+  }
+  if (act === "docView") {
+    await studio.open(pendingFiles[Number(id)].file)
     return
   }
   if (act === "upload") {
@@ -1149,28 +1239,42 @@ async function attach(files: File[]) {
   }
 }
 document.addEventListener("paste", (ev) => {
-  if (panel.open) return
-  const files = Array.from(ev.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"))
+  if (!shell.local()) return
+  const files = Array.from(ev.clipboardData?.files ?? [])
   if (files.length) {
     ev.preventDefault()
-    void attach(files)
+    attachAll(files)
   }
 })
 document.addEventListener("dragover", (ev) => {
   ev.preventDefault()
-  $("compose").classList.add("drag")
+  if (shell.local()) $("compose").classList.add("drag")
 })
 document.addEventListener("dragleave", () => $("compose").classList.remove("drag"))
 document.addEventListener("drop", (ev) => {
   ev.preventDefault()
   $("compose").classList.remove("drag")
-  if (!panel.open) void attach(Array.from(ev.dataTransfer?.files ?? []))
+  if (shell.local()) attachAll(Array.from(ev.dataTransfer?.files ?? []))
 })
 picker.onchange = () => {
   void attach(Array.from(picker.files ?? []))
   picker.value = ""
 }
 setupStation()
+const shell = createShell({
+  notify,
+  run: action,
+  reveal(id) {
+    showHome = false
+    layout()
+    const node = timeline.get(id)?.node
+    node?.scrollIntoView({ block: "center" })
+    node?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true })
+  },
+})
+document.querySelector<HTMLButtonElement>('[data-ui="attach"]')!.onclick = () => {
+  if (!busy && !uploading) documents.click()
+}
 panel.onclose = () => {
   ticket = undefined
 }
@@ -1206,8 +1310,13 @@ $("compose").onsubmit = async (ev) => {
   controls()
   try {
     const request = target
+    const root = state.workspace
+    const paths = await uploadDocuments(root)
     await command(request ? "steer" : "chat", {
-      text,
+      text: paths.length
+        ? [text, "附件已存入本机工作目录", ...paths].filter(Boolean).join("\n")
+        : text,
+      ...(paths.length && { attachmentRoot: root }),
       images: d.images,
       request,
       ...(!request && { work: { strict: strictWork.checked, parallel: parallelWork.checked } }),
@@ -1218,13 +1327,14 @@ $("compose").onsubmit = async (ev) => {
       tasks()
     }
     d.images = []
+    pendingFiles.length = 0
     if (input.value === text) {
       d.text = ""
       input.value = ""
     }
     thumbnails()
     scroll()
-    input.focus()
+    if (shell.local()) input.focus()
   } catch (e) {
     notify(e)
   } finally {

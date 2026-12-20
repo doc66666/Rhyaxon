@@ -16,6 +16,7 @@ type roundTranscript struct {
 	base                                transcriptBase
 	role, goal, preference, debugModule string
 	simple, multi                       bool
+	plan                                bool
 }
 
 const (
@@ -30,6 +31,9 @@ func (j *job) roundKey() roundKey {
 
 func (j *job) reusable() bool {
 	in := j.input
+	if j.plan != nil {
+		return !j.plan.closed && in.planPrompt != "" && in.Tool == nil && in.Coordinate == nil
+	}
 	return in.TaskID != "" && (in.Role == "execute" || in.Role == "member") && (in.Simple || in.MultiProject) &&
 		!j.timer && !in.Unsandboxed && in.Context == "" && in.Quote == nil && len(j.images) == 0 && j.scope != nil
 }
@@ -37,6 +41,12 @@ func (j *job) reusable() bool {
 // Called under Engine.mu. The clock handles idle expiry even without traffic.
 func (e *Engine) pruneTranscripts(now time.Time) {
 	for key, entry := range e.rounds {
+		if entry.plan {
+			if e.stopped || now.Sub(entry.at) >= roundIdle {
+				delete(e.rounds, key)
+			}
+			continue
+		}
 		t := e.project(key.task)
 		if e.stopped || t == nil || t.Relay.Paused || t.Relay.Fallback != "" || t.Relay.Root != e.state.Workspace || now.Sub(entry.at) >= roundIdle {
 			delete(e.rounds, key)
@@ -57,20 +67,34 @@ func (e *Engine) takeTranscript(j *job) {
 	}
 	delete(e.rounds, key)
 	in := j.input
+	// A plan keeps its grant-local role and instructions while each new
+	// handoff is a user delta. checkRound still verifies the system prefix.
+	same := entry.role == in.Role && entry.goal == in.Goal
+	if j.plan != nil {
+		same = entry.plan && (entry.role == "delegate") == (in.Role == "delegate")
+	}
 	if len(j.parents) != 1 || j.reworkMerge || entry.head != j.parents[0] || time.Since(entry.at) >= roundIdle ||
-		entry.role != in.Role || entry.goal != in.Goal || entry.preference != in.Preference ||
+		!same || entry.preference != in.Preference ||
 		entry.debugModule != in.DebugModule || entry.simple != in.Simple || entry.multi != in.MultiProject {
 		return
 	}
 	j.chatLog.messages = entry.messages
+	if j.plan != nil {
+		j.chatLog.previousPlan = entry.goal
+	}
 	j.chatLog.base = entry.base
+	// Plan inbox cursors belong to one invocation. Prior corrections are
+	// already in the retained messages and the follow-up's full checkpoint.
+	if j.plan != nil {
+		j.chatLog.base.guidance = ""
+	}
 	j.chatLog.rework = true
 }
 
 // Keep complete exchanges only. The provider's tool protocol stays in RAM
 // for this active task; Git, the console and telemetry never see that protocol.
 func (e *Engine) keepTranscript(j *job, head, result string) {
-	if m, ok := e.model.(*ChatModel); !ok || m.bundled {
+	if m, ok := e.model.(*ChatModel); j.plan == nil && (!ok || m.bundled) {
 		return
 	}
 	if !j.reusable() || head == "" || result == "" || len(result) > maxRoundBytes {
@@ -107,6 +131,7 @@ func (e *Engine) keepTranscript(j *job, head, result string) {
 	}
 	in := j.input
 	entry := roundTranscript{
+		plan: j.plan != nil,
 		head: head, at: time.Now(), base: c.base,
 		role: in.Role, goal: in.Goal, preference: in.Preference, debugModule: in.DebugModule,
 		simple: in.Simple, multi: in.MultiProject,

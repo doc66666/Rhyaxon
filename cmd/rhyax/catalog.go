@@ -83,5 +83,9 @@ func (s *station) mountGuides(ctx context.Context, path string) (func(), error) 
 			return nil, err
 		}
 	}
-	return s.catalog.Mount(bridge.ReadGrant{Principal: owner, Provider: learning.ProviderName, Capability: learning.CapabilityName, Version: 1}, learning.NewProvider(store))
+	unmount, err := s.catalog.Mount(bridge.ReadGrant{Principal: owner, Provider: learning.ProviderName, Capability: learning.CapabilityName, Version: 1}, learning.NewProvider(store))
+	if err == nil {
+		s.guides = map[string]string{"current": m.Current, "collection": m.Collection}
+	}
+	return unmount, err
 }

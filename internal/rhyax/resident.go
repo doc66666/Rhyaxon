@@ -91,7 +91,7 @@ func (e *Engine) hasCard(kind string) bool {
 	return false
 }
 func (e *Engine) idle() bool {
-	if len(e.running) > 0 {
+	if len(e.running) > 0 || e.planSlots > 0 {
 		return false
 	}
 	for _, x := range e.state.Sessions {
@@ -130,7 +130,7 @@ func (e *Engine) Console() []byte {
 	usage := x.Usage
 	usage.Reuse = reuseStats{}
 	b, _ := json.Marshal(map[string]any{"version": s.Version, "model": s.Model, "provider": s.Provider, "workspace": s.Workspace, "contextWindow": e.contextSettings(),
-		"messages": visible, "tasks": consoleTasks(x), "usage": usage, "day": s.Day, "days": days, "timers": timers, "preferences": s.Preferences, "used": e.used(), "limit": s.Limit})
+		"deliveries": e.visibleDeliveries(), "messages": visible, "tasks": consoleTasks(x), "usage": usage, "day": s.Day, "days": days, "timers": timers, "preferences": s.Preferences, "used": e.used(), "limit": s.Limit})
 	e.console = b
 	return e.console
 }

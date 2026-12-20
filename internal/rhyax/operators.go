@@ -451,6 +451,9 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 		}
 		t.Relay.observeCommand(action, text, err)
 	}
+	if err == nil && x == e.owner() && a.Epoch == j.epoch {
+		e.recordDelivery(a, action)
+	}
 	if err == nil && a.Relay != "" && a.Epoch == j.epoch {
 		path := workspace.Redact(strings.ReplaceAll(action.Args.Path, "\\", "/"))
 		switch action.Tool {

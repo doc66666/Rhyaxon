@@ -132,48 +132,157 @@
   color: #c2cad4;
   margin-bottom: 12px;
 }
-#diagram {
-  border-radius: 10px;
-  background: radial-gradient(circle, #23262b 0.7px, transparent 1px) 0 0/16px 16px #0a0b0c;
-  border: 1px solid #27292c;
+/* Use the same geometry in the dock and in the annotation dialog.
+   A 160 x 90 cell has its connection centre at (80, 21). */
+#diagram,
+#miniGraph {
+  background: var(--ink);
   overflow: auto;
-  max-height: 340px;
-  min-height: 126px;
   display: flex;
   align-items: safe center;
+  justify-content: safe center;
+}
+#diagram {
+  min-height: 126px;
+  max-height: 340px;
+  padding-block: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--fine);
 }
 #diagram:empty {
   display: none;
 }
-#diagram .graph {
+#miniGraph {
+  flex: 1;
+}
+.graph {
   position: relative;
   flex: none;
 }
-#diagram svg {
+.graph > svg {
   display: block;
   fill: none;
-  stroke: #566372;
-  stroke-width: 1.3;
+  stroke: #494f57;
+  stroke-width: 1.1;
 }
-#station .step {
-  display: block;
+#station .graph .step,
+#miniGraph .step {
   position: absolute;
-  width: 145px;
-  height: 62px;
-  overflow: hidden;
-  padding: 8px 11px;
-  line-height: 1.3;
-  color: #c4cad2;
-  background: #121418;
+  width: 160px;
+  height: 74px;
+  padding: 0 6px;
+  border: 0;
+  display: flex;
+  justify-content: flex-start;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  text-align: center;
+  font-size: 13px;
+  color: var(--bright);
+  background: none;
 }
-#station .step b {
-  display: block;
+.graph .step b {
+  max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  text-overflow: ellipsis;
   font-weight: 500;
 }
-#station .step b:before,
+#station .graph .step small,
+#miniGraph .step small {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--quiet);
+}
+.graph .step small,
+.phase {
+  transition:
+    color 0.16s,
+    border-color 0.16s;
+}
+#station .graph .step:hover small,
+#miniGraph .step:hover small {
+  color: var(--bright);
+}
+#station .graph .step[aria-pressed="true"] b {
+  color: var(--signal);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+#station .graph .step b .glyph,
+#shell .graph .step b .glyph {
+  display: inline-block;
+  vertical-align: middle;
+  width: 12px;
+  height: 12px;
+  margin-left: 5px;
+  color: var(--signal);
+}
+.phase {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 1.5px solid #757b84;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.phase:empty:before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.phase:is(
+  [data-phase="running"],
+  [data-phase="working"],
+  [data-phase="verify"],
+  [data-phase="review"]
+) {
+  color: var(--signal);
+  border-color: currentColor;
+}
+.phase:is(
+    [data-phase="running"],
+    [data-phase="working"],
+    [data-phase="verify"],
+    [data-phase="review"]
+  ):before {
+  width: 55%;
+  height: 55%;
+}
+.phase[data-phase="completed"] {
+  color: var(--mint);
+  border-color: #6d8d80;
+}
+.phase:is([data-phase="failed"], [data-phase="paused"]) {
+  color: #d0ab88;
+  border-color: #a7876c;
+}
+.phase:is([data-phase="waiting"], [data-phase="queued"]) {
+  border-style: dashed;
+}
+#shell .phase .glyph,
+#station .phase .glyph {
+  width: 73%;
+  height: 73%;
+  stroke-width: 2;
+}
+.graph .phase {
+  margin: 2px 0 7px;
+}
+.graph .step:hover .phase {
+  border-color: var(--bright);
+}
+.taskRail .phase {
+  width: 14px;
+  height: 14px;
+  border-width: 1px;
+}
 #station .peer:before {
   content: "";
   display: inline-block;
@@ -184,23 +293,43 @@
   margin-right: 7px;
   vertical-align: middle;
 }
-#station .step:is([data-state="running"], [data-state="working"], [data-state="verify"]) b:before {
-  background: #8cb7ed;
-  outline: 3px solid #344353;
-}
-#station .step[data-state="completed"] b:before,
 #station .peer[data-online="true"]:before {
-  background: #93c4ac;
-}
-#station .step:is([data-state="failed"], [data-state="paused"]) b:before {
-  background: #e5a77c;
-}
-#station .step[aria-pressed="true"] {
-  border-color: #94a8c2;
-  background: #1b222a;
+  background: var(--mint);
 }
 #station #annotation {
   margin-top: 20px;
+}
+#planChoices label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+#planChoices input {
+  accent-color: var(--signal);
+}
+#planBoard #runPlan {
+  background: var(--bright);
+  color: var(--ink);
+}
+#planHistory article {
+  border-top: 1px solid var(--edge);
+  margin-top: 18px;
+  padding: 6px 0 12px;
+  overflow-wrap: anywhere;
+}
+#planHistory article p {
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+#planHistory article strong,
+#planHistory article b {
+  color: var(--bright);
+  font-weight: 500;
+}
+#planHistory [data-stop] {
+  margin-left: auto;
 }
 #selection {
   font-size: 13px;
