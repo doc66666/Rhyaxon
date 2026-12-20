@@ -2,15 +2,21 @@ package contracts
 
 import "context"
 
-// MemoryRetriever is a local optional ranking port. Only the host may resolve
-// the opaque revisions. An empty successful result is an authoritative miss.
-// Never index other scopes, upload the query or dereference an arbitrary hash.
+// MemoryRetriever ranks only this request's authorized metadata locally.
+// Return distinct allowed revisions by score descending, then UpdatedUnixNano
+// descending and Revision ascending. Return at most Limit relevant results.
+// Nonpositive Limit, no candidates and no matches are successful empty results.
+// On cancellation return ctx.Err() and no partial results. Do not retain or
+// upload the query or resolve revisions. Only the host may load a body.
 type MemoryRetriever interface {
 	Rank(context.Context, MemoryQuery) ([]string, error)
 }
 type MemoryQuery struct {
-	Scope   string
-	Text    string
+	Scope string
+	Text  string
+	// Host filters principal, audience, scope, project, purpose, expiry,
+	// supersession and revocation BEFORE ranking and again before loading.
+	// Errors may fall back within that same scope. A successful miss is final.
 	Allowed []MemoryCandidate
 	Limit   int
 }
