@@ -1,0 +1,16 @@
+{
+  "protocolVersion": 1,
+  "requesterNode": "A/laptop",
+  "sourceNode": "A/workstation",
+  "knownRevokeEpoch": 1,
+  "wantedScopes": [
+    {
+      "kind": "user",
+      "id": "A"
+    },
+    {
+      "kind": "project",
+      "id": "lab-07"
+    }
+  ]
+}
