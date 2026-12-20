@@ -19,7 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/doc66666/Rhyaxon/internal/redact"
 )
@@ -377,11 +376,11 @@ func (t *Turn) Text() string { t.mu.RLock(); defer t.mu.RUnlock(); return t.join
 
 // The model already gets the current request in a separate user message.
 func (t *Turn) History() string { t.mu.RLock(); defer t.mu.RUnlock(); return t.join(t.goalID) }
-func (t *Turn) join(skip string) string {
+func (t *Turn) join(skip string, live ...string) string {
 	var b strings.Builder
 	shown := map[string]bool{}
 	for _, item := range t.blocks {
-		if item.ID == skip {
+		if item.ID == skip || slices.Contains(live, item.ID) {
 			continue
 		}
 		if skip != "" {
@@ -416,24 +415,6 @@ func (t *Turn) join(skip string) string {
 	}
 	return b.String()
 }
-func (t *Turn) NeedsSummary() bool {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	// The current goal already travels as a fixed user message. Summarizing
-	// an empty history cannot shorten it. Inherited goals still count.
-	chars, blocks := 0, 0
-	for _, b := range t.blocks {
-		if b.ID == t.goalID {
-			continue
-		}
-		blocks++
-		chars += utf8.RuneCountInString(b.Text) + 1
-		if chars > 10000 || blocks > 36 {
-			return true
-		}
-	}
-	return false
-}
 func (t *Turn) limit() error {
 	if t.managed {
 		return nil
@@ -451,7 +432,25 @@ func (t *Turn) Compact(summary string) error {
 	}
 	return t.compact(redact.Text(summary))
 }
-func (t *Turn) compact(summary string) error {
+
+// CompactRetaining stores previews for cold resumes. A live transcript already
+// has the exact tool results, so its base does not also include those previews.
+func (t *Turn) CompactRetaining(summary string, live []string) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished {
+		return "", errors.New("调用已结束")
+	}
+	if strings.TrimSpace(summary) == "" {
+		live = nil
+	}
+	if err := t.compact(redact.Text(summary), live...); err != nil {
+		return "", err
+	}
+	return t.join(t.goalID, live...), nil
+}
+
+func (t *Turn) compact(summary string, live ...string) error {
 	// A tool result written since the last commit must remain reachable
 	// even when the summary omits it. Both commits belong to this compression.
 	if t.dirty {
@@ -484,8 +483,17 @@ func (t *Turn) compact(summary string) error {
 			t.blocks = append(t.blocks, b)
 		}
 	} else {
+		previous := t.blocks
 		t.blocks = nil
-		t.append("上下文摘要 · " + clip(summary, 4800))
+		t.append("上下文摘要 · " + summary)
+		if len(live) > 0 {
+			for _, b := range previous {
+				if slices.Contains(live, b.ID) {
+					// The manifest on the summary points to the original payload.
+					t.blocks = append(t.blocks, Block{ID: b.ID, Text: b.Text})
+				}
+			}
+		}
 	}
 	if len(t.blocks) > 0 {
 		t.blocks[0].Refs = refs

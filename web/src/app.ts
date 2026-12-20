@@ -86,7 +86,6 @@ type Receipt = {
 }
 type Relay = {
   fallback?: string
-  team?: { pending?: unknown }
   owner?: string
   acceptance?: {
     dir: string
@@ -128,11 +127,9 @@ type Msg = {
   replyTo?: string
 }
 type Actor = {
-  advisory?: boolean
   relay?: string
   request: string
-  inbox?: string[]
-  applied?: number
+  pending?: boolean
   local?: boolean
   id: string
   status: string
@@ -141,6 +138,13 @@ type Actor = {
   approval?: { id: string; tool: string; reason: string; preview: string }
 }
 type State = {
+  contextWindow?: {
+    model: string
+    source: "api" | "reference" | "service" | "unknown"
+    capacity: number
+    override: number
+    inputBudget: number
+  } | null
   version: number
   provider: string
   model: string
@@ -152,7 +156,7 @@ type State = {
   used: number
   limit: number
   messages: Msg[] | null
-  axons: Actor[] | null
+  tasks: Actor[] | null
   usage: {
     calls: number
     tokens: number
@@ -186,7 +190,7 @@ const active = (a: Actor) => !["reserved", "completed", "failed", "cancelled"].i
 // A long task owns one persistent row and composer target even when its
 // executor is replaced, waiting for approval or between rounds.
 function workItems(): Actor[] {
-  const workers = state?.axons?.filter(active) ?? []
+  const workers = state?.tasks?.filter(active) ?? []
   const result = workers.filter((a) => !a.relay)
   for (const t of state?.timers ?? []) {
     const r = t.relay
@@ -195,12 +199,11 @@ function workItems(): Actor[] {
     const a =
       members.find((v) => v.approval) ??
       members.find((v) => v.status === "running") ??
-      members.find((v) => !v.advisory) ??
       members[0]
     let status = a?.status ?? r.phase
     if (r.paused) status = "paused"
     else if (r.phase === "draining") status = "draining"
-    else if (r.team?.pending && !a?.approval) status = "align"
+    else if (r.phase === "align" && !a?.approval) status = "align"
     else if (r.acceptance?.auto && (!r.acceptance.plan || r.acceptance.progress)) status = "design"
     result.push({
       ...a,
@@ -233,6 +236,37 @@ let preview = { text: "", id: "", session: "" }
 function draft() {
   return composing
 }
+const workMode = $("workMode"),
+  workOptions = $("workOptions"),
+  strictWork = $("strictWork") as HTMLInputElement,
+  parallelWork = $("parallelWork") as HTMLInputElement
+function showWorkOptions(show: boolean) {
+  workOptions.hidden = !show
+  workMode.setAttribute("aria-expanded", String(show))
+}
+function setWorkMode(strict = false, parallel = false) {
+  strictWork.checked = strict
+  parallelWork.checked = parallel
+  const label = [strict && "强约束", parallel && "并行"].filter(Boolean).join(" · ") || "简约"
+  workMode.textContent = label
+  workMode.title = "本次任务选项 · " + label
+  workMode.classList.toggle("active", strict || parallel)
+}
+workMode.onclick = () => showWorkOptions(workOptions.hidden)
+workOptions.onchange = () => setWorkMode(strictWork.checked, parallelWork.checked)
+document.addEventListener("pointerdown", (e) => {
+  const el = e.target as Node
+  if (!workOptions.contains(el) && !workMode.contains(el)) showWorkOptions(false)
+})
+document.addEventListener("keydown", (e) => {
+  if (!workOptions.hidden && e.key === "Escape") {
+    showWorkOptions(false)
+    workMode.focus()
+  }
+})
+document.addEventListener("focusin", (e) => {
+  if (e.target !== workMode && !workOptions.contains(e.target as Node)) showWorkOptions(false)
+})
 function notify(e: unknown) {
   $("notice").textContent = e instanceof Error ? e.message : String(e)
   $("notice").hidden = false
@@ -240,6 +274,9 @@ function notify(e: unknown) {
   timer = window.setTimeout(() => ($("notice").hidden = true), 4200)
 }
 function controls() {
+  workMode.hidden = !!target
+  strictWork.disabled = parallelWork.disabled = busy
+  if (target || busy) showWorkOptions(false)
   send.disabled =
     !state ||
     busy ||
@@ -251,7 +288,7 @@ function controls() {
   const x = state,
     n = workItems().length
   const waiting = x.messages?.filter((m) => m.pending).length ?? 0
-  const approvals = x.axons?.filter((a) => a.approval).length ?? 0
+  const approvals = x.tasks?.filter((a) => a.approval).length ?? 0
   $("connection").textContent = !online
     ? "重连中"
     : approvals
@@ -309,7 +346,7 @@ const statuses: Record<string, string> = {
   approval: "待确认",
   accepted: "等待恢复",
   running: "执行中",
-  draining: "正在结束协作，切换为单 Axon",
+  draining: "正在关闭并行处理",
 }
 let target = ""
 let showHome = false
@@ -377,7 +414,7 @@ function taskRow(a: Actor) {
   const timer = a.relay ? project(a.relay) : undefined
   const projectState = timer?.relay
   const paused = a.status === "paused"
-  const pending = (a.inbox?.length ?? 0) > (a.applied ?? 0)
+  const pending = a.pending
   const status = pending
     ? paused
       ? "暂停 · 补充已排队"
@@ -428,6 +465,7 @@ function tasks() {
 }
 function choose(id: string) {
   panel.close()
+  if (id) setWorkMode()
   target = id
   tasks()
   controls()
@@ -492,7 +530,7 @@ function renderMessages(msgs: Msg[]) {
     } else {
       const text = m.local ? `<pre>${esc(m.text)}</pre>` : md.render(m.text)
       const rounds = m.rounds?.length
-        ? button("receipts", `查看 ${m.rounds.length} 轮交接记录`, m.id, "receiptLink")
+        ? button("receipts", `查看 ${m.rounds.length} 轮工作记录`, m.id, "receiptLink")
         : ""
       node.innerHTML =
         divider +
@@ -508,7 +546,7 @@ function render() {
   if (msgs.some((m) => !timeline.has(m.id))) showHome = false
   renderMessages(msgs)
   tasks()
-  const approvals = (state.axons ?? []).filter((a) => a.approval)
+  const approvals = (state.tasks ?? []).filter((a) => a.approval)
   $("approvals").hidden = !approvals.length
   $("approvals").innerHTML = approvals
     .map((a) =>
@@ -550,7 +588,11 @@ function open(title: string, body: string, mode: string) {
 const roleNames: Record<string, string> = {
   front: "对话",
   timer: "定时执行",
-  worker: "所有工作 Axon",
+  worker: "所有任务",
+}
+function preferenceName(key: string) {
+  const task = state.tasks?.find((a) => a.id === key)
+  return roleNames[key] ?? (task?.goal ? "相关工作 · " + task.goal.slice(0, 36) : "相关工作")
 }
 const mb = (n: number) => (n / 1048576).toFixed(2) + " MiB"
 function inlineCard(m: Msg) {
@@ -565,11 +607,12 @@ function inlineCard(m: Msg) {
     )
     .join("")
   const scopes = Object.keys(roleNames).concat(
-    (state.axons ?? []).map((a) => a.id).filter((id) => id !== "timer"),
+    (state.tasks ?? []).map((a) => a.id).filter((id) => id !== "timer"),
   )
+  if (c.scope && !scopes.includes(c.scope)) scopes.push(c.scope)
   const target =
     kind === "preference"
-      ? `<select name="scope" aria-label="偏好适用对象">${scopes.map((id) => `<option value="${esc(id)}" ${id === c.scope ? "selected" : ""}>${esc(roleNames[id] ?? id)}</option>`).join("")}</select>`
+      ? `<select name="scope" aria-label="偏好适用对象">${scopes.map((id) => `<option value="${esc(id)}" ${id === c.scope ? "selected" : ""}>${esc(preferenceName(id))}</option>`).join("")}</select>`
       : ""
   const placeholders: Record<string, string> = {
     when: "例如，每天 09:00 提醒我看日报",
@@ -600,11 +643,27 @@ function scheduleRows() {
       .join("") || "<small>还没有任务。试试说「每天 9 点提醒我查看日报」。</small>"
   )
 }
+function contextWindowForm() {
+  const w = state.contextWindow
+  if (!w) return ""
+  const format = (n: number) => n.toLocaleString("zh-CN")
+  const source = w.source === "reference" ? "官方参考" : w.source === "service" ? "服务实际限制" : "服务商返回"
+  const available = w.capacity ? `${source} ${format(w.capacity)} Token` : "服务商未提供总容量"
+  const hint = w.inputBudget
+    ? `简约任务可用输入最多 ${format(w.inputBudget)} Token。发送前按需整理历史。`
+    : "可手动指定窗口。留空时仅在服务明确提示超限后自动整理历史。"
+  return `<b>${icon("pulse")}任务上下文</b>
+ <small>${esc(w.model)} · ${available}</small>
+ <form id="contextform"><label for="contextTokens">总窗口</label>
+ <input type="number" id="contextTokens" name="contextTokens" min="1024" step="1" ${w.capacity ? `max="${w.capacity}"` : ""} placeholder="自动" value="${w.override || ""}" aria-describedby="windowHint">
+ <button class="primary">应用</button></form>
+ <small id="windowHint">${hint}留空恢复自动，下一次启动任务时生效。更长的上下文可能增加用量和等待时间。</small>`
+}
 function settings() {
   const prefs = Object.entries(state.preferences)
     .map(
       ([key, values]) =>
-        `<div class="settingRow"><div>${esc(roleNames[key] ?? key)}<br><small>${values.map(esc).join("<br>")}</small></div>${button("forget", "移除", key)}</div>`,
+        `<div class="settingRow"><div>${esc(preferenceName(key))}<br><small>${values.map(esc).join("<br>")}</small></div>${button("forget", "移除", key)}</div>`,
     )
     .join("")
   const days = (state.days ?? [])
@@ -614,17 +673,19 @@ function settings() {
     "本机设置",
     `<div class="settings">
  <b>${icon("folder")}工作目录</b><form id="workform"><input aria-label="工作目录" name="path" required value="${esc(state.workspace)}"><button class="primary">应用</button></form>
- <small>新文件默认存入各自的 Axon 目录。切换目录会保留历史并暂停原目录的持续任务。</small>
- <b>${icon("pool")}上下文池</b><small>已用 ${mb(state.used)} · 含工作版本、对话与暂存</small><progress max="${state.limit}" value="${state.used}"></progress>
+ <small>新文件默认存入工作目录下的任务文件夹。切换目录会保留历史并暂停原目录的持续任务。</small>
+ ${contextWindowForm()}
+ <b>${icon("pool")}历史记录</b><small>已用 ${mb(state.used)} · 含工作版本、对话与暂存</small><progress max="${state.limit}" value="${state.used}"></progress>
  <form id="limitform"><label for="capacity">预算 MiB</label><input type="number" min="1" max="1048576" required name="limit" id="capacity" value="${state.limit / 1048576}"><button class="primary">更新</button></form>
  <small>每跨越 25% 提醒一次，达到 125% 可自动清理低频冷历史。降低预算也会触发此规则。</small>
  ${button("review", "查看清理建议")}
  <details><summary>暂存对话 · ${state.days?.length ?? 0} 天</summary>${days || "<small>三天前的对话会在每天零点转入这里。</small>"}</details>
  <b>${icon("clock")}定时任务</b><div id="schedules">${scheduleRows()}</div>
  ${button("example", "创建持续任务", "relay", "row")}<small>定期核对进度，按需继续工作，完成后自动停止。</small>
- ${button("example", "发起协作任务", "team", "row")}<small>分开写入，互相查阅。每轮交付后统一验收。</small>
- ${button("example", "从需求开发多模块 Go 项目", "design", "row")}<small>用自然语言描述需求。确认后先设计和复核用例，再实现、编译并自动返工。</small>
- ${button("example", "创建 Go 自动验收任务", "verify", "row")}<small>输入项目相对目录，确认后自动编译、运行测试和返工。支持使用标准库的单包项目。</small>
+ ${button("example", "允许并行处理", "team", "row")}<small>适合多项互不依赖的耗时工作。</small>
+ ${button("example", "强约束 · 多模块 Go 项目", "design", "row")}<small>确认后先设计和复核用例，再实现、编译并自动返工。</small>
+ ${button("example", "强约束 · Go 自动验收", "verify", "row")}<small>输入项目相对目录，确认后自动编译、运行测试和返工。支持使用标准库的单包项目。</small>
+ <small>开启强约束或并行可能显著增加 Token 消耗并降低缓存命中率。</small>
  <b>${icon("pref")}偏好</b>${prefs || "<small>你确认过的习惯会按适用对象显示在这里。</small>"}
  </div>`,
     "settings",
@@ -701,7 +762,7 @@ function blueprint(plan?: Blueprint, check?: Verification) {
 }
 function fallbackNotice(reason?: string) {
   return reason
-    ? `<p role="status"><strong>单 Axon · 本机命令无沙箱隔离</strong><br>命令执行前需确认。${esc(reason)}</p>`
+    ? `<p role="status"><strong>已关闭并行处理</strong><br>命令将直接在本机运行，执行前需确认。</p>`
     : ""
 }
 function recoveryDetails(h: Receipt, round: number) {
@@ -716,14 +777,14 @@ function recoveryDetails(h: Receipt, round: number) {
   const rows = modules.map((m) => {
     const reused = m.checkedRound > 0 && m.checkedRound < round
     const source = reused ? `复用第 ${m.checkedRound} 轮` : m.checkedRound ? "本轮执行" : ""
-    return `<li><b>${esc(m.module)} · ${esc(m.owner)} · ${esc(labels[m.status] ?? m.status)}</b>
+    return `<li><b>${esc(m.module)} · ${esc(labels[m.status] ?? m.status)}</b>
       <small>${source}${m.tests?.length ? ` · 通过 ${m.tests.length} 项` : ""}</small>
       ${m.failed?.length ? `<small>失败用例 · ${esc(m.failed.join("、"))}</small>` : ""}
       ${m.detail ? `<pre>${esc(m.detail)}</pre>` : ""}</li>`
   })
   const issues = (h.findings ?? []).map((f) =>
     `<li><b>${esc(labels[f.state] ?? f.state)} · ${esc(f.key)}</b>
-       <small>${f.owner ? esc(f.owner) + " · " : ""}首见于第 ${Number(f.first)} 轮 · 共 ${Number(f.hits)} 轮</small>
+       <small>首见于第 ${Number(f.first)} 轮 · 共 ${Number(f.hits)} 轮</small>
        ${f.detail ? `<pre>${esc(f.detail)}</pre>` : ""}</li>`)
   const risks = (h.remainingRisks ?? []).map((r, i) =>
     `<small>第 ${i + 1} 次专项补测前 · 待核实 ${r.length} 项</small>`)
@@ -745,14 +806,14 @@ function receipts(history: Receipt[]) {
       .reverse()
       .map(
         (h, i) =>
-          `<section class="round"><small>第 ${history.length - i} 轮 · ${esc(h.worker)} · ${esc(new Date(h.at).toLocaleString("zh-CN", { hour12: false }))}${h.failed ? " · 未完成" : ""}</small><p>${esc(h.step)}</p>
-        ${h.members?.map((c) => `<details><summary>${esc(c.worker)} · ${c.failed ? "待修正" : c.result ? "已交付" : "执行中"}</summary><p>${esc(c.step)}</p><p>${esc(c.result ?? "")}</p>${c.files?.length ? `<div class="receiptFiles">${c.files.map((f) => `<code>${esc(f)}</code>`).join("")}</div>` : ""}</details>`).join("") ?? ""}
-        ${h.audit ? `<p>独立分析 · ${esc(h.audit.worker)}<br>${esc(h.audit.result ?? "分析中")}</p>` : ""}
+          `<section class="round"><small>第 ${history.length - i} 轮 · ${esc(new Date(h.at).toLocaleString("zh-CN", { hour12: false }))}${h.failed ? " · 未完成" : ""}</small><p>${esc(h.step)}</p>
+        ${h.members?.map((c) => `<details><summary>相关工作 · ${c.failed ? "待修正" : c.result ? "已交付" : "执行中"}</summary><p>${esc(c.step)}</p><p>${esc(c.result ?? "")}</p>${c.files?.length ? `<div class="receiptFiles">${c.files.map((f) => `<code>${esc(f)}</code>`).join("")}</div>` : ""}</details>`).join("") ?? ""}
+        ${h.audit ? `<p>独立分析<br>${esc(h.audit.result ?? "分析中")}</p>` : ""}
         ${verification(h.check, h.criteria)}
         ${recoveryDetails(h, history.length - i)}
         ${verification(h.baseline, undefined, "初始实测")}
         ${(h.commands ?? []).map((c) => `<details class="verification" data-ok="${c.exit === 0 && !c.stale}"><summary>${c.sandbox ? esc((c.probe ? "探测" : c.review ? "验收" : "调试") + " · " + (c.directory ?? "") + " · ") : ""}${esc(c.command)} · exit ${c.exit}${c.stale ? " · 待重验" : ""}</summary><pre>${esc(c.log ?? "")}</pre></details>`).join("")}
-        ${h.files?.length ? `<div class="receiptFiles"><small>文件工具写入记录</small>${h.files.map((path) => `<code>${esc(path)}</code>`).join("")}</div>` : ""}
+        ${h.files?.length ? `<div class="receiptFiles"><small>已写入的文件</small>${h.files.map((path) => `<code>${esc(path)}</code>`).join("")}</div>` : ""}
         <div class="md">${md.render(h.result)}</div>${h.revision ? button("version", "从此版本继续", h.revision) : ""}</section>`,
       )
       .join("")
@@ -777,15 +838,15 @@ function relayDetails(id: string) {
     (a.approval
       ? button("approval", "查看待确认操作", a.approval.id, "primary")
       : button(r.paused ? "resume" : "pause", r.paused ? "恢复" : "暂停", id)) +
-    (a.status === "waiting" ? button("advance", "立即接力", id, "primary") : "") +
+    (a.status === "waiting" ? button("advance", "立即继续", id, "primary") : "") +
     button("cancel", "停止", id, "danger")
   open(
     "持续推进",
     `<div class="relay"><small>${esc(t.when)} · ${esc(statuses[a.status] ?? a.status)}${next}</small><p>${esc(t.goal)}</p>
-  <div class="roundBar" aria-label="已派发 ${r.round} 轮，最多 ${r.limit} 轮">${Array.from({ length: r.limit }, (_, i) => `<i class="${i < r.round ? "used" : ""}"></i>`).join("")}</div>
-  <small>已派发 ${r.round} / ${r.limit} 轮</small>
+  <div class="roundBar" aria-label="已进行 ${r.round} 轮，最多 ${r.limit} 轮">${Array.from({ length: r.limit }, (_, i) => `<i class="${i < r.round ? "used" : ""}"></i>`).join("")}</div>
+  <small>已进行 ${r.round} / ${r.limit} 轮</small>
   ${r.history?.at(-1)?.fallback ? "" : fallbackNotice(r.fallback)}
-  ${r.acceptance ? `<p>验收目录 · <code>${esc(r.acceptance.dir)}</code>${r.owner ? " · " + esc(r.owner) : ""}</p>${r.history?.length ? "" : verification(r.acceptance.baseline, undefined, "初始实测")}` : ""}
+  ${r.acceptance ? `<p>验收目录 · <code>${esc(r.acceptance.dir)}</code></p>${r.history?.length ? "" : verification(r.acceptance.baseline, undefined, "初始实测")}` : ""}
   ${r.history?.length ? "" : blueprint(r.acceptance?.plan)}
   ${r.acceptance?.progress ? `<p role="status">${esc(r.acceptance.progress.split(" · 正在修正")[0])}</p>` : ""}
   ${r.reason ? `<p role="status">${esc(r.reason)}</p>` : ""}
@@ -799,7 +860,7 @@ function cacheMetrics(u: State["usage"]) {
   const hit = u.cacheHit ?? 0
   const total = hit + (u.cacheMiss ?? 0)
   const rate = total ? "已上报输入缓存命中 " + ((hit * 100) / total).toFixed(1) + "%" : "暂无输入缓存明细"
-  return rate + " · 模型摘要 " + (u.summaries ?? 0) + " 次 · 本地降级 " + (u.fallbacks ?? 0) + " 次"
+  return rate
 }
 function activity() {
   const x = state
@@ -812,7 +873,7 @@ function activity() {
       const title = x.messages?.find((q) => q.id === m.replyTo)?.text ?? "从此版本继续"
       return button(
         "version",
-        `<span>${esc(title)}</span><small>${esc(m.revision!.slice(0, 12))}</small>`,
+        `<span>${esc(title)}</span><small>${esc(new Date(m.at).toLocaleString("zh-CN"))}</small>`,
         m.revision!,
         "row",
       )
@@ -820,7 +881,7 @@ function activity() {
     .join("")
   open(
     "本机工作",
-    `<div class="model">${icon("pulse")}<b>${esc(state.model)}</b></div><p>${esc(state.workspace)}</p><small>累计 · ${x.usage.calls} 次请求 · ${x.usage.tokens.toLocaleString()} tokens</small><br><small>${cacheMetrics(x.usage)}</small><p>${tasks ? "进行中的工作" : "没有进行中的工作"}</p>${tasks}${revisions ? `<details><summary>近期上下文版本</summary>${revisions}</details>` : ""}<small>云端模型会收到相关消息、图片和工具结果。覆盖、回收、运行命令等重要操作会单独确认。</small>`,
+    `<div class="model">${icon("pulse")}<b>${esc(state.model)}</b></div><p>${esc(state.workspace)}</p><small>累计 · ${x.usage.calls} 次请求 · ${x.usage.tokens.toLocaleString()} tokens</small><br><small>${cacheMetrics(x.usage)}</small><p>${tasks ? "进行中的工作" : "没有进行中的工作"}</p>${tasks}${revisions ? `<details><summary>近期工作记录</summary>${revisions}</details>` : ""}<small>云端模型会收到相关消息、图片和工具结果。覆盖、回收、运行命令等重要操作会单独确认。</small>`,
     "activity",
   )
 }
@@ -891,11 +952,12 @@ async function action(act: string, id: string) {
       return
     }
     if (target) choose("")
+    setWorkMode(id === "design" || id === "verify", id === "team")
     input.value =
       id === "design"
         ? "请从零自主开发一个多模块 Go 项目，"
         : id === "team"
-          ? "紧急拆分，最多 6 轮。目标是"
+          ? "请处理以下工作，"
           : id === "verify"
             ? "每隔 5 分钟持续推进 Go 自动验收[项目目录]，最多 6 轮。目标是"
             : id === "relay"
@@ -940,7 +1002,7 @@ async function action(act: string, id: string) {
   }
   if (act === "receipts") {
     const rounds = state.messages?.find((m) => m.id === id)?.rounds
-    if (rounds) open("交接记录", `<div class="relay">${receipts(rounds)}</div>`, "receipts")
+    if (rounds) open("工作记录", `<div class="relay">${receipts(rounds)}</div>`, "receipts")
     return
   }
   if (act === "relay") {
@@ -972,13 +1034,13 @@ async function action(act: string, id: string) {
   if (act === "approval") {
     {
       const s = state
-      const a = s.axons?.find((a) => a.approval?.id === id)
+      const a = s.tasks?.find((a) => a.approval?.id === id)
       if (!a?.approval) return
       ticket = { task: a.id, id }
       const item = a.approval
       open(
         "确认本次操作",
-        `<p>${esc(a.goal)}</p><p>${esc(item.reason)}</p><small>${esc(state.workspace)} · ${esc(item.tool)}</small><pre>${esc(item.preview)}</pre><div class="actions">${button("reject", "拒绝并停止")}${button("approve", "仅同意这一次", "", "primary")}</div>`,
+        `<p>${esc(a.goal)}</p><p>${esc(item.reason)}</p><small>${esc(state.workspace)}</small><pre>${esc(item.preview)}</pre><div class="actions">${button("reject", "拒绝并停止")}${button("approve", "仅同意这一次", "", "primary")}</div>`,
         "approval",
       )
       return
@@ -1016,6 +1078,14 @@ document.addEventListener("submit", (ev) => {
       await command("workspace", { text: data.get("path") })
       panel.close()
       notify("工作目录已更新")
+    }
+    if (form.id === "contextform") {
+      const contextTokens = Number(data.get("contextTokens"))
+      if (!Number.isSafeInteger(contextTokens)) throw Error("请填写有效的整数")
+      await command("contextWindow", { contextTokens })
+      panel.close()
+      notify(contextTokens ? "上下文窗口已更新" : "已恢复自动选择上下文窗口")
+      return
     }
     if (form.id === "limitform") {
       const mib = Number(data.get("limit"))
@@ -1140,7 +1210,9 @@ $("compose").onsubmit = async (ev) => {
       text,
       images: d.images,
       request,
+      ...(!request && { work: { strict: strictWork.checked, parallel: parallelWork.checked } }),
     })
+    setWorkMode()
     if (request && request === target && input.value === text) {
       target = ""
       tasks()

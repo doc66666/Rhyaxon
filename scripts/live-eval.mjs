@@ -51,9 +51,15 @@ async function snapshot() {
   if (!res.ok) throw Error("GET state " + res.status)
   const s = await res.json()
   assert.equal(s.workspace, workspace)
-  s.messages ??= []
-  s.axons ??= []
-  s.timers ??= []
+  // This harness owns a disposable local checkpoint. Do not expose diagnostic
+  // graphs, job identities or approval drafts through the production UI API.
+  const saved = JSON.parse(await readFile(path.join(run, "state.json"), "utf8"))
+  const session = saved.sessions[0]
+  s.messages = (session.messages ?? []).filter((m) => !m.archived)
+  s.axons = session.axons ?? []
+  s.timers = saved.timers ?? []
+  s.version = saved.version
+  s.usage = session.usage
   peakWorkers = Math.max(peakWorkers, s.axons.filter((a) => a.status === "running").length)
   peakQueued = Math.max(peakQueued, s.axons.filter((a) => a.status === "queued").length)
   peakChat = Math.max(peakChat, s.messages.filter((m) => m.pending).length)
@@ -1207,7 +1213,7 @@ const railUpdate =
 async function autonomous(chat, team = false, change = false) {
   const empty = (await readdir(workspace)).length === 0
   const goal = change ? railBrief : team ? "紧急拆分，" + brief : brief
-  const m = await post(goal)
+  const m = await post(goal, { work: { strict: true, parallel: team || change } })
   const draft = current.messages.find((v) => v.card?.draft?.relay?.acceptance?.auto)
   check("blank project and natural-language opt-in", empty && !!draft && !current.timers.length)
   assert.ok(draft)

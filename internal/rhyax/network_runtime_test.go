@@ -105,17 +105,17 @@ func TestSemanticBoundary(t *testing.T) {
 			defer srv.Close()
 			m, _ := NewChatModel(srv.URL, "test", "")
 			usage := &Usage{}
-			result, err := m.Generate(t.Context(), Input{Role: "execute", Goal: "test", Usage: usage,
+			result, err := m.Generate(t.Context(), Input{Role: "execute", Goal: "test", Usage: usage, contextOverride: 12288,
 				Tool: func(context.Context, functionCall) (string, error) {
-					return strings.Repeat("测", 8200) + "last fact", nil
+					return strings.Repeat("测", 8400) + "last fact", nil
 				},
 				Compact: func(summary string) (string, error) {
-					if fail && summary != "" || !fail && summary != "关键接口 X" {
+					if fail || summary != "关键接口 X" {
 						t.Error("wrong summary", summary)
 					}
 					return "retained", nil
 				}})
-			if err != nil || result != "done" || usage.Calls != 3 || !fail && (usage.CacheHit != 21 || usage.CacheMiss != 10 || usage.Summaries != 1 || usage.SummaryTokens != 35 || usage.SummaryHit != 21 || usage.SummaryMiss != 10 || usage.Tokens != 35) || fail && (usage.Fallbacks != 1 || usage.SummaryTokens != 0) {
+			if !fail && (err != nil || result != "done" || usage.Calls != 3 || usage.CacheHit != 21 || usage.CacheMiss != 10 || usage.Summaries != 1 || usage.SummaryTokens != 35 || usage.SummaryHit != 21 || usage.SummaryMiss != 10 || usage.Tokens != 35) || fail && (!errors.Is(err, errSummary) || result != "" || usage.Calls != 2 || usage.Fallbacks != 1 || usage.SummaryTokens != 0) {
 				t.Fatal(result, err, usage)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
@@ -184,19 +184,16 @@ func TestProjectPreparationAndCheckpoint(t *testing.T) {
 
 func TestProjectCheckpointDefersPartialAndFailingDebug(t *testing.T) {
 	j := &job{initialProject: true, scope: &taskSpace{Home: "A1/T1"}, ownedModules: []string{"api", "lib"}, outputs: map[string]string{"a": "A1/T1/api/main.go", "b": "A1/T1/api/debug_test.go", "c": "A1/T1/lib/main.go"}}
-	m := ChatModel{deep: true}
-	in := Input{MultiProject: true, debugInProgress: j.debugInProgress}
 	test := functionCall{Name: "run_command", Arguments: `{"command":"go test ./..."}`}
-	batch := []toolCall{{Function: test}}
-	if m.checkpointDue(in, 55000, 48000, batch) {
-		t.Fatal("lost history before all owned tests were written")
+	if !j.debugInProgress() {
+		t.Fatal("lost partial debug state")
 	}
 	j.outputs["d"] = "A1/T1/lib/debug_test.go"
-	if !m.checkpointDue(in, 55000, 48000, batch) {
+	if j.debugInProgress() {
 		t.Fatal("missed complete boundary")
 	}
 	j.noteDebug(test, "exit 1\n--- FAIL: TestCase\n    debug_test.go:19: expected value\nnot a diagnostic")
-	if m.checkpointDue(in, 55000, 48000, batch) || !m.checkpointDue(in, 97000, 48000, batch) || !strings.Contains(j.debugReceipt, "debug_test.go:19") || strings.Contains(j.debugReceipt, "not a diagnostic") {
+	if !j.debugInProgress() || !strings.Contains(j.debugReceipt, "debug_test.go:19") || strings.Contains(j.debugReceipt, "not a diagnostic") {
 		t.Fatal("unbounded or missing failure context")
 	}
 	j.noteDebug(functionCall{Name: "edit_file"}, "ok")
@@ -204,31 +201,12 @@ func TestProjectCheckpointDefersPartialAndFailingDebug(t *testing.T) {
 		t.Fatal("stale diagnostic")
 	}
 	j.noteDebug(test, "exit 0\nok  project.local/api\n")
-	if !m.checkpointDue(in, 55000, 48000, batch) || !strings.Contains(j.debugReceipt, "project.local/api") {
+	if j.debugInProgress() || !strings.Contains(j.debugReceipt, "project.local/api") {
 		t.Fatal("passing receipt lost")
 	}
 }
 
-func TestProjectCheckpointPreservesReadToWriteWindow(t *testing.T) {
-	m := ChatModel{deep: true}
-	in := Input{MultiProject: true, needsSummary: func() bool { return true }}
-	command := func(name string) []toolCall { return []toolCall{{Function: functionCall{Name: name}}} }
-	for _, name := range []string{"list_files", "read_file", "write_file", "edit_file"} {
-		if m.checkpointDue(in, 55000, 48000, command(name)) || !m.checkpointDue(in, 96001, 48000, command(name)) {
-			t.Fatalf("bad checkpoint boundary for %s", name)
-		}
-	}
-	if !m.checkpointDue(in, 55000, 48000, command("run_command")) {
-		t.Fatal("missed debugging boundary")
-	}
-	in.needsSummary = nil
-	if m.checkpointDue(in, 500, 48000, command("run_command")) {
-		t.Fatal("nothing to summarize")
-	}
-	m.deep = false
-	if !m.checkpointDue(in, 55000, 48000, command("read_file")) {
-		t.Fatal("changed other providers' context budgets")
-	}
+func TestReworkPreservesReadToWriteWindow(t *testing.T) {
 	r := Relay{Round: 2, Step: "implement missing module", Members: []Contribution{{Worker: "A2"}}, Acceptance: &Acceptance{Auto: true, Plan: &Blueprint{}}, History: []RoundReceipt{{Files: []string{"A1/T1/lib/api.go"}}}}
 	step := r.instruction()
 	if !strings.Contains(step, "implement missing module") || !strings.Contains(step, "A1/T1/lib/api.go") || strings.Contains(step, "先 read_file 核对当前内容") {
@@ -267,7 +245,7 @@ func TestResumedSummaryUsesSingleCopyOfToolEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := Input{Role: "execute", Goal: "work", Context: "ORIGINAL", continuation: &continuation{}, Usage: &Usage{},
+	in := Input{Role: "execute", Goal: "work", Context: "ORIGINAL", contextOverride: 12288, continuation: &continuation{}, Usage: &Usage{},
 		Compact: func(text string) (string, error) { return text, nil },
 		Tool:    func(context.Context, functionCall) (string, error) { return "FIRST" + strings.Repeat("甲", 4400), nil }}
 	if _, err := model.Generate(t.Context(), in); err != nil {

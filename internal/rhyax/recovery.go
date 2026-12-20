@@ -47,6 +47,26 @@ func (r *Relay) needsDebugRepair() bool {
 	return r.Fallback == "" && r.Urgent && len(r.History) > 0 && debugIncomplete(r.History[len(r.History)-1].Debug)
 }
 
+// A second identical delivery where every failure disappears in isolation
+// is evidence of order sensitivity, never a successful delivery.
+func (r *Relay) unchangedOrderFailure() bool {
+	n := len(r.History)
+	if n < 2 || r.Acceptance == nil || r.Acceptance.Plan == nil {
+		return false
+	}
+	v := r.Acceptance.Latest
+	if v == nil || v.Digest == "" || len(v.FailedTests) == 0 || v.Test != "fail" {
+		return false
+	}
+	for _, h := range r.History[n-2:] {
+		c := h.Check
+		if c == nil || c.Digest != v.Digest || c.Test != "fail" || !slices.Equal(c.FailedTests, v.FailedTests) || !slices.Equal(c.PassedAlone, c.FailedTests) {
+			return false
+		}
+	}
+	return true
+}
+
 // A repeated red assertion might be a bad expectation. Recheck only those
 // examples against the user's clauses, without showing the reviewer the
 // observed result. Never unlock the suite or grant a pass on disagreement.

@@ -75,6 +75,10 @@ func run() error {
 	if err = m.Configure(os.Getenv("RHYAX_WORKER_MODEL"), os.Getenv("RHYAX_EFFORT"), bundled); err != nil {
 		return err
 	}
+	if !bundled && strings.EqualFold(os.Getenv("RHYAX_API"), "responses") {
+		m.UseResponses(true)
+	}
+	m.DiscoverContext(ctx)
 	w, err := workspace.Open(*dir)
 	if err != nil {
 		return err

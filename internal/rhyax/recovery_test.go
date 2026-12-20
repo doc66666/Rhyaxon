@@ -445,3 +445,58 @@ func TestRecoveryTransitiveRetestAndIsolation(t *testing.T) {
 		t.Fatal("self-test changed during review")
 	}
 }
+
+func TestOrderSensitiveEvidenceStopsOnlyUnchangedFailures(t *testing.T) {
+	first := &workspace.Verification{Digest: "v1", Build: "pass", Test: "fail", FailedTests: []string{"TestRepeated"}, PassedAlone: []string{"TestRepeated"}}
+	last := *first
+	r := &Relay{Acceptance: &Acceptance{Plan: &Blueprint{}, Latest: &last}, History: []RoundReceipt{{Check: first}, {Check: &last}}}
+	if !r.unchangedOrderFailure() || last.Passed() {
+		t.Fatal("lost isolation evidence")
+	}
+	last.Digest = "v2"
+	if r.unchangedOrderFailure() {
+		t.Fatal("changed code")
+	}
+	last.Digest = first.Digest
+	last.FailedTests = []string{"TestOther"}
+	last.PassedAlone = last.FailedTests
+	if r.unchangedOrderFailure() {
+		t.Fatal("different failure")
+	}
+	last.FailedTests = first.FailedTests
+	last.PassedAlone = nil
+	if r.unchangedOrderFailure() {
+		t.Fatal("persistent business error")
+	}
+	last.PassedAlone = first.PassedAlone
+	first.PassedAlone = nil
+	if r.unchangedOrderFailure() {
+		t.Fatal("missing historical evidence")
+	}
+}
+
+func TestOrderSensitiveReviewAllowsRepairButNotFalseRelease(t *testing.T) {
+	for _, action := range []string{"done", "blocked", "dispatch"} {
+		t.Run(action, func(t *testing.T) {
+			e := &Engine{}
+			e.state.newSession()
+			v := &workspace.Verification{Digest: "same", Build: "pass", Test: "fail", FailedTests: []string{"TestRepeated"}, PassedAlone: []string{"TestRepeated"}}
+			r := &Relay{Phase: "review", Round: 2, Limit: 5, Acceptance: &Acceptance{Auto: true, Plan: &Blueprint{}, Latest: v}, History: []RoundReceipt{{Check: v}, {Check: v}}}
+			tm := &Timer{ID: "T1", Goal: "拒绝重复登记", Relay: r}
+			e.state.Timers = []*Timer{tm}
+			j := e.reviewJob(tm)
+			if !j.input.dispatchOnly || !strings.Contains(j.input.Context, "passedAlone") {
+				t.Fatal("missing failure diagnostics")
+			}
+			raw, _ := json.Marshal(progressReport{Action: action, Step: "核对实例隔离", Summary: "当前结论"})
+			e.reviewed(j, string(raw), nil)
+			if action == "dispatch" {
+				if r.Paused || r.Phase != "waiting" || r.Step != "核对实例隔离" {
+					t.Fatal("repair blocked", r)
+				}
+			} else if !r.Paused || !strings.Contains(r.Reason, "数据隔离") {
+				t.Fatal("expected a diagnosed pause", r)
+			}
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -85,7 +86,7 @@ func TestRepeatedAssertionReviewNeverOverridesLock(t *testing.T) {
 		return `{"ok":false,"problem":"contradicts original boundary"}`, nil
 	})}
 	out, err := actor.infer(j, Input{Role: "review"})
-	if err != nil || j.contradiction == "" || out != "" {
+	if err != nil || j.contradiction == "" || out != j.contradiction {
 		t.Fatal(j.contradiction, out, err)
 	}
 	e.reviewed(j, out, err)
@@ -95,6 +96,72 @@ func TestRepeatedAssertionReviewNeverOverridesLock(t *testing.T) {
 }
 
 type draftModel func(Input) (string, error)
+
+func TestOnlyBrokenContractIsReissued(t *testing.T) {
+	const slot = `package slot;type Remaining struct{ Count int };func Remaining()Remaining{panic("TODO")}`
+	const quote = `package quote;import "project.local/slot";func Current()slot.Remaining{panic("TODO")}`
+	const fixed = `package slot;type Remaining struct{ Count int };func Available()Remaining{panic("TODO")}`
+	initial := &Blueprint{Modules: []Module{{Name: "slot", Purpose: "capacity", Contract: slot}, {Name: "quote", Purpose: "quote", Contract: quote}}}
+	diagnostic := "slot\\stub.go:3:6: Remaining redeclared in this block\n\tslot\\stub.go:2:6: other declaration of Remaining"
+	if initial.localContractError(diagnostic) != "slot" {
+		t.Fatal("failed to isolate Windows diagnostic")
+	}
+	for _, problem := range []string{"slot/stub.go:2:3: undefined: other", "other/stub.go:1:1: A redeclared", diagnostic + "\nquote/stub.go:1:1: B redeclared", "import cycle not allowed"} {
+		if initial.localContractError(problem) != "" {
+			t.Fatalf("accepted %q", problem)
+		}
+	}
+	var stages []string
+	model := draftModel(func(in Input) (string, error) {
+		stages = append(stages, in.Role)
+		switch in.Role {
+		case "design":
+			b, err := json.Marshal(initial)
+			return string(b), err
+		case "repair-contract":
+			var req struct {
+				RepairModule   string
+				PreviousDesign Blueprint
+			}
+			if err := json.Unmarshal([]byte(in.Goal), &req); err != nil || req.RepairModule != "slot" || len(req.PreviousDesign.Modules) != 2 {
+				t.Fatal(in.Goal)
+			}
+			b, err := json.Marshal(Module{Name: "slot", Purpose: "unexpected", Contract: fixed})
+			return string(b), err
+		case "cases":
+			var req struct{ Design Blueprint }
+			if err := json.Unmarshal([]byte(in.Goal), &req); err != nil || len(req.Design.Modules) != 2 || req.Design.Modules[0].Purpose != "capacity" || req.Design.Modules[0].Contract != fixed || req.Design.Modules[1] != initial.Modules[1] || strings.Contains(in.Goal, "redeclared") {
+				t.Fatal(in.Goal)
+			}
+			return `{"cases":[{"name":"TestCurrent","kind":"integration","covers":["R1"],"expect":"same capacity"}]}`, nil
+		case "testgen":
+			if !in.fastWriter {
+				t.Fatal("contract repair incorrectly disabled fast first render")
+			}
+			return `package acceptance;import ("testing";"project.local/slot";"project.local/quote");func TestCurrent(t *testing.T){if slot.Available()!=quote.Current(){t.Fatal()}}`, nil
+		case "spec-audit":
+			return `{"ok":true}`, nil
+		default:
+			return "", fmt.Errorf("unexpected %s", in.Role)
+		}
+	})
+	e := &Engine{model: model, changed: make(chan struct{})}
+	e.state.Timers = []*Timer{{ID: "T1", Relay: &Relay{Acceptance: &Acceptance{}}}}
+	v := &verificationJob{required: []Criterion{{ID: "R1", Text: "same remaining capacity"}}}
+	_, err := e.design(&job{key: "T1", ctx: t.Context(), verify: v}, &Usage{})
+	if err != nil || strings.Join(stages, ",") != "design,repair-contract,cases,testgen,spec-audit" || v.plan == nil || v.plan.SuiteHash == "" {
+		t.Fatal(err, stages)
+	}
+	for _, bad := range []string{`{"name":"quote","contract":"package quote"}`, `{"name":"slot","contract":"package slot;func Extra(){return}"}`} {
+		if _, err := initial.repairedContract("slot", bad); err == nil {
+			t.Fatal("unexpected contract accepted")
+		}
+	}
+	initial.SuiteHash = "frozen"
+	if _, err := initial.repairedContract("slot", `{"name":"slot","contract":"package slot"}`); err == nil {
+		t.Fatal("frozen plan edited")
+	}
+}
 
 func (draftModel) Name() string                                           { return "draft-fixture" }
 func (f draftModel) Generate(_ context.Context, in Input) (string, error) { return f(in) }
@@ -182,7 +249,7 @@ func TestParallelDraftDeterministicAndMetered(t *testing.T) {
 		import ("project.local/right"; "testing")
 		func TestRight(t *testing.T){if right.Y()!=2 {t.Fatal()}}`,
 	}
-	for _, mode := range []string{"success", "missing", "repair", "cancel"} {
+	for _, mode := range []string{"success", "missing", "repair", "truncated", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -192,7 +259,14 @@ func TestParallelDraftDeterministicAndMetered(t *testing.T) {
 			end := make(chan error, 1)
 			go func() {
 				var err error
-				body, err = parallelDraft(ctx, p, Input{Role: "testgen", Usage: &cost, fastWriter: true}, plan, []Criterion{{ID: "R1"}})
+				model := contextModelFunc(func(ctx context.Context, in Input) (string, error) {
+					reply, err := p.Generate(ctx, in)
+					if reply == "truncated" {
+						return "", errTruncated
+					}
+					return reply, err
+				})
+				body, err = parallelDraft(ctx, model, Input{Role: "testgen", Usage: &cost, fastWriter: true}, plan, []Criterion{{ID: "R1"}})
 				end <- err
 			}()
 			// Neither request is answered until both are in flight.
@@ -219,8 +293,12 @@ func TestParallelDraftDeterministicAndMetered(t *testing.T) {
 				cancel()
 			} else {
 				pending["TestRight"].output <- parts["TestRight"]
-				if mode == "missing" || mode == "repair" {
-					pending["TestLeft"].output <- parts["TestRight"]
+				if mode == "missing" || mode == "repair" || mode == "truncated" {
+					if mode == "truncated" {
+						pending["TestLeft"].output <- "truncated"
+					} else {
+						pending["TestLeft"].output <- parts["TestRight"]
+					}
 					retry := p.next(t, "testgen")
 					if retry.fastWriter || !strings.Contains(retry.Goal, `"feedback"`) || !strings.Contains(retry.Goal, `"testFunctions":["TestLeft"]`) {
 						t.Fatal(retry.Goal)
@@ -228,7 +306,7 @@ func TestParallelDraftDeterministicAndMetered(t *testing.T) {
 					retry.Usage.Calls++
 					retry.Usage.record(providerUsage{Total: 100, Hit: 30, Miss: 60})
 					calls++
-					if mode == "repair" {
+					if mode == "repair" || mode == "truncated" {
 						retry.output <- parts["TestLeft"]
 					} else {
 						retry.output <- parts["TestRight"]
@@ -339,12 +417,16 @@ func TestParallelAuditRequiresAllFunctionsAndAllVerdicts(t *testing.T) {
 				var row struct {
 					Tests, Batch, Requirements string
 					Design                     Blueprint
+					OtherCases                 []TestSpec
 				}
-				if err := json.Unmarshal([]byte(c.Goal), &row); err != nil || !strings.HasPrefix(row.Tests, header) || row.Batch != "extra"+auditBatchScope || row.Requirements != "scope" || len(row.Design.Cases) != 3 {
+				if err := json.Unmarshal([]byte(c.Goal), &row); err != nil || !strings.HasPrefix(row.Tests, header) || row.Batch != "extra"+auditBatchScope || row.Requirements != "scope" || len(row.Design.Cases)+len(row.OtherCases) != 3 || len(row.OtherCases) == 0 {
 					t.Fatal(err, row)
 				}
 				for _, spec := range plan.Cases {
 					seen[spec.Name] += strings.Count(row.Tests, spec.Name)
+					if strings.Contains(row.Tests, spec.Name) != slices.ContainsFunc(row.Design.Cases, func(c TestSpec) bool { return c.Name == spec.Name }) {
+						t.Fatal("wrong audit scope", spec.Name)
+					}
 				}
 				c.Usage.Calls++
 			}
@@ -382,5 +464,148 @@ func TestParallelAuditRequiresAllFunctionsAndAllVerdicts(t *testing.T) {
 				t.Fatal(v)
 			}
 		})
+	}
+}
+
+func TestAuditSplitBalancesSourceAndPreservesNestedScope(t *testing.T) {
+	for _, tc := range []struct {
+		offsets []int
+		want    int
+	}{
+		{[]int{1000, 1050, 1060, 1070, 1080, 1090}, 1},
+		{[]int{500, 510, 520, 530, 540, 600}, 4},
+		{[]int{10, 90, 100}, 1},
+	} {
+		if got := auditSplit(tc.offsets); got != tc.want {
+			t.Fatal(tc, got)
+		}
+	}
+	src := "package acceptance\nfunc TestC(){}\nfunc TestB(){}\nfunc TestA(){}\n"
+	plan := &Blueprint{Cases: []TestSpec{{Name: "TestA"}, {Name: "TestB"}, {Name: "TestC"}}}
+	data := map[string]any{"batch": "only additions", "design": plan, "tests": src, "testFunctions": []string{"TestA", "TestB", "TestC"}}
+	var approved []string
+	v, err := auditSuite(data, func(role, stage string) (string, error) {
+		view := data["design"].(*Blueprint)
+		if len(view.Cases) > 1 {
+			return "", errTruncated
+		}
+		names := data["testFunctions"].([]string)
+		others := data["otherCases"].([]TestSpec)
+		if len(names) != 1 || len(others) != 2 || names[0] != view.Cases[0].Name || !strings.Contains(data["tests"].(string), names[0]) || data["batch"] != "only additions"+auditBatchScope {
+			t.Fatal("mixed scope", data)
+		}
+		approved = append(approved, names[0])
+		return `{"ok":true}`, nil
+	})
+	if err != nil || !v.OK || strings.Join(approved, ",") != "TestC,TestB,TestA" || data["design"] != plan || data["tests"] != src || data["otherCases"] != nil || len(data["testFunctions"].([]string)) != 3 {
+		t.Fatal(err, v, approved, data)
+	}
+	plan.Cases[1].Name = "Unknown"
+	if _, err := auditParts(data); err == nil {
+		t.Fatal("missing test accepted")
+	}
+}
+
+func TestTruncatedDispatchRetriesReasoningWithoutTools(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body struct {
+			Max      int `json:"max_tokens"`
+			Thinking struct{ Type string }
+			Tools    []json.RawMessage
+		}
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if body.Thinking.Type != "enabled" {
+			t.Error("lost lead reasoning")
+		}
+		if calls.Add(1) == 1 {
+			if body.Max != 16384 || len(body.Tools) == 0 {
+				t.Error("unexpected initial review", body.Max)
+			}
+			fmt.Fprint(w, `{"choices":[{"finish_reason":"length","message":{"content":"truncated"}}]}`)
+			return
+		}
+		if body.Max != 32768 || len(body.Tools) != 0 {
+			t.Error("retry must have room for reasoning and no tools", body.Max)
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"action\":\"dispatch\",\"step\":\"fix\"}"}}]}`)
+	}))
+	defer srv.Close()
+	model, err := NewChatModel(srv.URL, "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model.deep = true
+	raw, err := model.Generate(t.Context(), Input{Role: "review", Acceptance: true, Inspect: true, dispatchOnly: true, Tool: func(context.Context, functionCall) (string, error) { t.Fatal("unexpected tool"); return "", nil }})
+	d, ok := parseProgress(raw)
+	if err != nil || !ok || d.Action != "dispatch" || calls.Load() != 2 {
+		t.Fatal(raw, err, calls.Load())
+	}
+}
+
+func TestDraftCompletesOnlyMissingFunctions(t *testing.T) {
+	const left = `package acceptance
+import ("testing";"project.local/left")
+func TestLeft(t *testing.T) { if left.Value()!=1 {t.Fatal("original")} }`
+	const right = `package acceptance
+import ("testing";"project.local/right")
+func TestRight(t *testing.T){if right.Value()!=2 {t.Fatal("extra")}}`
+	p := &Blueprint{Modules: []Module{{Name: "left"}, {Name: "right"}}, Cases: []TestSpec{{Name: "TestLeft"}, {Name: "TestRight"}}}
+	_, missing := p.validateTests(left)
+	for _, role := range []string{"testgen", "update-tests"} {
+		patch := p.fillDraft(missing)
+		if patch == nil {
+			t.Fatal("missing partial patch")
+		}
+		data := map[string]any{"design": p, "requirements": "both", "feedback": "stale", "tests": left}
+		calls := 0
+		src, err := renderDraft(&patch, role, "full", func(r, stage string) (string, error) {
+			calls++
+			b := draftInput(r, patch, data)
+			var q struct {
+				Design        Blueprint
+				TestFunctions []string
+				Requirements  string
+			}
+			if r != role || json.Unmarshal(b, &q) != nil || len(q.Design.Cases) != 1 || q.Design.Cases[0].Name != "TestRight" ||
+				len(q.Design.Modules) != 2 || q.Requirements != "both" || strings.Join(q.TestFunctions, ",") != "TestRight" ||
+				strings.Contains(string(b), "TestLeft") || strings.Contains(string(b), "stale") {
+				t.Fatal(r, string(b))
+			}
+			return right, nil
+		})
+		if err != nil || calls != 1 || patch != nil || data["tests"] != left || data["design"] != p || !strings.Contains(src, "original") || !strings.Contains(src, "extra") || strings.Count(src, `"testing"`) != 1 {
+			t.Fatal(src, calls, err)
+		}
+		if _, err := p.validateTests(src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, src := range []string{"package acceptance", strings.Replace(left, "t.Fatal", "t.Skip", 1), strings.Replace(left, "TestLeft", "TestUnplanned", 1)} {
+		_, err := p.validateTests(src)
+		if err == nil || p.fillDraft(err) != nil {
+			t.Fatal("preserved an unusable fragment", src)
+		}
+	}
+	patch := p.fillDraft(missing)
+	calls := 0
+	_, err := renderDraft(&patch, "testgen", "full", func(role, stage string) (string, error) {
+		calls++
+		if calls == 1 {
+			return left, nil
+		}
+		if patch != nil || stage != "full" {
+			t.Fatal("expected full retry")
+		}
+		return "", context.Canceled
+	})
+	if !errors.Is(err, context.Canceled) || calls != 2 {
+		t.Fatal("accepted duplicate fragment", err, calls)
+	}
+	p.SuiteHash = "frozen"
+	if p.fillDraft(missing) != nil {
+		t.Fatal("patch against locked suite")
 	}
 }

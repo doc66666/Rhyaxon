@@ -54,6 +54,8 @@ async function run(width, height, fallback = false) {
     image = false
   const errors = []
   const fixture = createServer(async (req, res) => {
+    if (req.method === "GET" && req.url === "/models")
+      return res.end(JSON.stringify({ data: [{ id: "local-test", context_window: 1048576 }] }))
     let raw = ""
     req.setEncoding("utf8")
     for await (const chunk of req) raw += chunk
@@ -135,6 +137,10 @@ async function run(width, height, fallback = false) {
       await delay(120)
       delta(user.includes("可以继续聊天吗") ? "验收不影响聊天" : image ? "收到了图片" : "正常回复")
       return res.end("data: [DONE]\n\n")
+    } else if (user.includes("简约直达示例")) {
+      if (!data.messages[0].content.includes("自主完成工作") || !data.tools?.some(t => t.function.name === "write_file"))
+        errors.push("simple mode did not dispatch to worker")
+      msg.content = "工作 Axon 已收到简约任务"
     } else if (data.messages.at(-1).role === "tool") {
       msg.content = "已整理接口，使用中文"
     } else if (user.includes("price/price.go")) {
@@ -228,6 +234,11 @@ async function run(width, height, fallback = false) {
       reducedMotion: "reduce",
       locale: "zh-CN",
     })
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (s) => { window.copiedReply = s } },
+      })
+    })
     page.setDefaultTimeout(9500)
     page.on("pageerror", (e) => errors.push(e.message))
     const loc = (s) => page.locator(s)
@@ -241,18 +252,34 @@ async function run(width, height, fallback = false) {
     const shot = (name) => page.screenshot({ path: path.join(root, width + "-" + name + ".png") })
     await page.goto(url)
     await text("#connection", "本机在线")
+    checks("simple by default", (await loc("#workMode").innerText()) === "简约")
+    await click("#workMode")
+    checks("usage warning", (await loc("#workWarning").innerText()).includes("缓存命中率"))
+    checks("task options fit", await loc("#workOptions").evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return r.x >= 0 && r.right <= innerWidth && r.top >= 0 && el.scrollWidth <= el.clientWidth + 1
+    }))
+    const noInternals = async () => !/\b(?:Axons?|Manager)\b/i.test(await loc("body").innerText())
+    checks("options use task language", await noInternals() && (await loc("#workOptions").innerText()).includes("减少并行处理"))
+    await shot("options")
+    await click("#parallelWork")
+    checks("parallel separate from strict", !(await loc("#strictWork").isChecked()))
+    await click("#strictWork")
+    checks("both options selected", await loc("#parallelWork").isChecked() && await loc("#strictWork").isChecked())
+    await page.keyboard.press("Escape")
     if (fallback) {
       await send("每隔1分钟持续推进紧急拆分，整理报表，最多2轮")
       const form = loc("[data-kind=timer] form").last()
       await form.locator("input").fill("可以")
       await form.locator("button.primary").click()
-      await text("#messages", "已切换为单 Axon")
+      await text("#messages", "已关闭并行处理")
       checks(
         "one visible fallback warning",
-        (await loc("#messages strong").filter({ hasText: "已切换为单 Axon" }).count()) === 1,
+        (await loc("#messages strong").filter({ hasText: "已关闭并行处理" }).count()) === 1,
       )
       await click("#work [data-act=relay]")
-      await text("#panel", "本机命令无沙箱隔离")
+      await text("#panel", "命令将直接在本机运行")
+      checks("fallback uses task language", await noInternals())
       await shot("fallback")
       checks(
         "fallback detail fits",
@@ -262,21 +289,50 @@ async function run(width, height, fallback = false) {
       gate.resolve()
       await text("#messages", "材料已整理完毕")
       await loc("#messages [data-act=receipts]").last().click()
-      await text("#panel", "本机命令无沙箱隔离")
+      await text("#panel", "命令将直接在本机运行")
       const state = await (await fetch(url + "/api/state")).json()
       checks(
-        "single owner and persistent warning",
-        state.axons.length === 1 && !errors.length && reviews === 2,
+        "private state omitted and persistent warning",
+        !("axons" in state) && state.tasks.length === 0 && !errors.length && reviews === 2,
       )
       return
     }
+    await click("#workMode")
+    await click("#strictWork")
+    await click("#parallelWork")
+    await page.keyboard.press("Escape")
+    await send("请从零自主开发一个多模块 Go 项目，简约直达示例")
+    await text("#messages .md", "已收到简约任务")
+    checks("no private role in chat", await noInternals())
+    await loc("#messages [data-act=copy]").last().click()
+    const copied = await page.evaluate(() => window.copiedReply)
+    checks("copy uses public reply", copied?.includes("已收到简约任务") && !/\bAxon\b/i.test(copied))
+    checks("no mandatory plan", !(await loc("[data-kind=timer]").count()) && reviews === 0)
     await click("header [data-act=settings]")
+    checks("automatic context window", (await loc("#panel").innerText()).includes("1,048,576"))
+    checks("actual input allowance", (await loc("#windowHint").innerText()).includes("1,040,384"))
+    await loc("#contextTokens").fill("1048577")
+    checks("provider maximum enforced", await loc("#contextTokens").evaluate((el) => !el.validity.valid))
+    await loc("#contextTokens").fill("65536")
+    await click("#contextform button")
+    await loc("#panel").waitFor({ state: "hidden" })
+    await click("header [data-act=settings]")
+    checks("manual context window", (await loc("#contextTokens").inputValue()) === "65536")
+    checks("manual input allowance", (await loc("#windowHint").innerText()).includes("57,344"))
+    await loc("#contextTokens").fill("")
+    await click("#contextform button")
+    await loc("#panel").waitFor({ state: "hidden" })
+    await click("header [data-act=settings]")
+    checks("restore automatic context window", (await loc("#contextTokens").inputValue()) === "")
     await click("#panel [data-id=team]")
-    checks("collaboration starter", (await loc("#input").inputValue()).startsWith("紧急拆分"))
+    checks("collaboration starter", await loc("#parallelWork").isChecked() && !(await loc("#strictWork").isChecked()))
     await loc("#input").fill("")
     await click("header [data-act=settings]")
     await click("#panel [data-id=relay]")
     checks("settings template", (await loc("#input").inputValue()).includes("持续推进"))
+    await click("#workMode")
+    await click("#strictWork")
+    await page.keyboard.press("Escape")
     await send("每隔10分钟持续推进接口测试，最多3轮")
     const form = loc("[data-kind=timer] form").last()
     await form.waitFor()
@@ -331,6 +387,7 @@ async function run(width, height, fallback = false) {
         (await readFile(path.join(work, artifact), "utf8")) === "使用中文",
     )
     checks("receipts kept after completion", (await loc("#panel .round").count()) === 2)
+    checks("no private role in history", await noInternals())
     await shot("receipts")
     await loc("#panel [data-act=version]").last().click()
     checks("branch from first round", (await loc("#input").inputValue()).startsWith("从版本 "))
@@ -379,7 +436,8 @@ async function run(width, height, fallback = false) {
     const starter = await loc("#input").inputValue()
     checks("natural language project starter", starter.includes("多模块 Go 项目"))
     await send(starter + "实现本地数据处理库。")
-    await text("#messages .md", "复核并锁定测试")
+    checks("strict selection is one-shot", (await loc("#workMode").innerText()) === "简约")
+    await text("#messages .md", "先确定接口和测试用例")
     await loc("[data-kind=timer] form").last().waitFor()
     checks(
       "project authorization before design",

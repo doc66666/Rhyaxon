@@ -63,7 +63,7 @@ func TestLiveColdChain(t *testing.T) {
 	coldCheck(t, err)
 	defer e.Close()
 	begun := time.Now()
-	_, err = e.Send(Command{Op: "chat", Text: coldBrief})
+	_, err = e.Send(Command{Op: "chat", Text: coldBrief, Work: &WorkOptions{Strict: true, Parallel: true}})
 	coldCheck(t, err)
 	data, _, _ := e.Snapshot()
 	var s State

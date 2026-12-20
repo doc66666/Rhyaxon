@@ -20,6 +20,7 @@ const listen = async (server) => {
   return server.address().port
 }
 const fake = createServer(async (req, res) => {
+  if (req.method === "GET" && req.url === "/models") return res.end('{"data":[]}')
   let data = ""
   for await (const chunk of req) data += chunk
   if (data.includes("DELTA-42"))

@@ -49,16 +49,18 @@ func CheckBatch(ctx context.Context, count int, check func(context.Context, int)
 
 // Verification is collected by the runtime. A model cannot submit a verdict.
 type Verification struct {
-	FailedTests []string `json:"failedTests,omitempty"`
-	crashed     bool
-	Strength    *Strength `json:"strength,omitempty"`
-	Before      *Strength `json:"before,omitempty"`
-	Digest      string    `json:"digest"`
-	Build       string    `json:"build"`
-	Test        string    `json:"test"`
-	Tests       []string  `json:"tests,omitempty"`
-	Output      string    `json:"output,omitempty"`
-	Millis      int64     `json:"millis"`
+	FailedTests  []string `json:"failedTests,omitempty"`
+	PassedAlone  []string `json:"passedAlone,omitempty"`
+	IsolationLog string   `json:"isolationLog,omitempty"`
+	crashed      bool
+	Strength     *Strength `json:"strength,omitempty"`
+	Before       *Strength `json:"before,omitempty"`
+	Digest       string    `json:"digest"`
+	Build        string    `json:"build"`
+	Test         string    `json:"test"`
+	Tests        []string  `json:"tests,omitempty"`
+	Output       string    `json:"output,omitempty"`
+	Millis       int64     `json:"millis"`
 }
 
 func (v *Verification) Passed() bool {
@@ -135,6 +137,16 @@ func (w *Workspace) SnapshotGo(dir string) (*GoSnapshot, error) {
 // inherited credentials, auto-downloaded toolchains, network dependencies,
 // build scripts or workspace configuration.
 func (s *GoSnapshot) Run(ctx context.Context) (*Verification, error) {
+	return s.run(ctx, false)
+}
+
+// RunDelivery keeps the full suite authoritative. Only a real delivery gets
+// failure diagnostics, never draft compilation, module checks or mutants.
+func (s *GoSnapshot) RunDelivery(ctx context.Context) (*Verification, error) {
+	return s.run(ctx, true)
+}
+
+func (s *GoSnapshot) run(ctx context.Context, diagnose bool) (*Verification, error) {
 	started := time.Now()
 	v := &Verification{Digest: s.Digest, Build: "fail", Test: "pending"}
 	defer func() { v.Millis = time.Since(started).Milliseconds() }()
@@ -250,11 +262,50 @@ func (s *GoSnapshot) Run(ctx context.Context) (*Verification, error) {
 	defer module.Close(context.Background())
 	run, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	out := &output{}
-	cfg := wazero.NewModuleConfig().WithArgs("suite", "-test.v", "-test.count=1", "-test.timeout=10s").WithStdout(out).WithStderr(out)
-	_, err = rt.InstantiateModule(run, module, cfg)
+	runSuite(run, rt, module, v, "")
+	// Reuse the compiled program and original deadline. A fresh instance
+	// resets package globals. Its results never enter Tests or change Test.
+	if diagnose && v.Test == "fail" && !v.crashed {
+		for _, name := range v.FailedTests {
+			if run.Err() != nil {
+				break
+			}
+			single := &Verification{}
+			runSuite(run, rt, module, single, "^"+regexp.QuoteMeta(name)+"$")
+			if single.Test == "pass" && len(single.Tests) == 1 && single.Tests[0] == name {
+				v.PassedAlone = append(v.PassedAlone, name)
+			} else if slices.Contains(single.FailedTests, name) && len(v.IsolationLog) < 3000 {
+				// An early setup failure may have masked a business assertion.
+				// Report only new diagnostics, separately from the suite log.
+				for line := range strings.SplitSeq(single.Output, "\n") {
+					if line == strings.TrimSpace(line) {
+						continue
+					}
+					line = strings.TrimSpace(line)
+					if line != "" && !strings.Contains(v.Output, line) {
+						v.IsolationLog += bounded(name+" "+line, 360) + "\n"
+						break
+					}
+				}
+			}
+		}
+	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	return v, nil
+}
+
+func runSuite(run context.Context, rt wazero.Runtime, module wazero.CompiledModule, v *Verification, filter string) {
+	out := &output{}
+	args := []string{"suite", "-test.v", "-test.count=1", "-test.timeout=10s"}
+	if filter != "" {
+		args = append(args, "-test.run="+filter)
+	}
+	cfg := wazero.NewModuleConfig().WithName("").WithArgs(args...).WithStdout(out).WithStderr(out)
+	instance, err := rt.InstantiateModule(run, module, cfg)
+	if instance != nil {
+		defer instance.Close(context.Background())
 	}
 	log := Redact(out.String())
 	v.crashed = strings.Contains(log, "panic:") || strings.Contains(log, "fatal error:")
@@ -266,7 +317,7 @@ func (s *GoSnapshot) Run(ctx context.Context) (*Verification, error) {
 	v.Test = "fail"
 	if run.Err() != nil {
 		v.Output = "隔离测试超时"
-		return v, nil
+		return
 	}
 	if err != nil {
 		var exit *sys.ExitError
@@ -288,5 +339,4 @@ func (s *GoSnapshot) Run(ctx context.Context) (*Verification, error) {
 		log = bounded(log, 750) + "\n…\n" + string([]rune(log)[max(0, len([]rune(log))-2000):])
 	}
 	v.Output = strings.TrimSpace(log)
-	return v, nil
 }

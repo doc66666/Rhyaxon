@@ -309,8 +309,16 @@ func (e *Engine) executeTurn(j *job, in Input) (string, error) {
 		in.Context = j.turn.History() + history
 		j.suggestion = ""
 		if !slices.Equal(j.images, images) {
-			in.Images, err = e.imageURLs(images)
+			// The attachment list normally grows by a suffix. Reuse the same
+			// encoded prefix already in the active transcript.
+			n := 0
+			for n < len(images) && n < len(j.images) && n < len(in.Images) && images[n] == j.images[n] {
+				n++
+			}
+			var added []string
+			added, err = e.imageURLs(images[n:])
 			if err == nil {
+				in.Images = append(slices.Clone(in.Images[:n]), added...)
 				j.images = images
 			}
 		}

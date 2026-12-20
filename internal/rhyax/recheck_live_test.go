@@ -127,7 +127,7 @@ func TestLiveRecheckPaused(t *testing.T) {
 				if mesh {
 					final := m.Rounds[len(m.Rounds)-1]
 					if basket {
-						checkBasketEvidence(t, final.Criteria)
+						checkClauseEvidence(t, final.Criteria, basketGoal, basketChanges)
 					}
 					if len(final.Debug) != len(r.Acceptance.Plan.Modules) || debugIncomplete(final.Debug) || len(final.Criteria) == 0 {
 						t.Fatal("missing module or requirement evidence")

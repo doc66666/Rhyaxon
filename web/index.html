@@ -76,6 +76,21 @@
             <button type="button" id="root" data-act="settings" aria-label="工作目录">
               <span data-icon="folder"></span><span id="folderName"></span>
             </button>
+            <button type="button" id="workMode" aria-expanded="false"
+              aria-controls="workOptions" title="本次任务选项">简约</button>
+            <div id="workOptions" role="group" aria-label="本次任务选项" hidden>
+              <strong>本次任务</strong>
+              <p>默认简约，减少并行处理。</p>
+              <label>
+                <input type="checkbox" id="strictWork" />
+                <span>强约束<small>先规划，完成后按要求逐项复核。</small></span>
+              </label>
+              <label>
+                <input type="checkbox" id="parallelWork" />
+                <span>允许并行处理<small>适合多项互不依赖的耗时工作。</small></span>
+              </label>
+              <p id="workWarning">开启任一项都可能显著增加 Token 消耗并降低缓存命中率。发送后恢复简约。</p>
+            </div>
             <div class="spacer"></div>
             <span id="pending" role="status"></span>
             <button

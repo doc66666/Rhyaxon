@@ -78,7 +78,11 @@ func TestRemapCaseIDsOnlyTouchesInvalidLinks(t *testing.T) {
 			if len(rows) != 1 || rows[0].Name != "TestChallengeA" {
 				t.Fatal(rows)
 			}
-			input := supplementInput("map-cases", map[string]any{"mapAllowed": v.added, "mapCases": rows, "tests": "no source", "risks": "no prior findings"}, v.plan)
+			var input map[string]any
+			raw := draftInput("map-cases", nil, map[string]any{"mapAllowed": v.added, "mapCases": rows, "tests": "no source", "risks": "no prior findings"})
+			if err := json.Unmarshal(raw, &input); err != nil {
+				t.Fatal(err)
+			}
 			if len(input) != 2 || input["cases"] == nil || input["allowed"] == nil {
 				t.Fatal(input)
 			}
@@ -137,6 +141,14 @@ func TestSupplementSeparatesPlanningWritingAndAudit(t *testing.T) {
 	if review["batch"] != "audit only" || review["tests"] != "source to correct" || review["feedback"] != nil || review["design"] != delta {
 		t.Fatal(review)
 	}
+	data["risks"] = []string{"boundary"}
+	data["otherCases"] = frozen.Cases
+	blind := supplementInput("spec-audit", data, frozen)
+	seen := blind["design"].(*Blueprint)
+	if seen.Cases[0].Name != "TestChanged" || seen.Cases[0].Expect != "" || blind["otherCases"].([]TestSpec)[0].Expect != "" ||
+		blind["tests"] != "source to correct" || seen.Modules[0].Contract != "func Measure() int" || delta.Cases[0].Expect != "current expectation" || supplementInput("update-tests", data, frozen)["design"] != delta {
+		t.Fatal("challenge review must rederive expectations without changing the author or source", blind)
+	}
 	if data["revision"] != "planner only" || data["feedback"] != "compiler error" || frozen.Cases[0].Expect != "frozen expectation" {
 		t.Fatal("mutated shared plan")
 	}
@@ -150,10 +162,13 @@ func TestIncrementRequiresIndependentCoverage(t *testing.T) {
 	}
 	v := &verificationJob{plan: p, added: missing}
 	const spec = `{"cases":[{"name":"TestNew","kind":"integration","covers":["U2","U3"],"expect":"assert updated total"}]}`
-	for _, broken := range []string{strings.ReplaceAll(spec, "TestNew", "TestOld"), strings.ReplaceAll(spec, "U3", "U1"), strings.ReplaceAll(spec, "U3", "U2"), strings.ReplaceAll(spec, "integration", "normal")} {
+	for _, broken := range []string{strings.ReplaceAll(spec, "TestNew", "TestOld"), strings.ReplaceAll(spec, "U3", "U1"), strings.ReplaceAll(spec, "U3", "U2"), strings.ReplaceAll(spec, "integration", "unknown")} {
 		if _, err := v.extraCases(broken); err == nil {
 			t.Fatal("invalid coverage accepted", broken)
 		}
+	}
+	if _, err := v.extraCases(strings.ReplaceAll(spec, "integration", "boundary")); err != nil {
+		t.Fatal("a local change should not require an unrelated integration case", err)
 	}
 	cases, err := v.extraCases(spec)
 	if err != nil {
@@ -221,5 +236,76 @@ func TestImporterWaitsWithoutOccupyingWorker(t *testing.T) {
 	g.Pending = &Dispute{}
 	if !e.waitingForImports(x, down) {
 		t.Fatal("stale contract during arbitration")
+	}
+}
+
+func TestInitialMatrixRemapsOnlyUnknownClause(t *testing.T) {
+	v := &verificationJob{required: []Criterion{{ID: "R1"}, {ID: "U7"}}}
+	const raw = `{"cases":[{"name":"TestOne","kind":"normal","covers":["R1"],"expect":"first"},{"name":"TestTwo","kind":"boundary","covers":["7"],"expect":"second"}]}`
+	for _, mode := range []string{"ok", "uncovered", "transport", "invalid"} {
+		t.Run(mode, func(t *testing.T) {
+			data := map[string]any{"requirements": v.required, "design": "private"}
+			calls := 0
+			rows, invalid, requestErr := v.readMatrix(raw, data, func(role, _ string) (string, error) {
+				calls++
+				b := draftInput(role, nil, data)
+				var req struct {
+					Allowed []Criterion
+					Cases   []TestSpec
+				}
+				if err := json.Unmarshal(b, &req); err != nil || role != "map-cases" || len(req.Allowed) != 2 || len(req.Cases) != 1 || req.Cases[0].Name != "TestTwo" || strings.Contains(string(b), "private") {
+					t.Fatal(err, string(b))
+				}
+				switch mode {
+				case "uncovered":
+					return `{"mappings":[{"name":"TestTwo","covers":["R1"]}]}`, nil
+				case "transport":
+					return "", context.Canceled
+				case "invalid":
+					return `{"mappings":[{"name":"TestTwo","covers":["R7"]}]}`, nil
+				}
+				return `{"mappings":[{"name":"TestTwo","covers":["U7"]}]}`, nil
+			})
+			if calls != 1 || len(data) != 2 {
+				t.Fatal(calls, data)
+			}
+			switch mode {
+			case "transport":
+				if !errors.Is(requestErr, context.Canceled) || invalid != nil || rows != nil {
+					t.Fatal(rows, invalid, requestErr)
+				}
+			case "ok":
+				if requestErr != nil || invalid != nil || len(rows) != 2 || rows[0].Covers[0] != "R1" || rows[1].Covers[0] != "U7" || rows[1].Expect != "second" {
+					t.Fatal(rows, invalid, requestErr)
+				}
+			default:
+				if requestErr != nil || invalid == nil || rows != nil {
+					t.Fatal(rows, invalid, requestErr)
+				}
+			}
+		})
+	}
+}
+
+func TestChallengeNamesNormalizedBeforeWritingAndCheckedForCollisions(t *testing.T) {
+	v := &verificationJob{plan: &Blueprint{Cases: []TestSpec{{Name: "TestChallengeUsed"}}}, added: []Criterion{{ID: "U2"}}, gaps: &workspace.Strength{}}
+	const one = `{"name":"TestDistinct","kind":"normal","covers":["U2"],"expect":"must reject"}`
+	parse := func(rows string) ([]TestSpec, error) { return v.extraCases(`{"cases":[` + rows + `]}`) }
+	rows, err := parse(one)
+	if err != nil || len(rows) != 1 || rows[0].Name != "TestChallengeDistinct" || rows[0].Expect != "must reject" || rows[0].Covers[0] != "U2" {
+		t.Fatal(rows, err)
+	}
+	for _, name := range []string{"TestUsed", "TestMain", "bad"} {
+		if _, err := parse(strings.Replace(one, "TestDistinct", name, 1)); err == nil {
+			t.Fatal(name)
+		}
+	}
+	if _, err := parse(one + "," + strings.Replace(one, "TestDistinct", "TestChallengeDistinct", 1)); err == nil {
+		t.Fatal("duplicate normalized name")
+	}
+	v.gaps = nil
+	rows, err = parse(one)
+	if err != nil || rows[0].Name != "TestDistinct" {
+		t.Fatal(rows, err)
 	}
 }

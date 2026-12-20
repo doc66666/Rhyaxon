@@ -203,3 +203,49 @@ func TestOrderingProbeNeedsBothDirectionsAndSameTotalKey(t *testing.T) {
 		})
 	}
 }
+
+func TestStringPredicatesIdentifyFieldsWithoutDisclosingLiterals(t *testing.T) {
+	const src = `package rules
+import "strings"
+func valid(x struct{ Sender, Receiver string }, name string) bool {
+	return strings.HasPrefix(x.Sender,"private-a") || strings.HasPrefix(x.Receiver,"private-b") || strings.HasSuffix(name,"private-c")
+}`
+	s := GoSnapshot{names: []string{"rules/filter.go"}, src: map[string][]byte{"rules/filter.go": []byte(src)}}
+	old, _ := s.versionedPlan(1)
+	now := s.mutations()
+	if len(old) != 3 || len(now) != 3 {
+		t.Fatal(old, now)
+	}
+	for i, field := range []string{"Sender", "Receiver", "name"} {
+		if !strings.HasPrefix(now[i].label, old[i].label) || strings.Contains(old[i].label, field) || !strings.HasSuffix(now[i].label, " "+field) || strings.Contains(now[i].label, "private-") {
+			t.Fatal(i, old, now)
+		}
+		now[i].label = old[i].label
+		if old[i] != now[i] {
+			t.Fatal("mutation changed")
+		}
+	}
+}
+
+func TestStringPredicateLabelsPreserveConvertedIdentifiers(t *testing.T) {
+	const src = `package rules
+import "strings"
+func valid(r struct{ ID Key }, code Key) bool {
+	return strings.HasPrefix(string(r.ID),"private-a") || strings.HasSuffix(string((code)),"private-b") || strings.HasPrefix(normalize(code),"private-c")
+}`
+	s := GoSnapshot{names: []string{"rules/filter.go"}, src: map[string][]byte{"rules/filter.go": []byte(src)}}
+	prev, _ := s.versionedPlan(2)
+	now := s.mutations()
+	if len(prev) != 3 || len(now) != 3 || prev[2] != now[2] {
+		t.Fatal(prev, now)
+	}
+	for i, field := range []string{"ID", "code"} {
+		if strings.Contains(prev[i].label, field) || !strings.HasSuffix(now[i].label, " "+field) || strings.Contains(now[i].label, "private-") {
+			t.Fatal(prev, now)
+		}
+		now[i].label = prev[i].label
+		if now[i] != prev[i] {
+			t.Fatal("changed the fault", now[i], prev[i])
+		}
+	}
+}

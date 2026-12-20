@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,6 +20,42 @@ import (
 type caseCorrection struct {
 	Name   string `json:"name"`
 	Expect string `json:"expect"`
+}
+
+// A package-local declaration error need not invalidate all the working
+// contracts. Import cycles and unresolved references can cross boundaries.
+func (p *Blueprint) localContractError(diagnostic string) string {
+	if p == nil || p.SuiteHash != "" || len(p.Cases) != 0 {
+		return ""
+	}
+	var module string
+	for _, match := range sourceDiagnostic.FindAllStringSubmatch(strings.ReplaceAll(diagnostic, "\\", "/"), -1) {
+		if !strings.HasPrefix(match[0], match[1]+"/stub.go:") ||
+			!anyText(match[2], "redeclared", "imported and not used", "other declaration of") ||
+			module != "" && module != match[1] {
+			return ""
+		}
+		module = match[1]
+	}
+	if !slices.Contains(p.names(), module) {
+		return ""
+	}
+	return module
+}
+
+func (p *Blueprint) repairedContract(module, raw string) (*Blueprint, error) {
+	var fix Module
+	if p == nil || p.SuiteHash != "" || len(p.Cases) != 0 || json.Unmarshal([]byte(raw), &fix) != nil || fix.Name != module {
+		return nil, errors.New("只允许修正未冻结的指定模块接口")
+	}
+	modules := slices.Clone(p.Modules)
+	for i, m := range modules {
+		if m.Name == module {
+			modules[i].Contract = fix.Contract
+			return validateModules(modules)
+		}
+	}
+	return nil, errors.New("接口修正未匹配原模块")
 }
 
 // A contract rejection invalidates approval, but an additive interface
@@ -104,10 +141,16 @@ func parallelDraft(ctx context.Context, model Model, in Input, plan *Blueprint, 
 		input.Goal = string(raw)
 		input.Usage = &costs[i]
 		src, err := model.Generate(ctx, input)
+		if errors.Is(err, errTruncated) && ctx.Err() == nil {
+			// An incomplete artifact is local to this group. Preserve the
+			// sibling's work and retry only the missing functions.
+			invalid[i] = err
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		parts[i], invalid[i] = group.validateSource(src, true)
+		parts[i], invalid[i] = group.validateTests(src)
 		return nil
 	}
 	err := workspace.CheckBatch(ctx, len(groups), render)
@@ -182,15 +225,43 @@ func (p *Blueprint) assembleDraft(parts []string) (string, error) {
 	return out, nil
 }
 
+// A missing function is repairable only after every function present has
+// passed structural checks. Never apply this to a frozen suite.
+type missingTests struct {
+	source string
+	cases  []TestSpec
+}
+
+func (m *missingTests) Error() string { return "未实现 " + m.cases[0].Name }
+
+func (p *Blueprint) fillDraft(err error) *draftRepair {
+	var missing *missingTests
+	if p.SuiteHash != "" || !errors.As(err, &missing) || len(missing.cases) >= len(p.Cases) {
+		return nil
+	}
+	return &draftRepair{original: missing.source, complete: p, Cases: missing.cases}
+}
+
 func renderDraft(patch **draftRepair, role, stage string, ask func(string, string) (string, error)) (string, error) {
 	if *patch != nil {
 		current := *patch
-		raw, err := ask("repair-tests", fmt.Sprintf("局部修正 %d 个测试函数", len(current.Functions)))
+		writer, label := "repair-tests", fmt.Sprintf("局部修正 %d 个测试函数", len(current.Functions))
+		if current.complete != nil {
+			writer, label = role, fmt.Sprintf("%s（补齐 %d 个遗漏函数）", stage, len(current.Cases))
+		}
+		raw, err := ask(writer, label)
 		*patch = nil
 		if err != nil {
 			return "", err
 		}
-		if fixed, err := current.splice(raw); err == nil {
+		if current.complete != nil {
+			group := Blueprint{Modules: current.complete.Modules, Cases: current.Cases}
+			if part, err := group.validateTests(raw); err == nil {
+				if combined, err := current.complete.assembleDraft([]string{current.original, part}); err == nil {
+					return combined, nil
+				}
+			}
+		} else if fixed, err := current.splice(raw); err == nil {
 			return fixed, nil
 		}
 		// Discard malformed fragments. Never keep a partially applied edit.
@@ -200,8 +271,24 @@ func renderDraft(patch **draftRepair, role, stage string, ask func(string, strin
 
 func draftInput(role string, patch *draftRepair, data map[string]any) []byte {
 	var body any = data
-	if role == "repair-tests" {
+	switch role {
+	case "testgen", "update-tests":
+		if patch != nil && patch.complete != nil {
+			input := maps.Clone(data)
+			delete(input, "feedback")
+			delete(input, "tests")
+			input["design"] = &Blueprint{Modules: patch.complete.Modules, Cases: patch.Cases}
+			names := make([]string, len(patch.Cases))
+			for i, c := range patch.Cases {
+				names[i] = c.Name
+			}
+			input["testFunctions"] = names
+			body = input
+		}
+	case "repair-tests":
 		body = patch
+	case "map-cases":
+		body = map[string]any{"allowed": data["mapAllowed"], "cases": data["mapCases"]}
 	}
 	raw, _ := json.Marshal(body)
 	return raw
@@ -218,6 +305,7 @@ type draftFunction struct {
 }
 
 type draftRepair struct {
+	complete  *Blueprint
 	original  string
 	Imports   string          `json:"imports"`
 	Compiler  string          `json:"compiler,omitempty"`

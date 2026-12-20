@@ -189,19 +189,42 @@ func autonomousProject(q string) bool {
 func (e *Engine) proposeTimer(q, source string, now time.Time) {
 	var t *Timer
 	var err error
-	if autonomousProject(q) && !goAcceptance.MatchString(q) {
-		t = &Timer{Goal: q, When: "每隔 1 分钟", Every: 60000, Relay: &Relay{Phase: "waiting", Limit: 6, Urgent: allowSplit(q), Acceptance: &Acceptance{Dir: "project-" + source, Auto: true, ByClause: true}}}
-	} else if allowSplit(q) && !timerIntent(q) {
-		t = &Timer{Goal: q, When: "全员交付后复核", Every: 60000}
+	var requested *WorkOptions
+	if msg := e.owner().messageByID(source); msg != nil {
+		requested = msg.Work
+	}
+	work := workOptions(q, requested)
+	if work.enabled() && !timerIntent(q) {
+		t = &Timer{Goal: q, When: "每隔 1 分钟", Every: 60000}
 		err = planRelay(t)
+		if err == nil && !roundLimit.MatchString(q) {
+			t.Relay.Limit = 6
+		}
 	} else {
 		t, err = (timerAxon{}).plan(q, now)
+		if err == nil && work.enabled() && t.Relay == nil {
+			e.notice("普通提醒和定时执行不使用任务模式。请关闭任务选项，或明确要求持续推进。", nil)
+			return
+		}
 	}
 	if err != nil {
 		e.notice("可以为这件事设置定时任务。"+err.Error()+"。请在下方填入时间和任务内容。", &Card{Kind: "when", Suggestion: clip(q, 500)})
 		return
 	}
 	if r := t.Relay; r != nil {
+		// The timer parser removes the cadence and relay prefix before
+		// legacy commands can be recognized at the start of the goal.
+		if requested == nil {
+			work = workOptions(t.Goal, nil)
+		}
+		r.Urgent = work.Parallel
+		if !work.Strict {
+			r.Acceptance = nil
+		} else if r.Acceptance == nil && autonomousProject(q) {
+			r.Acceptance = &Acceptance{Dir: "project-" + source, Auto: true, ByClause: true}
+		}
+		// Keep saved tasks and explicit legacy split commands compatible.
+		r.Simple = !work.Strict && requested != nil
 		r.Source = source
 		r.Root = e.state.Workspace
 		start := "确认后立即开始"
@@ -209,20 +232,29 @@ func (e *Engine) proposeTimer(q, source string, now time.Time) {
 			start = "首次执行 " + time.UnixMilli(t.Next).Format("01-02 15:04")
 		}
 		verification := ""
+		if work.Strict {
+			verification = "\n\n强约束已开启。先规划，交付前再复核。"
+		}
 		if a := r.Acceptance; a != nil {
-			verification = fmt.Sprintf("\n\n授权自动验收目录 「%s」。节点将复制该目录的 Go 源文件，用本机 Go 编译并在隔离环境中运行测试，向模型提供测试名和日志摘要。初始测试不可修改。", a.Dir)
+			verification += fmt.Sprintf("\n\n允许在「%s」中自动编译和测试 Go 项目，并向模型提供测试名和日志摘要。", a.Dir)
 			if a.Auto {
-				verification += "\n\n从空目录开始，先根据需求设计接口、边界和跨模块用例，复核并锁定测试，再编写实现。将生成 go.work、各模块 go.mod 和独立验收文件。"
+				verification += "\n\n会新建项目，先确定接口和测试用例，再编写代码。"
 			}
+		}
+		if work.enabled() {
+			verification += "\n\n开启强约束或并行可能显著增加 Token 消耗并降低缓存命中率。"
 		}
 		if r.Urgent {
-			if !timerIntent(q) {
-				t.When = "全员交付后复核"
+			if r.Simple {
+				verification = "\n\n尽量减少并行处理，只有互不依赖的耗时工作才会同时进行。" + verification
 			}
-			e.notice(fmt.Sprintf("**开始协作？**\n\n%s\n\n%s，最多 %d 轮。成员可互读同任务文件，各自只写自己的目录。每轮收齐后验收，只将缺口交回原负责人，完成后停止。%s", t.Goal, start, r.Limit, verification), &Card{Kind: "timer", Draft: t, Source: source})
+			if !timerIntent(q) {
+				t.When = "每轮完成后检查"
+			}
+			e.notice(fmt.Sprintf("**允许并行处理这项工作？**\n\n%s\n\n%s，最多 %d 轮，完成后自动停止。%s", t.Goal, start, r.Limit, verification), &Card{Kind: "timer", Draft: t, Source: source})
 			return
 		}
-		e.notice(fmt.Sprintf("**持续推进这项工作？**\n\n%s\n\n%s，%s唤醒一次，最多 %d 轮。每轮结束后检查进度，完成即停止。重要操作仍需你确认。%s", t.Goal, start, t.When, r.Limit, verification), &Card{Kind: "timer", Draft: t, Source: source})
+		e.notice(fmt.Sprintf("**持续推进这项工作？**\n\n%s\n\n%s，%s检查一次，最多 %d 轮。每轮结束后检查进度，完成即停止。重要操作仍需你确认。%s", t.Goal, start, t.When, r.Limit, verification), &Card{Kind: "timer", Draft: t, Source: source})
 		return
 	}
 	e.notice(fmt.Sprintf("要创建定时任务吗？\n\n**%s** · %s\n\n首次执行 %s（本机时间）", t.When, t.Goal, time.UnixMilli(t.Next).Format("2006-01-02 15:04:05")), &Card{Kind: "timer", Draft: t})

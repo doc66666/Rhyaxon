@@ -2,6 +2,20 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { reads, aggregate, lineage, stageTimes, recoverySummary, initialTimings } from "./mesh-metrics.mjs"
 
+test("contract repair belongs to design even when the compiler diagnostic spans lines", () => {
+  const report = {stage:[
+    "0s r0 verify 拆解需求与模块接口",
+    "69s r0 verify 局部修正模块接口 slot · 正在修正 # project.local/slot\nslot/stub.go:3:6: Remaining redeclared",
+    "80s r0 verify 推导验收标准与边界",
+    "120s r0 verify 生成边界与集成测试", "145s r0 verify 整批复核未完整返回，分组复核", "150s r1 working"
+  ], elapsedMs:150000}
+  assert.deepEqual(initialTimings(report).design, [69,11,40])
+  assert.equal(stageTimes(report).designing, 120)
+  assert.equal(stageTimes(report).writing, 25)
+  assert.equal(stageTimes(report).auditing, 5)
+  assert.deepEqual(initialTimings(report).audits, [5])
+})
+
 test("first delivery is distinct from later change testing and a stopped design", () => {
   const stage=["0s r0 verify 拆解需求与模块接口","9s r0 verify 生成边界与集成测试（两组并行）",
     "20s r0 verify 生成边界与集成测试（分组不完整，重新生成完整文件）",

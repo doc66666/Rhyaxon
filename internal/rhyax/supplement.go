@@ -46,14 +46,50 @@ func checkCaseRules(ctx context.Context, model Model, required []Criterion, case
 
 const mapCasesPrompt = `只复核给出的未冻结用例的需求编号。保留原测试场景和所有正确编号。逐项对照 allowed 中的需求原文，为 cases 中每一项选择真正能由该断言验证的编号。编号必须逐字来自 allowed，不能根据数字或前缀猜测。返回 JSON {"mappings":[{"name":"原函数名","covers":["合法编号"]}]}，不得改写用例。无法确定时返回空 mappings，不得虚构。`
 
-var errUnknownClause = errors.New("补充测试引用了本批以外的需求编号")
+var errUnknownClause = errors.New("用例引用了本批以外的需求编号")
+
+func (v *verificationJob) caseScope() []Criterion {
+	if v.plan == nil {
+		return v.required
+	}
+	return v.added
+}
 
 func (v *verificationJob) allowedIDs() []string {
-	ids := make([]string, 0, len(v.added))
-	for _, item := range v.added {
+	scope := v.caseScope()
+	ids := make([]string, 0, len(scope))
+	for _, item := range scope {
 		ids = append(ids, item.ID)
 	}
 	return ids
+}
+
+func (v *verificationJob) validateMatrix(raw string) ([]TestSpec, error) {
+	if v.plan == nil {
+		return parseCases(raw, v.required)
+	}
+	return v.extraCases(raw)
+}
+
+// Distinguish correctable proposal errors from request failures. The latter
+// must propagate without using another design attempt or replaying the plan.
+func (v *verificationJob) readMatrix(raw string, data map[string]any, ask func(string, string) (string, error)) (cases []TestSpec, invalid, requestErr error) {
+	cases, invalid = v.validateMatrix(raw)
+	if !errors.Is(invalid, errUnknownClause) {
+		return cases, invalid, nil
+	}
+	cases, invalid = v.remapCases(raw, func(rows []TestSpec) (string, error) {
+		data["mapAllowed"], data["mapCases"] = v.caseScope(), rows
+		defer delete(data, "mapAllowed")
+		defer delete(data, "mapCases")
+		var reply string
+		reply, requestErr = ask("map-cases", "核对局部用例的需求编号")
+		return reply, requestErr
+	})
+	if requestErr != nil {
+		return nil, nil, requestErr
+	}
+	return cases, invalid, nil
 }
 
 // Never infer a requirement from a numeric suffix. Ask only about affected
@@ -107,13 +143,13 @@ func (v *verificationJob) remapCases(raw string, ask func([]TestSpec) (string, e
 	if err != nil {
 		return nil, err
 	}
-	return v.extraCases(string(corrected))
+	return v.validateMatrix(string(corrected))
 }
 
-const extraCasesPrompt = `你是本任务的主 Axon。首版接口和既有测试已经冻结。结合 requirements 只为 updates 新增的业务规则设计 2 到 6 个可执行测试。使用已有公开接口，名称不得与 reservedTestNames 重复。至少一个 integration 直接使用两个业务模块并验证跨模块状态或结果。覆盖新增规则、边界和相关的旧行为，用精确数值区分冲突规则。对有条件生效的变更，为受影响的各阶段构造满足条件和仅差一项的对照，确保错误地放宽条件会改变可观察结果。covers 只能填 updates 中的编号，必须全部覆盖。不得擅自增加业务要求。不输出代码，只返回 JSON {"cases":[{"name":"Test开头的英文标识符","kind":"integration 或 boundary 或 normal 或 invalid","covers":["更新编号"],"expect":"操作、前置和精确预期"}]}。`
-const extraTestsPrompt = `你是独立验收测试作者。只为 design.cases 中列出的补充用例输出一个新文件。输出纯 Go 源码，package acceptance，import "testing" 及所需的 "project.local/模块名"，不要用别名。给每个用例生成一个独立同名顶层测试，直接调用已有公开 API 并以 if 与 t.Fatalf 断言具体值，每个 integration 必须直接使用至少两个业务包。不得生成接口、实现、辅助函数、Skip、recover、子测试、编译指令或输出伪造通过记录。仅验证更新所涉行为。`
+const extraCasesPrompt = `你是主 Axon。仅针对 updates 和受影响的原有行为设计增量用例。沿用已冻结的公开接口。按最新要求核对条件生效与不生效时的差别，保持未变更的规则。覆盖每个追加编号，不重复已有测试。只检查用户要求的结果，状态变化通过实际操作前后的查询验证。只返回 JSON {"cases":[{"name":"Test开头且未被占用的英文标识符","kind":"normal 或 boundary 或 invalid 或 integration","covers":["更新编号"],"expect":"前置、操作和精确结果"}]}。integration 直接使用至少两个包。` + stateAssertionRule
+const extraTestsPrompt = testgenPrompt + " 只写本次增量用例，不重复原套件。"
 
-const challengePrompt = `你是独立的反例验收 Axon，仅依据 requirements 与公开接口工作，不接触实现、工人报告或旧验收答案。将包含多个条件的需求拆成可单独违反的谓词，为每个高风险条件构造仅改变该量、其他前提仍成立的反例和对照组。优先覆盖 risks 中每个盲点，考虑边界相邻值、同号不同内容逐字段独立改变、位置匹配与子串、错误后的状态、金额与单位混用等适用情形。先按调用顺序核算每一步状态，检查准备操作本身能成功。分别推演正确规则和目标错误规则，若两者会因其他约束得到相同结果，重新选取数据。不能引入需求以外的限制。可以同一个用例顺序执行多组独立断言。用现有 API，至少一个 integration 直接使用两个模块。输出 2 到 8 个全新用例。仅 JSON {"cases":[{"name":"TestChallenge开头的英文标识符","kind":"integration 或 boundary 或 normal 或 invalid","covers":["实际涉及的需求编号"],"expect":"构造、只改变哪一项、具体断言与预期"}]}。`
+const challengePrompt = `你是独立反例验收 Axon。仅根据 requirements 和公开接口，针对 risks 设计能区分正确结果与错误实现的最少对照。改变一个条件，其他前提保持成立。只断言能区分这项错误的业务结果，不检查无关字段。未约定的中间返回值不能作为判据，状态变化通过操作前后的查询验证。没有具体 risks 时验证关键边界或失败后的状态。只返回 JSON {"cases":[{"name":"TestChallenge开头且未被占用的英文标识符","kind":"normal 或 boundary 或 invalid 或 integration","covers":["涉及的需求编号"],"expect":"构造、对照和精确结果"}]}。integration 直接使用至少两个包。` + stateAssertionRule
 
 func uncoveredUpdates(p *Blueprint, all []Criterion) []Criterion {
 	seen := map[string]bool{}
@@ -132,7 +168,7 @@ func uncoveredUpdates(p *Blueprint, all []Criterion) []Criterion {
 }
 func (v *verificationJob) extraCases(raw string) ([]TestSpec, error) {
 	var set struct{ Cases []TestSpec }
-	if json.Unmarshal([]byte(raw), &set) != nil || len(set.Cases) == 0 || len(set.Cases) > 12 {
+	if json.Unmarshal([]byte(raw), &set) != nil || len(set.Cases) == 0 {
 		return nil, errors.New("补充测试设计无效")
 	}
 	names := map[string]bool{}
@@ -143,15 +179,17 @@ func (v *verificationJob) extraCases(raw string) ([]TestSpec, error) {
 	for _, c := range v.added {
 		ids[c.ID] = false
 	}
-	cross := false
-	for _, c := range set.Cases {
-		if names[c.Name] || c.Name == "" || c.Name == "TestMain" || namedTest.FindString(c.Name) != c.Name || strings.TrimSpace(c.Expect) == "" || len(c.Covers) == 0 || !slices.Contains([]string{"normal", "boundary", "invalid", "integration"}, c.Kind) {
+	for i, c := range set.Cases {
+		// The challenge prefix is our bookkeeping. Normalize a legal name
+		// before authoring code, then enforce uniqueness against all suites.
+		if v.gaps != nil && c.valid() && !strings.HasPrefix(c.Name, "TestChallenge") {
+			c.Name = "TestChallenge" + strings.TrimPrefix(c.Name, "Test")
+			set.Cases[i].Name = c.Name
+		}
+		if names[c.Name] || !c.valid() {
 			return nil, fmt.Errorf("补充测试 %s 无效或重名", c.Name)
 		}
 		names[c.Name] = true
-		if c.Kind == "integration" {
-			cross = true
-		}
 		for _, id := range c.Covers {
 			if _, ok := ids[id]; !ok {
 				return nil, fmt.Errorf("%w，%s 引用 %s，允许 %s", errUnknownClause, c.Name, clip(id, 50), strings.Join(v.allowedIDs(), "、"))
@@ -159,18 +197,7 @@ func (v *verificationJob) extraCases(raw string) ([]TestSpec, error) {
 			ids[id] = true
 		}
 	}
-	if !cross {
-		return nil, errors.New("需要补充跨模块集成测试")
-	}
 	if v.gaps != nil {
-		if len(set.Cases) < 2 {
-			return nil, errors.New("至少需要两组反例")
-		}
-		for _, c := range set.Cases {
-			if !strings.HasPrefix(c.Name, "TestChallenge") {
-				return nil, errors.New("反例用例必须使用 TestChallenge 前缀")
-			}
-		}
 		return set.Cases, nil
 	}
 	for id, ok := range ids {
@@ -190,6 +217,7 @@ func (v *verificationJob) supplementView(w *workspace.Workspace) (*Blueprint, []
 	view := *v.plan
 	view.Modules = slices.Clone(v.plan.Modules)
 	var additions []string
+	contracts := v.plan.contracts()
 	for i, mod := range view.Modules {
 		root := v.owners[mod.Name]
 		if root == "" {
@@ -199,11 +227,19 @@ func (v *verificationJob) supplementView(w *workspace.Workspace) (*Blueprint, []
 		if err != nil {
 			return nil, nil, err
 		}
-		contract, names := src.SupplementContract(mod.Name, mod.Contract, v.rulings)
+		contract, names := src.SupplementContract(mod.Name, contracts, v.rulings)
 		view.Modules[i].Contract = contract
 		additions = append(additions, names...)
 	}
 	return &view, additions, nil
+}
+
+func withoutExpectations(cases []TestSpec) []TestSpec {
+	copyOf := slices.Clone(cases)
+	for i := range copyOf {
+		copyOf[i].Expect = ""
+	}
+	return copyOf
 }
 
 // Each stage sees only its own evidence. Keep old test names for collision
@@ -214,8 +250,6 @@ func supplementInput(role string, data map[string]any, view *Blueprint) map[stri
 		delete(input, "batch")
 	}
 	switch role {
-	case "map-cases":
-		return map[string]any{"allowed": data["mapAllowed"], "cases": data["mapCases"]}
 	case "update-cases", "challenge-cases":
 		input["design"] = &Blueprint{Modules: view.Modules}
 		reserved := make([]string, len(view.Cases))
@@ -234,6 +268,18 @@ func supplementInput(role string, data map[string]any, view *Blueprint) map[stri
 		// same source. A newly designed batch starts from its own cases.
 		if _, retry := input["tests"]; !retry || role == "spec-audit" {
 			delete(input, "feedback")
+		}
+	}
+	// The independent reviewer must derive the distinguishing outcome from
+	// the actual assertions and user clauses, not the author's rationale.
+	if _, challenge := input["risks"]; challenge && role == "spec-audit" {
+		if p, ok := input["design"].(*Blueprint); ok && p != nil {
+			matrix := *p
+			matrix.Cases = withoutExpectations(p.Cases)
+			input["design"] = &matrix
+		}
+		if other, ok := input["otherCases"].([]TestSpec); ok {
+			input["otherCases"] = withoutExpectations(other)
 		}
 	}
 	return input
@@ -256,9 +302,13 @@ func (e *Engine) extendSuite(j *job, usage *Usage) (string, error) {
 	var patch *draftRepair
 	var priorDraft string
 	var reviewedCases []TestSpec
+	rendered := false
+	auditor := draftAuditor{window: fullAuditWindow}
 	delta := &Blueprint{Modules: view.Modules}
 	role, stage := "update-cases", "为追加需求设计集成测试"
+	base := j.input
 	if v.gaps != nil {
+		base = Input{TaskID: j.input.TaskID, Lead: j.input.Lead, Output: "quality"}
 		role, stage = "challenge-cases", "独立拆分需求并设计反例"
 		delete(data, "updates")
 		data["risks"] = v.gaps.Survived
@@ -276,12 +326,12 @@ func (e *Engine) extendSuite(j *job, usage *Usage) (string, error) {
 				return "", err
 			}
 			buf := draftInput(role, patch, supplementInput(role, data, view))
-			in := j.input
-			if v.gaps != nil {
-				in = Input{TaskID: in.TaskID, Lead: in.Lead, Output: "quality"}
-			}
+			in := base
 			in.Role, in.Goal, in.Usage = role, string(buf), usage
-			in.fastWriter = role == "update-tests" && attempt == 1
+			in.fastWriter = role == "update-tests" && !rendered
+			if role == "update-tests" || role == "repair-tests" {
+				rendered = true
+			}
 			return e.generateArtifact(j, in, func() error {
 				return e.designProgress(j, attempt, stage+"（重新生成完整输出）", feedback)
 			})
@@ -295,20 +345,10 @@ func (e *Engine) extendSuite(j *job, usage *Usage) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			delta.Cases, err = v.extraCases(raw)
-			if errors.Is(err, errUnknownClause) {
-				var requestErr error
-				delta.Cases, err = v.remapCases(raw, func(rows []TestSpec) (string, error) {
-					data["mapAllowed"], data["mapCases"] = v.added, rows
-					defer delete(data, "mapAllowed")
-					defer delete(data, "mapCases")
-					var reply string
-					reply, requestErr = ask("map-cases", "核对局部用例的需求编号")
-					return reply, requestErr
-				})
-				if requestErr != nil {
-					return "", requestErr
-				}
+			var requestErr error
+			delta.Cases, err, requestErr = v.readMatrix(raw, data, ask)
+			if requestErr != nil {
+				return "", requestErr
 			}
 			if err != nil {
 				corrections++
@@ -354,9 +394,10 @@ func (e *Engine) extendSuite(j *job, usage *Usage) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		suite, err := delta.validateSource(raw, true)
+		suite, err := delta.validateTests(raw)
 		if err != nil {
 			corrections++
+			patch = delta.fillDraft(err)
 			data["tests"] = clip(raw, 12000)
 			feedback = err.Error() + "。严格按 testFunctions 原样逐个实现并检查，禁止漏项和改名。"
 			continue
@@ -383,9 +424,11 @@ func (e *Engine) extendSuite(j *job, usage *Usage) (string, error) {
 		delete(data, "feedback")
 		data["batch"] = "本批仅负责 updates 的追加验收。原需求另有冻结测试，只审核新增规则及其涉及的原始约束，不要求本批重复覆盖旧用例。"
 		if v.gaps != nil {
-			data["batch"] = "本批只审核独立反例及 risks，逐个检查是否能单独区分各项错误，不必重复其他已冻结的测试。"
+			data["batch"] = "本批仅用于区分 risks。每个断言必须有需求依据，字段名称不能证明其语义。若只凭操作结果与实际状态就能区分风险，不要额外规定中间值。"
 		}
-		decision, err := auditSuite(data, ask)
+		decision, err := auditor.audit(j.ctx, e.model, base, supplementInput("spec-audit", data, view), usage, func(stage string) error {
+			return e.designProgress(j, attempt, stage, feedback)
+		})
 		if err != nil {
 			return "", err
 		}

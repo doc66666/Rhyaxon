@@ -67,6 +67,47 @@ func TestFastWriterOnlyForInitialCodeGeneration(t *testing.T) {
 	}
 }
 
+func TestCompleteProbeGoesToLeadWithoutInventingCases(t *testing.T) {
+	e, _ := start(t, "")
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	plan := &Blueprint{SuiteHash: "frozen", Cases: []TestSpec{{Name: "TestAtLimit", Covers: []string{"R1"}}}}
+	a := &Acceptance{Auto: true, ByClause: true, Plan: plan, Locked: map[string]string{workspace.SuitePath: "frozen"}}
+	r := &Relay{Phase: "verify", Round: 1, History: []RoundReceipt{{}}, Acceptance: a}
+	tm := &Timer{ID: "T04", Goal: "核对边界", Relay: r}
+	e.state.Timers = []*Timer{tm}
+	s := &workspace.Strength{ProbeVersion: workspace.CurrentProbeVersion, Killed: []string{"capacity"}, DetectedBy: map[string]string{"capacity": "TestAtLimit"}}
+	check := &workspace.Verification{Build: "pass", Test: "pass", Tests: []string{"TestAtLimit"}, Digest: "sample", Strength: s}
+	e.verified(&job{key: tm.ID, verify: &verificationJob{challenge: true, evidence: check}}, nil)
+	required := e.requirements(tm)
+	if r.Phase != "review" || a.Probe != nil || a.ChallengeFor != 0 || a.Latest != check || a.needsExtraCases(required) {
+		t.Fatal("expected lead review with the original evidence", r.Phase, a)
+	}
+	check.Strength = &workspace.Strength{ProbeVersion: workspace.CurrentProbeVersion}
+	if a.needsExtraCases(required) || !a.needsExtraCases(append(required, Criterion{ID: "U2"})) {
+		t.Fatal("when no mutations match, each requirement still needs executed evidence")
+	}
+	check.Tests = []string{"TestOther"}
+	if !a.needsExtraCases(required) {
+		t.Fatal("a planned but unexecuted case cannot cover a requirement")
+	}
+	check.Tests = []string{"TestAtLimit"}
+	for _, change := range []func(*workspace.Strength){
+		func(p *workspace.Strength) { p.Truncated = true },
+		func(p *workspace.Strength) { p.ProbeVersion-- },
+		func(p *workspace.Strength) { p.Survived = []string{"gap"} },
+		func(p *workspace.Strength) { p.Inconclusive = []string{"timeout"} },
+		func(p *workspace.Strength) { p.DetectedBy = map[string]string{"capacity": "TestNotRun"} },
+	} {
+		other := *s
+		change(&other)
+		check.Strength = &other
+		if !a.needsExtraCases(required) {
+			t.Errorf("incomplete evidence accepted: %+v", other)
+		}
+	}
+}
+
 func TestGreenBuildCannotReleaseUncheckedChallenge(t *testing.T) {
 	e, _ := start(t, "")
 	e.mu.Lock()
@@ -119,16 +160,53 @@ func TestLateDeliveryReviewCannotReleaseOrDesignAgainstStaleAPI(t *testing.T) {
 	if got := data["postDelivery"].([]Criterion); len(got) != 2 || got[0].ID != "U3" || data["contract"] == nil {
 		t.Fatal(data)
 	}
+	r.History[0].Baseline = &workspace.Verification{Output: "empty project"}
+	r.History[0].Files = []string{"A07/T04/lib/lib.go"}
+	a.Plan.Cases = []TestSpec{{Name: "TestOld", Expect: "earlier test details", Covers: []string{"R1"}}}
+	r.Summary = "stale failure from last dispatch"
+	r.History[0].Commands = []CommandCheck{{Log: "old successful command"}}
+	a.Latest.Output = "old successful output"
+	dispatch := e.reviewJob(tm)
+	system, _, _ := prompt(dispatch.input)
+	if !dispatch.input.dispatchOnly || len(dispatch.inspectFiles) != 0 || !dispatch.input.Inspect ||
+		dispatch.checkedDigest != "old" || strings.Contains(system, "criteria") ||
+		anyText(dispatch.input.Context, "earlier test details", "empty project", "old successful", "stale failure") ||
+		!strings.Contains(dispatch.input.Context, "postDelivery") || !strings.Contains(dispatch.input.Context, "package lib") {
+		t.Fatal("amendment should only plan the delta", dispatch.input.Context)
+	}
+	a.Latest.Test = "fail"
+	a.Latest.FailedTests = []string{"TestOld"}
+	a.Plan.Cases = append(a.Plan.Cases, TestSpec{Name: "TestOther", Expect: "unrelated expectations"})
+	repair := e.reviewJob(tm)
+	if !repair.input.dispatchOnly || len(repair.inspectFiles) == 0 || !strings.Contains(repair.input.Context, "earlier test details") || strings.Contains(repair.input.Context, "unrelated expectations") || !strings.Contains(repair.input.Context, "postDelivery") {
+		t.Fatal("keep diagnostic evidence and late requirements together", repair.input.Context)
+	}
+	r.Limit = r.Round
+	if e.reviewJob(tm).input.dispatchOnly {
+		t.Fatal("last round needs full evidence")
+	}
+	r.Limit = 8
+	a.Plan.Cases = a.Plan.Cases[:1]
+	a.Latest.FailedTests = nil
+	a.Latest.Test = "pass"
 	tooLong, _ := json.Marshal(map[string]string{"action": "dispatch", "step": "new API", "ruling": strings.Repeat("文", 801)})
-	e.reviewed(&job{key: tm.ID, input: Input{Output: lead.ID}}, string(tooLong), nil)
+	e.reviewed(dispatch, string(tooLong), nil)
 	if r.Paused || r.Phase != "review" || a.RulingRetries != 1 || len(g.Decisions) != 0 {
 		t.Fatal("truncated or lost ruling")
 	}
-	e.reviewed(&job{key: tm.ID, input: Input{Output: lead.ID}}, `{"action":"done","summary":"old result","ruling":"lib.Request 增加 Code string"}`, nil)
+	e.reviewed(e.reviewJob(tm), `{"action":"done","summary":"old result","ruling":"lib.Request 增加 Code string"}`, nil)
+	if r.History[0].Criteria != nil || r.History[0].Baseline == nil {
+		t.Fatal("intermediate dispatch corrupted historical evidence")
+	}
 	if r.Phase != "ready" || r.MemberOnly || r.Paused || len(g.Decisions) != 1 || r.Step == "" || e.project(tm.ID) == nil || a.RulingRetries != 0 {
 		t.Fatal(r.Phase, r.Reason, r.Step, g.Decisions)
 	}
 	lead.Applied = len(r.Inbox)
+	final := e.reviewJob(tm)
+	system, _, _ = prompt(final.input)
+	if final.input.dispatchOnly || len(final.inspectFiles) == 0 || !strings.Contains(system, "criteria") || !strings.Contains(final.input.Context, "earlier test details") || !strings.Contains(final.input.Context, "old successful command") || !strings.Contains(final.input.Context, "old successful output") {
+		t.Fatal("last delivery lost final review")
+	}
 	if e.deliveredThrough(tm) != 2 || len(uncoveredUpdates(a.Plan, e.requirements(tm))) != 3 {
 		t.Fatal("lost pending additions")
 	}
@@ -150,6 +228,10 @@ func TestLateDeliveryReviewCannotReleaseOrDesignAgainstStaleAPI(t *testing.T) {
 	e.acceptanceContext(tm, data)
 	if data["unobservable"] != "missing input" || data["contract"] == nil {
 		t.Fatal(data)
+	}
+	e.reviewed(e.reviewJob(tm), `{"action":"done","summary":"old tests passed"}`, nil)
+	if r.Phase != "ready" || !strings.Contains(r.Step, "missing input") || a.Locked["suite"] != "fixed" {
+		t.Fatal("new dispatch lost the unresolved contract diagnostic", r.Phase, r.Step)
 	}
 }
 
@@ -174,7 +256,7 @@ func TestFocusedFollowupRequiresDecreasingBlindSpots(t *testing.T) {
 	}
 }
 
-func TestProjectBudgetRequiresProgressAndBoundsDuplicateReads(t *testing.T) {
+func TestProjectPatrolPausesTightLoopAcrossBatches(t *testing.T) {
 	for _, progress := range []bool{false, true} {
 		var requests atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -188,10 +270,8 @@ func TestProjectBudgetRequiresProgressAndBoundsDuplicateReads(t *testing.T) {
 			}
 			n := requests.Add(1)
 			if len(p.Tools) == 0 {
-				if !strings.Contains(p.Messages[len(p.Messages)-1].Content, "未产生新进展") {
-					t.Error("no read-only wrapup")
-				}
-				fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"report"}}]}`)
+				t.Error("unexpected wrapup before patrol")
+				http.Error(w, "premature wrapup", 400)
 				return
 			}
 			msg := wireMessage{Role: "assistant"}
@@ -209,15 +289,11 @@ func TestProjectBudgetRequiresProgressAndBoundsDuplicateReads(t *testing.T) {
 		m, err := NewChatModel(server.URL, "fixture", "")
 		auditOK(t, err)
 		calls := 0
-		answer, err := m.Generate(t.Context(), Input{Role: "member", MultiProject: true, evidence: true, Goal: "test", Tool: func(context.Context, functionCall) (string, error) { calls++; return "ok", nil }})
+		var usage Usage
+		answer, err := m.Generate(t.Context(), Input{Role: "member", MultiProject: true, evidence: true, Usage: &usage, Goal: "test", Tool: func(context.Context, functionCall) (string, error) { calls++; return "ok", nil }})
 		server.Close()
-		auditOK(t, err)
-		want := 2
-		if progress {
-			want = 4
-		}
-		if answer != "report" || calls != want || requests.Load() != 2 {
-			t.Fatal(answer, calls, requests.Load())
+		if err != errStalled || answer != "" || calls != 48 || requests.Load() != 2 || usage.Patrols != 1 || usage.Interventions != 1 {
+			t.Fatal(answer, calls, requests.Load(), err, usage)
 		}
 	}
 }
@@ -282,5 +358,26 @@ func TestProductiveModuleCanContinuePastOldToolCeiling(t *testing.T) {
 	gate, err := e.authorize(j, workspace.Action{Reason: "仍需用户确认"})
 	if err != nil || gate == nil {
 		t.Fatal("approval boundary lost", err)
+	}
+}
+
+func TestProbeUpgradeRetargetsOnceWithoutSubstitutingEvidence(t *testing.T) {
+	e, _ := start(t, "")
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	a := &Acceptance{Auto: true, Plan: &Blueprint{}, Locked: map[string]string{"old": "hash"}, FocusedRisks: []string{"prefix"}, Latest: &workspace.Verification{Strength: &workspace.Strength{ProbeVersion: 1}}}
+	r := &Relay{Phase: "verify", Round: 1, History: []RoundReceipt{{}}, Acceptance: a}
+	tm := &Timer{ID: "T04", Goal: "验收", Relay: r}
+	e.state.Timers = []*Timer{tm}
+	for i := range 2 {
+		a.ChallengeFor = len(e.requirements(tm))
+		result := &workspace.Verification{Build: "pass", Test: "pass", Tests: []string{"TestOld"}, Digest: "snap", Strength: &workspace.Strength{ProbeVersion: workspace.CurrentProbeVersion, Survived: []string{"prefix field"}}}
+		e.verified(&job{key: tm.ID, verify: &verificationJob{evidence: result}}, nil)
+		if i == 0 && (r.Paused || a.Probe != result.Strength || a.FocusedRisks[0] != "prefix field" || a.ChallengeFor != 0) {
+			t.Fatal("upgrade did not refresh target")
+		}
+	}
+	if !r.Paused || len(r.History[0].RiskPasses) != 1 || a.Locked["old"] != "hash" {
+		t.Fatal("unchanged target counted as progress")
 	}
 }

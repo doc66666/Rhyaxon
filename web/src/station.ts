@@ -62,11 +62,11 @@ const label: Record<string, string> = {
   accepted: "恢复中",
   conflict: "协调中",
   plan: "规划",
-  report: "上报",
-  ruling: "裁决",
+  report: "汇总",
+  ruling: "确认要求",
   implementation: "交付",
   task: "执行",
-  dispatch: "分配",
+  dispatch: "准备",
   result: "交付结果",
   contract: "接口",
   tests: "测试",
@@ -75,6 +75,8 @@ const label: Record<string, string> = {
   file: "文件",
 }
 const title = (s: string) => (Object.hasOwn(label, s) ? label[s] : s)
+const stepTitle = (s: string, i: number) =>
+  s.startsWith("member/") ? "工作项 " + (i + 1) : s.startsWith("module/") ? s.slice(7) : title(s)
 const esc = (s: unknown) =>
   String(s ?? "")
     .replaceAll("&", "&amp;")
@@ -174,7 +176,7 @@ function graph(f: Flow) {
   const nodes = steps
     .map((s, i) => {
       const marked = f.marks?.some((m) => m.stepId === s.stepId)
-      return `<button data-step="${i}" aria-pressed="${s.stepId === selected}" class="step" data-state="${esc(s.state)}" title="${esc(s.stepId)}"><b>${marked ? "◆ " : ""}${esc(title(s.stepId))}</b><small>${esc(f.workers[s.stepId])} · ${esc(title(s.state))}</small></button>`
+      return `<button data-step="${i}" aria-pressed="${s.stepId === selected}" class="step" data-state="${esc(s.state)}" title="${esc(stepTitle(s.stepId, i))}"><b>${marked ? "◆ " : ""}${esc(stepTitle(s.stepId, i))}</b><small>${esc(title(s.state))}</small></button>`
     })
     .join("")
   const root = el("diagram"),
@@ -259,7 +261,7 @@ function draw() {
   el("flowTitle").textContent =
     `${f.taskId} · ${title(f.phase)}　 第 ${f.round} 轮　版本 ${f.planVersion}.${f.revision}`
   graph(f)
-  el("selection").textContent = title(s.stepId) + " · " + s.attemptId
+  el("selection").textContent = stepTitle(s.stepId, f.steps.indexOf(s)) + " · " + title(s.state)
   el("marks").innerHTML = (f.marks ?? [])
     .filter((m) => m.stepId === selected)
     .map(

@@ -22,7 +22,8 @@ const (
 )
 
 type State struct {
-	Flows map[string]*progressLog `json:"flows,omitempty"`
+	ContextWindows map[string]int          `json:"contextWindows,omitempty"`
+	Flows          map[string]*progressLog `json:"flows,omitempty"`
 	Resident
 	Schema      int        `json:"schema"`
 	Version     uint64     `json:"version"`
@@ -46,19 +47,26 @@ type Session struct {
 }
 
 type Usage struct {
-	CacheHit      int `json:"cacheHit,omitempty"`
-	CacheMiss     int `json:"cacheMiss,omitempty"`
-	Summaries     int `json:"summaries,omitempty"`
-	SummaryTokens int `json:"summaryTokens,omitempty"`
-	SummaryHit    int `json:"summaryHit,omitempty"`
-	SummaryMiss   int `json:"summaryMiss,omitempty"`
-	Fallbacks     int `json:"fallbacks,omitempty"`
-	Calls         int `json:"calls"`
-	Tokens        int `json:"tokens"`
-	Reported      int `json:"reported"`
+	ThinkingRecoveries int        `json:"thinkingRecoveries,omitempty"`
+	Patrols            int        `json:"patrols,omitempty"`
+	Interventions      int        `json:"interventions,omitempty"`
+	Retries            int        `json:"retries,omitempty"`
+	Reuse              reuseStats `json:"reuse,omitzero"`
+	CacheHit           int        `json:"cacheHit,omitempty"`
+	CacheMiss          int        `json:"cacheMiss,omitempty"`
+	CacheWrite         int        `json:"cacheWrite,omitempty"` // subset of misses
+	Summaries          int        `json:"summaries,omitempty"`
+	SummaryTokens      int        `json:"summaryTokens,omitempty"`
+	SummaryHit         int        `json:"summaryHit,omitempty"`
+	SummaryMiss        int        `json:"summaryMiss,omitempty"`
+	Fallbacks          int        `json:"fallbacks,omitempty"`
+	Calls              int        `json:"calls"`
+	Tokens             int        `json:"tokens"`
+	Reported           int        `json:"reported"`
 }
 
 type Message struct {
+	Work   *WorkOptions `json:"work,omitempty"`
 	ranked *rankedMemory
 	Rounds []RoundReceipt `json:"rounds,omitempty"`
 	// Bound to the invocation, never just a reusable worker ID.

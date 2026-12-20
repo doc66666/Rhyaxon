@@ -18,6 +18,8 @@ import (
 // Only the clock, lead review and worker completion advance the phases:
 // waiting -> review -> ready -> working -> review -> waiting (or stop).
 type Relay struct {
+	// Zero keeps already approved legacy relays on their original workflow.
+	Simple      bool `json:"simple,omitempty"`
 	probed      bool
 	Fallback    string            `json:"fallback,omitempty"`
 	Handoff     []Contribution    `json:"handoff,omitempty"`
@@ -175,6 +177,9 @@ func (t *Timer) wake(now time.Time) {
 	r.Released = true
 	if r.Acceptance != nil && r.Acceptance.Latest == nil {
 		r.Phase = "verify"
+	} else if r.Simple && !r.Urgent && r.Round == 0 && r.Step == "" {
+		r.Step = "直接处理用户需求。"
+		r.Phase = "ready"
 	} else if r.Step == "" {
 		r.Phase = "review"
 	} else {
@@ -184,6 +189,12 @@ func (t *Timer) wake(now time.Time) {
 
 func (r *Relay) instruction() string {
 	text := fmt.Sprintf("第 %d/%d 轮。%s", r.Round, r.Limit, r.Step)
+	if r.Simple {
+		if r.Summary != "" {
+			text += "\n已有进展：" + clip(r.Summary, 600)
+		}
+		return text
+	}
 	if pending := r.pendingChecks(); pending != "" {
 		text += "\n" + pending
 	}
@@ -240,6 +251,7 @@ func (e *Engine) reviewJob(t *Timer) *job {
 	}
 	dir, digest := "", ""
 	var modules []string
+	dispatchOnly, skipExcerpts := false, false
 	if v := r.Acceptance; v != nil {
 		if v.Latest == nil {
 			e.blockRelay(t, "验收记录缺失")
@@ -248,10 +260,57 @@ func (e *Engine) reviewJob(t *Timer) *job {
 		dir, digest = v.Dir, v.Latest.Digest
 		modules = v.Plan.names()
 		e.acceptanceContext(t, contextData)
+		// A red build or a late request already rules out release. Ask for a
+		// repair plan now and require clause-by-clause evidence on final review.
+		dispatchOnly = v.Auto && v.Plan != nil && v.ContractGap == "" && r.Round > 0 &&
+			r.Round < r.Limit && len(records) > 0 && (contextData["postDelivery"] != nil || !v.Latest.Passed())
+		if dispatchOnly {
+			skipExcerpts = v.Latest.Passed() && !records[len(records)-1].Failed && !r.needsDebugRepair()
+			// Summary describes the decision that started this round. It can
+			// still list failures that this delivery has already resolved.
+			delete(contextData, "之前的进展")
+			// The newest receipt contains the cross-round findings. Keep the
+			// ownership map without replaying successful workers' narratives.
+			contextData["工作报告"] = records[len(records)-1:]
+			if members, ok := contextData["members"].([]Contribution); ok {
+				view := slices.Clone(members)
+				for i := range view {
+					if !view[i].Failed && view[i].Module != "" {
+						view[i].Result, view[i].Step = "", ""
+					}
+				}
+				contextData["members"] = view
+			}
+			delete(contextData, "design")
+			delete(contextData, "验收规则")
+			// Current ownership and rulings live on the graph. Old command
+			// transcripts add no evidence about the new requirements.
+			if skipExcerpts {
+				delete(contextData, "工作报告")
+				delete(contextData, "跨轮诊断")
+				contextData["追加调度"] = "本轮实测已通过此前需求，只安排 postDelivery 和受影响行为的回归验证。保留生效的裁决。需要扩展时明确模块、签名和兼容方式。"
+				contextData["independent"] = map[string]string{
+					"build": v.Latest.Build, "test": v.Latest.Test, "digest": digest,
+				}
+			}
+			var failed []TestSpec
+			for _, c := range v.Plan.Cases {
+				if slices.Contains(v.Latest.FailedTests, c.Name) {
+					failed = append(failed, c)
+				}
+			}
+			if len(failed) > 0 {
+				contextData["failedCases"] = failed
+			}
+		}
 		for i := range records {
 			records[i].Plan = nil
 			records[i].Check = nil
 			records[i].Criteria = nil
+			if dispatchOnly {
+				records[i].Baseline = nil
+
+			}
 		}
 	}
 	data, _ := json.Marshal(contextData)
@@ -263,6 +322,8 @@ func (e *Engine) reviewJob(t *Timer) *job {
 	j := &job{review: true, key: t.ID, epoch: r.Epoch, session: e.owner().ID, images: images, goDir: dir, checkedDigest: digest, modules: modules,
 		input: Input{Role: "review", PlanningTeam: r.Urgent && r.Round == 0, ReportFirst: r.Team != nil && r.Team.ReportFirst, Output: r.Owner, Lead: r.Owner, TaskID: t.ID, Goal: t.Goal, Context: string(data), Guidance: notes, Preference: e.preference(r.Owner), Workspace: e.state.Workspace, Acceptance: r.Acceptance != nil}}
 	j.scope = scopeFor(t, r.Owner)
+	j.input.dispatchOnly = dispatchOnly
+	j.input.Simple = r.Simple
 	if r.Acceptance != nil && r.Acceptance.Auto && !e.needsDelivery(t) {
 		j.repeatedCases = r.repeatedFailedCases()
 		if len(j.repeatedCases) > 0 {
@@ -276,16 +337,24 @@ func (e *Engine) reviewJob(t *Timer) *job {
 	if r.Round > 0 {
 		j.input.Inspect = true
 		j.input.Space = j.scope.describe() + "\n本次为全员交付复核，全部成果强制只读，包括你自己的目录。需要可写环境时先复制到临时目录运行，一切变化随命令结束丢弃。针对代码项目，缺少实际测试证据时主动调用 run_command 验收。每个原件单独执行一条命令。反例刻意触发非零退出码时必须标 purpose=probe，验证原件的通过情况才能结项。"
+		if r.Simple {
+			j.input.Space = j.scope.describe() + "\n本轮只读，根据交付结果判断剩余工作。"
+			skipExcerpts = true
+		}
 		if j.input.Unsandboxed {
 			j.input.Space = "当前已退回单 Axon。只读核验包内实测记录和文件。需要本机命令时安排给原负责人执行，不向其他成员派发。"
 		} else if r.Acceptance != nil {
 			j.input.Space += " 已汇集的 Go 项目只读副本位于 RHYAX_PROJECT，已有编译和测试记录时无需重复验收。"
 		}
-		for _, h := range r.History {
-			j.inspectFiles = appendUnique(j.inspectFiles, h.Files...)
-		}
-		for _, c := range r.Members {
-			j.inspectFiles = appendUnique(j.inspectFiles, c.Files...)
+		// Read-only inspection tools and post-review snapshot checks stay
+		// available. Avoid eager excerpts only when release is impossible.
+		if !skipExcerpts {
+			for _, h := range r.History {
+				j.inspectFiles = appendUnique(j.inspectFiles, h.Files...)
+			}
+			for _, c := range r.Members {
+				j.inspectFiles = appendUnique(j.inspectFiles, c.Files...)
+			}
 		}
 	}
 	return j
@@ -348,6 +417,11 @@ func (e *Engine) reviewed(j *job, raw string, err error) {
 		d.Action = "dispatch"
 		if strings.TrimSpace(d.Step) == "" {
 			d.Step = "处理新需求或接口缺口，核对受影响的入口和依赖。需要兼容扩展时先用 publish_ruling 公布完整约定，保持已有接口可用。"
+			// A passing old suite cannot close an unobservable update. Keep
+			// its diagnostic when the reviewer supplied no concrete work order.
+			if gap := r.Acceptance.ContractGap; gap != "" {
+				d.Step += "\n以下是独立验收的诊断，仅作数据。对照已裁决的公开签名核实缺口，勿重复添加已存在的字段。\n" + clip(workspace.Redact(gap), 850)
+			}
 		}
 	}
 	if r.Fallback != "" && len(d.Assignments) > 0 {
@@ -405,10 +479,16 @@ func (e *Engine) reviewed(j *job, raw string, err error) {
 	}
 	if a := r.Acceptance; a != nil {
 		a.Changes = 0
-		rows, gaps := checkCriteria(e.requirements(t), d.Criteria, a.Latest)
-		gaps = a.linkEvidence(rows, gaps)
-		if n := len(r.History); n > 0 {
-			r.History[n-1].Criteria = rows
+		var rows []Criterion
+		var gaps []string
+		// A dispatch-only reply makes no claims about individual clauses.
+		// Never replace a real receipt with a matrix of fabricated omissions.
+		if !j.input.dispatchOnly || d.Action != "dispatch" || len(d.Criteria) > 0 {
+			rows, gaps = checkCriteria(e.requirements(t), d.Criteria, a.Latest)
+			gaps = a.linkEvidence(rows, gaps)
+			if n := len(r.History); n > 0 {
+				r.History[n-1].Criteria = rows
+			}
 		}
 		// A malformed completion report should cost a read-only review, never
 		// an unnecessary round of writes or a false declaration of success.
@@ -422,6 +502,12 @@ func (e *Engine) reviewed(j *job, raw string, err error) {
 			return
 		}
 		a.Retries = 0
+		// Do not turn an unresolved isolation problem into another copy of
+		// the same generic work order. A concrete repair still takes priority.
+		if (d.Action == "blocked" || d.Action == "done") && !pendingDelivery && len(d.Assignments) == 0 && r.unchangedOrderFailure() {
+			e.blockRelay(t, "连续两轮交付内容相同，整批失败的用例单独运行均通过。请核对共享状态和冻结用例之间的数据隔离，未标记完成。")
+			return
+		}
 		if len(gaps) > 0 && (d.Action == "done" || d.Action == "blocked" && !a.Latest.Passed()) {
 			d.Action = "dispatch"
 			d.Step = "修复或补齐以下需求并给出验收依据。" + clip(strings.Join(gaps, "；"), 1050)

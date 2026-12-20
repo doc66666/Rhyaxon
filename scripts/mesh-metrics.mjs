@@ -163,10 +163,10 @@ export function stageTimes(report) {
     if (/生成边界与集成测试|生成增量验收文件|局部修正 .*测试函数/.test(stage)) {
       times.writing += seconds
       times.writerCalls++
-    } else if (/复核需求与断言|分批复核断言|独立核对新增场景与原始规则/.test(stage)) {
+    } else if (/复核需求与断言|分批复核断言|分组复核|独立核对新增场景与原始规则/.test(stage)) {
       times.auditing += seconds
       times.auditCalls++
-    } else if (/拆解需求与模块接口|推导验收标准与边界|为追加需求设计集成测试|独立拆分需求并设计反例|对未检出的反例|核对局部用例的需求编号/.test(stage)) {
+    } else if (/拆解需求与模块接口|局部修正模块接口|推导验收标准与边界|为追加需求设计集成测试|独立拆分需求并设计反例|对未检出的反例|核对局部用例的需求编号/.test(stage)) {
       times.designing += seconds
     }
   }
@@ -183,10 +183,10 @@ export function initialTimings(report) {
   const durations=pattern=>initial.filter(s=>pattern.test(s.stage)).map(s=>s.seconds)
   return {
     start, delivered, working:delivered===null?null:delivered-start,
-    design:durations(/拆解需求与模块接口|推导验收标准与边界/),
+    design:durations(/拆解需求与模块接口|局部修正模块接口|推导验收标准与边界/),
     render:durations(/生成边界与集成测试/),
     repairs:durations(/局部修正 .*测试函数/),
-    audits:durations(/复核需求与断言|分批复核断言/),
+    audits:durations(/复核需求与断言|分批复核断言|分组复核/),
     incompleteGroups:durations(/分组不完整/).length,
     regenerated:durations(/重新生成完整输出/).length
   }

@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-const CurrentProbeVersion = 1
+const CurrentProbeVersion = 3
 
 // These are observations on a fixed snapshot, not a coverage percentage.
 // A mutant counts only when it compiled and an actual test reported failure.
@@ -281,7 +281,23 @@ func (s *GoSnapshot) versionedPlan(version int) (out, replaced []mutation) {
 				}
 				pkg, ok := sel.X.(*ast.Ident)
 				if ok && pkg.Name == "strings" && (sel.Sel.Name == "HasPrefix" || sel.Sel.Name == "HasSuffix") {
-					change(sel.Sel, "Contains", sel.Sel.Name+" 放宽为任意位置匹配")
+					label := sel.Sel.Name + " 放宽为任意位置匹配"
+					// A blind test author cannot disambiguate two predicates from
+					// line numbers. Expose the input identifier, never literal values
+					// or the surrounding implementation. Preserve old replay labels.
+					if version >= 2 && len(x.Args) == 2 {
+						arg := ast.Unparen(x.Args[0])
+						if cast, ok := arg.(*ast.CallExpr); version >= 3 && ok && len(cast.Args) == 1 && identName(cast.Fun) == "string" {
+							arg = ast.Unparen(cast.Args[0])
+						}
+						switch input := arg.(type) {
+						case *ast.SelectorExpr:
+							label += "，匹配字段 " + input.Sel.Name
+						case *ast.Ident:
+							label += "，匹配变量 " + input.Name
+						}
+					}
+					change(sel.Sel, "Contains", label)
 				}
 			case *ast.AssignStmt:
 				if len(x.Lhs) != 1 || len(x.Rhs) != 1 || x.Tok != token.ASSIGN {

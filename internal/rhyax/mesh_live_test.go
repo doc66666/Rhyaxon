@@ -30,16 +30,20 @@ var basketChanges = []string{
 	"仓库又新增了一条规则。仓号以大写 HUB- 开头的仓，每单要加二百克周转箱自重，计入占用载重、配送费和订单记录的总克重，不增加原料用量。这些仓当日还必须给应急配送留一个空余单额，仓库说至少留两个，按平台最终口径恰好留一个就允许。两个要求适用于所有订单，也与团购叠加，报价、提交、改期和撤销都要一致，预留名额不能额外扣账。",
 }
 
+// The speaker defines two responsibilities, not the API or the test plan.
+const libraryGoal = "紧急拆分，请从零自主开发一个多模块 Go 项目。只用两个业务模块，分别负责书目和借阅。登记时一本书一个唯一编号，借阅时必须有这本书且尚未借出，重复借阅要拒绝且不改变现有记录。归还后能再次借阅，可以查询当前借阅状态。"
+const libraryChange = "补充一点，借出的书在归还前重复登记同一编号必须失败，不能影响当前借阅状态。"
+
 type changeEvent struct {
 	Round int
 	Phase string
 	AtMs  int64
 }
 
-func checkBasketEvidence(t *testing.T, rows []Criterion) {
+func checkClauseEvidence(t *testing.T, rows []Criterion, brief string, changes []string) {
 	t.Helper()
 	i := 0
-	for n, msg := range append([]string{basketGoal}, basketChanges...) {
+	for n, msg := range append([]string{brief}, changes...) {
 		prefix := "R"
 		if n > 0 {
 			prefix = "U"
@@ -80,13 +84,18 @@ func TestLiveMesh(t *testing.T) {
 		coldCheck(t, json.Unmarshal(raw, &s))
 		return s, notify
 	}
-	basket := os.Getenv("RHYAX_MESH_SCENARIO") == "basket"
+	scenario := os.Getenv("RHYAX_MESH_SCENARIO")
+	basket := scenario == "basket"
+	modules, minMembers := 6, 2
 	brief, changes := meshGoal, []string{meshChange}
 	if basket {
 		brief, changes = basketGoal, basketChanges
+	} else if scenario == "library" {
+		brief, changes = libraryGoal, []string{libraryChange}
+		modules, minMembers = 2, 1
 	}
 	var events []changeEvent
-	send(Command{Op: "chat", Text: brief})
+	send(Command{Op: "chat", Text: brief, Work: &WorkOptions{Strict: true, Parallel: allowSplit(brief)}})
 	first, _ := snap()
 	var consent string
 	for _, m := range first.Sessions[0].Messages {
@@ -242,14 +251,14 @@ func TestLiveMesh(t *testing.T) {
 	report["plan"] = plan
 	report["usage"] = usage
 	coldSave(t, filepath.Join(dir, "autonomy.json"), report)
-	if !finished || plan == nil || len(records) == 0 || changeMs == 0 || len(events) != len(changes) || len(plan.Modules) != 6 || len(records[0].Members) < 2 {
+	if !finished || plan == nil || len(records) == 0 || changeMs == 0 || len(events) != len(changes) || len(plan.Modules) != modules || len(records[0].Members) < minMembers {
 		t.Fatal("incomplete natural trial", reason)
 	}
 	h := records[len(records)-1]
-	if basket {
-		checkBasketEvidence(t, h.Criteria)
+	if basket || scenario == "library" {
+		checkClauseEvidence(t, h.Criteria, brief, changes)
 	}
-	if !h.Check.Passed() || len(h.Debug) != 6 || h.Check.Strength == nil || len(h.Check.Strength.Survived)+len(h.Check.Strength.Inconclusive) != 0 || len(h.Criteria) == 0 || coldHash(t, filepath.Join(work, project, workspace.SuitePath)) != frozen {
+	if !h.Check.Passed() || len(h.Debug) != modules || h.Check.Strength == nil || len(h.Check.Strength.Survived)+len(h.Check.Strength.Inconclusive) != 0 || len(h.Criteria) == 0 || coldHash(t, filepath.Join(work, project, workspace.SuitePath)) != frozen {
 		t.Fatal("missing evidence")
 	}
 	for _, c := range h.Criteria {

@@ -75,16 +75,26 @@ func TestManagedSummaryExcludesFrozenGoal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if turn.NeedsSummary() {
+	if turn.History() != "" {
 		t.Error("nothing to compress before the first tool")
 	}
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 40; i++ {
 		if err := turn.RecordTool("read_file x", strings.Repeat("证", 700)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !turn.NeedsSummary() {
-		t.Error("missed history threshold")
+	if err := turn.Finish("end", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(turn.History(), strings.Repeat("证", 700)) != 40 || strings.Contains(turn.History(), "需求 · ") {
+		t.Error("archival compacted evidence or repeated the frozen goal")
+	}
+	next, err := s.BeginManaged("s", "a", "next", nil, []string{turn.Head()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(next.History(), strings.Repeat("需求", 6000)) || strings.Count(next.History(), strings.Repeat("证", 700)) != 40 {
+		t.Error("missing raw parent history")
 	}
 }
 

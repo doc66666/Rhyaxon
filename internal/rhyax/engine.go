@@ -24,9 +24,15 @@ type Model interface {
 }
 
 type Input struct {
-	fastWriter                             bool
-	Network, Health                        string
-	needsSummary                           func() bool
+	contextOverride int
+	patrol          *operationPatrol
+	Simple          bool
+	fastWriter      bool
+	Network, Health string
+
+	onProgress                             func()
+	compactRecent                          func(string, []string) (string, error)
+	lastTool                               *toolObservation
 	debugInProgress                        func() bool
 	evidence                               bool
 	Unsandboxed                            bool
@@ -42,6 +48,7 @@ type Input struct {
 	MultiProject                           bool
 	DebugModule                            string
 	Acceptance                             bool
+	dispatchOnly                           bool
 	Step                                   string
 	Targets                                []string
 	Snapshots                              []string
@@ -60,7 +67,7 @@ type job struct {
 	debugFailed           bool
 	debugReceipt          string
 	reworkMerge           bool
-	designWatch           *time.Timer
+	idleWatch             *time.Timer
 	preflight             bool
 	reviewFailure         string
 	repeatedCases         []TestSpec
@@ -71,6 +78,8 @@ type job struct {
 	inspectFiles, missing []string
 	ownedModules          []string
 	chatLog               continuation
+	completedText         string
+	lastTool              toolObservation
 	parked                bool
 	dispute               string
 	teamVersion           int
@@ -108,6 +117,7 @@ type job struct {
 // Only a bounded number of actual inference calls exist, regardless of how many
 // sessions, pending messages and suspended actors the manager is tracking.
 type Engine struct {
+	rounds          map[roundKey]roundTranscript
 	network, health string
 	patrol          time.Time
 	lastFallback    int
@@ -283,6 +293,7 @@ func (e *Engine) commit() error {
 		return fmt.Errorf("保存本地状态失败: %w", err)
 	}
 	e.view = data
+	e.pruneTranscripts(time.Now())
 	e.console = nil
 	close(e.changed)
 	e.changed = make(chan struct{})
@@ -344,6 +355,7 @@ func (e *Engine) Close() {
 		close(e.quit)
 	}
 	e.stopped = true
+	clear(e.rounds)
 	for _, j := range e.running {
 		j.cancel()
 	}
@@ -459,7 +471,7 @@ func (e *Engine) schedule() error {
 		pendingDelivery := e.needsDelivery(t)
 		if a := r.Acceptance; a != nil && a.Auto && r.Round > 0 && r.Phase == "review" && !pendingDelivery && a.Latest.Passed() && !r.needsDebugRepair() {
 			strength := a.Latest.Strength
-			if strength == nil || strength.ProbeVersion != workspace.CurrentProbeVersion || a.ChallengeFor != len(e.requirements(t)) || a.Probe != nil || a.Draft != "" {
+			if strength == nil || strength.ProbeVersion != workspace.CurrentProbeVersion || a.needsExtraCases(e.requirements(t)) || a.Probe != nil || a.Draft != "" {
 				r.Phase = "verify"
 			} else if len(strength.Survived)+len(strength.Inconclusive) > 0 {
 				e.blockRelay(t, "仍有反例待核实，未标记完成")
@@ -555,6 +567,10 @@ func (e *Engine) schedule() error {
 				anyText(a.Goal, "暂存", "调回", "调取", "载入", "找回", e.recallDay) {
 				excerpt = e.recalledContext(a.Goal)
 			}
+			if a.Error != "" && a.Relay == "" {
+				excerpt += "\n正在恢复暂停的工作。先核对上次记录和最新文件，接着未完成部分执行。不要重放已完成的操作或重新使用审批。"
+				a.Error = ""
+			}
 			step := ""
 			role := "execute"
 			if a.Advisory {
@@ -613,6 +629,8 @@ func (e *Engine) schedule() error {
 			}
 			launch = append(launch, &job{key: a.ID, epoch: a.Epoch, session: x.ID, parents: parents, reworkMerge: merge, tags: a.Tags, images: a.Images, timer: a.Timer != "", goDir: goDir, modules: modules, initialProject: initialProject, scope: scope, ownedModules: owned,
 				input: Input{Role: role, Home: home, Space: scope.describe(), TaskID: a.Relay, Lead: lead, Goal: a.Goal, Step: step, Workspace: e.state.Workspace, Quote: x.exchange(a.Quote), Preference: pref, Output: a.ID, Context: excerpt, MultiProject: len(modules) > 0}})
+			project := e.project(a.Relay)
+			launch[len(launch)-1].input.Simple = a.Timer == "" && (project == nil || project.Relay.Simple)
 			launch[len(launch)-1].input.Unsandboxed = a.Unsandboxed || scope != nil && scope.Unsandboxed
 			if len(owned) == 1 && !scope.Unsandboxed {
 				launch[len(launch)-1].input.DebugModule = owned[0]
@@ -646,6 +664,10 @@ func (e *Engine) schedule() error {
 		}
 	}
 	for _, j := range launch {
+		if m, ok := e.model.(*ChatModel); ok {
+			j.input.contextOverride = e.state.ContextWindows[m.windowKey()]
+		}
+		e.takeTranscript(j)
 		timeout := 90 * time.Second
 		if j.verify != nil {
 			timeout = 150 * time.Second
@@ -660,7 +682,14 @@ func (e *Engine) schedule() error {
 			timeout = 10 * time.Minute
 		}
 		if j.verify != nil && j.verify.design {
-			j.startDesignWatch(context.Background(), designIdle)
+			j.startIdleWatch(context.Background(), designIdle)
+		} else if j.input.Simple && !j.review && (j.input.Role == "execute" || j.input.Role == "member") {
+			j.startIdleWatch(context.Background(), timeout)
+			j.input.onProgress = func() {
+				if j.ctx.Err() == nil {
+					j.idleWatch.Reset(timeout)
+				}
+			}
 		} else {
 			j.ctx, j.cancel = context.WithTimeout(context.Background(), timeout)
 		}
@@ -704,7 +733,8 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 			}
 			if !rules.OK {
 				j.contradiction = clip(workspace.Redact(rules.Problem), 430)
-				return "", nil
+				// Preserve the diagnostic through run's empty-response guard.
+				return j.contradiction, nil
 			}
 		}
 		if in.Inspect && e.space != nil {
@@ -763,22 +793,25 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		}
 		e.mu.Unlock()
 	}
-	in.needsSummary = t.NeedsSummary
 	if in.MultiProject && j.scope != nil && !j.scope.Unsandboxed {
 		in.debugInProgress = j.debugInProgress
 	}
-	in.Compact = func(summary string) (string, error) {
-		if err := t.Compact(workspace.Redact(summary)); err != nil {
+	in.compactRecent = func(summary string, live []string) (string, error) {
+		history, err := t.CompactRetaining(workspace.Redact(summary), live)
+		if err != nil {
 			return "", err
 		}
-		return t.History() + j.projectChecklist() + j.debugReceipt, nil
+		return history + j.projectChecklist() + j.debugReceipt, nil
 	}
+	in.Compact = func(summary string) (string, error) { return in.compactRecent(summary, nil) }
 	if e.space != nil {
 		if j.initialProject && j.scope == nil {
 			in.ReadyToVerify = j.initialSourcesWritten
 		}
 		in.evidence = true
+		in.lastTool = &j.lastTool
 		in.Tool = func(ctx context.Context, f functionCall) (string, error) {
+			j.lastTool = toolObservation{}
 			if f.Name == "suggest_preference" {
 				var request struct{ Text string }
 				if json.Unmarshal([]byte(f.Arguments), &request) != nil || strings.TrimSpace(request.Text) == "" {
@@ -809,7 +842,10 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 				body = err.Error()
 			}
 			var fields struct{ Path string }
-			if json.Unmarshal([]byte(f.Arguments), &fields) == nil && fields.Path != "" {
+			if j.lastTool.path != "" {
+				// Use identical evidence labels for task-relative and mounted paths.
+				label += " " + j.lastTool.path
+			} else if json.Unmarshal([]byte(f.Arguments), &fields) == nil && fields.Path != "" {
 				label += " " + clip(fields.Path, 160)
 			}
 			if _, direct := directTool(in.Goal); direct && len(in.Images) == 0 {
@@ -818,16 +854,22 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 					body = "本机操作失败"
 				}
 			}
-			if saveErr := t.RecordTool(workspace.Redact(label), workspace.Redact(body)); saveErr != nil {
+			id, saveErr := t.RecordToolID(workspace.Redact(label), workspace.Redact(body))
+			if saveErr != nil {
 				return "", saveErr
 			}
+			j.lastTool.id = id
 			if in.debugInProgress != nil && err == nil {
 				j.noteDebug(f, text)
 			}
 			return text, err
 		}
 	}
+	in.monitorOperations()
 	result, err := e.executeTurn(j, in)
+	if err == nil && in.patrol != nil && in.patrol.paused {
+		err = errStalled
+	}
 	if in.Quote != nil {
 		// Already sent with its original message roles. Store it once for
 		// future invocations, never twice in the current model input.
@@ -852,27 +894,27 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		stage = "scheduled"
 	}
 	record := workspace.Redact(result)
+	if _, direct := directTool(in.Goal); err == nil && !direct && in.Simple && declaresIncomplete(result) {
+		err = errIncompleteWork
+	}
 	if err != nil {
 		stage = "interrupted"
 		record = ""
+		if errors.Is(err, errIncompleteWork) {
+			record = workspace.Redact(result)
+		}
 	}
 	if _, direct := directTool(in.Goal); direct && len(in.Images) == 0 && err == nil {
 		stage = "local"
 		record = "本机操作完成"
 	}
-	if stage == "end" && t.NeedsSummary() {
-		if model, ok := e.model.(*ChatModel); ok {
-			in.Context = t.History()
-			summary, compErr := model.summarize(j.ctx, in, nil)
-			if compErr == nil {
-				if saveErr := t.Compact(summary); saveErr != nil {
-					return "", saveErr
-				}
-			}
-		}
-	}
+	// A Git checkpoint does not need a model request. Keep evidence intact
+	// even when this turn is not opened again.
 	if saveErr := t.Finish(stage, record); saveErr != nil {
 		return "", saveErr
+	}
+	if stage == "end" {
+		j.completedText = record
 	}
 	return result, err
 }
@@ -883,8 +925,12 @@ func (e *Engine) run(j *job) {
 	in := j.input
 	in.Usage = &Usage{}
 	result, err := e.infer(j, in)
-	if j.designWatch != nil && errors.Is(context.Cause(j.ctx), context.DeadlineExceeded) {
-		err = errors.New("当前验收设计步骤已连续 12 分钟未完成，保留现场")
+	if j.idleWatch != nil && errors.Is(context.Cause(j.ctx), context.DeadlineExceeded) {
+		if in.Simple {
+			err = errors.New("连续 10 分钟未取得新的操作进展，执行已停止，已有文件已保留")
+		} else {
+			err = errors.New("当前验收设计步骤已连续 12 分钟未完成，保留现场")
+		}
 	}
 	if err == nil {
 		err = j.ctx.Err()
@@ -973,7 +1019,22 @@ func (e *Engine) run(j *job) {
 			if err != nil {
 				a.Status = "failed"
 				a.Error = err.Error()
-				result = "这次没能完成，" + err.Error()
+				if a.Relay == "" && a.Timer == "" && resumable(err) {
+					a.Status = "paused"
+					switch {
+					case errors.Is(err, errIncompleteWork):
+						if strings.HasPrefix(result, "受本任务工具") || strings.Contains(result, "本轮工具预算已耗尽") {
+							result = "任务未完成，已有进度已保留。"
+						}
+						result += "\n工作已暂停，可以补充要求后恢复。"
+					case errors.Is(err, errModelOffline):
+						result = "模型连接暂未恢复。任务已暂停，已有进度已保留，网络恢复后可以继续。"
+					default:
+						result = err.Error()
+					}
+				} else {
+					result = "这次没能完成，" + err.Error()
+				}
 				if errors.Is(err, errDenied) {
 					a.Status = "cancelled"
 					result = "已停止，没有执行这项操作。"
@@ -983,6 +1044,9 @@ func (e *Engine) run(j *job) {
 				a.Result = clip(result, 300)
 			}
 			if t := e.project(a.Relay); t != nil {
+				if err == nil && j.turn != nil && !t.Relay.Paused {
+					e.keepTranscript(j, a.Revision, j.completedText)
+				}
 				e.roundFinished(t, a, result, err)
 			} else {
 				m := e.state.message(x, "assistant", result)

@@ -104,7 +104,12 @@ func TestInvitationRejectsTamperExpiryAndWrongUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	badDigest := *acc
-	badDigest.InvitationDigest = "00" + acc.InvitationDigest[2:]
+	// Always change a hex digit, even when the original starts with zero.
+	prefix := "0"
+	if acc.InvitationDigest[0] == '0' {
+		prefix = "1"
+	}
+	badDigest.InvitationDigest = prefix + acc.InvitationDigest[1:]
 	if _, err := a.CompleteInvitation(&badDigest); !errors.Is(err, c.ErrConflict) {
 		t.Fatalf("bad digest error = %v, want ErrConflict", err)
 	}
