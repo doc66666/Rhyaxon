@@ -16,19 +16,29 @@ var headingPattern = regexp.MustCompile(`^(\d+(?:\.\d+)*)\s+(.+)$`)
 // parseGuide splits Markdown into level-2 heading sections. Content before the
 // first heading (title and preamble) is not citable. A document without any
 // heading becomes one section located at "1".
+//
+// Repeated numeric headings get a stable suffix ("2.1", "2.1#2", ...) so every
+// section has a unique locator and citations resolve to the section that
+// actually matched; unique numbers remain unchanged. Headings with no body
+// text are skipped so every returned citation carries resolvable evidence.
 func parseGuide(data []byte) []Section {
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	lines := strings.Split(text, "\n")
 	var sections []Section
 	var cur *Section
 	var body []string
+	seen := map[string]int{}
+	sawHeading := false
 
 	flush := func() {
 		if cur == nil {
 			return
 		}
 		cur.Text = strings.TrimSpace(strings.Join(body, "\n"))
-		sections = append(sections, *cur)
+		if cur.Text != "" {
+			cur.Order = len(sections)
+			sections = append(sections, *cur)
+		}
 		cur = nil
 		body = nil
 	}
@@ -36,9 +46,14 @@ func parseGuide(data []byte) []Section {
 	for _, line := range lines {
 		if strings.HasPrefix(line, "## ") {
 			flush()
+			sawHeading = true
 			raw := strings.TrimSpace(strings.TrimPrefix(line, "## "))
-			location, heading := parseHeading(raw, len(sections)+1)
-			cur = &Section{Location: location, Heading: heading, Order: len(sections)}
+			location, heading := parseHeading(raw, len(seen)+1)
+			seen[location]++
+			if seen[location] > 1 {
+				location = fmt.Sprintf("%s#%d", location, seen[location])
+			}
+			cur = &Section{Location: location, Heading: heading}
 			continue
 		}
 		if cur != nil {
@@ -48,7 +63,13 @@ func parseGuide(data []byte) []Section {
 	flush()
 
 	if len(sections) == 0 {
+		if sawHeading {
+			return nil
+		}
 		body := strings.TrimSpace(text)
+		if body == "" {
+			return nil
+		}
 		return []Section{{Location: "1", Heading: "", Text: body, Order: 0}}
 	}
 	return sections

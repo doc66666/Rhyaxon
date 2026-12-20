@@ -252,15 +252,40 @@ func (s *Store) Manifest(ctx context.Context, p contracts.Principal) (Manifest, 
 	return m, nil
 }
 
-// cloneRevision makes a shallow copy with independent section/local-only
-// slices so callers cannot mutate stored state. Table and its maps are
-// immutable after parsing.
+// cloneRevision returns an independent copy: sections, local-only flags and
+// the parsed table (columns, rows, values and lookup indexes) are all copied,
+// so editing a preview returned by Index can never mutate stored revisions.
 func cloneRevision(rev *Revision) Revision {
 	out := *rev
 	out.Sections = append([]Section(nil), rev.Sections...)
 	out.LocalOnly = make(map[string]bool, len(rev.LocalOnly))
 	for k, v := range rev.LocalOnly {
 		out.LocalOnly[k] = v
+	}
+	out.Table = cloneTable(rev.Table)
+	return out
+}
+
+// cloneTable deep-copies a CSV table, including nested row values and indexes.
+func cloneTable(src *Table) *Table {
+	if src == nil {
+		return nil
+	}
+	out := &Table{
+		Columns:  append([]string(nil), src.Columns...),
+		Rows:     make([]Row, len(src.Rows)),
+		IDColumn: src.IDColumn,
+		idIndex:  make(map[string]int, len(src.idIndex)),
+		colIndex: make(map[string]int, len(src.colIndex)),
+	}
+	for i, row := range src.Rows {
+		out.Rows[i] = Row{ID: row.ID, Values: append([]string(nil), row.Values...)}
+	}
+	for k, v := range src.idIndex {
+		out.idIndex[k] = v
+	}
+	for k, v := range src.colIndex {
+		out.colIndex[k] = v
 	}
 	return out
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/doc66666/Rhyaxon/internal/contracts"
 )
@@ -142,7 +143,7 @@ func (s *Store) ResolveCitation(ctx context.Context, p contracts.Principal, c co
 	if !found {
 		return ResolvedCitation{}, contracts.ErrNotFound
 	}
-	if c.Excerpt == "" || !strings.Contains(sec.Text, c.Excerpt) {
+	if c.Excerpt == "" || !(strings.Contains(sec.Text, c.Excerpt) || strings.Contains(sec.Heading+"\n"+sec.Text, c.Excerpt)) {
 		return ResolvedCitation{}, contracts.ErrInvalid
 	}
 	return ResolvedCitation{
@@ -184,8 +185,7 @@ func citationFor(rev *Revision, sec Section, query map[string]int) contracts.Cit
 func excerptFor(sec Section, query map[string]int) string {
 	sentences := splitSentences(sec.Text)
 	if len(sentences) == 0 {
-		ex := strings.TrimSpace(sec.Text)
-		return capRunes(ex, maxExcerptRunes)
+		return windowExcerpt(strings.TrimSpace(sec.Text), query, maxExcerptRunes)
 	}
 	best := 0
 	bestScore := -1
@@ -197,13 +197,65 @@ func excerptFor(sec Section, query map[string]int) string {
 			best, bestScore, bestLen = i, sc, n
 		}
 	}
-	return capRunes(sentences[best], maxExcerptRunes)
+	// If only the heading matched, cite the heading itself as the excerpt so
+	// the returned evidence still contains the matched terms and resolves.
+	if bestScore == 0 && sec.Heading != "" && matchScore(query, tokenize(sec.Heading)) > 0 {
+		return windowExcerpt(sec.Heading, query, maxExcerptRunes)
+	}
+	return windowExcerpt(sentences[best], query, maxExcerptRunes)
 }
 
-func capRunes(s string, limit int) string {
-	r := []rune(s)
-	if len(r) <= limit {
-		return s
+// windowExcerpt returns at most limit runes of sentence. Long sentences are cut
+// around a matching query term so the excerpt contains the evidence that
+// matched; the result is always a substring of sentence.
+func windowExcerpt(sentence string, query map[string]int, limit int) string {
+	runes := []rune(sentence)
+	if len(runes) <= limit {
+		return sentence
 	}
-	return string(r[:limit])
+	starts := make(map[int]bool)
+	for term := range query {
+		if term == "" {
+			continue
+		}
+		offset := 0
+		for offset < len(sentence) {
+			idx := strings.Index(sentence[offset:], term)
+			if idx < 0 {
+				break
+			}
+			pos := offset + idx
+			runePos := utf8.RuneCountInString(sentence[:pos])
+			termRunes := utf8.RuneCountInString(term)
+			start := runePos - (limit-termRunes)/2
+			if start < 0 {
+				start = 0
+			}
+			if start+limit > len(runes) {
+				start = len(runes) - limit
+			}
+			if start < 0 {
+				start = 0
+			}
+			starts[start] = true
+			offset = pos + len(term)
+		}
+	}
+	if len(starts) == 0 {
+		return string(runes[:limit])
+	}
+	order := make([]int, 0, len(starts))
+	for start := range starts {
+		order = append(order, start)
+	}
+	sort.Ints(order)
+	bestStart := order[0]
+	bestScore := -1
+	for _, start := range order {
+		candidate := string(runes[start : start+limit])
+		if sc := matchScore(query, tokenize(candidate)); sc > bestScore {
+			bestStart, bestScore = start, sc
+		}
+	}
+	return string(runes[bestStart : bestStart+limit])
 }

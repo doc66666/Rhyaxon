@@ -92,6 +92,13 @@ func (s *Store) Export(ctx context.Context, p contracts.Principal, sel contracts
 
 // writeCSVLine writes one CSV record with minimal RFC 4180 quoting and LF.
 func writeCSVLine(buf *bytes.Buffer, fields []string) {
+	// A single empty field would otherwise serialize as a blank line, which
+	// encoding/csv skips on read. Quote it so a missing value survives a round
+	// trip (for example exporting only temp_c for S3, S4, S5 with S4 empty).
+	if len(fields) == 1 && fields[0] == "" {
+		buf.WriteString("\"\"\n")
+		return
+	}
 	for i, field := range fields {
 		if i > 0 {
 			buf.WriteByte(',')
