@@ -198,7 +198,7 @@ func TestProbeCatalogAndRevocation(t *testing.T) {
 	member.Audience = "member"
 	stranger := member
 	stranger.Node = "B/node"
-	cat := ct.ReadCatalog{Provider: s.probe}
+	cat := ct.ReadCatalog{Provider: s.probe, Now: func() time.Time { return s.clock }}
 	expiry := s.clock.Add(time.Minute)
 	if err := s.probe.ShareView(member, expiry); err != nil {
 		t.Fatal(err)
