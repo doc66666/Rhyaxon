@@ -1,10 +1,16 @@
 package learning
 
 import (
+	"context"
+	"fmt"
 	"math/rand"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"unicode"
+
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
 var reviewAlphabet = []rune("温度记录校准探头说明告警规则设备步骤其他苹果香蕉橘子")
@@ -187,6 +193,86 @@ func TestPropertyTokenize(t *testing.T) {
 					t.Fatalf("iteration %d: whitespace in token %q", i, term)
 				}
 			}
+		}
+	}
+}
+
+// TestPropertyMemoryRank checks ordering, duplicate-revision merging, limit and
+// Allowed-membership invariants of the local memory ranker over random inputs.
+func TestPropertyMemoryRank(t *testing.T) {
+	r := rand.New(rand.NewSource(20261224))
+	ranker := NewMemoryRanker()
+	type expected struct {
+		rev     string
+		score   int
+		updated int64
+	}
+	for iter := 0; iter < 300; iter++ {
+		n := 1 + r.Intn(40)
+		allowed := make([]c.MemoryCandidate, 0, n)
+		for i := 0; i < n; i++ {
+			rev := fmt.Sprintf("rev-%02d", r.Intn(12)) // deliberate duplicates
+			if r.Intn(10) == 0 {
+				rev = ""
+			}
+			allowed = append(allowed, c.MemoryCandidate{
+				Revision:        rev,
+				Title:           randomText(r, 10),
+				Tags:            []string{randomText(r, 4), randomText(r, 5)},
+				UpdatedUnixNano: int64(r.Intn(6)),
+			})
+		}
+		text := randomText(r, 8)
+		limit := r.Intn(6)
+		got, err := ranker.Rank(context.Background(), c.MemoryQuery{Scope: "project/p", Text: text, Allowed: allowed, Limit: limit})
+		if err != nil {
+			t.Fatalf("iteration %d: Rank: %v", iter, err)
+		}
+		if len(got) > limit {
+			t.Fatalf("iteration %d: len=%d > limit=%d", iter, len(got), limit)
+		}
+
+		// Independent recomputation using the same scoring primitives.
+		query := tokenize(expandMemoryAliases(text))
+		best := map[string]expected{}
+		if limit > 0 && len(query) > 0 {
+			for _, cand := range allowed {
+				if cand.Revision == "" {
+					continue
+				}
+				doc := cand.Title + "\n" + strings.Join(cand.Tags, " ")
+				score := matchScore(query, tokenize(expandMemoryAliases(doc)))
+				if score <= 0 {
+					continue
+				}
+				cur, ok := best[cand.Revision]
+				if !ok || score > cur.score || (score == cur.score && cand.UpdatedUnixNano > cur.updated) {
+					best[cand.Revision] = expected{cand.Revision, score, cand.UpdatedUnixNano}
+				}
+			}
+		}
+		exps := make([]expected, 0, len(best))
+		for _, e := range best {
+			exps = append(exps, e)
+		}
+		sort.SliceStable(exps, func(i, j int) bool {
+			if exps[i].score != exps[j].score {
+				return exps[i].score > exps[j].score
+			}
+			if exps[i].updated != exps[j].updated {
+				return exps[i].updated > exps[j].updated
+			}
+			return exps[i].rev < exps[j].rev
+		})
+		if len(exps) > limit {
+			exps = exps[:limit]
+		}
+		want := make([]string, len(exps))
+		for i, e := range exps {
+			want[i] = e.rev
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("iteration %d: got %v, want %v (text=%q limit=%d allowed=%+v)", iter, got, want, text, limit, allowed)
 		}
 	}
 }
