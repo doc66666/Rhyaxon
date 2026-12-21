@@ -312,7 +312,7 @@ func TestRestartKeepsDisputeAndMembershipUntilResume(t *testing.T) {
 	issue(t, e, Command{Op: "cancel", Target: id})
 }
 
-func TestFinalToolResultGetsOneReadOnlyReport(t *testing.T) {
+func TestChangingResultsOnIdenticalRequestsGetOneWarning(t *testing.T) {
 	for _, extraTool := range []bool{false, true} {
 		requests, effects := 0, 0
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -324,15 +324,20 @@ func TestFinalToolResultGetsOneReadOnlyReport(t *testing.T) {
 				t.Error(err)
 			}
 			requests++
-			if requests == 9 {
+			if requests == patrolInterval+1 {
 				n := len(body.Messages)
-				if len(body.Tools) != 0 || n < 2 || body.Messages[n-2].Content != "observed 8" {
-					t.Errorf("unexpected report input: %+v", body)
+				if len(body.Tools) == 0 || n < 2 || body.Messages[n-2].Content != "observed 48" || !strings.Contains(body.Messages[n-1].Content, "重复操作") {
+					t.Error("lost observation or warning")
 				}
 				if !extraTool {
 					fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"已核对"}}]}`)
 					return
 				}
+			}
+			if requests > patrolInterval*2 {
+				t.Error("unbounded polling")
+				w.WriteHeader(400)
+				return
 			}
 			fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call%d","type":"function","function":{"name":"read_file","arguments":"{}"}}]}}]}`, requests)
 		}))
@@ -345,14 +350,14 @@ func TestFinalToolResultGetsOneReadOnlyReport(t *testing.T) {
 			return fmt.Sprintf("observed %d", effects), nil
 		}})
 		s.Close()
-		if effects != 8 || requests != 9 || (err != nil) != extraTool || !extraTool && got != "已核对" {
-			t.Fatal("report changed action budget", got, err, requests, effects)
+		if extraTool && (effects != 96 || requests != 96 || err != errStalled) || !extraTool && (effects != 48 || requests != 49 || err != nil || got != "已核对") {
+			t.Fatal("warning or pause did not match the observed loop", got, err, requests, effects)
 		}
 	}
 }
 
 func TestLeadReasoningWire(t *testing.T) {
-	roles := []string{"design", "cases", "testgen", "spec-audit", "review", "arbitrate", "chat"}
+	roles := []string{"design", "repair-contract", "cases", "testgen", "spec-audit", "review", "arbitrate", "chat"}
 	var count int
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var data struct {

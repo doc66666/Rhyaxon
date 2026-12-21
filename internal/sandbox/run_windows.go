@@ -19,7 +19,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const Shell = "Windows cmd.exe /d /s /c，变量 %RHYAX_TASKS%、%RHYAX_HOME%、%TEMP%。直接调用 node 程序，避免使用 child_process、NUL 重定向或依赖上次命令的临时目录"
+const Shell = "Windows cmd.exe /d /s /c，无 PowerShell 或 Select-String。查文本用 search_text，读文件用 read_file。变量 %RHYAX_TASKS%、%RHYAX_HOME%、%TEMP%。直接调用 node 程序，避免使用 child_process、NUL 重定向或依赖上次命令的临时目录"
 const (
 	securityCapabilities = 0x20009
 	jobList              = 0x2000d

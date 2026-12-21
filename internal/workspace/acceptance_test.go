@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,5 +59,32 @@ func TestSkip(t *testing.T){t.Skip("no proof")}`)
 	check("pass", "fail")
 	if _, err := w.SnapshotGo("../"); err == nil {
 		t.Fatal("escaped project")
+	}
+}
+
+func TestDeliveryDetectsOrderSensitivityWithoutOverridingFailure(t *testing.T) {
+	w := local(t)
+	write := func(name, src string) {
+		if err := os.WriteFile(filepath.Join(w.Path(), name), []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("registry.go", "package registry\nvar used bool")
+	write("registry_test.go", `package registry
+import "testing"
+func TestRegister(t *testing.T){ used=true }
+func TestIndependent(t *testing.T){ if used {t.Fatal("duplicate")} }
+func TestBroken(t *testing.T){ t.Fatal("wrong result") }
+func TestMasked(t *testing.T){ if used {t.Fatal("duplicate")}; t.Fatal("stock mismatch") }
+`)
+	s, err := w.SnapshotGo(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.RunDelivery(t.Context())
+	if err != nil || v.Passed() || v.Test != "fail" || v.Build != "pass" || v.Digest != s.Digest ||
+		len(v.FailedTests) != 3 || len(v.Tests) != 1 || v.Tests[0] != "TestRegister" ||
+		len(v.PassedAlone) != 1 || v.PassedAlone[0] != "TestIndependent" || strings.Contains(v.Output, "stock mismatch") || !strings.Contains(v.IsolationLog, "stock mismatch") || strings.Contains(v.IsolationLog, "wrong result") {
+		t.Fatal(err, v)
 	}
 }

@@ -60,7 +60,7 @@ func TestDeepSeekWireAndLocalTool(t *testing.T) {
 			return
 		}
 		if data.Stream {
-			if data.Thinking.Type != "disabled" || data.Model != "deepseek-flash" || data.Effort != "" || len(data.Tools) != 3 || !strings.Contains(fmt.Sprint(data.Tools), "dispatch") {
+			if data.Thinking.Type != "disabled" || data.Model != "deepseek-flash" || data.Effort != "" || len(data.Tools) != 4 || !strings.Contains(fmt.Sprint(data.Tools), "inspect_runtime") || !strings.Contains(fmt.Sprint(data.Tools), "dispatch") {
 				t.Error("bad front routing")
 			}
 			w.Header().Set("Content-Type", "text/event-stream")

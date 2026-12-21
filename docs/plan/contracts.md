@@ -4,7 +4,7 @@
 
 **在自己的 `character1`、`character2`、`character3` 或 `character4` 分支运行。前三人的 PR 目标均为 `character4`。** [切换分支与交接条件](../../CONTRIBUTING.md)
 
-已提供 [Go 类型与接口](https://github.com/doc66666/Rhyaxon/tree/character4/internal/contracts)、[离线替身与测试](https://github.com/doc66666/Rhyaxon/tree/character4/internal/contracts/contracttest) 和[默认关闭的外部适配层](https://github.com/doc66666/Rhyaxon/blob/character4/internal/bridge/external.go)。业务代码只依赖 `github.com/doc66666/Rhyaxon/internal/contracts`，测试另引入其 `contracttest` 子包。Go 接口约束本机模块，JSON 约束可交换字段。2 负责网络编码，4 维护公共语义。当前没有新增 HTTP 入口，也未在 Rhyax 中挂载任何模块。
+已提供 [Go 类型与接口](../../internal/contracts)、[离线替身与测试](../../internal/contracts/contracttest) 和[只读能力目录](../../internal/bridge/catalog.go)。业务代码只依赖 `github.com/doc66666/Rhyaxon/internal/contracts`，测试另引入其 `contracttest` 子包。Go 接口约束本机模块，JSON 约束可交换字段。2 负责网络编码，4 维护公共语义。**本轮联调请先看[只读目录与群体记忆交接](handoff.md)**，涵盖资料检索、节点发现、模拟探头和撤销测试。
 
 ```sh
 go test -count=1 -v ./internal/contracts/... ./internal/bridge/...
@@ -65,7 +65,7 @@ go test -count=1 -v ./internal/contracts/... ./internal/bridge/...
 
 ## 不等依赖的第一轮联调
 
-**当前验证边界**　`ReadProvider` 返回预设结果，`ReadCatalog` 只转发模拟本机读取。`NewExecutor` 在内存计数，用 `StopNextAt` 模拟停在送达、接单或写后证据丢失。`bridge.External` 只做目标与请求形状校验，拒绝测试许可，未接入运行时。`Allow` 是测试布置操作，禁止由传入的请求自动调用。上文的生产策略、持久化与下表的真模块验收仍由各角色完成。
+**测试替身边界**　`contracttest.ReadProvider` 返回预设结果，`contracttest.ReadCatalog` 转发模拟本机读取。`NewExecutor` 在内存计数，用 `StopNextAt` 模拟停在送达、接单或写后证据丢失。测试替身的 `Allow` 只能由测试布置，禁止由传入请求自动调用。宿主使用 `bridge.ReadCatalog` 挂载读能力，文件接收走独立的 `bridge.Inbox` 与 `bridge.External`，不会从目录直接执行写入。
 
 使用 [exchange.json](lab/exchange.json)。每个用例用干净存储和给定假时钟开始。测试替身事先建立双方身份、接单意愿和一条只允许导入指定文件的模拟授权。`fixture-only` 在真实路径上必须拒绝。`receipts` 只计成功写入回执。CSV 使用 UTF-8 无 BOM、LF 换行、末行也有 LF，再计算字节数和 SHA-256。
 

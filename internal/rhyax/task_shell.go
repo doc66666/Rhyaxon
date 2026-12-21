@@ -113,6 +113,7 @@ func (e *Engine) taskShell(ctx context.Context, j *job, call functionCall) (stri
 				continue
 			}
 			res.Output += "\n已写回 " + edit.Path
+			j.lastTool.wrote = true
 		}
 	}
 	e.mu.Lock()
@@ -122,6 +123,9 @@ func (e *Engine) taskShell(ctx context.Context, j *job, call functionCall) (stri
 		return "", context.Canceled
 	}
 	if r == nil {
+		if j.input.Simple && !j.review && (strings.Contains(body, "拒绝访问。") || strings.Contains(strings.ToLower(body), "access is denied.")) {
+			res.Output += "\n命令输出含访问拒绝。不要假定前面的步骤成功。请使用独立文件工具读写，编译或测试只执行一条命令，不重定向、不拼接。"
+		}
 		return res.Output, err
 	}
 	if j.review && !check.Probe {

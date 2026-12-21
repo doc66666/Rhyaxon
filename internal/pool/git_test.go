@@ -1,9 +1,102 @@
 package pool
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestReworkImportsReceiptsAndLazyEvidenceOnce(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(err)
+	head := func(scope, actor, stage string) *Turn {
+		x, err := s.BeginManaged(scope, actor, "private "+actor, nil, nil)
+		must(err)
+		must(x.RecordTool("read_file "+actor, strings.Repeat("v", 800)+"-detail-"+actor))
+		if actor == "B" {
+			must(x.Compact("dependency summary"))
+		}
+		must(x.Finish(stage, "delivery "+actor))
+		return x
+	}
+	a, b, c := head("s", "A", "end"), head("s", "B", "end"), head("s", "C", "end")
+	outside, stopped := head("other", "D", "end"), head("s", "E", "interrupted")
+	deps := []string{outside.Head(), b.Head(), b.Head(), stopped.Head(), c.Head(), a.Head()}
+	parents := s.ReworkParents("s", a.Head(), deps)
+	if !slices.Equal(parents, []string{a.Head(), b.Head(), c.Head()}) {
+		t.Fatal(parents)
+	}
+	merged, err := s.BeginRework("s", "A", "repair", nil, parents)
+	must(err)
+	for _, branch := range []*Turn{b, c} {
+		h := merged.History()
+		actor := branch.version.Actor
+		if !strings.Contains(h, "delivery "+actor) || strings.Contains(h, "private "+actor) || strings.Contains(h, "-detail-"+actor) || !strings.Contains(h, branch.Head()) {
+			t.Fatal("wrong receipt projection")
+		}
+	}
+	if !strings.Contains(merged.History(), "private A") {
+		t.Fatal("own history missing")
+	}
+	must(merged.Compact("repaired"))
+	must(merged.Finish("end", "fixed"))
+	s, err = Open(dir)
+	must(err)
+	if got := s.ReworkParents("s", merged.Head(), deps); !slices.Equal(got, []string{merged.Head()}) {
+		t.Fatal("duplicate ancestry", got)
+	}
+	next, err := s.BeginManaged("s", "A", "follow-up", nil, []string{merged.Head()})
+	must(err)
+	for _, branch := range []*Turn{b, c} {
+		body, err := next.Evidence(branch.version.Run+"-2", 0)
+		must(err)
+		if !strings.Contains(body, "-detail-"+branch.version.Actor) {
+			t.Fatal("lost evidence")
+		}
+	}
+	if _, err := next.Evidence(outside.version.Run+"-2", 0); err == nil {
+		t.Fatal("foreign evidence")
+	}
+}
+
+func TestManagedSummaryExcludesFrozenGoal(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, err := s.BeginManaged("s", "a", strings.Repeat("需求", 6000), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turn.History() != "" {
+		t.Error("nothing to compress before the first tool")
+	}
+	for i := 0; i < 40; i++ {
+		if err := turn.RecordTool("read_file x", strings.Repeat("证", 700)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := turn.Finish("end", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(turn.History(), strings.Repeat("证", 700)) != 40 || strings.Contains(turn.History(), "需求 · ") {
+		t.Error("archival compacted evidence or repeated the frozen goal")
+	}
+	next, err := s.BeginManaged("s", "a", "next", nil, []string{turn.Head()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(next.History(), strings.Repeat("需求", 6000)) || strings.Count(next.History(), strings.Repeat("证", 700)) != 40 {
+		t.Error("missing raw parent history")
+	}
+}
 
 func TestForkMergeCompressAndReload(t *testing.T) {
 	dir := t.TempDir()

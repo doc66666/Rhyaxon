@@ -4,23 +4,34 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/doc66666/Rhyaxon/internal/redact"
 )
 
 // The ordinary prompt gets a bounded preview. A compression checkpoint
 // retains the payload once, with only a typed pointer in later snapshots.
 func (t *Turn) RecordTool(label, body string) error {
+	_, err := t.RecordToolID(label, body)
+	return err
+}
+
+// RecordToolID binds a provider-independent evidence block to one observation.
+// The opaque handle is the only link needed when retaining a live tool pair.
+func (t *Turn) RecordToolID(label, body string) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.finished {
-		return errors.New("调用已结束")
+		return "", errors.New("调用已结束")
 	}
+	label, body = redact.Text(label), redact.Text(body)
 	preview := clip(body, 700)
 	if preview != body {
 		preview += "（仅预览，完整工具结果可用 read_evidence 回读）"
 	}
 	t.append(label + " · " + preview)
-	t.blocks[len(t.blocks)-1].Body = body
-	return t.limit()
+	b := &t.blocks[len(t.blocks)-1]
+	b.Body = body
+	return b.ID, t.limit()
 }
 
 func mergeRefs(a, b []Reference) []Reference {

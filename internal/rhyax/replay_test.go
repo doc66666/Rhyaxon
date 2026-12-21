@@ -117,16 +117,26 @@ func TestReplayAutonomy(t *testing.T) {
 		t.Logf("replayed %d owner tests in %d modules", count, len(job.modules))
 	}
 	if want.Strength != nil {
-		probes, err := snap.Challenge(t.Context(), got)
+		probes, err := snap.ReplayChallenge(t.Context(), got, want.Strength.ProbeVersion)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, label := range probes.Killed {
 			t.Log(label, probes.DetectedBy[label])
 		}
-		if !slices.Equal(want.Strength.Killed, probes.Killed) || len(probes.Survived)+len(probes.Inconclusive) > 0 {
+		if !slices.Equal(want.Strength.Killed, probes.Killed) || want.Strength.Truncated != probes.Truncated || len(probes.Survived)+len(probes.Inconclusive) > 0 {
 			t.Fatal("counterexample result changed or incomplete", probes)
 		}
 		t.Logf("confirmed %d detected faults, sample limited=%v", len(probes.Killed), probes.Truncated)
+		if os.Getenv("RHYAX_EXPANDED_PROBES") == "1" && want.Strength.ProbeVersion != workspace.CurrentProbeVersion {
+			latest, err := snap.Challenge(t.Context(), got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("expanded v%d detected=%v survived=%v inconclusive=%v truncated=%t", latest.ProbeVersion, latest.DetectedBy, latest.Survived, latest.Inconclusive, latest.Truncated)
+			if len(latest.Survived)+len(latest.Inconclusive) > 0 {
+				t.Error("expanded probe set exposed an acceptance gap")
+			}
+		}
 	}
 }

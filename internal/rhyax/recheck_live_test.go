@@ -21,7 +21,8 @@ func TestLiveRecheckPaused(t *testing.T) {
 	}
 	root, out := os.Getenv("RHYAX_REPLAY_DIR"), os.Getenv("RHYAX_REPLAY_OUT")
 	mesh := strings.HasPrefix(filepath.Base(root), "mesh-")
-	if (!mesh && !strings.HasPrefix(filepath.Base(root), "raillate-")) || out == "" {
+	retry := strings.HasPrefix(filepath.Base(root), "resume-")
+	if (!mesh && !retry && !strings.HasPrefix(filepath.Base(root), "raillate-")) || out == "" {
 		t.Fatal("expected stopped rail or mesh trial")
 	}
 	check := func(err error) {
@@ -38,8 +39,34 @@ func TestLiveRecheckPaused(t *testing.T) {
 	}
 	tm := s.Timers[0]
 	r := tm.Relay
-	if r == nil || !r.Paused || r.Phase != "verify" || r.Acceptance == nil || !r.Acceptance.Auto || (!mesh && !r.Acceptance.Latest.Passed()) || r.Acceptance.Dir != "project-M02" || r.Acceptance.Latest == nil || (mesh && tm.Goal != meshGoal) {
+	if retry {
+		if tm.Goal != basketGoal || r == nil || r.Phase != "review" || r.Reason != "初始协作约定无效" || r.Team == nil || !r.Team.member(s.Sessions[0].axon(r.Owner)) {
+			t.Fatal("expected a paused synthetic handoff")
+		}
+		mesh = true
+	}
+	basket := mesh && tm.Goal == basketGoal
+	// A stalled repair pauses in review, with the same failed verification
+	// on three consecutive receipts. Only allow this specific lab checkpoint.
+	stalled := mesh && r != nil && r.Phase == "review" && r.Reason == "连续三轮验收失败且交付内容未变化，已保留失败证据"
+	if stalled {
+		h := r.History
+		n := len(h)
+		stalled = n >= 3 && sameFailure(h[n-3], h[n-2]) && sameFailure(h[n-2], h[n-1])
+	}
+	if r == nil || !r.Paused || (r.Phase != "verify" && !stalled && !retry) || r.Acceptance == nil || !r.Acceptance.Auto || r.Acceptance.Latest == nil || (!mesh && !r.Acceptance.Latest.Passed()) || r.Acceptance.Dir != "project-M02" || (mesh && tm.Goal != meshGoal && tm.Goal != basketGoal) {
 		t.Fatal("only a paused verification of the synthetic project is supported")
+	}
+	if basket {
+		if len(r.Inbox) < 2 || len(r.Inbox) > len(basketChanges) {
+			t.Fatal("unexpected change count")
+		}
+		for i, id := range r.Inbox {
+			m := s.Sessions[0].messageByID(id)
+			if m == nil || m.Role != "user" || m.UpdateFor != tm.ID || m.Text != basketChanges[i] {
+				t.Fatal("unexpected change")
+			}
+		}
 	}
 	for _, m := range s.Sessions[0].Messages {
 		if m.Pending {
@@ -99,6 +126,9 @@ func TestLiveRecheckPaused(t *testing.T) {
 				}
 				if mesh {
 					final := m.Rounds[len(m.Rounds)-1]
+					if basket {
+						checkClauseEvidence(t, final.Criteria, basketGoal, basketChanges)
+					}
 					if len(final.Debug) != len(r.Acceptance.Plan.Modules) || debugIncomplete(final.Debug) || len(final.Criteria) == 0 {
 						t.Fatal("missing module or requirement evidence")
 					}
@@ -128,6 +158,11 @@ func TestLiveRecheckPaused(t *testing.T) {
 			t.Fatal("missing receipt")
 		}
 		active := current.Timers[0].Relay
+		if basket && !active.Paused && active.Phase == "verify" && active.Round == 2 && len(active.History) == 2 && len(active.Inbox) == 2 && len(current.Sessions[0].helpers(current.Timers[0])) == 0 {
+			_, err := e.Send(Command{Op: "steer", Request: tm.ID, Text: basketChanges[2]})
+			check(err)
+			t.Log("remaining natural update 3 after delivery 2")
+		}
 		if mesh {
 			label := fmt.Sprintf("r%d %s %s", active.Round, active.Phase, active.Acceptance.Progress)
 			if stage != label {

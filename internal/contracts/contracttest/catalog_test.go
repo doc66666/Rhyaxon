@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	ct "github.com/doc66666/Rhyaxon/internal/contracts/contracttest"
@@ -20,7 +21,7 @@ func TestLearningEvidenceAndExport(t *testing.T) {
 	l := ct.Load(t)
 	req := l.ReadRequest("learning.search", l.Query)
 	provider := &ct.ReadProvider{Item: l.Capability(req.Capability), Owner: l.Owner, Reply: l.SearchResult}
-	catalog := ct.ReadCatalog{Provider: provider}
+	catalog := ct.ReadCatalog{Provider: provider, Now: func() time.Time { return l.Clock }}
 	got, err := catalog.Propose(t.Context(), l.Owner, req)
 	if err != nil || got.Pending != nil || got.Result == nil || len(got.Result.Sources) != 2 {
 		t.Fatal(got, err)
@@ -58,7 +59,7 @@ func TestDeviceViewsAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe := &ct.ReadProvider{Item: l.Capability(req.Capability), Owner: l.Owner, Viewer: viewer, Reply: c.Result{Data: data}}
-	catalog := ct.ReadCatalog{Provider: probe}
+	catalog := ct.ReadCatalog{Provider: probe, Now: func() time.Time { return l.Clock }}
 	got, err := catalog.Propose(ctx, l.Owner, req)
 	if err != nil || got.Result == nil {
 		t.Fatal(got, err)

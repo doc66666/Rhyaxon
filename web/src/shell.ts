@@ -1,0 +1,1000 @@
+import type { State } from "./app"
+import { icon, windowStack } from "./art"
+import {
+  call,
+  connectWorkspace,
+  esc,
+  flowKey,
+  graph,
+  offerFile,
+  phaseIcon,
+  openFlow,
+  receiveFile,
+  revokeShare,
+  showStation,
+  stationView,
+  title,
+} from "./station"
+import type { Peer, View } from "./station"
+import { collaboration } from "./partners"
+import type { Entry } from "./partners"
+import { avatar, baseName, button as btn, bytes, el, empty, nickname, patch, when } from "./ui"
+import { Studio, saveFile } from "./studio"
+
+type Room = { kind: "local" } | { kind: "nodes" | "direct"; peer: string }
+const tabs = [
+  ["tasks", "graph", "任务流程"],
+  ["network", "nodes", "网络拓扑"],
+  ["memory", "pool", "群体记忆"],
+  ["inbox", "bell", "待处理"],
+  ["results", "folder", "任务成果"],
+  ["transfers", "transfer", "文件传输"],
+]
+const item = (name: string, sub: string) =>
+  `<span class="caption"><b>${esc(name)}</b><small>${esc(sub)}</small></span>`
+const live = (ok: boolean) => `<i class="alive ${ok ? "online" : ""}"></i>`
+const note = (s: string) => `<p class="subtle">${esc(s)}</p>`
+const tag = (name: string) => `<span class="portrait">${esc(Array.from(name)[0] || "人")}</span>`
+const line = `<span class="spacer"></span>`
+const row = (op: string, key: string, name: string, sub: string, glyph = "right") =>
+  btn(op, key, item(name, sub) + icon(glyph), "listing")
+export const studio = new Studio()
+export function createShell(actions: {
+  notify: (v: unknown) => void
+  run: (op: string, id: string) => Promise<void>
+  reveal: (id: string) => void
+}) {
+  const port = collaboration()
+  const shell = el("shell")
+  let state: State | undefined
+  let scope = "own",
+    room: Room = { kind: "local" },
+    second = "",
+    selected = "",
+    tab = "tasks"
+  let pinnedTask = false
+  let dockTouched = false
+  let mapScope = "own",
+    mapNode = "",
+    graphSig = "",
+    lastRoom = ""
+  let local: MediaStream | undefined,
+    enlarged = "",
+    busyDM = false
+  let capabilities: string[] = []
+  const drafts = new Map<string, string>()
+  const screenDialog = el("bigScreen") as HTMLDialogElement
+  const showPeer = () => (room.kind === "local" ? "" : room.peer)
+  const localName = () => stationView().device?.node || "local"
+  const label = (node: string) => (node === "local" ? "本机" : nickname(node))
+  const own = (p: Peer) => !!p.subject && p.subject === stationView().device?.resources.subject
+  const available = (x: string) => stationView().peers.find((p) => p.node === x)
+  const allowedPeers = (group: string) =>
+    stationView().peers.filter((p) => own(p) === (group === "own"))
+  const offers = () => stationView().offers.filter((x) => Date.parse(x.share.expires) > Date.now())
+  const grants = () =>
+    stationView().device?.shares.filter((s) => Date.parse(s.expires) > Date.now()) ?? []
+  const views = () =>
+    stationView().views.filter((v) => !v.share || Date.parse(v.share.expires) > Date.now())
+  const nameFor = (v: View) => {
+    if (v.plan) return v.plan.goal
+    const id = v.flow.taskId
+    return v.peer
+      ? id
+      : state?.timers?.find((t) => t.id === id)?.goal ||
+          state?.tasks?.find((t) => t.request === id)?.goal ||
+          state?.messages?.find((m) => m.id === id)?.text ||
+          id
+  }
+  function channels() {
+    const { device } = stationView(),
+      ownGroup = scope === "own"
+    const peers = allowedPeers(scope)
+    el("scope")
+      .querySelectorAll<HTMLElement>("button")
+      .forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === scope)))
+    const self = btn(
+      "local",
+      "",
+      avatar(localName()) + item("Rhyax", "与本机对话"),
+      "channel" + (room.kind === "local" ? " current" : ""),
+    )
+    const list = peers
+      .map((p) => {
+        const n = p.node
+        const paired = `<span class="paired">${avatar(localName())}${avatar(n)}</span>`
+        const busy = views().filter((v) => v.peer === n).length
+        return btn(
+          "nodes",
+          n,
+          paired +
+            `<span class="caption"><b>${esc(label(localName()))} ${icon("sync")} ${esc(label(n))}</b><small>${live(p.online)}${p.online ? (busy ? busy + " 项共享任务" : "在线") : "离线"}</small></span>`,
+          "channel" +
+            (room.kind === "nodes" && n === room.peer ? " current" : second === n ? " secondary" : ""),
+          localName() + " ↔ " + n,
+        )
+      })
+      .join("")
+    const people = peers
+      .map((p) =>
+        btn(
+          "direct",
+          p.node,
+          tag(p.subject || p.node) + item(p.subject || "已配对设备", p.node),
+          "channel" + (room.kind === "direct" && room.peer === p.node ? " current" : ""),
+          p.node,
+        ),
+      )
+      .join("")
+    patch(
+      "channelsList",
+      (ownGroup ? self : `<div class="railLabel">联系人</div>` + people) +
+        `<div class="railLabel">${ownGroup ? "节点对话" : "跨网节点"}${line}<small>${peers.length}</small></div>` +
+        (list ||
+          note(!device ? "正在获取设备…" : device.enabled ? "暂无已配对设备" : "当前为本机独立运行")) +
+        btn("pair", "", icon("plus") + "连接与授权", "connect") +
+        (device?.enabled ? btn("plans", "", icon("graph") + "司南计划", "connect") : ""),
+    )
+    patch(
+      "identity",
+      icon("pc") +
+        item(label(localName()), device?.enabled ? "已连接子网" : "设备资源") +
+        icon("right"),
+    )
+  }
+  function entries(kind: "direct" | "nodes", peer: string) {
+    return port.messages?.({ kind, peer }) ?? []
+  }
+  function exchanges(node: string) {
+    const explicit = entries("nodes", node)
+    const stream: Entry[] = [...explicit]
+    // Only authenticated shared task annotations belong to this connection.
+    // Internal scheduling events and other people's sessions never appear here.
+    for (const v of views()) {
+      if (
+        v.peer !== node &&
+        (v.peer ||
+          !grants().some((g) => g.kind === "task" && g.peer === node && g.task === v.flow.taskId))
+      )
+        continue
+      for (const m of v.flow.marks ?? []) {
+        // Owners sign as their subject. The bridge attributes a delegated mark
+        // to peer/<node>, even if both devices have the same subject.
+        const self = v.peer ? "peer/" + localName() : stationView().device?.resources.subject
+        const other = v.peer ? available(node)?.subject : "peer/" + node
+        if (m.author !== self && m.author !== other) continue
+        const mine = m.author === self
+        const kind = m.kind === "guide" ? "引导" : m.kind === "mark" ? "标记" : "批注"
+        stream.push({
+          id: flowKey(v),
+          at: m.at,
+          from: label(mine ? localName() : node) + " · " + kind,
+          mine,
+          text: m.text || "标记了步骤",
+          task: v.flow.taskId,
+        })
+      }
+    }
+    return stream.sort((a, b) => a.at - b.at)
+  }
+  function messages(kind: "direct" | "nodes", peer: string) {
+    const list = kind === "nodes" ? exchanges(peer) : entries(kind, peer)
+    return (
+      list
+        .map((m) => {
+          const flow = views().find(
+            (v) => v.flow.taskId === m.task && (flowKey(v) === m.id || v.peer === peer),
+          )
+          const ref = m.task
+            ? flow
+              ? btn("task", flowKey(flow), icon("graph") + esc(nameFor(flow)), "taskRef")
+              : `<small>${esc(m.task)}</small>`
+            : ""
+          const files =
+            m.attachments
+              ?.map((f) =>
+                btn(
+                  "attachment",
+                  JSON.stringify([kind, peer, f.id]),
+                  icon("file") + esc(f.name) + " · " + bytes(f.bytes),
+                  "sharedFile",
+                ),
+              )
+              .join("") || ""
+          return `<div class="exchange ${m.mine ? "sent" : ""}">${kind === "nodes" ? avatar(m.mine ? localName() : peer) : tag(m.from)}<div><small>${esc(m.from)}　${when(m.at)}</small><div class="bubble">${ref}${esc(m.text)}${files}</div></div></div>`
+        })
+        .join("") ||
+      empty(
+        kind === "nodes"
+          ? "暂无可见交接。已授权的任务批注会显示在这里。"
+          : port.messages
+            ? "还没有消息"
+            : "私聊服务尚未接入，可向这台设备共享文件。",
+        kind === "nodes" ? "sync" : "people",
+      )
+    )
+  }
+  function conversations(): void {
+    const id = showPeer(),
+      ownRoom = room.kind === "local",
+      pair = room.kind === "nodes",
+      person = room.kind === "direct"
+    const changed = lastRoom !== JSON.stringify([room, second])
+    lastRoom = JSON.stringify([room, second])
+    if (id && !available(id)) {
+      room = { kind: "local" }
+      second = ""
+      lastRoom = ""
+      return conversationsLocal()
+    }
+    el("local").hidden = !ownRoom
+    el("channelsView").hidden = !pair
+    el("privateRoom").hidden = !person
+    const split =
+      pair && stationView().peers.length > 1
+        ? btn("split", "", icon("view") + (second ? "单窗" : "分屏"))
+        : ""
+    const caption = ownRoom
+      ? "本机对话"
+      : pair && !second
+        ? label(localName()) + "   ↔   " + label(id)
+        : pair
+          ? "节点对话"
+          : available(id)?.subject || id
+    patch(
+      "roomHead",
+      `<strong>${esc(caption)}</strong>${ownRoom ? "" : `<small>${pair ? icon("eye") + "只读" : "私聊 · " + esc(id)}</small>`}${line}${split}${btn("preview", "", icon("windows") + "预览", "", "打开本地文件预览")}`,
+    )
+    if (pair) {
+      const target = el("channelsView")
+      target.classList.toggle("split", !!second)
+      const ids = [id, second].filter(Boolean).sort()
+      const old = new Map(
+        Array.from(target.querySelectorAll<HTMLElement>(".scrollChat"), (b) => [
+          b.dataset.node,
+          b.scrollTop,
+        ]),
+      )
+      if (
+        patch(
+          "channelsView",
+          ids
+            .map(
+              (n) =>
+                `<section>${btn("focus", n, esc(label(localName())) + icon("sync") + esc(label(n)) + line + live(!!available(n)?.online), "pairHead" + (n === id ? " focused" : ""))}<div class="scrollChat" data-node="${esc(n)}">${messages("nodes", n)}</div></section>`,
+            )
+            .join(""),
+        )
+      )
+        target
+          .querySelectorAll<HTMLElement>(".scrollChat")
+          .forEach((b) => (b.scrollTop = old.get(b.dataset.node) ?? b.scrollHeight))
+    } else patch("channelsView", "")
+    if (person) {
+      if (changed) {
+        el("privateRoom").innerHTML =
+          `<div id="privateMessages" class="scrollChat"></div><div class="directComposer"><textarea aria-label="私聊消息" rows="2" placeholder="${port.send ? "发送私聊消息" : "文字私聊尚未接入"}" ${port.send ? "" : "disabled"}></textarea><div class="row">${btn("offer", id, icon("attach") + "共享图片、视频或文件")}${line}${port.send ? btn("sendDM", id, icon("send") + "发送") : ""}</div></div>`
+        const input = el("privateRoom").querySelector("textarea")!
+        input.value = drafts.get(id) || ""
+        input.oninput = () => drafts.set(id, input.value)
+      }
+      if (patch("privateMessages", messages("direct", id)))
+        el("privateMessages").scrollTop = el("privateMessages").scrollHeight
+    } else el("privateRoom").replaceChildren()
+  }
+  function conversationsLocal(): void {
+    scope = "own"
+    channels()
+    conversations()
+  }
+  function screenData(n: string) {
+    if (n === localName()) return local || stationView().capture
+    if (!offers().some((o) => o.peer === n && o.share.kind === "screen")) return
+    return stationView().frames.get(n)
+  }
+  function frame(host: HTMLElement, n: string) {
+    const data = screenData(n)
+    if (!data) {
+      host.replaceChildren()
+      return
+    }
+    if (typeof data === "string") {
+      const img = host.querySelector("img") ?? document.createElement("img")
+      const src = "data:image/jpeg;base64," + data
+      if (img.src !== src) img.src = src
+      img.alt = n
+      if (!img.isConnected) host.replaceChildren(img)
+    } else {
+      const v = host.querySelector("video") ?? document.createElement("video")
+      v.muted = v.autoplay = v.playsInline = true
+      if (!v.isConnected) host.replaceChildren(v)
+      if (v.srcObject !== data) v.srcObject = data
+    }
+  }
+  function sharedSchedule(peer: string) {
+    const list = port.schedules?.(peer)
+    const heading = `<div class="railLabel">${icon("clock")}定时任务</div>`
+    if (!list) return heading + note("对方未共享日程。")
+    return (
+      heading +
+      (list
+        .map((t) => {
+          const flow = t.task && views().find((v) => v.peer === peer && v.flow.taskId === t.task)
+          const next = t.paused ? "已暂停" : when(t.next)
+          return flow
+            ? row("task", flowKey(flow), t.title, next, "clock")
+            : `<div class="listing">${item(t.title, next)}</div>`
+        })
+        .join("") || note("暂无共享的定时任务。"))
+    )
+  }
+  function inspector() {
+    const n = showPeer(),
+      localRoom = !n,
+      ids = localRoom ? [localName()] : [localName(), n]
+    const grantsHere = offers().filter((o) => o.peer === n)
+    const direct = room.kind === "direct"
+    patch(
+      "screenTitle",
+      icon(direct ? "people" : "pc") +
+        (localRoom ? "本机桌面" : direct ? "协作方" : "桌面预览") +
+        line +
+        btn("dismiss", "", icon("close"), "mobileNav", "关闭侧栏"),
+    )
+    const screen = (id: string) => {
+      const self = id === localName()
+      const body = screenData(id)
+        ? btn(
+            "enlarge",
+            id,
+            `<span data-frame="${esc(id)}"></span>${icon("expand")}`,
+            "monitor",
+            "放大 " + id,
+          )
+        : self
+          ? btn("startLocal", "", windowStack + "<span>选择窗口预览</span>", "monitor chooseScreen")
+          : empty("对方未共享桌面", "lock")
+      const meta =
+        localRoom && !local && !screenData(id)
+          ? ""
+          : `<div class="railName">${esc(label(id))}${line}${self && local ? btn("stopLocal", "", "停止预览") : "<small>仅查看</small>"}</div>`
+      return meta + body
+    }
+    patch(
+      "monitors",
+      direct
+        ? `<div class="contact">${tag(available(n)?.subject || n)}${item(available(n)?.subject || n, n)}</div>`
+        : ids.map(screen).join(""),
+    )
+    el("monitors")
+      .querySelectorAll<HTMLElement>("[data-frame]")
+      .forEach((h) => frame(h, h.dataset.frame!))
+    if (screenDialog.open) {
+      if (!screenData(enlarged)) screenDialog.close()
+      else frame(screenDialog.querySelector("div")!, enlarged)
+    }
+    const timers = [...(state?.timers ?? [])].sort((a, b) => a.next - b.next)
+    patch(
+      "schedule",
+      localRoom
+        ? `<div class="railLabel">${icon("clock")}定时任务${line}${btn("timers", "", icon("right"), "", "管理定时任务")}</div>` +
+            (timers
+              .map((t) =>
+                row(
+                  t.relay ? "relay" : "timers",
+                  t.id,
+                  t.goal,
+                  t.relay?.paused ? "已暂停" : when(t.next) + " · " + t.when,
+                  "clock",
+                ),
+              )
+              .join("") || btn("timer", "", icon("plus") + "新建提醒", "createTimer"))
+        : (direct ? "" : sharedSchedule(n)) +
+            `<div class="railLabel">${icon("lock")}授权范围</div>` +
+            (grantsHere
+              .map((g) =>
+                row(
+                  g.share.kind === "task"
+                    ? "task"
+                    : g.share.kind === "profile"
+                      ? "resource"
+                      : g.share.kind === "screen"
+                        ? "enlarge"
+                        : g.share.kind === "plan"
+                          ? "plans"
+                          : "transfers",
+                  g.share.kind === "task" ? JSON.stringify([g.peer, g.share.task]) : g.peer,
+                  g.share.kind === "plan" ? (g.share.project ? "工程授权" : "计划授权") : title(g.share.kind),
+                  when(Date.parse(g.share.expires)) + " 到期",
+                ),
+              )
+              .join("") || note("暂无对方共享的内容")),
+    )
+    patch(
+      "quickLinks",
+      localRoom
+        ? btn("results", "", icon("folder") + "任务成果" + line + icon("right")) +
+            btn("transfers", "", icon("transfer") + "文件与传输" + line + icon("right"))
+        : btn("rights", n, icon("lock") + "管理授权") + btn("profile", n, icon("pc") + "设备资源"),
+    )
+  }
+
+  function taskPanel() {
+    const list = views().sort((a, b) => b.flow.updated - a.flow.updated)
+    const chosen = (pinnedTask && list.find((v) => flowKey(v) === selected)) || list[0]
+    if (!chosen) {
+      pinnedTask = false
+      graphSig = ""
+      return empty("发起任务后，这里会显示实时步骤与进度。", "graph")
+    }
+    selected = flowKey(chosen)
+    const f = chosen.flow
+    const rows = list
+      .map((v) =>
+        btn(
+          "task",
+          flowKey(v),
+          phaseIcon(v.flow.phase) +
+            item(nameFor(v), title(v.flow.phase) + " · " + label(v.peer || localName())),
+          "listing" + (flowKey(v) === selected ? " chosen" : ""),
+        ),
+      )
+      .join("")
+    return `<div class="boards"><div class="taskRail">${rows}</div><div class="mapBody"><div class="mapLabel"><b>${esc(nameFor(chosen))}</b><small>${chosen.plan ? "司南 · " + esc(title(f.phase)) : "第 " + f.round + " 轮"}</small>${line}${btn("details", selected, (chosen.plan ? "查看分工" : "详情与批注") + icon("right"))}</div><div id="miniGraph"></div></div></div>`
+  }
+  function network() {
+    const { device } = stationView(),
+      peers = allowedPeers(mapScope)
+    const cur = peers.find((p) => p.node === mapNode)
+    const target = cur?.node ?? localName()
+    const profile = cur
+      ? offers().find((g) => g.peer === target && g.share.kind === "profile")?.share.profile
+      : device?.resources
+    const chooser = `<div class="segments">${["我的子网", "用户网络"].map((v, i) => btn("map", i ? "people" : "own", v, mapScope === (i ? "people" : "own") ? "chosen" : "")).join("")}${line}${btn("pair", "", icon("lock") + "连接与授权")}</div>`
+    const hub = btn(
+      "node",
+      "",
+      avatar(localName()) + item(label(localName()), device?.enabled ? "本机" : "独立运行"),
+      "hub" + (!cur ? " chosen" : ""),
+    )
+    const points = peers
+      .map((p) =>
+        btn(
+          "node",
+          p.node,
+          avatar(p.node) +
+            item(
+              (p.subject && !own(p) ? p.subject + " · " : "") + label(p.node),
+              p.online
+                ? p.route === "direct"
+                  ? "直连"
+                  : p.route === "relay"
+                    ? "中继"
+                    : "在线"
+                : "离线",
+            ),
+          "hub" + (cur === p ? " chosen" : ""),
+        ),
+      )
+      .join("")
+    const desc = profile
+      ? [profile.os, profile.arch, profile.cpu + " 线程", "空闲 " + profile.slots].join(" · ")
+      : "尚未共享能力档案"
+    const tools = [...(profile?.tools ?? []), ...(profile?.tags ?? [])].join(" · ")
+    return `<div class="netMap">${chooser}<div class="netBody"><div class="networkLines">${hub}<div>${points || btn("pair", "", icon("nodes") + "配对设备", "hub")}</div></div>
+    <div class="profileText"><div class="row"><b>${esc(target)}</b>${line}${btn("profile", target, "设备资源" + icon("right"))}</div><small>${esc(desc)}</small>${tools ? `<small class="toolList" title="${esc(tools)}">${esc(tools)}</small>` : ""}<div class="row">${cur ? btn("nodes", target, "打开对话") : btn("rights", "", "管理授权")}</div></div></div></div>`
+  }
+  function pending() {
+    const items = state?.messages?.filter((m) => m.card) ?? []
+    const jobs = state?.tasks?.filter((x) => x.approval) ?? []
+    const failed = views().filter((v) => ["paused", "failed", "conflict"].includes(v.flow.phase))
+    return (
+      jobs
+        .map((x) => row("approval", x.approval!.id, x.goal, "待确认 · " + x.approval!.tool, "shield"))
+        .join("") +
+      items.map((x) => row("message", x.id, x.text, "需要回复 · " + when(x.at), "bell")).join("") +
+      failed.map((v) => row("details", flowKey(v), nameFor(v), title(v.flow.phase), "pulse")).join("")
+    )
+  }
+  function results() {
+    const list = [...(state?.deliveries ?? [])].reverse()
+    const messages = state?.messages ?? []
+    const recorded = messages.filter((m) => m.rounds?.length)
+    const active = state?.timers?.filter((t) => t.relay?.history?.length) ?? []
+    const files = list
+      .map((v) => {
+        const flow = views().find((f) => !f.peer && f.flow.taskId === v.task)
+        return row(
+          "output",
+          v.id,
+          baseName(v.path),
+          (flow ? nameFor(flow) : v.task) + " · " + when(v.at),
+          "web",
+        )
+      })
+      .join("")
+    const rounds =
+      recorded
+        .reverse()
+        .map((m) =>
+          row(
+            "receipts",
+            m.id,
+            m.text || "任务记录",
+            m.rounds!.length + " 轮 · " + when(m.at),
+            "graph",
+          ),
+        )
+        .join("") + active.map((t) => row("relay", t.id, t.goal, "查看历轮结果", "graph")).join("")
+    return `<div class="sheet"><div class="railLabel">已记录文件与交付记录${line}${btn("preview", "", icon("folder") + "打开本地成果")}</div>${files + rounds || empty("暂无交付记录。命令生成的文件可从本地打开。", "folder")}</div>`
+  }
+  function transfers() {
+    const records = stationView().transfers
+    const outgoing = new Map(records.filter((r) => r.grant).map((r) => [r.grant, r.name]))
+    const uploads = grants().filter((g) => g.kind === "file")
+    const download = offers().filter((g) => g.share.kind === "file" && g.share.artifact)
+    const log = records
+      .map(
+        (r) =>
+          `<div class="lineItem">${item(r.name, r.peer + " · " + when(r.at))}${line}<small>${esc(r.status)}</small></div>`,
+      )
+      .join("")
+    const content =
+      download
+        .map(({ peer, share }) => {
+          const k = JSON.stringify([peer, share.id])
+          return `<div class="lineItem">${item("来自 " + peer, bytes(share.artifact!.bytes) + " · " + when(Date.parse(share.expires)) + " 到期")}${line}${btn("receive", k, "接收并预览")}${btn("save", k, "保存")}${port.resume ? btn("resume", k, "续传") : ""}</div>`
+        })
+        .join("") +
+      uploads
+        .map(
+          (g) =>
+            `<div class="lineItem">${item((outgoing.get(g.id) || "文件") + " → " + g.peer, bytes(g.artifact?.bytes ?? 0) + " · " + when(Date.parse(g.expires)) + " 到期")}${line}${btn("revoke", g.id, "撤回")}</div>`,
+        )
+        .join("")
+    return `<div class="sheet"><div class="railLabel">当前授权与本次传输${line}${btn("rights", showPeer(), icon("sync") + "发送文件")}${btn("preview", "", icon("file") + "本地预览")}</div>${content + log || empty("暂无传输。配对后可向指定设备共享文件。", "file")}</div>`
+  }
+  function memory() {
+    const list = port.memory?.() ?? []
+    const guide = capabilities.includes("learning.search")
+    const source = stationView().device?.guides
+    return `<div class="sheet"><div class="railLabel">群体记忆${line}${btn("settings", "", icon("settings") + "管理本机偏好与历史")}</div>
+    ${list.map((k) => `<div class="lineItem">${item(k.summary, "来源 " + k.source + " · 采用 " + k.adoptedBy.join("、") + " · 上次使用 " + when(k.lastUsed) + (k.expiresAt ? " · 到期 " + when(k.expiresAt) : ""))}${port.forget ? btn("forgetMemory", k.id, "移除") : ""}</div>`).join("") || note(port.memory ? "暂无已共享的记忆。" : "共享记忆服务尚未接入。本机偏好和历史记录不会自动公开。")}
+    ${state ? `<div class="memoryLocal"><span>仅本机</span><small id="memoryUsage"></small>${btn("review", "", "查看清理建议")}</div>` : ""}
+    ${guide ? `<div class="row guideQuery"><input id="guideCollection" value="${esc(source?.collection)}" aria-label="资料集" placeholder="资料集"><input id="guideVersion" value="${esc(source?.current)}" aria-label="版本" placeholder="版本"><input id="guideText" aria-label="检索内容" placeholder="查找本机资料">${btn("search", "", "检索资料")}</div><div id="citations"></div>` : ""}</div>`
+  }
+  function dock() {
+    const waiting = pending()
+    if (!dockTouched) shell.classList.toggle("collapsed", !views().length)
+    const folded = shell.classList.contains("collapsed")
+    const fold = el("dock").querySelector<HTMLButtonElement>('[data-ui="collapse"]')!
+    fold.ariaExpanded = String(!folded)
+    fold.title = fold.ariaLabel = folded ? "打开全局面板" : "收起全局面板"
+    el("alerts").classList.toggle("unread", !!waiting)
+    patch(
+      "dockTabs",
+      tabs
+        .map(([id, glyph, name]) =>
+          btn(
+            "tab",
+            id,
+            icon(glyph) +
+              "<span>" +
+              name +
+              "</span><small>" +
+              ({
+                tasks: "流程",
+                network: "网络",
+                memory: "记忆",
+                inbox: "待办",
+                results: "成果",
+                transfers: "文件",
+              }[id] || name) +
+              "</small>",
+            "tab" +
+              (!folded && tab === id ? " chosen" : "") +
+              (id === "inbox" && waiting ? " unread" : ""),
+            name,
+          ),
+        )
+        .join(""),
+    )
+    if (shell.classList.contains("collapsed")) return
+    const html =
+      tab === "tasks"
+        ? taskPanel()
+        : tab === "network"
+          ? network()
+          : tab === "memory"
+            ? memory()
+            : tab === "inbox"
+              ? `<div class="sheet">${waiting || empty("暂无待处理事项", "check")}</div>`
+              : tab === "results"
+                ? results()
+                : transfers()
+    if (patch("dockBody", html)) graphSig = ""
+    if (tab === "memory" && state)
+      el("memoryUsage").textContent =
+        `历史记录 ${bytes(state.used)} / ${bytes(state.limit)} · 暂存 ${state.days?.length ?? 0} 天`
+    const v = views().find((v) => flowKey(v) === selected)
+    if (tab === "tasks" && v && el("miniGraph")) {
+      const next = JSON.stringify([selected, v.flow.revision, v.flow.updated])
+      if (next !== graphSig) {
+        graphSig = next
+        graph(v.flow, el("miniGraph"), (step) => openFlow(selected, step))
+      }
+    }
+  }
+  function chooseTab(id: string) {
+    dockTouched = true
+    tab = id
+    shell.classList.remove("collapsed")
+    if (innerHeight <= 550) shell.classList.add("expanded")
+    dismiss()
+    dock()
+  }
+  function dismiss() {
+    shell.removeAttribute("data-drawer")
+    el("veil").hidden = true
+  }
+  function select(next: Room) {
+    if (studio.visible && !studio.close()) return
+    if (next.kind !== "local" && !available(next.peer)) return
+    room = next
+    second = ""
+    if (next.kind !== "local") scope = own(available(next.peer)!) ? "own" : "people"
+    shell.classList.remove("expanded")
+    dismiss()
+    render()
+    if (next.kind === "local") el("thread").scrollTop = el("thread").scrollHeight
+  }
+  function render() {
+    if (!state) return
+    if (second && !available(second)) second = ""
+    channels()
+    conversations()
+    inspector()
+    dock()
+  }
+  async function offer(peer: string) {
+    if (!available(peer)?.online) throw Error("请先连接这台设备")
+    const input = document.createElement("input")
+    input.type = "file"
+    input.onchange = async () => {
+      const f = input.files?.[0]
+      if (!f || !confirm("向 " + peer + " 共享 " + f.name + "（" + bytes(f.size) + "）15 分钟？"))
+        return
+      try {
+        await offerFile(peer, f)
+        actions.notify("文件已共享，可在文件传输中撤回")
+      } catch (e) {
+        actions.notify(e)
+      }
+    }
+    input.click()
+  }
+  async function receive(key: string, save: boolean) {
+    const [peer, id] = JSON.parse(key)
+    const g = offers().find((o) => o.peer === peer && o.share.id === id && o.share.kind === "file")
+    if (!g?.share.artifact) throw Error("文件授权已失效")
+    const blob = await receiveFile(peer, g.share)
+    const f = await receivedFile(blob, g.share.artifact.sha256.slice(0, 10))
+    if (save) saveFile(f)
+    else {
+      shell.classList.remove("expanded")
+      await studio.open(f, room.kind !== "nodes")
+    }
+  }
+
+  async function act(op: string, id: string) {
+    switch (op) {
+      case "aside":
+      case "nav":
+        if (op === "aside" && !matchMedia("(max-width: 1000px)").matches) {
+          shell.classList.toggle("hideSide")
+          return
+        }
+        if (shell.dataset.drawer === op) return dismiss()
+        shell.dataset.drawer = op
+        el("veil").hidden = false
+        return
+      case "dismiss":
+        return dismiss()
+      case "scope":
+        scope = id
+        channels()
+        return
+      case "local":
+        select({ kind: "local" })
+        return
+      case "nodes":
+        if (second && room.kind === "nodes" && available(id) && !studio.visible) {
+          if (id === second) second = room.peer
+          room = { kind: "nodes", peer: id }
+          dismiss()
+          render()
+          return
+        }
+        select({ kind: "nodes", peer: id })
+        return
+      case "direct":
+        select({ kind: op, peer: id })
+        return
+      case "focus":
+        if (id !== showPeer() && available(id)) {
+          second = showPeer()
+          room = { kind: "nodes", peer: id }
+          scope = own(available(id)!) ? "own" : "people"
+        }
+        render()
+        return
+      case "split":
+        second = second ? "" : stationView().peers.find((p) => p.node !== showPeer())?.node || ""
+        render()
+        return
+      case "tab":
+        chooseTab(id)
+        return
+      case "inbox":
+      case "results":
+      case "transfers":
+        chooseTab(op)
+        return
+      case "collapse":
+        dockTouched = true
+        shell.classList.remove("expanded")
+        shell.classList.toggle("collapsed")
+        dock()
+        return
+      case "expand":
+        dockTouched = true
+        shell.classList.remove("collapsed")
+        shell.classList.toggle("expanded")
+        dock()
+        return
+      case "resource":
+        if (!available(id)) return
+        mapScope = own(available(id)!) ? "own" : "people"
+        mapNode = id
+        chooseTab("network")
+        return
+      case "map":
+        mapScope = id
+        mapNode = ""
+        dock()
+        return
+      case "node":
+        mapNode = id
+        dock()
+        return
+      case "task":
+        pinnedTask = true
+        selected = id
+        chooseTab("tasks")
+        return
+      case "details":
+        return openFlow(id)
+      case "profile":
+      case "plans":
+      case "pair":
+      case "rights":
+        dismiss()
+        showStation(op === "rights" ? "files" : op, id)
+        return
+      case "timer":
+        select({ kind: "local" })
+        return actions.run("example", "timer")
+      case "timers":
+        dismiss()
+        return actions.run("settings", "")
+      case "settings":
+      case "relay":
+      case "approval":
+      case "receipts":
+        dismiss()
+        return actions.run(op, id)
+      case "review":
+        select({ kind: "local" })
+        return actions.run("review", "")
+      case "message":
+        select({ kind: "local" })
+        actions.reveal(id)
+        return
+      case "startLocal": {
+        if (!navigator.mediaDevices?.getDisplayMedia) throw Error("此浏览器不支持窗口预览")
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+        local?.getTracks().forEach((t) => t.stop())
+        local = stream
+        stream.getVideoTracks()[0].onended = () => {
+          if (local === stream) {
+            local = undefined
+            inspector()
+          }
+        }
+        inspector()
+        return
+      }
+      case "stopLocal":
+        local?.getTracks().forEach((t) => t.stop())
+        local = undefined
+        inspector()
+        return
+      case "enlarge":
+        if (!screenData(id)) throw Error("正在等待已授权的画面，请稍后再试")
+        enlarged = id
+        screenDialog.querySelector("strong")!.textContent = label(id)
+        screenDialog.showModal()
+        inspector()
+        return
+      case "exitScreen":
+        screenDialog.close()
+        return
+      case "preview":
+        el("inspectFiles").click()
+        return
+      case "output": {
+        shell.classList.remove("expanded")
+        const item = state?.deliveries?.find((f) => f.id === id)
+        if (!item) return
+        const r = await fetch("/api/outputs/" + encodeURIComponent(id))
+        if (!r.ok) throw Error(await r.text())
+        await studio.open(new File([await r.blob()], baseName(item.path)))
+        return
+      }
+      case "offer":
+        return offer(id)
+      case "receive":
+      case "save":
+        return receive(id, op === "save")
+      case "revoke":
+        await revokeShare(id)
+        return
+      case "resume": {
+        const [peer, grant] = JSON.parse(id)
+        return port.resume?.(peer, grant)
+      }
+      case "sendDM": {
+        const text = drafts.get(id)?.trim()
+        if (!text || busyDM || !port.send || showPeer() !== id) return
+        busyDM = true
+        try {
+          await port.send(id, text, [])
+          if (drafts.get(id)?.trim() === text) {
+            drafts.delete(id)
+            lastRoom = ""
+          }
+          render()
+        } finally {
+          busyDM = false
+        }
+        return
+      }
+      case "attachment": {
+        const [kind, peer, key] = JSON.parse(id)
+        if (!port.attachment) throw Error("暂未接入附件下载")
+        const file = await port.attachment({ kind, peer }, key)
+        await studio.open(file, kind === "direct")
+        return
+      }
+      case "forgetMemory":
+        if (port.forget && confirm("从本机移除这条记忆？")) await port.forget(id)
+        dock()
+        return
+      case "search": {
+        const get = (k: string) => (el(k) as HTMLInputElement).value.trim()
+        const args = {
+          collection: get("guideCollection"),
+          current: get("guideVersion"),
+          text: get("guideText"),
+        }
+        if (Object.values(args).some((v) => !v)) throw Error("请填写资料集、版本和检索内容")
+        const result = el("citations")
+        result.textContent = "正在检索…"
+        try {
+          const r = await call<{ result?: { sources?: { source: string; excerpt: string }[] } }>(
+            "read",
+            {
+              payload: {
+                provider: "learning",
+                capability: "learning.search",
+                version: 1,
+                arguments: args,
+              },
+            },
+          )
+          result.innerHTML =
+            r.result?.sources
+              ?.map((c) => `<p><b>${esc(c.source)}</b>　${esc(c.excerpt)}</p>`)
+              .join("") || "未找到相关资料"
+        } catch (e) {
+          result.textContent = "暂时无法检索，请检查资料集和版本。"
+          throw e
+        }
+        return
+      }
+    }
+  }
+  const picker = el("inspectFiles") as HTMLInputElement
+  picker.multiple = false
+  picker.onchange = () => {
+    const f = picker.files?.[0]
+    picker.value = ""
+    if (f) {
+      shell.classList.remove("expanded")
+      void studio.open(f).catch(actions.notify)
+    }
+  }
+  screenDialog.onclose = () => {
+    enlarged = ""
+    screenDialog.querySelector("div")!.replaceChildren()
+  }
+  document.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-ui]")
+    if (!b) return
+    const op = b.dataset.ui!
+    if (["receive", "save"].includes(op)) (b as HTMLButtonElement).disabled = true
+    void act(op, b.dataset.value ?? "")
+      .catch(actions.notify)
+      .finally(() => {
+        if (["receive", "save"].includes(op)) (b as HTMLButtonElement).disabled = false
+      })
+  })
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+      dismiss()
+      shell.classList.remove("expanded")
+    }
+  })
+  window.addEventListener("pagehide", () => {
+    local?.getTracks().forEach((t) => t.stop())
+    local = undefined
+  })
+  connectWorkspace(
+    render,
+    (n) => n === enlarged || (room.kind === "nodes" && n === room.peer && !studio.visible),
+  )
+  void call<{ name: string }[]>("capabilities")
+    .then((list) => {
+      capabilities = (list ?? []).map((c) => c.name)
+      if (tab === "memory") dock()
+    })
+    .catch(() => {})
+  port.subscribe?.(render)
+  return {
+    update(next: State) {
+      state = next
+      render()
+    },
+    local: () => room.kind === "local" && !studio.visible && !document.querySelector("dialog[open]"),
+    goHome: () => select({ kind: "local" }),
+  }
+}
+
+// The transport currently carries a digest and size, not a trusted filename.
+// Identify common media locally and leave unknown formats as downloads.
+async function receivedFile(blob: Blob, id: string) {
+  const data = new Uint8Array(await blob.slice(0, 512).arrayBuffer())
+  const h = String.fromCharCode(...data)
+  let type = "application/octet-stream",
+    ext = "bin"
+  if (h.startsWith("\x89PNG")) {
+    type = "image/png"
+    ext = "png"
+  } else if (h.startsWith("\xff\xd8\xff")) {
+    type = "image/jpeg"
+    ext = "jpg"
+  } else if (h.startsWith("GIF8")) {
+    type = "image/gif"
+    ext = "gif"
+  } else if (h.startsWith("RIFF") && h.slice(8, 12) === "WEBP") {
+    type = "image/webp"
+    ext = "webp"
+  } else if (h.slice(4, 8) === "ftyp") {
+    type = "video/mp4"
+    ext = "mp4"
+  } else if (h.startsWith("\x1a\x45\xdf\xa3")) {
+    type = "video/webm"
+    ext = "webm"
+  } else if (/^\s*<(?:!doctype html|html|main|body)\b/i.test(h)) ext = "html"
+  return new File([blob], "收件-" + id + "." + ext, { type })
+}

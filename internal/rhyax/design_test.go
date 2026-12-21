@@ -17,12 +17,92 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
+func TestDraftRepairFromChangedExpectations(t *testing.T) {
+	const src = "package acceptance\nimport \"testing\"\nfunc TestLeft(t *testing.T){t.Fatal(7)}\nfunc TestRight(t *testing.T){t.Fatal(9)}"
+	previous := []TestSpec{{Name: "TestLeft", Expect: "7"}, {Name: "TestRight", Expect: "9"}}
+	p := &Blueprint{Cases: append([]TestSpec(nil), previous...)}
+	if p.revisedDraft(src, previous) != nil {
+		t.Fatal("unchanged case matrix")
+	}
+	p.Cases[0].Expect = "11"
+	patch := p.revisedDraft(src, previous)
+	if patch == nil || !patch.Revised || len(patch.Functions) != 1 || patch.Functions[0].Name != "TestLeft" || patch.Cases[0].Expect != "11" {
+		t.Fatal(patch)
+	}
+	body := string(draftInput("repair-tests", patch, nil))
+	if strings.Contains(body, "compiler") || strings.Contains(body, "TestRight") {
+		t.Fatal(body)
+	}
+	out, err := patch.splice("func TestLeft(t *testing.T){t.Fatal(11)}")
+	if err != nil || out != strings.Replace(src, "Fatal(7)", "Fatal(11)", 1) {
+		t.Fatal(err, out)
+	}
+	p.SuiteHash = "locked"
+	if p.revisedDraft(src, previous) != nil {
+		t.Fatal("selected a locked case")
+	}
+	p.SuiteHash = ""
+	if p.revisedDraft(src, previous[:1]) != nil || p.revisedDraft(strings.Replace(src, "TestLeft", "TestRenamed", 1), previous) != nil {
+		t.Fatal("selected mismatched matrix")
+	}
+	for _, other := range []TestSpec{{Name: "TestRight", Expect: "10"}, {Name: "TestRight", Expect: "9", Covers: []string{"U1"}}, {Name: "TestRight", Expect: "9", Kind: "invalid"}, {Name: "TestNew", Expect: "9"}} {
+		p.Cases[1] = other
+		if p.revisedDraft(src, previous) != nil {
+			t.Fatal("structural or extensive change", other)
+		}
+	}
+}
+
+func TestDraftRepairPreservesOtherTestsAndRejectsUnsafeScopes(t *testing.T) {
+	const first = "func TestKeep(t *testing.T) { if api.X()!=1 { t.Fatal(1) } }"
+	const bad = "func TestBroken(t *testing.T) { if api.Y==0 { t.Fatal(2) } }"
+	const fixed = "func TestBroken(t *testing.T) { if api.Y()==0 { t.Fatal(2) } }"
+	const input = "package acceptance\nimport \"testing\"\nimport \"project.local/api\"\n" + first + "\n" + bad + "\n"
+	plan := Blueprint{Modules: []Module{{Name: "api", Contract: "package api"}}, Cases: []TestSpec{{Name: "TestKeep", Expect: "not part of correction"}, {Name: "TestBroken", Expect: "preserve this"}}}
+	for _, prefix := range []string{"acceptance/", "acceptance\\", "./acceptance/"} {
+		p := plan.draftRepair(input, prefix+"spec_test.go:5:37: mismatched type\n"+prefix+"spec_test.go:5:39: another")
+		if p == nil || len(p.Functions) != 1 {
+			t.Fatal("diagnostic selection", p)
+		}
+		body := string(draftInput("repair-tests", p, nil))
+		if strings.Contains(body, "TestKeep") || !strings.Contains(body, "TestBroken") || !strings.Contains(body, "preserve this") {
+			t.Fatal(body)
+		}
+		for _, response := range []string{first, fixed + "\n" + first, "import \"os\"\n" + fixed, "broken"} {
+			if _, err := p.splice(response); err == nil {
+				t.Fatal("accepted unexpected fragment")
+			}
+		}
+		out, err := renderDraft(&p, "testgen", "all", func(role, stage string) (string, error) {
+			if role != "repair-tests" {
+				t.Fatal(role)
+			}
+			return fixed, nil
+		})
+		if err != nil || out != strings.Replace(input, bad, fixed, 1) || p != nil {
+			t.Fatal(out, err)
+		}
+		if _, err := plan.validateTests(out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, diagnostic := range []string{"acceptance/spec_test.go:3:4: import", "other.go:5:30: x", "acceptance/spec_test.go:5:38: too many errors", "acceptance/spec_test.go:4:30: x\nacceptance/spec_test.go:5:31: y"} {
+		if plan.draftRepair(input, diagnostic) != nil {
+			t.Fatal(diagnostic)
+		}
+	}
+	plan.SuiteHash = "locked"
+	if plan.draftRepair(input, "acceptance/spec_test.go:5:34: x") != nil {
+		t.Fatal("frozen test changed")
+	}
+}
+
 func TestDesignWatchFollowsProgressAndStillCancelsStalls(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := &Engine{changed: make(chan struct{})}
 		e.state.Timers = []*Timer{{ID: "T1", Relay: &Relay{Acceptance: &Acceptance{}}}}
 		j := &job{key: "T1"}
-		j.startDesignWatch(t.Context(), designIdle)
+		j.startIdleWatch(t.Context(), designIdle)
 		defer j.cancel()
 		for i := 1; i <= 3; i++ {
 			time.Sleep(8 * time.Minute)
@@ -45,7 +125,7 @@ func TestDesignWatchFollowsProgressAndStillCancelsStalls(t *testing.T) {
 // generated business behavior. Keep the design model stalled deliberately.
 func TestDesignConcurrentChatSteerPauseAndCancel(t *testing.T) {
 	e, p := start(t, "")
-	send(t, e, "chat", "请从零自主开发一个多模块 Go 项目，按需求设计。", "")
+	issue(t, e, Command{Op: "chat", Text: "请从零自主开发一个多模块 Go 项目，按需求设计。", Work: &WorkOptions{Strict: true}})
 	if len(p) != 0 {
 		t.Fatal("model called before confirmation")
 	}
@@ -82,7 +162,7 @@ func TestDesignConcurrentChatSteerPauseAndCancel(t *testing.T) {
 
 func TestAutonomousRejectsInvalidPlanAndStops(t *testing.T) {
 	e, p := start(t, "")
-	send(t, e, "chat", "请从零开发一个多模块 Go 项目，生成接口。", "")
+	issue(t, e, Command{Op: "chat", Text: "请从零开发一个多模块 Go 项目，生成接口。", Work: &WorkOptions{Strict: true}})
 	issue(t, e, Command{Op: "answer", Target: cardID(t, e, "timer"), Text: "可以"})
 	for i := 0; i < 6; i++ {
 		c := p.next(t, "design")
@@ -95,6 +175,102 @@ func TestAutonomousRejectsInvalidPlanAndStops(t *testing.T) {
 	lead := s.Sessions[0].axon(s.Timers[0].Relay.Owner)
 	if s.Timers[0].Relay.Round != 0 || lead == nil || lead.Status != "reserved" || lead.Actions != 0 || s.Timers[0].Relay.Acceptance.Plan != nil {
 		t.Fatal("invalid plan dispatched")
+	}
+}
+
+func TestDesignCoverageFollowsRequirements(t *testing.T) {
+	required := []Criterion{{ID: "R1"}, {ID: "U2"}}
+	const one = `{"name":"TestAtLimit","kind":"boundary","covers":["R1","U2"],"expect":"exact capacity allowed"}`
+	parse := func(cases string) error {
+		_, err := parseCases(`{"cases":[`+cases+`]}`, required)
+		return err
+	}
+	if err := parse(one); err != nil {
+		t.Fatal("one behavior can cover several clauses", err)
+	}
+	for _, bad := range []string{"", one + "," + one, strings.Replace(one, "U2", "U3", 1), strings.Replace(one, "U2", "R1", 1), strings.Replace(one, "boundary", "invented", 1), strings.Replace(one, "exact capacity allowed", "", 1)} {
+		if err := parse(bad); err == nil {
+			t.Errorf("accepted invalid coverage %q", bad)
+		}
+	}
+}
+
+func TestProjectWorkerGetsOnePathAndOnlyDeliveryFailures(t *testing.T) {
+	const failure = "missing packages before the first write"
+	a := &Acceptance{
+		Dir: "project-X", Auto: true,
+		Plan:     &Blueprint{Modules: []Module{{Name: "catalog", Contract: "package catalog"}, {Name: "loan", Contract: "package loan"}}},
+		Baseline: &workspace.Verification{Digest: "empty", Output: failure},
+		Latest:   &workspace.Verification{Digest: "empty", Output: failure},
+	}
+	task := &taskSpace{Home: "A02/T01", Project: a.Dir, Source: map[string]string{"catalog": "A02/T01", "loan": "A01/T01"}}
+	step := a.instructions()
+	for _, path := range []string{"catalog/catalog.go", "loan/loan.go"} {
+		if !strings.Contains(step, path) || strings.Contains(step, a.Dir+"/") || strings.Contains(step, failure) {
+			t.Fatal("first delivery instructions conflict with the task mount", step)
+		}
+		if _, err := task.resolve("read_file", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := task.resolve("write_file", "loan/loan.go"); err == nil {
+		t.Fatal("cross-owner write")
+	}
+	in := Input{Role: "member", TaskID: "T01", Lead: "A01", Output: "A02", Space: task.describe(), MultiProject: true, Step: step, Goal: "登记图书", Guidance: "拒绝重复编号"}
+	system, goal, _ := prompt(in)
+	if goal != in.Goal || !strings.Contains(system, "go test -v ./catalog/...") || strings.Contains(system, "go test -v ./模块名") || strings.Contains(system, "分隔符") || !strings.Contains(system, "最新要求") {
+		t.Fatal("expected task-specific instructions", system)
+	}
+	a.Latest = &workspace.Verification{Digest: "written", Test: "fail", Output: "TestDuplicateRegistration failed"}
+	if repaired := a.instructions(); !strings.Contains(repaired, a.Latest.Output) || !strings.Contains(repaired, "edit_file") {
+		t.Fatal("real failure hidden from owner", repaired)
+	}
+}
+
+func TestSmallDesignRetriesCasesWithoutRedesigningAPI(t *testing.T) {
+	// A public entry point may exercise another module transitively.
+	const api = `{"modules":[{"name":"cost","purpose":"convert","contract":"package cost;type Units int"},{"name":"quote","purpose":"quote","contract":"package quote;import \"project.local/cost\";func Total(n int) cost.Units {panic(\"TODO\")}"}]}`
+	const valid = `{"cases":[{"name":"TestUnits","kind":"normal","covers":["R1"],"expect":"twice the number of items"}]}`
+	const src = `package acceptance
+import ("testing";"project.local/quote")
+func TestUnits(t *testing.T) { if quote.Total(3)!=6 { t.Fatal("incorrect total") } }`
+	var calls []string
+	model := draftModel(func(in Input) (string, error) {
+		calls = append(calls, in.Role)
+		switch in.Role {
+		case "design":
+			return api, nil
+		case "cases":
+			if len(calls) < 6 {
+				return strings.Replace(valid, "R1", "U9", 1), nil
+			}
+			return valid, nil
+		case "map-cases":
+			if !strings.Contains(in.Goal, "U9") || strings.Contains(in.Goal, "func Total") {
+				t.Fatal("expected only invalid rows and allowed clauses", in.Goal)
+			}
+			// Ambiguous links require a new matrix, never a new interface.
+			return `{"mappings":[]}`, nil
+		case "testgen":
+			if !in.fastWriter || strings.Contains(in.Goal, "U9") {
+				t.Fatal("stale planning feedback passed to test writer")
+			}
+			return src, nil
+		case "spec-audit":
+			return `{"ok":true}`, nil
+		}
+		return "", fmt.Errorf("unexpected role %s", in.Role)
+	})
+	e := &Engine{model: model, changed: make(chan struct{})}
+	e.state.Timers = []*Timer{{ID: "T1", Relay: &Relay{Acceptance: &Acceptance{}}}}
+	v := &verificationJob{required: []Criterion{{ID: "R1", Text: "Each item costs two units."}}}
+	_, err := e.design(&job{key: "T1", ctx: t.Context(), verify: v}, &Usage{})
+	if err != nil || strings.Join(calls, ",") != "design,cases,map-cases,cases,map-cases,cases,testgen,spec-audit" || v.plan == nil || v.plan.SuiteHash == "" || v.draft == "" {
+		t.Fatal(err, calls)
+	}
+	a := &Acceptance{Dir: "project", Plan: v.plan}
+	if instructions := a.instructions(); !strings.Contains(instructions, "func Total") || strings.Contains(instructions, "TestUnits") || strings.Contains(instructions, "twice the number") {
+		t.Fatal("workers should receive the contract without the frozen answers", instructions)
 	}
 }
 
@@ -204,7 +380,7 @@ func TestTruncatedAuditNeedsEveryBatch(t *testing.T) {
 		if err != nil || v.OK != (reject == 0) || data["tests"] != src || data["batch"] != nil {
 			t.Fatal(err, v)
 		}
-		if reject == 0 && (batch != 3 || "package acceptance\n"+seen != src) {
+		if reject == 0 && (batch != 2 || "package acceptance\n"+seen != src) {
 			t.Fatal("function missing from review", seen)
 		}
 		if reject != 0 && batch != reject {

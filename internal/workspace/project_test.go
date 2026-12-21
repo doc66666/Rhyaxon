@@ -75,6 +75,22 @@ func TestAssemblePreservesOwnersAndForeignChanges(t *testing.T) {
 	}
 }
 
+func TestModuleCountFollowsProjectSize(t *testing.T) {
+	modules := []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh"}
+	for _, n := range []int{2, 7} {
+		files, err := projectFiles(modules[:n])
+		if err != nil || len(files) != n+2 {
+			t.Fatal(n, err)
+		}
+	}
+	if _, err := projectFiles(modules[:1]); err == nil {
+		t.Fatal("single package passed as a multi-module project")
+	}
+	if _, err := projectFiles(make([]string, maxProjectFiles)); err == nil {
+		t.Fatal("accepted a project beyond the file limit")
+	}
+}
+
 func TestGeneratedWorkspaceIntegrity(t *testing.T) {
 	root := t.TempDir()
 	w, err := Open(root)

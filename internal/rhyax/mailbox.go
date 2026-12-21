@@ -215,6 +215,13 @@ func (x *Session) instructions(a *Axon) (string, []string, error) {
 	return b.String(), imgs, nil
 }
 
+func (e *Engine) workSession(j *job) *Session {
+	if j.plan != nil {
+		return &j.plan.session
+	}
+	return e.state.session(j.session)
+}
+
 // Only cancel the model attempt. A tool already executing uses the parent
 // job context, records its effects, and then returns to this loop.
 func (e *Engine) attempt(j *job) (context.Context, string, []string, error) {
@@ -251,7 +258,7 @@ func (e *Engine) attempt(j *job) (context.Context, string, []string, error) {
 		}
 		e.mu.Lock()
 	}
-	x := e.state.session(j.session)
+	x := e.workSession(j)
 	a := x.axon(j.key)
 	if a == nil || a.Epoch != j.epoch || e.stopped || j.ctx.Err() != nil {
 		return nil, "", nil, context.Canceled
@@ -309,8 +316,16 @@ func (e *Engine) executeTurn(j *job, in Input) (string, error) {
 		in.Context = j.turn.History() + history
 		j.suggestion = ""
 		if !slices.Equal(j.images, images) {
-			in.Images, err = e.imageURLs(images)
+			// The attachment list normally grows by a suffix. Reuse the same
+			// encoded prefix already in the active transcript.
+			n := 0
+			for n < len(images) && n < len(j.images) && n < len(in.Images) && images[n] == j.images[n] {
+				n++
+			}
+			var added []string
+			added, err = e.imageURLs(images[n:])
 			if err == nil {
+				in.Images = append(slices.Clone(in.Images[:n]), added...)
 				j.images = images
 			}
 		}
@@ -327,7 +342,7 @@ func (e *Engine) executeTurn(j *job, in Input) (string, error) {
 		e.mu.Lock()
 		j.interrupt()
 		j.interrupt = nil
-		a := e.state.session(j.session).axon(j.key)
+		a := e.workSession(j).axon(j.key)
 		retry := a != nil && a.Epoch == j.epoch && e.superseded(j, a) && j.ctx.Err() == nil
 		j.finishing = !retry
 		e.mu.Unlock()
@@ -340,6 +355,9 @@ func (e *Engine) executeTurn(j *job, in Input) (string, error) {
 			case <-time.After(90 * time.Millisecond):
 			}
 			continue
+		}
+		if notes != "" {
+			j.turn.IndexUpdate(workspace.Redact(notes))
 		}
 		for rest := []rune(workspace.Redact(notes)); len(rest) > 0; {
 			n := min(len(rest), 1100)

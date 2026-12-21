@@ -4,13 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"sync/atomic"
+	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
 // ReadCatalog forwards local reads only. Tests may inject an actual module
 // or a ReadProvider. Real policy, approval and result projection belong to 4.
-type ReadCatalog struct{ Provider c.Provider }
+type ReadCatalog struct {
+	Provider c.Provider
+	Now      func() time.Time
+}
+
+func (cat ReadCatalog) now() time.Time {
+	if cat.Now != nil {
+		return cat.Now()
+	}
+	return time.Now()
+}
 
 var _ c.Catalog = ReadCatalog{}
 
@@ -22,11 +33,8 @@ func (cat ReadCatalog) List(ctx context.Context, p c.Principal) ([]c.Capability,
 }
 
 func (cat ReadCatalog) Propose(ctx context.Context, p c.Principal, r c.Request) (c.Proposal, error) {
-	if p.Node != r.From || p.TaskID != r.TaskID || r.To != p.Node {
-		return c.Proposal{}, c.ErrDenied
-	}
-	if r.ProtocolVersion != c.Version {
-		return c.Proposal{}, c.ErrUnsupported
+	if err := c.ValidateLocalRead(p, r, cat.now()); err != nil {
+		return c.Proposal{}, err
 	}
 	items, err := cat.List(ctx, p)
 	if err != nil {
@@ -39,7 +47,7 @@ func (cat ReadCatalog) Propose(ctx context.Context, p c.Principal, r c.Request) 
 		if item.Version != r.CapabilityVersion {
 			return c.Proposal{}, c.ErrUnsupported
 		}
-		if item.Kind != "read" {
+		if item.Kind != "read" || item.ExpiresAt != nil && !item.ExpiresAt.After(cat.now()) {
 			return c.Proposal{}, c.ErrDenied
 		}
 		if !item.Online {
@@ -48,6 +56,9 @@ func (cat ReadCatalog) Propose(ctx context.Context, p c.Principal, r c.Request) 
 		res, err := cat.Provider.Invoke(ctx, p, r)
 		if err != nil {
 			return c.Proposal{}, err
+		}
+		if !r.ExpiresAt.After(cat.now()) || item.ExpiresAt != nil && !item.ExpiresAt.After(cat.now()) {
+			return c.Proposal{}, c.ErrDenied
 		}
 		return c.Proposal{Result: &res}, nil
 	}

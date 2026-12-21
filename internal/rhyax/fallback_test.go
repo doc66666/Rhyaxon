@@ -19,7 +19,7 @@ import (
 func countFallback(x *Session) int {
 	n := 0
 	for _, m := range x.Messages {
-		if m.Notice && strings.Contains(m.Text, "已切换为单 Axon") {
+		if m.Notice && strings.Contains(m.Text, "已关闭并行处理") {
 			n++
 		}
 	}
@@ -150,7 +150,7 @@ func TestResumeAndCompactRebasesTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &continuation{messages: []wireMessage{{Role: "system"}, {Role: "user"}, {Role: "assistant"}, {Role: "user"}, {Role: "assistant"}}}
-	out, err := model.Generate(t.Context(), Input{Role: "execute", Goal: "first", Guidance: "updated", continuation: c, Compact: func(string) (string, error) { return "retained", nil }, Tool: func(context.Context, functionCall) (string, error) { return "seen", nil }})
+	out, err := model.Generate(t.Context(), Input{Role: "execute", Goal: "first", Guidance: "updated, compact the context", continuation: c, Compact: func(string) (string, error) { return "retained", nil }, Tool: func(context.Context, functionCall) (string, error) { return "seen", nil }})
 	if err != nil || out != "ok" || step.Load() != 3 {
 		t.Fatal(out, err)
 	}
@@ -188,7 +188,7 @@ func TestSingleWorkerCannotReplayCommandAfterRealStagingFailure(t *testing.T) {
 	waitFor(t, e, func(s *Session) bool { return !s.axon(worker.Output).active() })
 }
 
-func TestParallelToolsStopAtLimitAndReturnEvidence(t *testing.T) {
+func TestToolBatchCompletesPastOldLimitAndReturnsEvidence(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -207,10 +207,10 @@ func TestParallelToolsStopAtLimitAndReturnEvidence(t *testing.T) {
 			}
 		case 2:
 			n := len(body.Messages)
-			if len(body.Tools) != 0 || n < 27 || body.Messages[n-2].ToolID != "24" || !strings.Contains(body.Messages[n-2].Content, "未执行") || body.Messages[n-3].Content != "read 24" {
+			if len(body.Tools) == 0 || n < 27 || body.Messages[n-1].ToolID != "24" || body.Messages[n-1].Content != "read 25" || body.Messages[n-2].Content != "read 24" {
 				t.Error("lost tool replies")
 			}
-			msg.Content = "limited"
+			msg.Content = "finished"
 		default:
 			t.Error("unexpected retry")
 		}
@@ -226,7 +226,7 @@ func TestParallelToolsStopAtLimitAndReturnEvidence(t *testing.T) {
 		calls++
 		return fmt.Sprintf("read %d", calls), nil
 	}})
-	if err != nil || calls != 24 || result != "limited" {
+	if err != nil || calls != 25 || result != "finished" {
 		t.Fatal(calls, result, err)
 	}
 }

@@ -59,7 +59,8 @@ func TestProbeControls(t *testing.T) {
 		t.Fatal("baseline not reproducible", err)
 	}
 	found := 0
-	for _, m := range s.mutations() {
+	active, replaced := s.mutationPlan()
+	for _, m := range append(active, replaced...) {
 		if !slices.Contains(v.Strength.Survived, m.label) {
 			continue
 		}

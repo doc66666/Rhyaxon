@@ -98,10 +98,10 @@ func (x *Session) exchange(id string) *Exchange {
 // tool transcripts, starting an executor or adding history to Manager.
 func (e *Engine) foregroundContext(x *Session, m *Message) string {
 	recent := e.window(x, m.ID, m.Text)
-	if !anyText(m.Text, "以前", "上次", "之前", "历史", "上下文", "上回", "还记得", "#") {
+	if m.ranked == nil && !anyText(m.Text, "以前", "上次", "之前", "历史", "上下文", "上回", "还记得", "#") {
 		return recent
 	}
-	versions, err := e.candidates(x, m.Text)
+	versions, err := e.selected(x, m, m.Text)
 	if err != nil {
 		return recent
 	}

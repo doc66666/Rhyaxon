@@ -2,7 +2,14 @@
 [CmdletBinding()]
 param(
     [switch]$Live,
+    [ValidateSet('basket','mesh','rail')][string]$Simple,
+    [ValidateSet('low','high','max')][string]$Effort,
+    [ValidateSet('OpenAI','DeepSeek')][string]$CompareProvider,
+    [string]$ContinueStrict,
     [switch]$Mesh,
+    [switch]$Basket,
+    [switch]$Library,
+    [string]$CacheProbe,
     [switch]$ColdChain,
     [string]$ColdFaults,
     [switch]$Mixed,
@@ -14,11 +21,27 @@ param(
     [string[]]$Suite = @('batch','memory','steer','versions','resident','vision','project','recovery','soak','changes')
 )
 $ErrorActionPreference = 'Stop'
-if (-not $Live) { throw 'Pass -Live to make billable DeepSeek requests.' }
+if (-not $Live) { throw 'Pass -Live to make billable model requests.' }
 $previousPath = $env:Path
 $previousKey = $env:DEEPSEEK_API_KEY
+$previousOpenAI = $env:OPENAI_API_KEY
+$previousCompare = $env:RHYAX_SIMPLE_COMPARE
+$previousStrictCompare = $env:RHYAX_STRICT_COMPARE
+$previousStrictCheckpoint = $env:RHYAX_STRICT_CHECKPOINT
+if ($ContinueStrict -and (-not $CompareProvider -or -not $Basket)) { throw 'Use -ContinueStrict with -Basket -CompareProvider.' }
+if ($CompareProvider -and ((-not $Simple -and -not $Basket) -or ($Simple -and $Basket) -or $CacheProbe -or $Library -or $ColdChain -or $ColdFaults -or $RailReplay -or $ResumePaused -or ($Effort -and $Effort -ne 'low'))) {
+    throw 'Use -CompareProvider with either -Simple <project> or -Basket for the guarded strict parallel pair. Comparison effort is fixed at low.'
+}
 $previousCold = $env:RHYAX_COLD_LIVE
 $previousMesh = $env:RHYAX_MESH_TRIAL
+$previousScenario = $env:RHYAX_MESH_SCENARIO
+$previousSimple = $env:RHYAX_SIMPLE_TRIAL
+$previousSimpleScenario = $env:RHYAX_SIMPLE_SCENARIO
+$previousEffort = $env:RHYAX_EFFORT
+if ($Effort -and -not $Simple) { throw '-Effort requires -Simple.' }
+if ($Library -and $Basket) { throw 'Select one project scenario.' }
+if ($Basket -or $Library) { $Mesh = $true }
+$previousProbe = $env:RHYAX_CACHE_PROBE
 $previousRoot = $env:RHYAX_COLD_ROOT
 $previousVariant = $env:RHYAX_COLD_VARIANT
 if (($Mixed -or $Blind) -and -not $ColdFaults) { throw 'Use -Mixed or -Blind with -ColdFaults <trial directory>.' }
@@ -36,18 +59,65 @@ try {
     if (Test-Path -LiteralPath "$portable\go.exe") { $env:Path = "$portable;$env:Path" }
     if ([int](node -p 'parseInt(process.versions.node)') -lt 22) { throw 'Node.js 22+ is required.' }
     New-Item -ItemType Directory -Force -Path '.local\api-lab' | Out-Null
-    if (-not ($RailReplay -or $ResumePaused -or $ColdChain -or $ColdFaults -or $Mesh)) {
+    if (-not ($Simple -or $RailReplay -or $ResumePaused -or $ColdChain -or $ColdFaults -or $Mesh -or $CacheProbe)) {
         go build -o ".local\api-lab\$binary" ./cmd/rhyax
         if ($LASTEXITCODE -ne 0) { throw 'Rhyax build failed.' }
     }
-    if (-not $previousKey) {
+    $env:RHYAX_SIMPLE_COMPARE = $null
+    $env:RHYAX_STRICT_COMPARE = $null
+    $env:RHYAX_STRICT_CHECKPOINT = $null
+    $env:OPENAI_API_KEY = $null
+    if ($CompareProvider -eq 'OpenAI') {
+        $env:DEEPSEEK_API_KEY = $null
+        if ($previousOpenAI) {
+            $env:OPENAI_API_KEY = $previousOpenAI
+        } else {
+            $keyPath = Join-Path $cache 'openai.dpapi'
+            if (-not (Test-Path -LiteralPath $keyPath)) { throw 'Run configure-openai.ps1 to save the OpenAI test key first.' }
+            $secret = Get-Content -LiteralPath $keyPath -Encoding Ascii | ConvertTo-SecureString
+            $env:OPENAI_API_KEY = [Net.NetworkCredential]::new('', $secret).Password.Trim()
+        }
+    } elseif (-not $previousKey) {
         $secret = Get-Content -LiteralPath "$cache\deepseek.dpapi" -Encoding Ascii | ConvertTo-SecureString
         $env:DEEPSEEK_API_KEY = [Net.NetworkCredential]::new('', $secret).Password.Trim()
     }
+    if ($Simple) {
+        $tag = "simple-$Simple"
+        if ($CompareProvider) {
+            $env:RHYAX_SIMPLE_COMPARE = $CompareProvider.ToLowerInvariant()
+            $tag = "compare-$CompareProvider-$Simple"
+        }
+        if ($Effort) { $env:RHYAX_EFFORT = $Effort }
+        $env:RHYAX_SIMPLE_SCENARIO = $Simple.ToLowerInvariant()
+        $env:RHYAX_SIMPLE_TRIAL = (New-Item -ItemType Directory -Path ".local\api-lab\$tag-$PID-$(Get-Date -Format 'yyyyMMdd-HHmmss')").FullName
+        Write-Output "Simple results in $env:RHYAX_SIMPLE_TRIAL"
+        go test ./internal/rhyax '-run=^TestLiveSimple$' -count=1 -v -timeout=60m
+        if ($LASTEXITCODE -ne 0) { throw 'Simple trial incomplete. See the trial report.' }
+        return
+    }
+    if ($CacheProbe) {
+        $env:RHYAX_CACHE_PROBE = (Resolve-Path -LiteralPath $CacheProbe).Path
+        go test ./internal/rhyax '-run=^TestLivePrefixProbe$' -count=1 -v -timeout=3m
+        if ($LASTEXITCODE -ne 0) { throw 'Cache probe failed.' }
+        return
+    }
     if ($Mesh) {
-        $env:RHYAX_MESH_TRIAL = (New-Item -ItemType Directory -Path ".local\api-lab\mesh-$PID-$(Get-Date -Format 'HHmmss')").FullName
+        $env:RHYAX_MESH_SCENARIO = if ($Basket) { 'basket' } elseif ($Library) { 'library' } else { 'mesh' }
+        $tag = 'mesh'
+        $testName = 'TestLiveMesh'
+        if ($CompareProvider) {
+            $env:RHYAX_STRICT_COMPARE = $CompareProvider.ToLowerInvariant()
+            if ($ContinueStrict) {
+                $checkpoint = Get-Item -LiteralPath $ContinueStrict
+                if ($checkpoint.Parent.FullName -ne (Resolve-Path -LiteralPath '.local/api-lab').Path -or $checkpoint.Name -notlike "strict-$CompareProvider-basket-*") { throw 'Expected a previous local task of the same provider.' }
+                $env:RHYAX_STRICT_CHECKPOINT = $checkpoint.FullName
+            }
+            $testName = 'TestLiveStrictPair'
+            $tag = "strict-$CompareProvider-basket"
+        }
+        $env:RHYAX_MESH_TRIAL = (New-Item -ItemType Directory -Path ".local\api-lab\$tag-$PID-$(Get-Date -Format 'yyyyMMdd-HHmmss')").FullName
         Write-Output "Mesh results in $env:RHYAX_MESH_TRIAL"
-        go test ./internal/rhyax '-run=^TestLiveMesh$' -count=1 -v -timeout=60m
+        go test ./internal/rhyax ("-run=^" + $testName + '$') -count=1 -v -timeout=60m
         if ($LASTEXITCODE -ne 0) { throw 'Mesh trial failed.' }
         return
     }
@@ -68,7 +138,7 @@ try {
     }
     if ($ResumePaused) {
         $env:RHYAX_REPLAY_DIR = (Resolve-Path -LiteralPath $ResumePaused).Path
-        $env:RHYAX_REPLAY_OUT = (New-Item -ItemType Directory -Path ".local\api-lab\resume-$PID").FullName
+        $env:RHYAX_REPLAY_OUT = (New-Item -ItemType Directory -Path ".local\api-lab\resume-$PID-$([guid]::NewGuid().ToString('N').Substring(0,8))").FullName
         $env:RHYAX_LIVE_REPLAY = '1'
         Write-Output "Recheck results in $env:RHYAX_REPLAY_OUT"
         go test ./internal/rhyax '-run=^TestLiveRecheckPaused$' -count=1 -v -timeout=43m
@@ -91,8 +161,17 @@ try {
     if ($failed.Count) { throw "Failed suites: $($failed -join ', '). See .local/api-lab/*/report.json" }
 } finally {
     $env:DEEPSEEK_API_KEY = $previousKey
+    $env:OPENAI_API_KEY = $previousOpenAI
+    $env:RHYAX_SIMPLE_COMPARE = $previousCompare
+    $env:RHYAX_STRICT_COMPARE = $previousStrictCompare
+    $env:RHYAX_STRICT_CHECKPOINT = $previousStrictCheckpoint
     $env:RHYAX_COLD_LIVE = $previousCold
     $env:RHYAX_MESH_TRIAL = $previousMesh
+    $env:RHYAX_MESH_SCENARIO = $previousScenario
+    $env:RHYAX_SIMPLE_TRIAL = $previousSimple
+    $env:RHYAX_SIMPLE_SCENARIO = $previousSimpleScenario
+    $env:RHYAX_EFFORT = $previousEffort
+    $env:RHYAX_CACHE_PROBE = $previousProbe
     $env:RHYAX_COLD_ROOT = $previousRoot
     $env:RHYAX_COLD_VARIANT = $previousVariant
     $env:RHYAX_LIVE_REPLAY = $previousReplay
