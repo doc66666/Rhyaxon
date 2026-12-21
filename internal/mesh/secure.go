@@ -20,6 +20,7 @@ const (
 	certificateLifetime    = 24 * time.Hour
 	certificateRenewBefore = 6 * time.Hour
 	certificateBackdate    = time.Hour
+	rpcProtocol            = "rhyaxon-mesh-rpc/v1"
 )
 
 // makeTLSCertificate creates an ephemeral self-signed certificate whose key is
@@ -58,6 +59,7 @@ func serverTLSConfig(cert tls.Certificate) *tls.Config {
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS13,
 		MaxVersion:   tls.VersionTLS13,
+		NextProtos:   []string{rpcProtocol, muxProtocol},
 		// ClientAuth=RequireAnyClientCert requires proof of possession but
 		// leaves trust to the explicit pinned-key lookup after the handshake.
 		ClientAuth: tls.RequireAnyClientCert,
@@ -69,8 +71,19 @@ func clientTLSConfig(cert tls.Certificate) *tls.Config {
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS13,
 		MaxVersion:   tls.VersionTLS13,
+		NextProtos:   []string{rpcProtocol},
 		// No Web PKI is involved. The handshake must prove possession of the
 		// certificate key, then pinPeer checks that key against the trust store.
+		InsecureSkipVerify: true,
+	}
+}
+
+func muxClientTLSConfig(cert tls.Certificate) *tls.Config {
+	return &tls.Config{
+		Certificates:       []tls.Certificate{cert},
+		MinVersion:         tls.VersionTLS13,
+		MaxVersion:         tls.VersionTLS13,
+		NextProtos:         []string{muxProtocol},
 		InsecureSkipVerify: true,
 	}
 }

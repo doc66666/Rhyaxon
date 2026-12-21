@@ -49,6 +49,10 @@ type Config struct {
 	ListenAddr    string
 	Executor      c.Executor
 	OfferPolicy   OfferPolicy
+	// MuxHandler receives each authenticated multiplexed session opened by a
+	// paired peer. It should call Session.Accept (usually in a loop) until the
+	// session closes. Nil disables mux connections and rejects their streams.
+	MuxHandler func(*Session)
 
 	// Attempts bounds each Send/Query/Offer RPC (default 2). A retry reuses
 	// the exact Request and operation ID on a fresh authenticated connection.
@@ -311,6 +315,11 @@ func (n *Node) serveConn(raw net.Conn) {
 	if !ok {
 		// A stranger may finish its local view of the handshake, but it gets
 		// no reply and no access to dispatch, executor, or directory state.
+		return
+	}
+	if tlsConn.ConnectionState().NegotiatedProtocol == muxProtocol {
+		_ = tlsConn.SetDeadline(time.Time{})
+		n.acceptMux(tlsConn, peer)
 		return
 	}
 	frame, err := readFrame(tlsConn)

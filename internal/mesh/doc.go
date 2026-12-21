@@ -13,12 +13,16 @@
 //   - real TLS 1.3 with client and server certificates bound to pinned keys;
 //     ephemeral certificates renew before expiry under a lock while the
 //     long-term device key and trust pins stay unchanged;
-//   - a fresh authenticated connection per RPC, with bounded resend on
-//     transport failure using the same immutable Request;
+//   - one-shot authenticated RPC connections with bounded resend using the
+//     same immutable Request;
+//   - a separate persistent multiplexed TLS session (ALPN
+//     "rhyaxon-mesh-mux/v1") with priority scheduling, per-stream windows/ACKs,
+//     reset/cancel, task_events and artifact/resume streams used with
+//     bridge.Inbox.StageStream in tests;
 //   - explicit offline/direct observations for mesh.peers.
 //
 // Not implemented here: mDNS, discovery, NAT traversal, relays/Lighthouses,
-// QUIC, long-lived multiplexed streams, offline store-and-forward queues,
-// Android or media. Those belong to later role 2 milestones. No local Rhyax
-// HTTP endpoint is opened or proxied by this package.
+// QUIC, offline store-and-forward queues, WebRTC/ICE media capture/transport,
+// Android or host UI wiring. Those belong to later role 2 milestones. No local
+// Rhyax HTTP endpoint is opened or proxied by this package.
 package mesh
