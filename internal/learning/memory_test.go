@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -254,10 +255,32 @@ func TestMemoryRankLimitDuplicatesAndInvalidIDs(t *testing.T) {
 		}
 	}
 
-	// Duplicate revisions keep the first occurrence and never repeat.
+	// Duplicate revisions keep the best-scoring metadata and never repeat.
 	dup := []c.MemoryCandidate{cands[0], cands[0], cands[1], {Revision: "rev-1", Title: "无关内容"}, cands[2]}
 	if got := rank("救援专线预留带宽", dup, 10); !reflect.DeepEqual(got, []string{"rev-1", "rev-2", "rev-3"}) {
 		t.Fatalf("duplicate revisions: got %v", got)
+	}
+	// A weak first occurrence must not hide a matching duplicate later.
+	mixed := []c.MemoryCandidate{
+		{Revision: "rev-1", Title: "无关内容", UpdatedUnixNano: 9},
+		{Revision: "rev-1", Title: "救援专线预留带宽", UpdatedUnixNano: 1},
+		{Revision: "rev-2", Title: "无关内容", UpdatedUnixNano: 8},
+	}
+	if got := rank("救援专线预留带宽", mixed, 10); !reflect.DeepEqual(got, []string{"rev-1"}) {
+		t.Fatalf("weak first duplicate: got %v", got)
+	}
+	// The stronger duplicate wins ordering against a newer weaker candidate.
+	stronger := []c.MemoryCandidate{
+		{Revision: "rev-1", Title: "救援", UpdatedUnixNano: 5},
+		{Revision: "rev-1", Title: "救援 救援 救援", UpdatedUnixNano: 1},
+		{Revision: "rev-2", Title: "救援", UpdatedUnixNano: 10},
+	}
+	if got := rank("救援", stronger, 10); !reflect.DeepEqual(got, []string{"rev-1", "rev-2"}) {
+		t.Fatalf("best duplicate metadata: got %v", got)
+	}
+	// Limit counts distinct revisions, not duplicate input rows.
+	if got := rank("救援专线预留带宽", dup, 1); !reflect.DeepEqual(got, []string{"rev-1"}) {
+		t.Fatalf("limit with duplicates: got %v", got)
 	}
 	// Empty revisions are ignored (never returned as opaque ids).
 	withEmpty := append([]c.MemoryCandidate{{Revision: "", Title: "救援专线预留带宽", UpdatedUnixNano: 99}}, cands...)
@@ -271,17 +294,28 @@ func TestMemoryAliasVocabulary(t *testing.T) {
 		t.Fatalf("alias version = %d, want 1", l.MemoryAliasVersion)
 	}
 	aliases := l.MemoryAliases()
-	want := map[string]string{
-		"报警": "告警", "警报": "告警", "应急": "救援", "线路": "专线", "通道": "专线", "保留": "预留", "容量": "带宽",
+	want := map[string]string{"报警": "告警", "警报": "告警"}
+	if len(aliases) != len(want) {
+		t.Fatalf("base vocabulary = %v, want exactly %v", aliases, want)
 	}
 	for k, v := range want {
 		if aliases[k] != v {
 			t.Fatalf("alias %q = %q, want %q", k, aliases[k], v)
 		}
 	}
-	aliases["应急"] = "篡改"
-	if got := l.MemoryAliases()["应急"]; got != "救援" {
+	aliases["报警"] = "篡改"
+	if got := l.MemoryAliases()["报警"]; got != "告警" {
 		t.Fatalf("MemoryAliases must return a copy, got %q", got)
+	}
+	// Course-level base aliases apply to query text: 报警 matches 告警.
+	ranker := l.NewMemoryRanker()
+	allowed := []c.MemoryCandidate{
+		{Revision: "rev-alarm", Title: "告警规则", UpdatedUnixNano: 1},
+		{Revision: "rev-other", Title: "活动安排", UpdatedUnixNano: 2},
+	}
+	got, err := ranker.Rank(t.Context(), c.MemoryQuery{Scope: "project/p", Text: "报警", Allowed: allowed, Limit: 5})
+	if err != nil || len(got) != 1 || got[0] != "rev-alarm" {
+		t.Fatalf("base alias ranking: got %v err %v", got, err)
 	}
 }
 
@@ -318,5 +352,72 @@ func TestMemoryRankAllowedOrderIndependent(t *testing.T) {
 	again, err := ranker.Rank(t.Context(), c.MemoryQuery{Scope: "project/p", Text: "救援专线带宽", Allowed: orders[0], Limit: 3})
 	if err != nil || !reflect.DeepEqual(again, []string{"rev-a", "rev-b", "rev-c"}) {
 		t.Fatalf("repeated call changed result: %v err %v", again, err)
+	}
+}
+
+// Rank must not mutate Allowed or its Tags slices.
+func TestMemoryRankDoesNotMutateAllowed(t *testing.T) {
+	ranker := l.NewMemoryRanker()
+	allowed := []c.MemoryCandidate{
+		{Revision: "rev-1", Title: "应急线路", Tags: []string{"保留", "容量"}, UpdatedUnixNano: 1},
+		{Revision: "rev-2", Title: "无关", Tags: []string{"其他"}, UpdatedUnixNano: 2},
+	}
+	before := make([]c.MemoryCandidate, len(allowed))
+	for i, cand := range allowed {
+		cp := cand
+		cp.Tags = append([]string(nil), cand.Tags...)
+		before[i] = cp
+	}
+	got, err := ranker.Rank(t.Context(), c.MemoryQuery{Scope: "project/p", Text: "应急线路保留容量", Allowed: allowed, Limit: 5})
+	if err != nil || len(got) != 1 || got[0] != "rev-1" {
+		t.Fatalf("got %v err %v", got, err)
+	}
+	if !reflect.DeepEqual(allowed, before) {
+		t.Fatalf("Rank mutated Allowed: %#v", allowed)
+	}
+}
+
+// Project-specific aliases are carried by candidate Tags; the query using the
+// alias terms matches those tags without any base-table entry.
+func TestMemoryRankUsesTagsForAliases(t *testing.T) {
+	ranker := l.NewMemoryRanker()
+	allowed := []c.MemoryCandidate{
+		{Revision: "rev-tag", Title: "救援专线预留带宽", Tags: []string{"应急", "线路", "保留", "容量"}, UpdatedUnixNano: 1},
+		{Revision: "rev-other", Title: "无关标题", Tags: []string{"活动"}, UpdatedUnixNano: 2},
+	}
+	got, err := ranker.Rank(t.Context(), c.MemoryQuery{Scope: "project/p", Text: "应急线路保留容量", Allowed: allowed, Limit: 5})
+	if err != nil || len(got) != 1 || got[0] != "rev-tag" {
+		t.Fatalf("project alias tags: got %v err %v", got, err)
+	}
+}
+
+// The ranker is stateless; concurrent calls with different queries are safe.
+func TestMemoryRankConcurrent(t *testing.T) {
+	ranker := l.NewMemoryRanker()
+	allowed := []c.MemoryCandidate{
+		{Revision: "rev-rail", Title: "救援专线预留带宽", Tags: []string{"专线"}, UpdatedUnixNano: 2},
+		{Revision: "rev-blog", Title: "开发博客系统", Tags: []string{"开发"}, UpdatedUnixNano: 1},
+	}
+	queries := []struct {
+		text string
+		want string
+	}{{"救援专线预留带宽", "rev-rail"}, {"开发博客系统", "rev-blog"}}
+	var wg sync.WaitGroup
+	errs := make(chan string, 64)
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			q := queries[i%len(queries)]
+			got, err := ranker.Rank(context.Background(), c.MemoryQuery{Scope: "project/p", Text: q.text, Allowed: allowed, Limit: 1})
+			if err != nil || len(got) != 1 || got[0] != q.want {
+				errs <- fmt.Sprintf("query %q: got %v err %v", q.text, got, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Fatal(e)
 	}
 }

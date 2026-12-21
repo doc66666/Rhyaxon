@@ -17,7 +17,7 @@
 | 移除/撤回 | `Remove` 清理切片、索引与清单；移除当前版后检索返回 `ErrNotFound`，不偷偷回退到旧版或缓存 | 真实实现 |
 | `learning.search` Provider | `Provider.List` 仅对 owner 视图返回能力；`Invoke` 严格校验协议/能力/版本/来源/任务，解码 `SearchQuery`，越权返回空结果 + `ErrDenied`；零命中返回空结果（成功） | 真实实现 |
 | `Draft.Export` | 只导出指定修订的指定行/列（按请求顺序）；单列空值写为 `""` 以保证 CSV 回读保留缺测行；拒绝仅本地列与未知行列；UTF-8 无 BOM、LF、末行 LF；确定性字节与不透明 `exp-<摘要前 16 位>` 引用 | 真实实现，与 `approved.csv` 逐字节一致 |
-| 离线测试 | 52 个测试入口（含 P4 复测、自审边界、第三轮边界与属性测试）；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝与修订保留 | 真实实现（离线，无网络、无模型、无真机） |
+| 离线测试 | 62 个测试入口（含 P4 复测、自审边界、第三轮边界、属性测试与 #9 记忆排序 10 项）；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝、修订保留与记忆排序边界 | 真实实现（离线，无网络、无模型、无真机） |
 
 ## 明确仍是模拟、后续或未实现
 
@@ -46,7 +46,7 @@
 | `memory.go` | `MemoryRanker`：`contracts.MemoryRetriever` 的本地排序实现（#9 P1） |
 | `memory_aliases.go` | 可版本化基础词表（`MemoryAliasVersion = 1`）与确定性别名展开 |
 | `testdata/memory_samples.json` | #9 对照样例：9 个候选、S1–S11（版本与词表版本随文件记录） |
-| `*_test.go` | 59 个离线测试（P4 复测、自审边界、第三轮边界、属性测试、`memory_test.go` 记忆排序 7 项） |
+| `*_test.go` | 62 个离线测试（P4 复测、自审边界、第三轮边界、属性测试、`memory_test.go` 记忆排序 10 项） |
 
 ## 接线点（交给角色 4）
 
@@ -98,13 +98,13 @@ _, _ = store.Index(ctx, owner, learning.IndexSpec{
 ## 记忆排序（#9，P1 · `contracts.MemoryRetriever`）
 
 - **入口**：`learning.NewMemoryRanker()` 返回 `*MemoryRanker`，实现 `contracts.MemoryRetriever`：`Rank(ctx, contracts.MemoryQuery) ([]string, error)`。无状态、无外部依赖、无向量库/embedding；不读取、不保存、不上传查询，不解引用或加载正文；`Revision` 对排序器是不透明 ID。
-- **输入**：宿主预过滤后的 `Allowed []MemoryCandidate{Revision, Title, Tags, UpdatedUnixNano}`、`Scope`（对排序器不透明）、已脱敏 `Text`、`Limit`。排序器只消费这些字段；`Revision` 为空则忽略，重复 `Revision` 保留首次出现。
+- **输入**：宿主预过滤后的 `Allowed []MemoryCandidate{Revision, Title, Tags, UpdatedUnixNano}`、`Scope`（对排序器不透明）、已脱敏 `Text`、`Limit`。排序器只消费这些字段，不修改 `Allowed`/`Tags`；`Revision` 为空则忽略；同一 `Revision` 出现多次时取相关度最高的元数据（同分取更新时间较新，再同取先出现），输出去重。
 - **排序**：相关度分数降序 → `UpdatedUnixNano` 降序 → `Revision` 升序；只返回 `Allowed` 内、去重、正相关的 ID，最多 `Limit` 条；不为凑数补无关项。
 - **空与错误**：`Limit<=0`、无候选、无匹配均为成功空结果（`[]string{}`、`nil`）；取消/超时返回 `ctx.Err()` 且不返回部分结果（起始、候选循环中、循环后、排序后均检查）。`Scope` 不参与授权；排序器不访问 `Allowed` 之外的任何存储。
 - **相关度基线**：复用 `learning.Search` 的本地词频（ASCII 数字/单位 + 中文二元组，词频封顶 3）；`Title` + `Tags` 是唯一排序文本，脱敏由宿主在调用前完成。
-- **基础词表 v1**：`MemoryAliasVersion = 1`；`MemoryAliases()` 返回副本。版本 1 条目：`报警→告警`、`警报→告警`、`应急→救援`、`线路→专线`、`通道→专线`、`保留→预留`、`容量→带宽`；展开时最长键优先、再按字典序，结果不依赖 map 顺序。升级词表须同时升版本并更新 `testdata/memory_samples.json`。**项目特有别名**由 P4 经用户确认后按项目/资料版本写入 `Tags`，不写入基础表；别名只影响相关性，不改变授权。
-- **对照样例**：`testdata/memory_samples.json`（9 候选、S1–S11），`TestMemoryRankSamplesS1ToS11` 校验版本/词表版本一致、输出 ⊆ `Allowed`、去重、上限、`first`、`mustNot` 与空结果。S5/S7 在样例中表示“宿主已过滤旧版/越权候选”：排序器只消费 `Allowed`；宿主过滤与撤销由 P4 的 `internal/bridge/synapse` 覆盖，真实排序器到位后联合复测。
-- **其他测试**：取消/超时/循环中/循环后/返回前取消（无部分结果）、排序与同分、`Limit`/重复 ID/空 ID/不凑数、别名表副本、`Tags` 承载项目别名、`Allowed` 顺序无关与重复调用一致。
+- **基础词表 v1**：`MemoryAliasVersion = 1`；`MemoryAliases()` 返回副本。版本 1 只含课程级告警措辞归一化：`报警→告警`、`警报→告警`（与 `learning.Search` 一致）；展开时最长键优先、再按字典序，结果不依赖 map 顺序。升级基础词表须同时升版本并更新 `testdata/memory_samples.json`。**项目特有别名**由 P4 经用户确认后按项目/资料版本写入候选 `Tags`（例如 S2/S11 的 rail-1 带 `应急/线路/保留/容量` 标签），不写入基础表；别名只影响相关性，不改变授权。
+- **对照样例**：`testdata/memory_samples.json`（9 候选、S1–S11），`TestMemoryRankSamplesS1ToS11` 校验版本/词表版本一致、输出 ⊆ `Allowed`、去重、上限、`first`、`mustNot` 与空结果。S2/S11 的项目别名由候选 `Tags` 承载；S5/S7 在样例中表示“宿主已过滤旧版/越权候选”：排序器只消费 `Allowed`；宿主过滤与撤销由 P4 的 `internal/bridge/synapse` 覆盖，真实排序器到位后联合复测。
+- **其他测试**：取消/超时/循环中/循环后/返回前取消（无部分结果）、排序与同分、`Limit`/重复 ID/空 ID/不凑数、重复 `Revision` 取最佳元数据且 `Limit` 按去重后计数、基础词表副本与课程级归一化、`Tags` 承载项目别名、`Allowed` 与 `Tags` 不被修改、并发调用安全、`Allowed` 顺序无关与重复调用一致。
 - **接线**：宿主构造 `ranker := learning.NewMemoryRanker()` 并传给 `synapse.View.Rank(ctx, use, text, limit, ranker)`；身份/受众/作用域/项目/用途/期限/替代/撤销过滤与加载前复核均由宿主负责（见 `docs/plan/handoff.md` 的 #9 部分）。本包不做宿主回退、不签发许可、不持久化。
 
 ## 验证
@@ -122,8 +122,8 @@ go test -count=1 -coverprofile=cover.out ./internal/learning/...   # 语句覆�
 
 本次运行记录（2026-12-21，Windows x64，Go 1.25.0，离线、无密钥；含 #9 记忆排序）：
 
-- `go test -count=1 -v ./internal/learning/...`：59 个测试全部通过（含 `p1_review_test.go` 4 项、`selfreview_test.go` 13 项、`round3_test.go` 16 项、`property_test.go` 5 项、`memory_test.go` 7 项）。
-- `go test -count=1 -run '^TestMemory' ./internal/learning`：7 项通过（S1–S11 子用例、取消/超时/三段取消、排序、上限/重复/空 ID、别名表、Tags 项目别名、Allowed 顺序无关）。
+- `go test -count=1 -v ./internal/learning/...`：62 个测试全部通过（含 `p1_review_test.go` 4 项、`selfreview_test.go` 13 项、`round3_test.go` 16 项、`property_test.go` 5 项、`memory_test.go` 10 项）。
+- `go test -count=1 -run '^TestMemory' ./internal/learning`：10 项通过（S1–S11 子用例、取消/超时/三段取消、排序、上限/重复/空 ID/最佳重复元数据、基础词表与副本、Tags 项目别名、Allowed 顺序无关、不修改 Allowed、Tags 承载别名、并发安全）。
 - `go vet ./internal/learning/...`：通过；`gofmt -l internal/learning`：无输出。
 - `go test -count=1 ./internal/learning/... ./internal/contracts/... ./internal/bridge/...`：通过（`contracttest`、`bridge`、`bridge/synapse` 基线无回归）。
 - 语句覆盖率 **98.8%**（`go tool cover -func`；剩余为防御性排序比较分支与 P4 在 `provider.go` 中的复核分支）。
@@ -170,8 +170,8 @@ go test -count=1 -coverprofile=cover.out ./internal/learning/...   # 语句覆�
 ## 已知限制
 
 - 词频基线不做 IDF/语义相似度；`为什么两组报警结论不同` 依赖同义归一化 + 比较查询逐版本取最佳小节；同义改写的更广覆盖留待 #9 P1 评估。
-- 记忆排序同为基础词频基线：同义改写依赖版本化基础词表与宿主写入 `Tags` 的项目别名；不做向量/embedding，不加载正文；`Allowed` 的过滤、过期/替代/撤销与加载前复核全部由宿主负责（本包只验证只消费 `Allowed`）；与真实 `synapse.View` 的联合复测待 P4 接线。
-- `MemoryRanker` 对 `Allowed` 中重复 `Revision` 保留首次出现；`Limit<=0` 返回空；`ctx` 取消/超时返回 `ctx.Err()` 且不返回部分结果。
+- 记忆排序同为基础词频基线：同义改写依赖课程级基础词表（`报警/警报→告警`）与宿主写入 `Tags` 的项目别名；项目别名不在基础表中；不做向量/embedding，不加载正文；`Allowed` 的过滤、过期/替代/撤销与加载前复核全部由宿主负责（本包只验证只消费 `Allowed`）；与真实 `synapse.View` 的永久联合测试待 P4 接线（本地临时联验已通过 S5/S7 与无词项重合空成功场景）。
+- `MemoryRanker` 对 `Allowed` 中重复 `Revision` 取相关度最高的元数据（同分取更新时间较新，再同取先出现）；`Limit<=0` 返回空；`ctx` 取消/超时返回 `ctx.Err()` 且不返回部分结果。
 - CSV 以首列作为行 ID；首列为空时回退为 `row-N`；要求首列 ID 唯一。导出按 `Selection.Rows`/`Columns` 的请求顺序输出。
 - `Store` 进程内存储；跨重启持久化、多集合并发管理与许可证校验由角色 4 的宿主接。
 - 只实现了 L1/L2、Provider/Draft 与 #9 本地 Rank；L3 前端、Skill、Android 字段、实验 07 读数更正与 L4 实测在后续 PR。

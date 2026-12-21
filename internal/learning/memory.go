@@ -35,10 +35,11 @@ func NewMemoryRanker() *MemoryRanker { return &MemoryRanker{} }
 // query text and each candidate's Title/Tags. Bodies are never loaded; the
 // only ranking text is the host-redacted Title and Tags.
 //
-// Duplicate revisions in Allowed keep the first occurrence. Scope is opaque to
-// the ranker (the host already filtered by it). A missing ranker or host-side
-// fallback policy is out of scope here: this type never widens Allowed and
-// never returns ids outside it.
+// If the same Revision appears more than once in Allowed, the entry with the
+// highest score wins; a higher UpdatedUnixNano breaks that tie, then the first
+// occurrence is kept. Scope is opaque to the ranker (the host already filtered
+// by it). A missing ranker or host-side fallback policy is out of scope here:
+// this type never widens Allowed and never returns ids outside it.
 func (r *MemoryRanker) Rank(ctx context.Context, q contracts.MemoryQuery) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -56,28 +57,38 @@ func (r *MemoryRanker) Rank(ctx context.Context, q contracts.MemoryQuery) ([]str
 		score    int
 		updated  int64
 	}
-	seen := make(map[string]bool, len(q.Allowed))
-	hits := make([]hit, 0, len(q.Allowed))
+	// Deduplicate by opaque revision while keeping the most relevant metadata
+	// for each revision. Allowed is normally unique (the host builds it from a
+	// grant map); this only makes duplicate input deterministic and lossless.
+	best := make(map[string]hit, len(q.Allowed))
 	for i, cand := range q.Allowed {
 		if i%64 == 63 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 		}
-		if cand.Revision == "" || seen[cand.Revision] {
+		if cand.Revision == "" {
 			continue
 		}
-		seen[cand.Revision] = true
 		doc := cand.Title + "\n" + strings.Join(cand.Tags, " ")
 		doc = expandMemoryAliases(doc)
-		if score := matchScore(query, tokenize(doc)); score > 0 {
-			hits = append(hits, hit{revision: cand.Revision, score: score, updated: cand.UpdatedUnixNano})
+		score := matchScore(query, tokenize(doc))
+		if score <= 0 {
+			continue
+		}
+		cur, exists := best[cand.Revision]
+		if !exists || score > cur.score || (score == cur.score && cand.UpdatedUnixNano > cur.updated) {
+			best[cand.Revision] = hit{revision: cand.Revision, score: score, updated: cand.UpdatedUnixNano}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
+	hits := make([]hit, 0, len(best))
+	for _, h := range best {
+		hits = append(hits, h)
+	}
 	sort.SliceStable(hits, func(i, j int) bool {
 		if hits[i].score != hits[j].score {
 			return hits[i].score > hits[j].score
