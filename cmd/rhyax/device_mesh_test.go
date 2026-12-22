@@ -151,6 +151,91 @@ func TestDeviceMeshLifecycle(t *testing.T) {
 	}
 }
 
+func TestDeviceMeshEvidenceScope(t *testing.T) {
+	ctx := t.Context()
+	a := planNode(t, "boss", offline{})
+	b := planNode(t, "sensor", offline{})
+	reader := planNode(t, "quality", offline{})
+	pairPlan(t, a, b)
+	pairPlan(t, a, reader)
+	pairPlan(t, b, reader)
+	s3, err := b.registerPoint(ctx, "S3")
+	mustPlan(t, err)
+	s5, err := b.registerPoint(ctx, "S5")
+	mustPlan(t, err)
+	out, err := b.action(ctx, request{Op: "allowPlan", Peer: a.host.Node, Devices: []string{s3.Ref, s5.Ref}, PeerReads: true})
+	mustPlan(t, err)
+	grant := out.(bridge.Share)
+	_, err = b.action(ctx, request{Op: "profile", Peer: a.host.Node})
+	mustPlan(t, err)
+	var plans []bridge.Share
+	mustPlan(t, a.host.Call(ctx, a.link, b.host.Node, bridge.Share{Task: "directory"}, "share.list", bridge.DirectoryFilter{Kind: "plan"}, &plans))
+	if len(plans) != 1 || plans[0].ID != grant.ID {
+		t.Fatalf("unrelated grants: %d", len(plans))
+	}
+	work := bridge.TextWork{Instruction: "补测", Requires: c.Needs{Sample: "lab07.S3"}}
+	raw, _ := json.Marshal(work)
+	req := c.Request{ProtocolVersion: c.Version, From: a.host.Node, To: b.host.Node, GrantRef: grant.ID, TaskID: "dock", Provider: "host", Capability: bridge.PlanCapability, CapabilityVersion: 1, StepID: "sample", AttemptID: "01", PlanVersion: 1, MessageID: "msg", OperationID: bridge.PlanPrefix + "read", ExpiresAt: time.Now().Add(time.Minute), Arguments: raw}
+	who := a.host.OwnerFor(req.TaskID)
+	rec, err := a.link.Send(ctx, who, req)
+	mustPlan(t, err)
+	for until := time.Now().Add(5 * time.Second); rec.Status == c.Accepted && time.Now().Before(until); {
+		time.Sleep(20 * time.Millisecond)
+		rec, err = a.link.Query(ctx, who, req.Operation())
+		mustPlan(t, err)
+	}
+	if rec.Status != c.Committed || rec.Result == nil || !strings.Contains(rec.Result.Summary, "29.9") {
+		t.Fatal(rec)
+	}
+	d := bridge.EvidenceDelegation{Reader: bridge.ProjectReader{Peer: reader.host.Node, Pin: a.link.Pin(reader.host.Node), Task: req.TaskID, Attempt: "pull-1"}, Step: req.StepID, Revision: 1, Digest: projectDigest(rec.Result.Summary)}
+	var token string
+	delegate := func(x bridge.EvidenceDelegation) error {
+		return a.host.Call(ctx, a.link, b.host.Node, grant, "plan.delegate", x, &token)
+	}
+	wrong := d
+	wrong.Revision++
+	if delegate(wrong) == nil {
+		t.Fatal("wrong revision authorized")
+	}
+	wrong = d
+	wrong.Digest = projectDigest("another result")
+	if delegate(wrong) == nil {
+		t.Fatal("wrong digest authorized")
+	}
+	mustPlan(t, delegate(d))
+	var chunk []byte
+	read := func(p *station, attempt, path string) error {
+		return p.host.Call(ctx, p.link, b.host.Node, bridge.Share{Task: req.TaskID, ID: token}, "project.chunk", bridge.ProjectChunk{Path: path, Attempt: attempt}, &chunk)
+	}
+	if read(a, "pull-1", "result.txt") == nil || read(reader, "pull-2", "result.txt") == nil || read(reader, "pull-1", "archive.md") == nil {
+		t.Fatal("read scope widened")
+	}
+	mustPlan(t, read(reader, "pull-1", "result.txt"))
+	if string(chunk) != rec.Result.Summary {
+		t.Fatal("wrong delivery")
+	}
+	mustPlan(t, b.host.WithdrawDevice(grant.ID, s3.Ref))
+	if read(reader, "pull-1", "result.txt") == nil || delegate(d) == nil {
+		t.Fatal("withdrawn sample accessible")
+	}
+	rec, err = a.link.Query(ctx, who, req.Operation())
+	mustPlan(t, err)
+	if rec.Status != c.Cancelled || rec.Code != "resource_denied" || rec.Result != nil {
+		t.Fatal("stale receipt", rec)
+	}
+	work.Requires.Sample = "lab07.S5"
+	req.Arguments, _ = json.Marshal(work)
+	if _, err = a.link.Send(ctx, who, req); !errors.Is(err, c.ErrConflict) {
+		t.Fatal("rebound operation", err)
+	}
+	req.MessageID, req.OperationID, req.AttemptID = "msg2", bridge.PlanPrefix+"fresh", "02"
+	rec, err = a.link.Send(ctx, who, req)
+	mustPlan(t, err)
+	if rec.Status != c.Accepted {
+		t.Fatal("unrelated probe revoked", rec)
+	}
+}
+
 func TestDeviceMeshNavigator(t *testing.T) {
 	ctx := t.Context()
 	a := planNode(t, "sinan", modelFunc(func(_ context.Context, in rhyax.Input) (string, error) {

@@ -1,0 +1,17 @@
+trial,ms,from,to,body_bytes
+initial,29757,lab/bay,lab/pine,575
+initial,29758,lab/reed,lab/pine,610
+initial,29760,lab/dew,lab/pine,131
+initial,29761,lab/fern,lab/pine,131
+revised,24817,lab/bay,lab/pine,176
+revised,24819,lab/reed,lab/pine,248
+revised,24821,lab/mist,lab/pine,131
+revised,24822,lab/moss,lab/pine,131
+revised,42077,lab/pine,lab/pier,1166
+revised,42079,lab/ash,lab/pier,296
+competition,35305,lab/dew,lab/pine,131
+competition,35308,lab/fern,lab/pine,131
+competition,35310,lab/bay,lab/pine,176
+competition,35311,lab/reed,lab/pine,248
+competition,63090,lab/pine,lab/quay,936
+competition,63092,lab/mist,lab/quay,296

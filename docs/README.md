@@ -8,6 +8,8 @@
 
 | 需要核对的现象 | 报告 | 原始记录 |
 | --- | --- | --- |
+| 同测点撤权、同版资料接管与追加物流需求 | [模拟冷库签收 · 首轮受阻与修订后冷启动](sinan-dock.md) | [请求](sinan-dock-usage.csv) · [直传](sinan-dock-traffic.csv)（`initial`、`revised`） |
+| 多候选负载变化、重连与旧回执核对 | [16 个候选节点的选择与接管](sinan-dock-competition.md) | [请求](sinan-dock-usage.csv) · [直传](sinan-dock-traffic.csv)（`competition`） |
 | 已完成环节回退、局部重做与交付后续做 | [播客出版与复听 · 11 步任务图](sinan-studio.md) | [请求](sinan-studio-usage.csv) · [传输](sinan-studio-traffic.csv) |
 | 并行期间节点失联，原节点返回后只有一个执行者 | [三项工程的司南改派](sinan-reassignment.md) | [请求](sinan-reassignment-usage.csv) · [传输](sinan-reassignment-traffic.csv) |
 | 配对地址变化、复用连接与按需读取 | [多路复用联调](mesh-cooperation.md) | [请求](sinan-mux-usage.csv) · [传输](sinan-mux-traffic.csv) |

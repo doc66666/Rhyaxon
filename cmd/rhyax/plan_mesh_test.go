@@ -35,11 +35,15 @@ func mustPlan(t *testing.T, err error) {
 
 func planNode(t *testing.T, id string, model rhyax.Model) *station {
 	t.Helper()
+	return planNodeAt(t, id, model, t.TempDir())
+}
+func planNodeAt(t *testing.T, id string, model rhyax.Model, dir string) *station {
+	t.Helper()
 	e, err := rhyax.New("", model)
 	mustPlan(t, err)
 	t.Cleanup(e.Close)
 	s := localStation(e, "lab/"+id)
-	mustPlan(t, s.connect(t.TempDir(), "127.0.0.1:0"))
+	mustPlan(t, s.connect(dir, "127.0.0.1:0"))
 	t.Cleanup(func() { s.link.Close() })
 	return s
 }

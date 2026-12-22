@@ -22,7 +22,13 @@
 | `profile` 显式附 `devices:[ref]` | `Resources.devices[]` 有 `viewOnly=true`，只看状态 |
 | `allowPlan` 显式附 `devices:[ref]` | 授予指定设备一次文本计划，在原有有效期和任务绑定内可采样。首次接单绑定任务，不接受第二个任务 |
 | 计划步骤 `requires.devices:[ref]` | 每步一个引用。司南按已认证节点、负载、标签、可用状态筛选。接单端按本机最新状态再匹配，拒绝未授权、只读、忙碌、过期、离线或已更换的探头 |
-| 采样与交接 | 设备端调用本地驱动，沿原操作回执返回带 `source=simulated` 的 `Reading`。司南将结果作为依赖传给复核步骤，不给下游驱动、授权或整份本机目录。相同操作重投复用回执 |
+| 计划步骤 `requires.sample` | 按 `lab07.S3` 或 `lab07.S5` 选获准的同测点探头。只读步骤失联或被撤权时由司南决定是否改派。唯一引用仍用 `requires.devices` 固定 |
+| 本机 `probe.withdraw` | 用 `id` 指定授权、`payload.ref` 指定注册引用。撤销此测点的后续读取和转授权，抹掉旧回执内容。其他测点和已授权资料不受影响 |
+| `allowPlan` 的 `material` | 仅允许读取本机当前的 `集合.版本`，按小写标识精确匹配。`requires.material` 调用本机检索，只返回命中段落与出处 |
+| `allowPlan` 的 `peerReads` | 收发双方显式开启且相互配对时，由消费端凭短期票据向来源拉取直接依赖。默认沿用内联交接 |
+| 采样与交接 | 设备端调用本地驱动，沿原操作回执返回带 `source=simulated` 的 `Reading`。司南保留复核所需的结果。相同操作重投复用回执 |
+
+`probe.register` 的 `id` 可选 `S3` 或 `S5`，默认 S3。实验 07 的原表补测仍限 S3。`Peripheral.sample` 是测点标识，`ref` 是某次注册的唯一引用。工作台可以单独撤回测点，已交付给其他节点的数据无法追回。见[异构节点实测](../sinan-dock.md)。
 
 `Peripheral` 带 `ref/kind/source/unit/online/busy/viewOnly/checkedAt/lastValidAt`。两个时间均为 Unix 毫秒，后者可缺省，表示本机上次有效读取。`Reading.sampledAt` 仅在有真实采集时刻时填写。本轮仅支持 `sensor.temperature`、`simulated` 和 °C。引用随重新注册而变化。探头唯一时掉线不能改派给同标签的普通设备。
 
