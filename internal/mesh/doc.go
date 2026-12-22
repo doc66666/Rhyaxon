@@ -21,8 +21,13 @@
 //     bridge.Inbox.StageStream in tests;
 //   - explicit offline/direct observations for mesh.peers.
 //
-// Not implemented here: mDNS, discovery, NAT traversal, relays/Lighthouses,
-// QUIC, offline store-and-forward queues, WebRTC/ICE media capture/transport,
-// Android or host UI wiring. Those belong to later role 2 milestones. No local
-// Rhyax HTTP endpoint is opened or proxied by this package.
+// Role 2 also includes an early N2 slice: signed monotonic address updates,
+// optional IPv4 multicast LAN beacons that only refresh already pinned peers,
+// local peer revocation with persisted tombstones and active mux closure, and
+// reconnect to a restarted peer's announced address.
+//
+// Not implemented here: mDNS-compatible advertisements, libp2p, NAT traversal,
+// relays/Lighthouses, QUIC, offline store-and-forward queues, WebRTC/ICE media
+// capture/transport, Android or host UI wiring. Those belong to later role 2
+// milestones. No local Rhyax HTTP endpoint is opened or proxied by this package.
 package mesh

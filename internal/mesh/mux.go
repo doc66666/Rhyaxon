@@ -904,12 +904,14 @@ func (n *Node) DialMux(ctx context.Context, peerNode string) (*Session, error) {
 	}
 	sess := newSession(n, conn, target, false)
 	sess.start()
+	n.trackSession(sess)
 	return sess, nil
 }
 
 func (n *Node) acceptMux(conn *tls.Conn, peer TrustedPeer) {
 	sess := newSession(n, conn, peer, true)
 	sess.start()
+	n.trackSession(sess)
 	handler := n.cfg.MuxHandler
 	if handler == nil {
 		// Keep the authenticated session alive long enough for the peer's
