@@ -22,18 +22,34 @@ const trustVersion = 1
 // hints carried by the signed pairing record; the public key, not an address,
 // is what authenticates the peer.
 type TrustedPeer struct {
-	Node      string    `json:"node"`
-	Subject   string    `json:"subject"`
-	Audience  string    `json:"audience"`
-	PublicKey []byte    `json:"publicKey"`
-	Addresses []string  `json:"addresses"`
-	PairedAt  time.Time `json:"pairedAt"`
+	Node             string    `json:"node"`
+	Subject          string    `json:"subject"`
+	Audience         string    `json:"audience"`
+	PublicKey        []byte    `json:"publicKey"`
+	Addresses        []string  `json:"addresses"`
+	PairedAt         time.Time `json:"pairedAt"`
+	AddressSeq       uint64    `json:"addressSeq,omitempty"`
+	AddressExpiresAt time.Time `json:"addressExpiresAt,omitempty"`
 }
 
 func (p TrustedPeer) clone() TrustedPeer {
 	p.PublicKey = bytes.Clone(p.PublicKey)
 	p.Addresses = slices.Clone(p.Addresses)
 	return p
+}
+
+// RevokedPeer is a local revocation tombstone. It prevents a revoked device
+// from being silently re-added by a stale invitation, acceptance or address
+// record until an explicit ClearRevocation by the local operator.
+type RevokedPeer struct {
+	Node      string    `json:"node"`
+	PublicKey []byte    `json:"publicKey"`
+	RevokedAt time.Time `json:"revokedAt"`
+}
+
+func (r RevokedPeer) clone() RevokedPeer {
+	r.PublicKey = bytes.Clone(r.PublicKey)
+	return r
 }
 
 func normalizeAddresses(input []string) ([]string, error) {
@@ -81,22 +97,27 @@ func validateTrustedPeer(p TrustedPeer) (TrustedPeer, error) {
 	}
 	p.Addresses = addrs
 	p.PublicKey = bytes.Clone(p.PublicKey)
+	if !p.AddressExpiresAt.IsZero() {
+		p.AddressExpiresAt = p.AddressExpiresAt.UTC()
+	}
 	return p, nil
 }
 
 type storedTrust struct {
 	Version int           `json:"version"`
 	Peers   []TrustedPeer `json:"peers"`
+	Revoked []RevokedPeer `json:"revoked,omitempty"`
 }
 
 type trustStore struct {
-	mu    sync.RWMutex
-	path  string
-	peers map[string]TrustedPeer
+	mu      sync.RWMutex
+	path    string
+	peers   map[string]TrustedPeer
+	revoked map[string]RevokedPeer
 }
 
 func loadTrust(path string) (*trustStore, error) {
-	s := &trustStore{path: path, peers: map[string]TrustedPeer{}}
+	s := &trustStore{path: path, peers: map[string]TrustedPeer{}, revoked: map[string]RevokedPeer{}}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -126,10 +147,40 @@ func loadTrust(path string) (*trustStore, error) {
 		}
 		s.peers[p.Node] = p
 	}
+	for _, item := range stored.Revoked {
+		if err := validName("revoked node", item.Node); err != nil {
+			return nil, fmt.Errorf("invalid revoked peer: %w", err)
+		}
+		if len(item.PublicKey) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("%w: invalid revoked public key", c.ErrInvalid)
+		}
+		if item.RevokedAt.IsZero() {
+			return nil, fmt.Errorf("%w: revoked peer missing timestamp", c.ErrInvalid)
+		}
+		item.PublicKey = bytes.Clone(item.PublicKey)
+		item.RevokedAt = item.RevokedAt.UTC()
+		if _, exists := s.revoked[item.Node]; exists {
+			return nil, fmt.Errorf("%w: duplicate revoked peer", c.ErrInvalid)
+		}
+		for _, existing := range s.revoked {
+			if bytes.Equal(existing.PublicKey, item.PublicKey) {
+				return nil, fmt.Errorf("%w: duplicate revoked key", c.ErrInvalid)
+			}
+		}
+		if _, exists := s.peers[item.Node]; exists {
+			return nil, fmt.Errorf("%w: peer is both pinned and revoked", c.ErrInvalid)
+		}
+		for _, existing := range s.peers {
+			if bytes.Equal(existing.PublicKey, item.PublicKey) {
+				return nil, fmt.Errorf("%w: revoked key is still pinned", c.ErrInvalid)
+			}
+		}
+		s.revoked[item.Node] = item
+	}
 	return s, nil
 }
 
-func (s *trustStore) saveLocked(peers map[string]TrustedPeer) error {
+func (s *trustStore) saveLocked(peers map[string]TrustedPeer, revoked map[string]RevokedPeer) error {
 	names := make([]string, 0, len(peers))
 	for name := range peers {
 		names = append(names, name)
@@ -139,12 +190,32 @@ func (s *trustStore) saveLocked(peers map[string]TrustedPeer) error {
 	for _, name := range names {
 		stored.Peers = append(stored.Peers, peers[name].clone())
 	}
+	revokedNames := make([]string, 0, len(revoked))
+	for name := range revoked {
+		revokedNames = append(revokedNames, name)
+	}
+	slices.Sort(revokedNames)
+	for _, name := range revokedNames {
+		stored.Revoked = append(stored.Revoked, revoked[name].clone())
+	}
 	return writeJSONAtomic(s.path, stored, 0600)
 }
 
+func (s *trustStore) revokedConflictLocked(node string, pub ed25519.PublicKey) bool {
+	if _, ok := s.revoked[node]; ok {
+		return true
+	}
+	for _, existing := range s.revoked {
+		if bytes.Equal(existing.PublicKey, pub) {
+			return true
+		}
+	}
+	return false
+}
+
 // put pins a peer. A saved node name or public key cannot be silently rebound
-// to a different identity; changing devices requires an explicit future
-// revocation/re-pair operation rather than overwriting a trust record.
+// to a different identity; changing devices requires an explicit local
+// revocation and fresh pairing rather than overwriting a trust record.
 func (s *trustStore) put(p TrustedPeer) error {
 	p, err := validateTrustedPeer(p)
 	if err != nil {
@@ -166,6 +237,15 @@ func (s *trustStore) put(p TrustedPeer) error {
 		}
 		// Same identity: allow refreshed signed address hints without rewriting PairedAt.
 		p.PairedAt = old.PairedAt
+		if p.AddressSeq < old.AddressSeq {
+			p.AddressSeq = old.AddressSeq
+		}
+		if p.AddressExpiresAt.IsZero() {
+			p.AddressExpiresAt = old.AddressExpiresAt
+		}
+	}
+	if s.revokedConflictLocked(p.Node, p.PublicKey) {
+		return fmt.Errorf("%w: peer is locally revoked", c.ErrDenied)
 	}
 	for name, existing := range s.peers {
 		if name != p.Node && bytes.Equal(existing.PublicKey, p.PublicKey) {
@@ -177,11 +257,117 @@ func (s *trustStore) put(p TrustedPeer) error {
 		next[name] = existing.clone()
 	}
 	next[p.Node] = p.clone()
-	if err := s.saveLocked(next); err != nil {
+	if err := s.saveLocked(next, s.revoked); err != nil {
 		return err
 	}
 	s.peers = next
 	return nil
+}
+
+// updateAddresses applies a verified, monotonic signed address record to an
+// already pinned peer. It never adds trust, changes identity attributes or
+// resurrects a revoked peer.
+func (s *trustStore) updateAddresses(node string, pub ed25519.PublicKey, addresses []string, seq uint64, expires time.Time) (TrustedPeer, error) {
+	addrs, err := normalizeAddresses(addresses)
+	if err != nil {
+		return TrustedPeer{}, err
+	}
+	if len(addrs) == 0 || seq == 0 {
+		return TrustedPeer{}, fmt.Errorf("%w: incomplete address update", c.ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, ok := s.peers[node]
+	if !ok {
+		if _, revoked := s.revoked[node]; revoked {
+			return TrustedPeer{}, fmt.Errorf("%w: peer is locally revoked", c.ErrDenied)
+		}
+		return TrustedPeer{}, fmt.Errorf("%w: peer is not paired", c.ErrDenied)
+	}
+	if !bytes.Equal(old.PublicKey, pub) {
+		return TrustedPeer{}, fmt.Errorf("%w: address record key does not match pinned peer", c.ErrDenied)
+	}
+	if seq <= old.AddressSeq {
+		return TrustedPeer{}, fmt.Errorf("%w: stale address record sequence", c.ErrConflict)
+	}
+	next := make(map[string]TrustedPeer, len(s.peers))
+	for name, existing := range s.peers {
+		next[name] = existing.clone()
+	}
+	updated := old.clone()
+	updated.Addresses = addrs
+	updated.AddressSeq = seq
+	updated.AddressExpiresAt = expires.UTC()
+	next[node] = updated.clone()
+	if err := s.saveLocked(next, s.revoked); err != nil {
+		return TrustedPeer{}, err
+	}
+	s.peers = next
+	return updated, nil
+}
+
+// revoke removes a peer from trust, persists a tombstone and returns the
+// revoked identity. Revoking an already revoked node is idempotent.
+func (s *trustStore) revoke(node string, now time.Time) (RevokedPeer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing, ok := s.revoked[node]; ok {
+		return existing.clone(), nil
+	}
+	old, ok := s.peers[node]
+	if !ok {
+		return RevokedPeer{}, fmt.Errorf("%w: peer is not paired", c.ErrNotFound)
+	}
+	entry := RevokedPeer{Node: old.Node, PublicKey: bytes.Clone(old.PublicKey), RevokedAt: now.UTC()}
+	nextPeers := make(map[string]TrustedPeer, len(s.peers))
+	for name, existing := range s.peers {
+		if name == node {
+			continue
+		}
+		nextPeers[name] = existing.clone()
+	}
+	nextRevoked := make(map[string]RevokedPeer, len(s.revoked)+1)
+	for name, existing := range s.revoked {
+		nextRevoked[name] = existing.clone()
+	}
+	nextRevoked[node] = entry
+	if err := s.saveLocked(nextPeers, nextRevoked); err != nil {
+		return RevokedPeer{}, err
+	}
+	s.peers = nextPeers
+	s.revoked = nextRevoked
+	return entry.clone(), nil
+}
+
+func (s *trustStore) clearRevocation(node string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.revoked[node]; !ok {
+		return fmt.Errorf("%w: node is not revoked", c.ErrNotFound)
+	}
+	nextRevoked := make(map[string]RevokedPeer, len(s.revoked)-1)
+	for name, existing := range s.revoked {
+		if name == node {
+			continue
+		}
+		nextRevoked[name] = existing.clone()
+	}
+	if err := s.saveLocked(s.peers, nextRevoked); err != nil {
+		return err
+	}
+	s.revoked = nextRevoked
+	return nil
+}
+
+func (s *trustStore) listRevoked() []RevokedPeer {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]RevokedPeer, 0, len(s.revoked))
+	for _, p := range s.revoked {
+		out = append(out, p.clone())
+	}
+	slices.SortFunc(out, func(a, b RevokedPeer) int { return strings.Compare(a.Node, b.Node) })
+	return out
 }
 
 func (s *trustStore) get(node string) (TrustedPeer, bool) {

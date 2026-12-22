@@ -38,7 +38,8 @@ func (f OfferPolicyFunc) Decide(ctx context.Context, p c.Principal, offer c.Offe
 	return f(ctx, p, offer)
 }
 
-// Config configures one mesh node. Dir persists identity.json and peers.json.
+// Config configures one mesh node. Dir persists identity.json, peers.json and
+// address-seq.json (monotonic signed address-update sequence).
 // Executor is required only for receiving Send/Query and is always injected by
 // the host; this package ships no default executor and never opens local files.
 type Config struct {
@@ -47,8 +48,24 @@ type Config struct {
 	Subject       string
 	OwnerAudience string
 	ListenAddr    string
-	Executor      c.Executor
-	OfferPolicy   OfferPolicy
+	// AdvertiseAddresses optionally overrides the dialing candidates published
+	// in invitations, signed address records and LAN discovery beacons. When
+	// empty, a bound wildcard listener is expanded to local IPv4 interface
+	// addresses and otherwise the bound address is used.
+	AdvertiseAddresses []string
+	Executor           c.Executor
+	OfferPolicy        OfferPolicy
+	// MuxHandler receives each authenticated multiplexed session opened by a
+	// paired peer. It should call Session.Accept (usually in a loop) until the
+	// session closes. Nil disables mux connections and rejects their streams.
+	MuxHandler func(*Session)
+	// DiscoveryAddr enables a signed LAN discovery beacon on an IPv4 multicast
+	// group, for example "239.255.42.99:47899". Empty disables discovery and
+	// opens no UDP socket. Discovery only updates already paired peers.
+	DiscoveryAddr      string
+	DiscoveryInterface string
+	DiscoveryInterval  time.Duration
+	AddressTTL         time.Duration
 
 	// Attempts bounds each Send/Query/Offer RPC (default 2). A retry reuses
 	// the exact Request and operation ID on a fresh authenticated connection.
@@ -79,8 +96,17 @@ type Node struct {
 	certRenewAt   time.Time
 	certRotations int
 
+	addressSeqMu sync.Mutex
+	addressSeq   uint64
+
 	pendingMu sync.Mutex
 	pending   map[string]Invitation
+
+	sessionsMu sync.Mutex
+	sessions   map[*Session]struct{}
+
+	discMu sync.Mutex
+	disc   *discoveryRuntime
 
 	mu       sync.Mutex
 	listener net.Listener
@@ -135,6 +161,9 @@ func NewNode(cfg Config) (*Node, error) {
 	if cfg.ClockSkew < 0 || cfg.ClockSkew > 5*time.Minute {
 		return nil, fmt.Errorf("%w: invalid clock skew", c.ErrInvalid)
 	}
+	if err := validateDiscoveryConfig(&cfg); err != nil {
+		return nil, err
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -147,12 +176,18 @@ func NewNode(cfg Config) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	addressSeq, err := loadAddressSequence(filepath.Join(cfg.Dir, "address-seq.json"))
+	if err != nil {
+		return nil, err
+	}
 	n := &Node{
-		cfg:      cfg,
-		identity: id,
-		trust:    trust,
-		pending:  map[string]Invitation{},
-		conns:    map[net.Conn]struct{}{},
+		cfg:        cfg,
+		identity:   id,
+		trust:      trust,
+		pending:    map[string]Invitation{},
+		conns:      map[net.Conn]struct{}{},
+		addressSeq: addressSeq,
+		sessions:   map[*Session]struct{}{},
 	}
 	if _, err := n.currentCertificate(); err != nil {
 		return nil, err
@@ -194,20 +229,41 @@ func (n *Node) currentCertificate() (tls.Certificate, error) {
 // service, file watcher, or application HTTP endpoint.
 func (n *Node) Start() error {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	if n.closed {
+		n.mu.Unlock()
 		return fmt.Errorf("%w: node is closed", c.ErrConflict)
 	}
 	if n.listener != nil {
+		n.mu.Unlock()
 		return fmt.Errorf("%w: node is already started", c.ErrConflict)
 	}
 	ln, err := net.Listen("tcp", n.cfg.ListenAddr)
 	if err != nil {
+		n.mu.Unlock()
 		return err
 	}
 	n.listener = ln
 	n.addr = ln.Addr().String()
+	n.mu.Unlock()
+	if err := n.startDiscovery(); err != nil {
+		n.mu.Lock()
+		if n.listener == ln {
+			n.listener = nil
+			n.addr = ""
+			_ = ln.Close()
+		}
+		n.mu.Unlock()
+		return err
+	}
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		n.stopDiscovery()
+		_ = ln.Close()
+		return fmt.Errorf("%w: node is closed", c.ErrConflict)
+	}
 	go n.acceptLoop(ln)
+	n.mu.Unlock()
 	return nil
 }
 
@@ -246,14 +302,59 @@ func (n *Node) Addr() string {
 	return n.addr
 }
 
-// Addresses returns zero or one bound candidate address for invitation records.
+// Addresses returns the dialing candidates published for this node: explicit
+// AdvertiseAddresses when configured, otherwise the bound listener address
+// (expanded to local IPv4 interface addresses if the listener is a wildcard).
 func (n *Node) Addresses() []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if len(n.cfg.AdvertiseAddresses) > 0 {
+		return append([]string(nil), n.cfg.AdvertiseAddresses...)
+	}
 	if n.addr == "" {
 		return nil
 	}
-	return []string{n.addr}
+	host, port, err := net.SplitHostPort(n.addr)
+	if err != nil {
+		return []string{n.addr}
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsUnspecified() {
+		return []string{n.addr}
+	}
+	var out []string
+	addrs, _ := net.InterfaceAddrs()
+	for _, raw := range addrs {
+		var local net.IP
+		switch v := raw.(type) {
+		case *net.IPNet:
+			local = v.IP
+		case *net.IPAddr:
+			local = v.IP
+		}
+		ip4 := local.To4()
+		if ip4 == nil || ip4.IsLoopback() {
+			continue
+		}
+		addr := net.JoinHostPort(ip4.String(), port)
+		found := false
+		for _, existing := range out {
+			if existing == addr {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, addr)
+		}
+		if len(out) == 8 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		out = []string{net.JoinHostPort("127.0.0.1", port)}
+	}
+	return out
 }
 
 // TrustedPeers returns a copy of locally pinned peers for diagnostics.
@@ -268,6 +369,8 @@ func (n *Node) Close() error {
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
+		n.stopDiscovery()
+		n.closeAllSessions()
 		n.wg.Wait()
 		return nil
 	}
@@ -279,6 +382,8 @@ func (n *Node) Close() error {
 		_ = conn.Close()
 	}
 	n.mu.Unlock()
+	n.stopDiscovery()
+	n.closeAllSessions()
 	n.wg.Wait()
 	return nil
 }
@@ -311,6 +416,11 @@ func (n *Node) serveConn(raw net.Conn) {
 	if !ok {
 		// A stranger may finish its local view of the handshake, but it gets
 		// no reply and no access to dispatch, executor, or directory state.
+		return
+	}
+	if tlsConn.ConnectionState().NegotiatedProtocol == muxProtocol {
+		_ = tlsConn.SetDeadline(time.Time{})
+		n.acceptMux(tlsConn, peer)
 		return
 	}
 	frame, err := readFrame(tlsConn)
