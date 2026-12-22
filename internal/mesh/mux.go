@@ -416,7 +416,10 @@ func (s *Session) Accept(ctx context.Context) (*Stream, error) {
 			}
 			select {
 			case <-st.done:
-				return nil, st.Err()
+				// The opener cancelled/timed out before this handler accepted
+				// the pending stream. Skip only that dead stream; unrelated
+				// streams and the session itself must remain usable.
+				continue
 			default:
 			}
 			if err := s.enqueue(priorityControl, st.open.Kind, muxFrame{Type: frameOpenAck, StreamID: st.open.StreamID}); err != nil {
