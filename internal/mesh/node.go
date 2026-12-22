@@ -554,6 +554,32 @@ func (n *Node) dispatch(ctx context.Context, peer TrustedPeer, frame wireFrame) 
 	}
 }
 
+// Reserve time for later addresses, including when TCP succeeds but the
+// handshake stalls. Redistribute unused time after a fast failure. A sole
+// or final candidate keeps the caller's entire remaining budget.
+func (n *Node) dialCandidate(ctx context.Context, address string, remaining int, config *tls.Config) (*tls.Conn, error) {
+	if remaining > 1 {
+		budget := n.cfg.RPCTimeout
+		if deadline, ok := ctx.Deadline(); ok {
+			budget = time.Until(deadline) / time.Duration(remaining)
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
+	var dialer net.Dialer
+	raw, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	conn := tls.Client(raw, config)
+	if err := conn.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
 func (n *Node) dialPeer(ctx context.Context, target TrustedPeer) (*tls.Conn, error) {
 	if len(target.Addresses) == 0 {
 		return nil, fmt.Errorf("%w: peer has no reachable address", c.ErrOffline)
@@ -563,16 +589,12 @@ func (n *Node) dialPeer(ctx context.Context, target TrustedPeer) (*tls.Conn, err
 		return nil, fmt.Errorf("%w: %v", c.ErrOffline, err)
 	}
 	var last error
-	for _, address := range target.Addresses {
-		var dialer net.Dialer
-		raw, err := dialer.DialContext(ctx, "tcp", address)
-		if err != nil {
-			last = err
-			continue
+	for i, address := range target.Addresses {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		tlsConn := tls.Client(raw, clientTLSConfig(cert))
-		if err := tlsConn.HandshakeContext(ctx); err != nil {
-			_ = raw.Close()
+		tlsConn, err := n.dialCandidate(ctx, address, len(target.Addresses)-i, clientTLSConfig(cert))
+		if err != nil {
 			last = err
 			continue
 		}
