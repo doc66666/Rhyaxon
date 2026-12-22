@@ -19,6 +19,7 @@ const listen = async (server) => {
   await once(server, "listening")
   return server.address().port
 }
+let finishRemote, restartCalls = 0, restartPlans = 0
 let storeStarted = false,
   resumed = false,
   reviewed = false
@@ -79,6 +80,14 @@ const fake = createServer(async (req, res) => {
     const msgs = JSON.parse(data).messages
     const latest = msgs.at(-1).content
     const last = JSON.parse(latest.slice(latest.indexOf("{")))
+    if (last.goal === "RESTART-ONLY") {
+      if (last.stage === "reconcile") {
+        return answer(JSON.stringify(last.results?.probe === "remote-once"
+          ? { answer: "恢复后已核对" } : { blocked: "缺少恢复结果" }))
+      }
+      restartPlans++
+      return answer(JSON.stringify({ steps: [{ id: "probe", node: "lab/pad", check: "WAIT-RESTART" }] }))
+    }
     if (last.stage === "reconcile") {
       reviewed =
         msgs.some((m) => m.role === "assistant" && m.content.includes("TRIAL-CHECK")) &&
@@ -96,6 +105,11 @@ const fake = createServer(async (req, res) => {
         ],
       }),
     )
+  }
+  if (data.includes("WAIT-RESTART")) {
+    restartCalls++
+    finishRemote = () => answer("remote-once")
+    return
   }
   if (data.includes("TRIAL-EAST")) {
     storeStarted = true
@@ -128,7 +142,7 @@ async function node(id, owner = "lab") {
     port = await listen(tmp)
   await new Promise((done) => tmp.close(done))
   const dir = resolve(root, id)
-  await mkdir(dir)
+  await mkdir(dir, { recursive: true })
   const proc = spawn(
     resolve(".local/rhyax-mesh.exe"),
     [
@@ -164,7 +178,7 @@ async function node(id, owner = "lab") {
     if (!r.ok) throw new Error(await r.text())
     return data.op === "receive" ? Buffer.from(await r.arrayBuffer()) : r.json()
   }
-  return { url, post, flows: async () => await (await fetch(url + "/api/flows")).json() }
+  return { url, post, proc, flows: async () => await (await fetch(url + "/api/flows")).json() }
 }
 let browser
 try {
@@ -273,6 +287,7 @@ try {
     })
     // Only the test page supplies the synthetic chooser.
     await page.addInitScript(() => {
+      if (location.href === "about:blank") return
       Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", {
         value: async () => {
           const canvas = document.createElement("canvas")
@@ -398,16 +413,41 @@ try {
   left.once("dialog", (d) => d.accept())
   await left.click("#runPlan")
   await wait(() => storeStarted)
-  await left.selectOption("#planTarget", { index: 1 })
-  await left.fill("#planGuide", "加上 2")
-  await left.click("#sendPlanGuide")
+  const sinanPlan = (await a.flows()).plans.find((p) => p.goal.includes("东店核算"))
+  await left.selectOption("#recipient", "lab/pad")
+  await left.locator("#shareFlow option").filter({ hasText: "司南 · 东店核算" }).waitFor({ state: "attached" })
+  await left.selectOption("#shareFlow", sinanPlan.id)
+  await left.check("#allowGuide")
+  left.once("dialog", (d) => d.accept())
+  await left.click("#publishFlow")
+  await right.click("#stationOpen")
+  await right.locator("#flowList button").filter({ hasText: "东店核算" }).click()
+  await right.locator("#diagram .step").filter({ hasText: "核算" }).click()
+  await right.locator("#handoff").filter({ hasText: "lab/pad" }).waitFor()
+  await right.fill("#note", "加上 2")
+  await right.locator("#diagram .step").filter({ hasText: "核算" }).click()
+  assert.equal(await right.inputValue("#note"), "加上 2")
+  await right.click("#guide")
+  await right.locator("#diagram .step").filter({ hasText: "复核" }).click()
+  await right.locator("#handoff").filter({ hasText: "east = 44" }).waitFor()
+  await right.locator("#extendStep").waitFor()
+  assert.match(await right.locator("#handoff").innerText(), /lab\/pad/)
+  await right.screenshot({ path: resolve(root, "shared-plan.png") })
+  await right.click("#closeStation")
+  assert.equal((await a.flows()).plans.find((p) => p.id === sinanPlan.id).changes[0].author, "lab/pad")
+  console.log("OK remote graph selection, handoff projection, authorized change via coordinator")
   await left.locator("#planHistory").filter({ hasText: "已核对 44" }).waitFor()
   assert.ok(resumed && reviewed)
   assert.equal(await left.locator("#planHistory b").filter({ hasText: "已交付 v2" }).count(), 2)
+  await left.locator("#planHistory [data-inspect]").last().click()
+  await left.locator("#handoff").filter({ hasText: "east = 44" }).waitFor()
   await left.click("#closeStation")
   await clickUI("tab", "tasks")
   await left.locator(".taskRail button").filter({ hasText: "东店核算" }).click()
-  await left.locator("#miniGraph .step").filter({ hasText: "复核" }).waitFor()
+  await left.locator("#miniGraph .step").filter({ hasText: "复核" }).click()
+  await left.locator("#selection").filter({ hasText: "复核" }).waitFor()
+  await left.locator("#handoff").filter({ hasText: "verified 44" }).waitFor()
+  await left.click("#closeStation")
   assert.equal(await left.inputValue("#input"), "保留这份草稿")
   await left.locator("#messages").filter({ hasText: "已核对 44" }).waitFor()
   await left.screenshot({ path: resolve(root, "plan.png") })
@@ -444,6 +484,28 @@ try {
   await left.click("[data-preview=close]")
   console.log("OK local attachment submit and reopen from chat")
   console.log("OK cross-subnet identity, scoped attachments, revoke and draft isolation")
+  // Kill only this fixture's coordinator while a paired worker is busy.
+  // Reopen its actual state directory and continue from the browser.
+  await b.post({ op: "allowPlan", peer, tags: ["核对"] })
+  const planID = await a.post({ op: "plan", payload: { goal: "RESTART-ONLY", peers: ["lab/pad"] } })
+  await wait(() => !!finishRemote)
+  await left.goto("about:blank")
+  const exited = once(a.proc, "exit")
+  a.proc.kill()
+  await exited
+  finishRemote()
+  const recovered = await node("pc")
+  const pending = (await recovered.flows()).plans.find((p) => p.id === planID)
+  assert.equal(pending?.resumable, true)
+  assert.equal(pending?.state.probe, "uncertain")
+  await left.goto(recovered.url, { waitUntil: "domcontentloaded" })
+  await clickUI("plans")
+  await left.locator("#planHistory [data-resume]").click()
+  await left.locator("#planHistory").filter({ hasText: "恢复后已核对" }).waitFor()
+  assert.equal((await recovered.flows()).plans.find((p) => p.id === planID)?.phase, "completed")
+  assert.equal(restartPlans, 1)
+  assert.equal(restartCalls, 1)
+  console.log("OK coordinator process restart, browser resume and no duplicate work")
   assert.deepEqual(errors, [])
   console.log("OK read-only preview, stop and revocation", root)
 } finally {

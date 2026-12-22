@@ -73,6 +73,19 @@ func TestProjectReworkScope(t *testing.T) {
 	}
 }
 
+func replyProjectTool(w http.ResponseWriter, i int, fn string, args map[string]string) {
+	msg := map[string]any{"role": "assistant", "content": "saved"}
+	finish := "stop"
+	if fn != "" {
+		raw, _ := json.Marshal(args)
+		msg["content"] = nil
+		msg["tool_calls"] = []any{map[string]any{"type": "function", "id": fmt.Sprintf("tool_%d", i), "function": map[string]string{"name": fn, "arguments": string(raw)}}}
+		finish = "tool_calls"
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": msg, "finish_reason": finish}}})
+}
+
 func TestProjectHandoff(t *testing.T) {
 	if err := sandbox.Probe(t.Context()); err != nil {
 		t.Skip(err)
@@ -101,22 +114,17 @@ func TestProjectHandoff(t *testing.T) {
 		var n atomic.Int32
 		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			i := int(n.Add(1)) - 1
-			msg := map[string]any{"role": "assistant", "content": "saved"}
-			finish := "stop"
+			var fn string
+			var args map[string]string
 			if i < len(turns) && turns[i] != "" {
-				fn := "write_file"
-				args := map[string]string{"path": path, "text": turns[i]}
+				fn = "write_file"
+				args = map[string]string{"path": path, "text": turns[i]}
 				if turns[i] == "run" {
 					fn = "run_command"
 					args = map[string]string{"command": "node --test"}
 				}
-				raw, _ := json.Marshal(args)
-				msg["content"] = nil
-				msg["tool_calls"] = []any{map[string]any{"type": "function", "id": fmt.Sprintf("tool_%d", i), "function": map[string]string{"name": fn, "arguments": string(raw)}}}
-				finish = "tool_calls"
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": msg, "finish_reason": finish}}})
+			replyProjectTool(w, i, fn, args)
 		}))
 		t.Cleanup(h.Close)
 		m, err := rhyax.NewChatModel(h.URL, "local-test", "fixture")
