@@ -686,6 +686,17 @@ func TestExperiment07RuleAndInputValidation(t *testing.T) {
 	}); !errors.Is(err, l.ErrInvalidReading) {
 		t.Fatalf("empty-id Evaluate err = %v", err)
 	}
+	if _, err := l.Evaluate(g2, nil); !errors.Is(err, l.ErrInvalidReading) {
+		t.Fatalf("empty Evaluate err = %v", err)
+	}
+	for _, bad := range []c.Reading{
+		{SampleID: "A", ElapsedSeconds: -1, Value: expFloat(30.1), Unit: "°C", Source: "readings.csv", Revision: 1, Quality: "valid"},
+		{SampleID: "A", ElapsedSeconds: 0, Value: expFloat(30.1), Unit: "°C", Source: "readings.csv", Revision: 0, Quality: "valid"},
+	} {
+		if _, err := l.Evaluate(g2, []c.Reading{bad}); !errors.Is(err, l.ErrInvalidReading) {
+			t.Fatalf("bad Evaluate row %+v err = %v", bad, err)
+		}
+	}
 	// NewExperiment propagates an invalid rule.
 	badRule := g2
 	badRule.Operator = "=="

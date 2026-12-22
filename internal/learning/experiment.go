@@ -177,6 +177,9 @@ func Evaluate(rule Rule, readings []contracts.Reading) (Evaluation, error) {
 		Rule: rule, Rows: []RowResult{}, Triggers: []Trigger{},
 		Missing: []string{}, Gaps: []Gap{}, Blocking: []BlockingIssue{},
 	}
+	if len(readings) == 0 {
+		return Evaluation{}, fmt.Errorf("%w: no readings", ErrInvalidReading)
+	}
 	seen := make(map[string]bool, len(readings))
 	for _, r := range readings {
 		if strings.TrimSpace(r.SampleID) == "" {
@@ -186,6 +189,12 @@ func Evaluate(rule Rule, readings []contracts.Reading) (Evaluation, error) {
 			return Evaluation{}, fmt.Errorf("%w: duplicate sample id %q", ErrInvalidReading, r.SampleID)
 		}
 		seen[r.SampleID] = true
+		if r.ElapsedSeconds < 0 {
+			return Evaluation{}, fmt.Errorf("%w: %s has negative elapsed seconds", ErrInvalidReading, r.SampleID)
+		}
+		if r.Revision == 0 {
+			return Evaluation{}, fmt.Errorf("%w: %s has no revision", ErrInvalidReading, r.SampleID)
+		}
 	}
 	ordered := cloneReadings(readings)
 	sort.SliceStable(ordered, func(i, j int) bool {
