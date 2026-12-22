@@ -1,21 +1,35 @@
 package mesh
 
 import (
+	"bytes"
 	"fmt"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
-func (n *Node) trackSession(sess *Session) {
+// Register and start a handshaken connection atomically with respect to
+// Close and RevokePeer. Never hold either lock across TLS or session I/O.
+func (n *Node) trackSession(sess *Session) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed {
+		return fmt.Errorf("%w: node is closed", c.ErrConflict)
+	}
 	n.sessionsMu.Lock()
+	defer n.sessionsMu.Unlock()
+	p, ok := n.trust.get(sess.PeerNode())
+	if !ok || !bytes.Equal(p.PublicKey, sess.peer.PublicKey) || !p.PairedAt.Equal(sess.peer.PairedAt) {
+		return fmt.Errorf("%w: pairing changed during handshake", c.ErrDenied)
+	}
 	n.sessions[sess] = struct{}{}
-	n.sessionsMu.Unlock()
+	sess.start()
 	go func() {
 		<-sess.done
 		n.sessionsMu.Lock()
 		delete(n.sessions, sess)
 		n.sessionsMu.Unlock()
 	}()
+	return nil
 }
 
 func (n *Node) closeSessionsForPeer(node string) {

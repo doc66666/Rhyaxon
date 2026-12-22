@@ -894,6 +894,12 @@ func (n *Node) dialPeerMux(ctx context.Context, target TrustedPeer) (*tls.Conn, 
 // DialMux opens a persistent mutually authenticated multiplexed TLS connection
 // to an already paired node. The peer must have a MuxHandler configured.
 func (n *Node) DialMux(ctx context.Context, peerNode string) (*Session, error) {
+	n.mu.Lock()
+	closed := n.closed
+	n.mu.Unlock()
+	if closed {
+		return nil, fmt.Errorf("%w: node is closed", c.ErrConflict)
+	}
 	target, err := n.target(peerNode)
 	if err != nil {
 		return nil, err
@@ -903,15 +909,19 @@ func (n *Node) DialMux(ctx context.Context, peerNode string) (*Session, error) {
 		return nil, err
 	}
 	sess := newSession(n, conn, target, false)
-	sess.start()
-	n.trackSession(sess)
+	if err := n.trackSession(sess); err != nil {
+		_ = sess.Close()
+		return nil, err
+	}
 	return sess, nil
 }
 
 func (n *Node) acceptMux(conn *tls.Conn, peer TrustedPeer) {
 	sess := newSession(n, conn, peer, true)
-	sess.start()
-	n.trackSession(sess)
+	if err := n.trackSession(sess); err != nil {
+		_ = sess.Close()
+		return
+	}
 	handler := n.cfg.MuxHandler
 	if handler == nil {
 		// Keep the authenticated session alive long enough for the peer's
