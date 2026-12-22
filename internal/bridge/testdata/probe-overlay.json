@@ -1,5 +1,0 @@
-{
-  "Replace": {
-    "internal/extensions/devices/joint_handoff_test.go": "internal/bridge/testdata/probe_handoff_test.go"
-  }
-}

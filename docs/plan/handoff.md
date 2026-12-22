@@ -48,17 +48,26 @@ defer unmount() // 演示作用域，长期挂载请保存到授权结束
 
 ### P3 真实模拟进程联调
 
-以下命令要求工作树同时含有 #17 的 `internal/extensions/devices` 和本轮宿主提交。在 P3 分支同步后即可运行。PowerShell 请保留引号。
+#17 已合入。设备包常规测试会运行[联合用例](../../internal/extensions/devices/joint_handoff_test.go)，也可单独执行。
 
 ```sh
-go test -count=1 -v '-overlay=internal/bridge/testdata/probe-overlay.json' -run '^TestP4JointHandoff$' ./internal/extensions/devices
+go test -count=1 -v -run '^TestP4JointHandoff$' ./internal/extensions/devices
 ```
 
-[联调用例](../../internal/bridge/testdata/probe_handoff_test.go)借用 P3 的模拟服务和临时目录。主人查询两版讲义、读取 S3 的修订 2，再在下一次工具发现时撤销。第一次结果为 29.9 °C，撤销后模拟驱动调用总数仍为 1，检索继续可用。示例不登记第三方程序，不连接真机。#17 合入后将联调用例纳入常规测试。
+模拟服务在独立子进程运行。主人查询两版讲义，读取 S3 的第 2 版，再在下一次工具发现时撤销。第一次结果为 29.9 °C，撤销后模拟驱动调用总数仍为 1，检索继续可用。没有登记第三方程序或连接真机。
+
+## 实验 07 更正接口
+
+按 [#6 的八项约定](https://github.com/doc66666/Rhyaxon/issues/6#issuecomment-7934893923) 分工。以下为下一轮交接目标。[用例与合成材料](lab/README.md)给出两条教学路径。
+
+- P1 在 `internal/learning` 接收 `contracts.Reading` 和 P4 按已确认讲义组装的规则，依次检查依据、单位、时间连续性与阈值。单位冲突列明阻塞行。缺现行 G2 时不采用旧版或缓存。返回可序列化报告、修订号、旧版引用、引用来源、行级证据和缺口。
+- P3 提供设备、来源、最后有效采样时间和在线状态。本套原件是 readings.csv 第 1 版，温度单位 °C。保留相对秒数，仅真实采样时间写入 sampledAt。探头补测为 probe-07 / simulated，人工为 manual / manual-entry。只有来源明确、有效、值非空且有限的读数可更正，0 有效。
+- P4 冻结待发步骤、作废旧授权，将任务、规则版本、样本和更正内容绑定到确认。注入时钟，确认期限必须严格晚于当前时间。接受后保留原始报告和替代关系，拒绝或过期保持旧报告。P4 保存 ID、摘要校验值和账本。
+- P2 和 P4 核实乙端没有新增文件。接受、拒绝更正均不自动恢复外发。实际交付另行确认。
 
 ## P1 与 P2 的群体记忆接口
 
-[宿主视图](../../internal/bridge/synapse/view.go)单独联调。只有显式构造并注入的本地视图可用。没有网络订阅、广播、跨用户转发或后台持久化。未接入真实排序器时可运行[合成用例](../../internal/bridge/synapse/view_test.go)。
+[宿主视图](../../internal/bridge/synapse/view.go)单独联调。只有显式构造并注入的本地视图可用。没有网络订阅、广播、跨用户转发或后台持久化。[权限用例](../../internal/bridge/synapse/view_test.go)使用观察替身，[联合回归](../../internal/bridge/synapse/learning_test.go)另用 P1 的本地排序器检验版本、撤销、无命中、过期与跨项目隔离。
 
 1. P4 从已认证关系取得来源身份与固定公钥，按接收主体、节点和任务创建 `synapse.View`。当前只接受同一主体的直接来源。`Apply` 先处理完整撤销快照再接收索引，本轮要求单个完整页。缺页或接收端不匹配时阻止使用。断开调用 `Disconnect`，重连后重新校验并授权。
 2. P4 单独批准版本、项目、作用域、用途与期限。索引存在本身不授予权限。`Allow` 产生本地不透明引用。旧版被替代后，更新版过期也不会使旧版自动复活。
