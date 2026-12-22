@@ -100,6 +100,21 @@ func (s *station) openText() bridge.TextWorker {
 	lane := s.engine.NewPlanLane()
 	own := rhyax.ProjectFiles{}
 	return bridge.TextWorker{Guide: lane.Guide, Close: lane.Close, Start: func(ctx context.Context, peer string, work bridge.TextWork, finish func(string, *bridge.Share, error)) error {
+		if len(work.Requires.Devices) > 0 {
+			if work.Project || len(work.Requires.Devices) != 1 {
+				return c.ErrDenied
+			}
+			go func() {
+				sample, err := s.sampleDevice(ctx, work.Requires.Devices[0])
+				if err != nil {
+					finish("", nil, err)
+					return
+				}
+				data, err := json.Marshal(sample)
+				finish(string(data), nil, err)
+			}()
+			return nil
+		}
 		source, idx := work.Source, work.Index
 		work.Source, work.Index = nil, nil // do not forward transport grants to a provider
 		raw, _ := json.Marshal(work)

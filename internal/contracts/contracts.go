@@ -41,6 +41,7 @@ type Capability struct {
 	InputSchema  json.RawMessage `json:"inputSchema,omitempty"`
 	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
 	Online       bool            `json:"online"`
+	ViewOnly     bool            `json:"viewOnly,omitempty"`
 	ExpiresAt    *time.Time      `json:"expiresAt,omitempty"`
 }
 

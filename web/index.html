@@ -200,6 +200,18 @@
           </div>
           <div id="planHistory"></div>
         </details>
+        <details id="labPanel"><summary>本机外设 · 实验 07</summary>
+          <p>教学模拟数据，仅供复核。启用后本机会话与本机工作任务可以按需读取。重启后需重新启用。</p>
+          <div class="row"><button id="toggleProbe">启用模拟温度探头</button><button id="checkProbe" hidden>重新检测</button><button id="readProbe" hidden>读取一次</button></div>
+          <p id="probeInfo"></p><output id="probeValue" aria-live="polite"></output>
+          <div class="row"><button id="reviewStart">按 G2 复核实验 07</button><button id="reviewRefresh">刷新报告</button></div>
+          <p id="labBasis"></p>
+          <p id="reportSummary" aria-live="polite"></p>
+          <div id="labTransfer" hidden><div class="row"><button id="previewLab">预览 S2、S3 复核片段</button><small>仅向下方选定的接收节点共享</small></div>
+          <div id="labPreview" hidden><p id="labTarget"></p><pre id="labCSV"></pre><button id="sendLab">确认共享这两行</button></div></div>
+          <div id="reviseSample" hidden><div class="row"><button id="useProbe">模拟补测 S3</button><input id="manualSample" aria-label="S3 补测温度" type="number" step="any" placeholder="S3 温度（°C）"><button id="useManual">人工录入</button></div></div>
+          <div id="reviewChoice" hidden><p id="proposalText"></p><div class="row"><button id="confirmSample">确认更正</button><button id="rejectSample">保留原报告</button></div></div>
+        </details>
         <section id="sharing" hidden>
           <div class="row"><label>接收节点 <select id="recipient"></select></label><button id="shareScreen">共享窗口</button>
           <button id="shareFile">发送文件</button><input type="file" hidden id="outgoing"></div>
@@ -208,6 +220,7 @@
         </section>
         <details id="profileTools"><summary>能力档案与委托候选</summary>
           <p>仅向所选节点展示本机身份、系统、逻辑处理器数、可用执行槽、已检测工具与能力标签。文件另行授权。</p>
+          <label id="probeOpt" hidden><input type="checkbox" id="includeProbe"> 附带模拟探头 · 档案仅展示状态，文本计划可采样并向参与设备与模型传递读数，工程计划不包含外设。</label>
           <div class="row"><input id="profileTags" placeholder="标签，如 开发、编译" aria-label="本机能力标签"/><button id="publishProfile">共享档案 15 分钟</button></div>
           <div class="row"><button id="allowPlan">允许接收一次计划</button><small>向所选设备共享档案并接受文本工作</small></div>
           <div class="row"><button id="allowProject">允许接收一次工程计划</button><small>接收依赖文件，运行隔离的 Node.js 任务并交回产出</small></div>

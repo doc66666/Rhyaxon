@@ -16,7 +16,7 @@ var _ c.Directory = (*station)(nil)
 
 func (s *station) localResources() c.Resources {
 	h := s.host
-	return c.Resources{Node: h.Node, Subject: h.Owner, Fingerprint: s.fingerprint, OS: runtime.GOOS, Arch: runtime.GOARCH, CPU: runtime.NumCPU(), Slots: s.engine.FreeSlots(), Tools: s.tools, Online: true, Route: "local"}
+	return c.Resources{Devices: s.peripherals.snapshot(), Node: h.Node, Subject: h.Owner, Fingerprint: s.fingerprint, OS: runtime.GOOS, Arch: runtime.GOARCH, CPU: runtime.NumCPU(), Slots: s.engine.FreeSlots(), Tools: s.tools, Online: true, Route: "local"}
 }
 func discoverTools() []string {
 	tools := []string{}
@@ -80,7 +80,7 @@ func (s *station) profiles(ctx context.Context, peers []c.VisiblePeer) []c.Resou
 					if err != nil {
 						continue
 					}
-					profile = &c.Resources{Node: peer.Node, Subject: p.Subject, Fingerprint: s.link.Pin(peer.Node), Online: true, Route: peer.Route, Expires: item.Expires, OS: r.OS, Arch: r.Arch, CPU: r.CPU, Slots: r.Slots, Tags: tags, Tools: tools}
+					profile = &c.Resources{Devices: bridge.DeviceView(r.Devices, true), Node: peer.Node, Subject: p.Subject, Fingerprint: s.link.Pin(peer.Node), Online: true, Route: peer.Route, Expires: item.Expires, OS: r.OS, Arch: r.Arch, CPU: r.CPU, Slots: r.Slots, Tags: tags, Tools: tools}
 				}
 				if item.Kind == "file" && item.Artifact != nil && item.Artifact.Ref == item.ID {
 					files = append(files, *item.Artifact)

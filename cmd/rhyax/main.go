@@ -23,6 +23,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--rhyaxon-lab07-simulator" {
+		serveProbe(os.Stdin, os.Stdout)
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
@@ -104,6 +108,10 @@ func run() error {
 	}
 	defer stopNotices()
 	station := localStation(e, *node)
+	if err = station.lesson.open(*db + ".lab07.json"); err != nil {
+		return err
+	}
+	go station.peripherals.watch(ctx)
 	station.discoveryAddr, station.discoveryInterface = *discovery, *discoveryInterface
 	if *guides != "" {
 		unmount, err := station.mountGuides(ctx, *guides)

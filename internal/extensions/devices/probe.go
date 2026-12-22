@@ -125,6 +125,7 @@ func (p *Probe) List(ctx context.Context, principal c.Principal) ([]c.Capability
 		if !ok || !expiry.After(p.now()) {
 			return nil, nil
 		}
+		item.ViewOnly = true
 		item.ExpiresAt = &expiry
 	}
 	return []c.Capability{item}, nil

@@ -5,30 +5,46 @@ import (
 	"time"
 )
 
+// Peripheral is a public projection. Ref changes on re-registration. It is
+// never sufficient to read a device without a separate, task-scoped grant.
+type Peripheral struct {
+	Ref         string `json:"ref"`
+	Kind        string `json:"kind"`
+	Source      string `json:"source"`
+	Unit        string `json:"unit"`
+	Online      bool   `json:"online"`
+	Busy        bool   `json:"busy"`
+	ViewOnly    bool   `json:"viewOnly"`
+	CheckedAt   int64  `json:"checkedAt"`
+	LastValidAt int64  `json:"lastValidAt,omitempty"`
+}
+
 // Identity comes from the authenticated peer pin. Resources are hints for
 // planning, never evidence of a grant. Tools describe presence, not versions.
 type Resources struct {
-	Node        string     `json:"node"`
-	Subject     string     `json:"subject"`
-	Fingerprint string     `json:"fingerprint"`
-	OS          string     `json:"os"`
-	Arch        string     `json:"arch"`
-	CPU         int        `json:"cpu"`
-	Slots       int        `json:"slots"`
-	Tools       []string   `json:"tools"`
-	Tags        []string   `json:"tags"`
-	Files       []Artifact `json:"files,omitempty"`
-	Online      bool       `json:"online"`
-	Route       string     `json:"route"`
-	Expires     time.Time  `json:"expires"`
+	Devices     []Peripheral `json:"devices,omitempty"`
+	Node        string       `json:"node"`
+	Subject     string       `json:"subject"`
+	Fingerprint string       `json:"fingerprint"`
+	OS          string       `json:"os"`
+	Arch        string       `json:"arch"`
+	CPU         int          `json:"cpu"`
+	Slots       int          `json:"slots"`
+	Tools       []string     `json:"tools"`
+	Tags        []string     `json:"tags"`
+	Files       []Artifact   `json:"files,omitempty"`
+	Online      bool         `json:"online"`
+	Route       string       `json:"route"`
+	Expires     time.Time    `json:"expires"`
 }
 type Needs struct {
-	OS     string   `json:"os,omitempty"`
-	Arch   string   `json:"arch,omitempty"`
-	CPU    int      `json:"cpu,omitempty"`
-	Tools  []string `json:"tools,omitempty"`
-	Tags   []string `json:"tags,omitempty"`
-	SHA256 []string `json:"sha256,omitempty"`
+	Devices []string `json:"devices,omitempty"`
+	OS      string   `json:"os,omitempty"`
+	Arch    string   `json:"arch,omitempty"`
+	CPU     int      `json:"cpu,omitempty"`
+	Tools   []string `json:"tools,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+	SHA256  []string `json:"sha256,omitempty"`
 }
 type Directory interface {
 	Candidates(context.Context, Principal, Needs) ([]Resources, error)

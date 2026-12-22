@@ -14,7 +14,36 @@ type Flow = {
   marks?: Mark[]
   updated: number
 }
+type Probe = {
+  ref: string
+  source: string
+  online: boolean
+  busy: boolean
+  checkedAt: number
+  lastValidAt?: number
+  viewOnly: boolean
+}
+type Sample = { sample_id: string; value: number | null; source: string }
+type Evaluation = {
+  triggers?: { sampleId: string; elapsedSeconds: number }[]
+  missing?: string[]
+  blocking?: unknown[]
+}
+type Report = { revision: number; readings: Sample[]; evaluation: Evaluation }
+type Preview = { id: string; recipient: string; csv: string; sha256: string; until: string }
+type Review = {
+  ready: boolean
+  sources?: { source: string; excerpt: string }[]
+  task: string
+  digest: string
+  current: Report
+  previous?: Report
+  comparison: Evaluation
+  rejections: number
+  pending?: { id: string; candidate: { reading: Sample; confirmation: { confirmedUntil: string } } }
+}
 type Profile = {
+  devices?: Probe[]
   node: string
   subject: string
   fingerprint: string
@@ -498,6 +527,153 @@ async function startScreen() {
     throw err
   }
 }
+const probeStatus = (d: Probe) =>
+  !d.online || Date.now() - d.checkedAt > 45000 ? "离线或状态过期" : d.busy ? "忙碌" : "在线"
+const selectedProbe = () => device?.resources?.devices?.[0]
+const optIn = () => el("includeProbe") as HTMLInputElement
+let probeBinding = "",
+  review: Review | undefined,
+  preview: Preview | undefined
+function renderProbe() {
+  const d = selectedProbe()
+  const binding = JSON.stringify([d?.ref, sel("recipient").value])
+  if (binding !== probeBinding) {
+    optIn().checked = false
+    el("probeValue").textContent = ""
+    probeBinding = binding
+    clearPreview()
+  }
+  el("labTransfer").hidden = !review?.task || !!review.pending || !sel("recipient").value
+  el("toggleProbe").textContent = d ? "移除模拟探头" : "启用模拟温度探头"
+  for (const id of ["checkProbe", "readProbe", "probeOpt"]) el(id).hidden = !d
+  for (const id of ["readProbe", "useProbe"])
+    (el(id) as HTMLButtonElement).disabled = !d || probeStatus(d) !== "在线"
+  el("probeInfo").textContent = d
+    ? "模拟温度 · " +
+      probeStatus(d) +
+      " · 检查于 " +
+      stamp(d.checkedAt) +
+      (d.lastValidAt ? " · 最近有效读取 " + stamp(d.lastValidAt) : " · 暂无有效读数")
+    : "尚未启用，可手动录入补测值。"
+}
+function probeScope(peer: string) {
+  const d = selectedProbe()
+  return d && optIn().checked && probeBinding === JSON.stringify([d.ref, peer]) ? [d.ref] : []
+}
+function clearPreview() {
+  preview = undefined
+  el("labPreview").hidden = true
+  el("labCSV").textContent = ""
+}
+function renderReview(v: Review) {
+  clearPreview()
+  review = v
+  el("reviewStart").hidden = !!v.task || !v.ready
+  el("labBasis").textContent = v.ready
+    ? (v.sources ?? []).map((c) => c.source + " · " + c.excerpt).join("　")
+    : "未加载实验 07 讲义和原始记录，暂不能复核。"
+  renderProbe()
+  el("reviseSample").hidden = !v.task || v.current.revision !== 1 || !!v.pending
+  el("reviewChoice").hidden = !v.pending
+  const outcome = (e: Evaluation) =>
+    e.blocking?.length
+      ? "依据不足"
+      : e.triggers?.length
+        ? e.triggers.map((x) => x.sampleId + "（" + x.elapsedSeconds + " 秒）告警").join("、")
+        : "未触发"
+  const version = (r: Report) =>
+    "第 " +
+    r.revision +
+    " 版 · S3 " +
+    r.readings.find((x) => x.sample_id === "S3")?.value +
+    " °C · G2 " +
+    outcome(r.evaluation)
+  el("reportSummary").textContent = v.task
+    ? (v.previous ? version(v.previous) + " → " : "") +
+      version(v.current) +
+      "。同表按 G1 " +
+      outcome(v.comparison) +
+      "。缺测 " +
+      (v.current.evaluation.missing?.join("、") || "无") +
+      "。仅在本机保存。"
+    : ""
+  const p = v.pending?.candidate
+  el("proposalText").textContent = p
+    ? "S3 · " +
+      (p.reading.source === "simulated" ? "模拟补测" : "人工录入") +
+      " " +
+      p.reading.value +
+      " °C，确认后保留旧版并生成新版。有效至 " +
+      stamp(Date.parse(p.confirmation.confirmedUntil))
+    : ""
+}
+function bindLab() {
+  const update = async (op: string, data: object = {}) => {
+    renderReview(await call<Review>("lab07." + op, data))
+    refreshStation()
+  }
+  el("labPanel").addEventListener("toggle", () => {
+    if ((el("labPanel") as HTMLDetailsElement).open) void update("status").catch((e) => note(e.message))
+  })
+  sel("recipient").addEventListener("change", renderProbe)
+  on("toggleProbe", async () => {
+    const d = selectedProbe()
+    if (d && !confirm("移除此探头？原有授权将无法再读取该探头。")) return
+    await call(d ? "probe.remove" : "probe.register", { id: d?.ref })
+    refreshStation()
+  })
+  on("checkProbe", async () => {
+    try {
+      await call("probe.check", { id: selectedProbe()?.ref })
+    } finally {
+      refreshStation()
+    }
+  })
+  on("readProbe", async () => {
+    const id = selectedProbe()?.ref
+    el("probeValue").textContent = ""
+    try {
+      const x = await call<Sample>("probe.sample", { id })
+      if (id === selectedProbe()?.ref)
+        el("probeValue").textContent =
+          "模拟读数 · " + x.sample_id + " · " + (x.value == null ? "缺测" : x.value + " °C")
+    } finally {
+      refreshStation()
+    }
+  })
+  on("previewLab", async () => {
+    clearPreview()
+    const recipient = sel("recipient").value
+    const base = review?.digest
+    const p = await call<Preview>("lab07.preview", { payload: { base, recipient } })
+    if (p.recipient !== sel("recipient").value || review?.digest !== base || review?.pending) return
+    preview = p
+    el("labTarget").textContent = "发送给 " + p.recipient + " · 预览有效至 " + stamp(Date.parse(p.until))
+    el("labCSV").textContent = p.csv
+    el("labPreview").hidden = false
+  })
+  on("sendLab", async () => {
+    if (!preview || sel("recipient").value !== preview.recipient) return
+    const id = preview.id
+    clearPreview()
+    await call("lab07.share", { id })
+    note("已共享两行复核片段，可在授权列表中撤回。")
+    refreshStation()
+  })
+  on("reviewStart", () => update("start"))
+  on("reviewRefresh", () => update("status"))
+  on("useProbe", () =>
+    update("sample", { payload: { base: review?.digest, ref: selectedProbe()?.ref } }),
+  )
+  on("useManual", async () => {
+    const input = el("manualSample") as HTMLInputElement
+    if (!Number.isFinite(input.valueAsNumber)) throw new Error("请填写补测温度")
+    await update("manual", { payload: { base: review?.digest, value: input.valueAsNumber } })
+    input.value = ""
+  })
+  on("confirmSample", () => update("confirm", { id: review?.pending?.id }))
+  on("rejectSample", () => update("reject", { id: review?.pending?.id }))
+}
 function describe(p: Profile) {
   return [
     p.node,
@@ -507,6 +683,7 @@ function describe(p: Profile) {
     p.slots + " 空闲槽",
     p.tools?.join(" · "),
     p.tags?.join(" · "),
+    p.devices?.map((d) => "模拟温度 · " + probeStatus(d) + (d.viewOnly ? " · 仅查看" : "")).join("，"),
     p.files?.length ? p.files.length + " 份文件" : "",
   ]
     .filter(Boolean)
@@ -534,7 +711,11 @@ function planView(plan: Plan, peer: string, share?: Share): View {
       revision: plan.updated,
       planVersion: plan.revision || 1,
       updated: plan.updated,
-      steps: steps.map((s) => ({ stepId: s.id, attemptId: plan.targets?.[s.id] || "", state: plan.state[s.id] || "queued" })),
+      steps: steps.map((s) => ({
+        stepId: s.id,
+        attemptId: plan.targets?.[s.id] || "",
+        state: plan.state[s.id] || "queued",
+      })),
       workers: Object.fromEntries(steps.map((s) => [s.id, s.node])),
       links: Object.fromEntries(steps.map((s) => [s.id, s.depends ?? []])),
     },
@@ -577,7 +758,7 @@ function drawPlans() {
     list
       .map(
         ({ peer, share }) =>
-          `<label><input type="checkbox" value="${esc(peer)}"> ${esc(peer)} <small>${esc(share.profile?.tags?.join(" · "))} · ${share.profile?.slots ? "空闲 " + Number(share.profile.slots) : "忙碌"}</small></label>`,
+          `<label><input type="checkbox" value="${esc(peer)}"> ${esc(peer)} <small>${esc(share.profile?.tags?.join(" · "))} · ${share.profile?.slots ? "空闲 " + Number(share.profile.slots) : "忙碌"}${esc(share.profile?.devices?.map(d=>" · 模拟温度 "+probeStatus(d)+(d.viewOnly?"（仅查看）":"")).join(""))}</small></label>`,
       )
       .join("") ||
       "<small>暂无可选设备。请在协作设备的「能力档案与委托候选」中选择本机并授权相应类型的计划。</small>",
@@ -644,13 +825,14 @@ function devices() {
       entry.textContent = "司南 · " + p.goal.slice(0, 42) + " · " + p.id.slice(-5)
     }
   }
+  renderProbe()
   el("sharing").hidden = !peers.length
   replace(
     "grants",
     device.shares
       .map(
         (v) =>
-          `<div class="row">${v.kind === "task" ? "任务 " + esc(v.task) : v.kind === "plan" ? (v.project ? "工程授权" : "计划授权") + (v.boundTask ? " · 已使用" : "") : title(v.kind)} → ${esc(v.peer)} · 至 ${stamp(Date.parse(v.expires))}<button>撤回</button></div>`,
+          `<div class="row">${v.kind === "task" ? "任务 " + esc(v.task) : v.kind === "plan" ? (v.project ? "工程授权" : "计划授权") + (v.boundTask ? " · 已使用" : "") : title(v.kind)} → ${esc(v.peer)}${v.profile?.devices?.length ? v.kind==="plan"?" · 可读取模拟探头":" · 仅查看探头状态":""} · 至 ${stamp(Date.parse(v.expires))}<button>撤回</button></div>`,
       )
       .join(""),
   )
@@ -829,6 +1011,7 @@ export function setupStation() {
     box("pairData").value = ""
   }
   on("tasksTab", () => tab(true))
+  bindLab()
   on("devicesTab", () => tab(false))
   on("checkRuntime", async () => {
     await json("/api/command", {
@@ -877,10 +1060,18 @@ export function setupStation() {
       tags = tagsOf("profileTags")
     if (
       !peer ||
-      !confirm("向 " + peer + " 共享此设备档案 15 分钟？\\n" + describe({ ...device.resources, tags }))
+      !confirm(
+        "向 " +
+          peer +
+          " 共享此设备档案 15 分钟？" +
+          (probeScope(peer).length ? "附带模拟探头状态，仅可查看。" : "不包含外设。") +
+          "\n" +
+          describe({ ...device.resources, devices: undefined, tags }),
+      )
     )
       return
-    await call("profile", { peer, tags })
+    await call("profile", { peer, tags, devices: probeScope(peer) })
+    optIn().checked = false
     note("已发布能力档案")
     refreshStation()
   })
@@ -890,11 +1081,12 @@ export function setupStation() {
     if (
       !peer ||
       !confirm(
-        `允许 ${peer} 在 15 分钟内发起一次文本计划？\n将共享本机档案和能力标签。最多接收 16 项分工、补充或返工，可能产生模型费用。本机保留本次任务记录，不共享工具和私有历史。\n${describe({ ...device.resources, tags })}`,
+        `允许 ${peer} 在 15 分钟内发起一次文本计划？\n${probeScope(peer).length ? "允许本次计划采集模拟读数并转给参与设备及模型。" : "不包含外设。"}将共享本机档案和能力标签。最多接收 16 项分工、补充或返工，可能产生模型费用。本机保留本次任务记录，不共享工具和私有历史。\n${describe({ ...device.resources, devices: undefined, tags })}`,
       )
     )
       return
-    await call("allowPlan", { peer, tags })
+    await call("allowPlan", { peer, tags, devices: probeScope(peer) })
+    optIn().checked = false
     refreshStation()
     note("已允许这台设备发起一次计划")
   })
@@ -905,7 +1097,7 @@ export function setupStation() {
     if (
       !peer ||
       !confirm(
-        `允许 ${peer} 在 15 分钟内发起一次工程计划？\n将替换此前对该设备的计划授权，分享本机档案，接收源码并在沙箱中运行 Node.js。本机模型可读取本项目需求与依赖。产出交回对方，已配对的下游设备可按需直取。最多 16 项分工、补充或返工，可能产生模型费用。\n${describe({ ...device.resources, tags })}`,
+        `允许 ${peer} 在 15 分钟内发起一次工程计划？\n将替换此前对该设备的计划授权，分享本机档案，接收源码并在沙箱中运行 Node.js。本机模型可读取本项目需求与依赖。产出交回对方，已配对的下游设备可按需直取。最多 16 项分工、补充或返工，可能产生模型费用。\n${describe({ ...device.resources, devices:undefined,tags })}`,
       )
     )
       return
@@ -1061,16 +1253,18 @@ export const stationView = () => ({
   capture: capture?.stream,
 })
 export function showStation(
-  section: "tasks" | "devices" | "pair" | "files" | "profile" | "plans",
+  section: "tasks" | "lab" | "devices" | "pair" | "files" | "profile" | "plans",
   peer = "",
 ) {
   if (!dlg().open) dlg().showModal()
   el(section === "tasks" ? "tasksTab" : "devicesTab").click()
   if (peer && peers.some((p) => p.node === peer)) sel("recipient").value = peer
+  renderProbe()
   const target = {
     tasks: "taskBoard",
     devices: "deviceBoard",
     profile: "profileTools",
+    lab: "labPanel",
     plans: "planBoard",
     files: "sharing",
     pair: "pair",

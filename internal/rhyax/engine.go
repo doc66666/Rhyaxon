@@ -45,6 +45,7 @@ type Input struct {
 	TaskID, Lead, Coordination             string
 	PlanningTeam                           bool
 	ReportFirst                            bool
+	Capabilities                           CapabilityPort
 	Coordinate                             func(context.Context, functionCall) error
 	ReadyToVerify                          func() bool
 	MultiProject                           bool
@@ -125,6 +126,7 @@ type Engine struct {
 	patrol          time.Time
 	lastFallback    int
 	retriever       c.MemoryRetriever
+	capabilities    CapabilityPort
 	ranking         bool
 	prepared        *rankedMemory
 	reclaiming      bool
@@ -772,6 +774,15 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 			}
 		}
 		return result, err
+	}
+	// Owner conversations and their local workers may read on demand.
+	// Plans receive only their granted step inputs, never this ambient port.
+	if j.plan == nil && in.projectTurn == nil {
+		e.mu.Lock()
+		if j.session == e.owner().ID {
+			in.Capabilities = e.capabilities
+		}
+		e.mu.Unlock()
 	}
 	if j.message != "" {
 		in.Stream = func(text string) { e.partial(j, text) }

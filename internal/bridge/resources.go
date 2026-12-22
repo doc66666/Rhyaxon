@@ -46,7 +46,23 @@ func (h *Host) AllowProject(ctx context.Context, peer string, tags []string) (Sh
 	}
 	return h.publish(ctx, peer, tags, "plan", true)
 }
-func (h *Host) publish(ctx context.Context, peer string, tags []string, kind string, project bool) (Share, error) {
+
+// GrantDevices is an explicit opt-in separate from ordinary profiles and
+// plans. Profiles can advertise presence, never the ability to invoke.
+func (h *Host) GrantDevices(ctx context.Context, peer string, tags, refs []string, plan bool) (Share, error) {
+	if len(refs) == 0 || len(refs) > 16 {
+		return Share{}, c.ErrInvalid
+	}
+	kind := "profile"
+	if plan {
+		if h.OpenText == nil {
+			return Share{}, c.ErrDisabled
+		}
+		kind = "plan"
+	}
+	return h.publish(ctx, peer, tags, kind, false, refs...)
+}
+func (h *Host) publish(ctx context.Context, peer string, tags []string, kind string, project bool, refs ...string) (Share, error) {
 	if h.Profile == nil || peer == "" || peer == h.Node {
 		return Share{}, c.ErrInvalid
 	}
@@ -60,6 +76,20 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 	r := h.Profile()
 	r.Tags = tags
 	r.Files = nil
+	available := r.Devices
+	r.Devices = nil
+	for _, ref := range refs {
+		i := slices.IndexFunc(available, func(d c.Peripheral) bool { return d.Ref == ref && ref != "" })
+		if i < 0 || slices.ContainsFunc(r.Devices, func(d c.Peripheral) bool { return d.Ref == ref }) {
+			return Share{}, c.ErrDenied
+		}
+		d := available[i]
+		if kind == "plan" && (d.ViewOnly || !d.Online || d.Busy) {
+			return Share{}, c.ErrDenied
+		}
+		d.ViewOnly = kind != "plan"
+		r.Devices = append(r.Devices, d)
+	}
 	s := Share{ID: nonce(), Kind: kind, Peer: peer, Expires: time.Now().Add(15 * time.Minute), Profile: &r, Project: project}
 	s.Task = s.ID
 	r.Expires = s.Expires
@@ -105,6 +135,9 @@ func Match(profiles []c.Resources, n c.Needs, now time.Time) ([]c.Resources, err
 			return nil, c.ErrInvalid
 		}
 	}
+	if len(n.Devices) > 1 || len(n.Devices) == 1 && !validRef(n.Devices[0]) {
+		return nil, c.ErrInvalid
+	}
 	out := []c.Resources{}
 	for _, r := range profiles {
 		if r.Node == "" || r.Subject == "" || r.Fingerprint == "" || !r.Online || !r.Expires.After(now) || r.Slots < 1 || r.CPU < n.CPU || n.OS != "" && n.OS != r.OS || n.Arch != "" && n.Arch != r.Arch || !covers(r.Tags, tags) || !covers(r.Tools, tools) {
@@ -113,6 +146,11 @@ func Match(profiles []c.Resources, n c.Needs, now time.Time) ([]c.Resources, err
 		var ids []string
 		for _, a := range r.Files {
 			ids = append(ids, a.SHA256)
+		}
+		if len(n.Devices) > 0 && !slices.ContainsFunc(r.Devices, func(d c.Peripheral) bool {
+			return d.Ref == n.Devices[0] && !d.ViewOnly && d.Online && !d.Busy && !dStale(d, now)
+		}) {
+			continue
 		}
 		if covers(ids, n.SHA256) {
 			out = append(out, r)

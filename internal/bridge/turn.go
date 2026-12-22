@@ -150,6 +150,10 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	}
 	profile.Expires = v.Expires
 	profile.Tags = v.Profile.Tags
+	profile.Devices = refreshedDevices(v.Profile.Devices, profile.Devices)
+	if work.Project && len(work.Requires.Devices) > 0 {
+		return c.Receipt{}, c.ErrDenied
+	}
 	if match, err := Match([]c.Resources{profile}, work.Requires, time.Now()); err != nil || len(match) == 0 {
 		return c.Receipt{}, c.ErrConflict
 	}

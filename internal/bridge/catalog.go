@@ -121,6 +121,7 @@ func (b *binding) lookup(ctx context.Context) (c.Capability, error) {
 		if !end.IsZero() {
 			v.ExpiresAt = &end
 		}
+		v.ViewOnly = v.ViewOnly || g.ViewOnly
 		v.InputSchema = bytes.Clone(v.InputSchema)
 		v.OutputSchema = bytes.Clone(v.OutputSchema)
 		found = v
@@ -198,6 +199,9 @@ func (d *ReadCatalog) Propose(ctx context.Context, p c.Principal, r c.Request) (
 	if err != nil {
 		return c.Proposal{}, err
 	}
+	if item.ViewOnly {
+		return c.Proposal{}, c.ErrDenied
+	}
 	if !item.Online {
 		return c.Proposal{}, c.ErrOffline
 	}
@@ -229,7 +233,7 @@ func (d *ReadCatalog) Propose(ctx context.Context, p c.Principal, r c.Request) (
 	if !current.Online {
 		return c.Proposal{}, c.ErrOffline
 	}
-	if current.Scope != item.Scope {
+	if current.ViewOnly || current.Scope != item.Scope {
 		return c.Proposal{}, c.ErrDenied
 	}
 	raw, err := json.Marshal(result)

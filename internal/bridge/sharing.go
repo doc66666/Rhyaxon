@@ -170,9 +170,9 @@ func (h *Host) Frame(id string, data []byte) error {
 	return nil
 }
 func (h *Host) List(peer string) []Share {
-	var slots int
+	var current c.Resources
 	if h.Profile != nil {
-		slots = h.Profile().Slots
+		current = h.Profile()
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -187,7 +187,8 @@ func (h *Host) List(peer string) []Share {
 			s.BoundTask = v.bound
 			if s.Profile != nil {
 				r := *s.Profile
-				r.Slots = slots
+				r.Slots = current.Slots
+				r.Devices = refreshedDevices(r.Devices, current.Devices)
 				s.Profile = &r
 			}
 			out = append(out, s)

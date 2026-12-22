@@ -339,6 +339,8 @@ func (v *voyage) think(ctx context.Context, role string, data map[string]any, ou
 	policy := common + "\n按最新一条消息的 stage 操作。navigator 阶段：" + plannerShape + "\nreconcile 阶段：" + reviewInstruction + "\n用户对具体步骤的补充在 changes 中，优先于旧要求。"
 	if v.view.Project {
 		policy = common + projectPolicy
+	} else {
+		policy += "\n设备的 devices 是本计划授权的外设。需要现场采样时，单独安排只读步骤，在 requires.devices 填一个对应设备的 ref（字符串数组）。必须在线、空闲且非 viewOnly。该步直接返回结构化读数，分析交给依赖它的后续步骤。模拟读数仅可用于模拟任务。标签不能代替外设。没有可用探头时说明缺少条件，不能编造实测结果。"
 	}
 	policy += "\n当 navigator 收到 continueFrom 时，根据 request 续做当前项目，保留 existing 的已交付结果。修改原环节只返回 {\"redo\":\"所选步骤名\"}；需要新增工作只输出新增 steps，每个新步骤必须直接或间接依赖所选环节，可再依赖其他旧步骤。每次最多新增八步，按 remainingSteps 保留原步骤。"
 	if (role == "reconcile" || role == "reschedule") && v.view.Project {
@@ -389,6 +391,7 @@ func (s *station) available(ctx context.Context, task string, pins map[string]st
 					continue
 				}
 				r := *g.Profile
+				r.Devices = bridge.DeviceView(r.Devices, false)
 				tags, err := bridge.Labels(r.Tags)
 				if err != nil {
 					continue
@@ -509,6 +512,10 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 			// Keep the selected role when resolving a later fallback.
 			if step.Requires == nil {
 				step.Requires = &c.Needs{}
+			}
+			if v.view.Project && len(step.Requires.Devices) > 0 {
+				ok = false
+				break
 			}
 			if v.view.Project && !slices.Contains(step.Requires.Tools, "node") {
 				step.Requires.Tools = append(step.Requires.Tools, "node")

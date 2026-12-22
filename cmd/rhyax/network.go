@@ -28,6 +28,8 @@ type link interface {
 	Close() error
 }
 type station struct {
+	peripherals        deviceRegistry
+	lesson             reviewLedger
 	discoveryAddr      string
 	discoveryInterface string
 	plans              planBook
@@ -46,6 +48,7 @@ func localStation(e *rhyax.Engine, node string) *station {
 	}
 	owner, _, _ := strings.Cut(node, "/")
 	s := &station{engine: e, tools: discoverTools(), host: &bridge.Host{Node: node, Owner: owner, Store: e.TaskStore(node)}}
+	e.SetCapabilities(s.agentCapability)
 	s.host.Profile = s.localResources
 	s.host.OpenText = s.openText
 	s.host.ProjectPin = func(id string) string {
@@ -106,6 +109,7 @@ type eventPage struct {
 
 type request struct {
 	AfterSeq uint64
+	Devices  []string
 	Tags     []string
 	Needs    c.Needs
 	Op       string
@@ -120,6 +124,24 @@ type request struct {
 
 func (s *station) action(ctx context.Context, a request) (any, error) {
 	h := s.host
+	if strings.HasPrefix(a.Op, "probe.") || strings.HasPrefix(a.Op, "lab07.") {
+		if a.Peer != "" || a.Task != "" {
+			return nil, c.ErrDenied
+		}
+		switch a.Op {
+		case "probe.register":
+			return s.registerDemo(ctx)
+		case "probe.remove":
+			return true, s.peripherals.remove(a.ID)
+		case "probe.check":
+			return true, s.peripherals.check(ctx, a.ID)
+		case "probe.sample":
+			return s.sampleDevice(ctx, a.ID)
+		case "probe.devices":
+			return s.peripherals.snapshot(), nil
+		}
+		return s.labAction(ctx, a)
+	}
 	if a.Op == "capabilities" || a.Op == "read" {
 		if a.Peer != "" || a.Task != "" || a.ID != "" {
 			return nil, c.ErrDenied
@@ -202,10 +224,16 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	}
 	switch a.Op {
 	case "allowPlan":
+		if len(a.Devices) > 0 {
+			return h.GrantDevices(ctx, a.Peer, a.Tags, a.Devices, true)
+		}
 		return h.AllowPlan(ctx, a.Peer, a.Tags)
 	case "allowProject":
 		return s.allowProject(ctx, a.Peer, a.Tags)
 	case "profile":
+		if len(a.Devices) > 0 {
+			return h.GrantDevices(ctx, a.Peer, a.Tags, a.Devices, false)
+		}
 		return h.Publish(ctx, a.Peer, a.Tags)
 	case "sharePlan":
 		return h.Share(ctx, a.Peer, bridge.PlanWatch, a.Task, a.Guide, nil)

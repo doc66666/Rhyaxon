@@ -27,6 +27,9 @@ func workerTools(in Input, compact bool) []any {
 			"parameters": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]string{"type": "string"}, "start": map[string]any{"type": "integer", "minimum": 0}}, "additionalProperties": false},
 		}})
 	}
+	if in.Capabilities != nil {
+		specs = append(specs, capabilitySpecs()...)
+	}
 	if in.Coordinate == nil {
 		return specs
 	}
