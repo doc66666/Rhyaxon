@@ -21,6 +21,9 @@ func assignReady(steps []c.PlanStep, ready []int, peers []candidate, occupied ma
 	for _, i := range ready {
 		st := steps[i]
 		for _, p := range eligible(peers, st, now) {
+			if st.Capability == bridge.ProjectCapability && st.Node != p.Node {
+				continue // Only Sinan can change a project owner.
+			}
 			if !occupied[p.Node] && !rejected[st.ID][p.Node] && !now.Before(busy[p.Node]) {
 				options[i] = append(options[i], p)
 			}
@@ -55,7 +58,26 @@ func assignReady(steps []c.PlanStep, ready []int, peers []candidate, occupied ma
 	return choice
 }
 
-func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep, results map[string]string) error {
+// A common predecessor needs to know which interfaces its immediate
+// consumers own. Skip transitive consumers, file bodies and node metadata.
+func parallelConsumers(steps []c.PlanStep, id string) map[string]string {
+	var out map[string]string
+	for _, st := range steps {
+		if !slices.Contains(st.Depends, id) || slices.ContainsFunc(st.Depends, func(dep string) bool { return dep != id && ancestors(steps, dep)[id] }) {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[st.ID] = clipReport(st.Check)
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
+}
+
+func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep, results map[string]string, keep *docRepair) error {
 	ctx, stop := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer func() { stop(); workers.Wait() }()
@@ -64,12 +86,22 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 	rejected := map[string]map[string]bool{}
 	busy := map[string]time.Time{}
 	var isolated, blocked error
+	var issue *projectBlock
 	idle := time.Now()
 	// Recovery starts with read-only lookups, even when the worker is busy.
-	// Never assign an unknown operation to an alternative device.
+	// A failed probe may nominate a sandbox attempt for replacement. Keep
+	// its original ticket until an eligible peer is actually selected.
+	missing := map[string]c.Request{}
+	causes := map[string]string{}
+	decisions := make(chan assignmentDecision, 1)
+	deciding := false
+	approved := map[string]assignmentDecision{}
+	waiting := map[string]map[string]int{}
+	var admissionErr error
 	pending := maps.Clone(v.recovery.Pending)
 	launch := func(i int, p candidate, req c.Request) {
 		st := steps[i]
+		old, replacing := missing[st.ID]
 		// Admit the step and publish its state under the same lock as edits.
 		// Operations admitted earlier are drained, including recovered tickets.
 		v.mu.Lock()
@@ -82,17 +114,46 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			if p.Node != st.Node {
 				note = "替代 " + st.Node
 			}
+			if replacing {
+				d, ok := approved[st.ID]
+				if !ok || d.Node != p.Node || v.view.Required[st.ID] != d.revision || (old.OperationID != "" && !v.ownsAttemptLocked(old)) || old.To == p.Node || !v.view.Project {
+					v.mu.Unlock()
+					admissionErr = errCheckpoint
+					return
+				}
+				delete(v.recovery.Pending, st.ID)
+				delete(missing, st.ID)
+				delete(causes, st.ID)
+				delete(approved, st.ID)
+				steps[i].Node = p.Node
+				v.view.Takeovers = append(v.view.Takeovers, takeover{Step: st.ID, From: old.To, To: p.Node, Revision: v.view.Required[st.ID], Slots: p.Slots, At: time.Now().UnixMilli(), Reason: d.Reason})
+				note = fmt.Sprintf("司南决定接管 %s 的分工，空闲槽位 %d，需求 v%d", old.To, p.Slots, v.view.Required[st.ID])
+			}
 			v.markLocked(st.ID, p.Node, "running", note)
+			if replacing {
+				if err := v.saveLocked(); err != nil {
+					v.mu.Unlock()
+					admissionErr = err
+					return
+				}
+			}
 		}
 		changes, revision := v.requirements(st.ID)
 		v.mu.Unlock()
 		occupied[p.Node], running[st.ID] = true, true
 		work := bridge.TextWork{Revision: revision, Project: v.view.Project, Instruction: st.Check, Feedback: v.recovery.Fixes[st.ID], Changes: changes, Inputs: map[string]string{}}
+		if work.Project {
+			work.Consumers = parallelConsumers(steps, st.ID)
+		}
 		for _, dep := range st.Depends {
 			work.Inputs[dep] = results[dep]
 		}
 		if st.Requires != nil {
 			work.Requires = *st.Requires
+		}
+		if replacing && old.OperationID != "" {
+			workers.Go(func() { s.releaseAttempt(ctx, v, old) })
+			workers.Go(func() { s.observeReturn(ctx, v, old) })
 		}
 		workers.Go(func() {
 			result, err := s.dispatch(ctx, v, st, p, work, req)
@@ -111,7 +172,10 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 		v.mu.Lock()
 		editing := v.recovery.Edit != nil
 		v.mu.Unlock()
-		if editing && len(running) == 0 {
+		if editing && len(running) == 0 && !deciding {
+			if len(missing) > 0 {
+				return errUncertain
+			}
 			if isolated != nil {
 				return isolated
 			}
@@ -122,12 +186,16 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			if editing || running[st.ID] || held[st.ID] || results[st.ID] != "" {
 				continue
 			}
+			if _, lost := missing[st.ID]; lost && deciding {
+				continue
+			}
 			if !slices.ContainsFunc(st.Depends, func(dep string) bool { return results[dep] == "" }) {
 				ready = append(ready, i)
 			}
 		}
 		if len(ready) > 0 {
-			peers := slices.DeleteFunc(s.available(ctx, v.view.ID, v.recovery.Pins), func(p candidate) bool {
+			pins := v.candidatePins(missing)
+			peers := slices.DeleteFunc(s.available(ctx, v.view.ID, pins), func(p candidate) bool {
 				return v.recovery.Grants[p.Node] != p.grant || p.project != v.view.Project
 			})
 			v.mu.Lock()
@@ -136,11 +204,59 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			if editing {
 				continue
 			}
-			assigned := assignReady(steps, ready, peers, occupied, rejected, busy)
+			var ordinary []int
 			for _, i := range ready {
+				st := steps[i]
+				if _, lost := missing[st.ID]; lost {
+					continue
+				}
+				if v.view.Project && !occupied[st.Node] && !slices.ContainsFunc(peers, func(p candidate) bool { return p.Node == st.Node }) {
+					// Planned but never admitted. A prior loss may have retired this peer.
+					req := c.Request{To: st.Node, StepID: st.ID, TaskID: v.view.ID, Capability: bridge.ProjectCapability}
+					if pins[st.Node] == "" || s.offlineProjectPeer(ctx, v, req) {
+						missing[st.ID] = req
+						causes[st.ID] = "原定设备在接单前离线或已退出本计划"
+						v.mark(st.ID, st.Node, "recovering", "原定设备不可用，已通知司南")
+						continue
+					}
+				}
+				ordinary = append(ordinary, i)
+			}
+			assigned := assignReady(steps, ordinary, peers, occupied, rejected, busy)
+			for _, i := range ordinary {
 				if p, ok := assigned[i]; ok {
 					launch(i, p, c.Request{})
 				}
+			}
+			// Never match an interrupted step through the generic scheduler.
+			// The same planning lane serializes decisions while peers keep running.
+			for _, i := range ready {
+				st := steps[i]
+				if _, lost := missing[st.ID]; !lost || deciding {
+					continue
+				}
+				devices, valid := replacementOptions(st, peers, occupied, rejected[st.ID], busy)
+				if d, ok := approved[st.ID]; ok {
+					if p, ok := valid[d.Node]; ok {
+						launch(i, p, c.Request{})
+						assigned[i] = p
+						continue
+					}
+					delete(approved, st.ID)
+					v.mark(st.ID, st.Node, "recovering", "接手设备状态变化，重新通知司南")
+				}
+				// Notify immediately even with no candidate. After an explicit
+				// wait, only a new eligible set or load change warrants another call.
+				if prior, ok := waiting[st.ID]; ok && maps.Equal(prior, availableSlots(devices)) {
+					continue
+				}
+				delete(waiting, st.ID)
+				deciding = true
+				cause := causes[st.ID]
+				workers.Go(func() { decisions <- v.reassign(ctx, i, st, devices, cause) })
+			}
+			if admissionErr != nil {
+				return admissionErr
 			}
 			// Recheck availability while independent work is running. Never wait
 			// for an unrelated long step before assigning a newly free specialist.
@@ -152,10 +268,19 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			}
 		}
 		var wake <-chan time.Time
-		if len(running) == 0 {
+		if len(running) == 0 && !deciding {
 			if len(ready) == 0 || time.Since(idle) > 5*time.Second {
+				if len(missing) > 0 {
+					if blocked != nil {
+						return blocked
+					}
+					return errAwaitPeer
+				}
 				if isolated != nil {
 					return isolated
+				}
+				if issue != nil {
+					return issue
 				}
 				if blocked != nil {
 					return blocked
@@ -171,6 +296,25 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			return ctx.Err()
 		case <-wake:
 			continue
+		case decision := <-decisions:
+			deciding = false
+			id := steps[decision.index].ID
+			idle = time.Now()
+			if decision.err != nil || decision.Wait || decision.Node == "" || decision.Node == missing[id].To {
+				if decision.Wait && decision.err == nil {
+					waiting[id] = decision.available
+				} else {
+					held[id] = true
+				}
+				why := "司南暂未选定接手设备"
+				if decision.Wait && decision.Reason != "" {
+					why += "，" + decision.Reason
+				}
+				v.mark(id, missing[id].To, "recovering", why)
+				blocked = fmt.Errorf("%s %s，%w", id, why, errAwaitPeer)
+			} else {
+				approved[id] = decision
+			}
 		case d := <-done:
 			id := steps[d.index].ID
 			delete(running, id)
@@ -181,6 +325,19 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			if errors.Is(d.err, errCheckpoint) {
 				return d.err
 			}
+			if errors.Is(d.err, errProjectLost) || errors.Is(d.err, errLeaseEnded) {
+				v.mu.Lock()
+				old, ok := v.recovery.Pending[id]
+				if !ok || old.To != d.node || !v.view.Project {
+					v.mu.Unlock()
+					return errUncertain
+				}
+				missing[id] = old
+				causes[id] = d.err.Error()
+				v.markLocked(id, d.node, "recovering", "原执行权已失效，已通知司南决定接手设备")
+				v.mu.Unlock()
+				continue
+			}
 			if d.err == nil {
 				steps[d.index].Node = d.node
 				results[id] = d.result
@@ -189,6 +346,10 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			v.mu.Lock()
 			if !errors.Is(d.err, errUncertain) && !errors.Is(d.err, errSource) && !errors.Is(d.err, errRevision) {
 				delete(v.recovery.Pending, id)
+			}
+			if d.err == nil && keep != nil && id == keep.owner {
+				keep.restore(v, results)
+				keep = nil
 			}
 			v.view.Partial = maps.Clone(results)
 			saveErr := v.saveLocked()
@@ -214,6 +375,24 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 					(collision == nil && !errors.Is(isolated, errUncertain)) {
 					isolated = fmt.Errorf("%s 的%s：%w", d.node, id, d.err)
 				}
+				continue
+			}
+			// A missing business contract is shared by every alternative
+			// executor. Let the coordinator resolve the owner, not the scheduler.
+			if b, ok := d.err.(workerBlock); ok && v.view.Project {
+				if issue == nil {
+					issue = &projectBlock{Step: id, Reason: b.reason}
+				}
+				held[id] = true
+				v.mark(id, d.node, "failed", b.Error()+"，交给司南处理")
+				continue
+			}
+			// A definitive project rejection or terminal worker error may
+			// change the owner only through the same coordinator decision.
+			if v.view.Project && !errors.Is(d.err, c.ErrConflict) {
+				missing[id] = c.Request{TaskID: v.view.ID, To: d.node, StepID: id, Capability: bridge.ProjectCapability}
+				causes[id] = "原设备拒绝接单或报告执行失败"
+				v.mark(id, d.node, "recovering", "当前设备无法执行，已通知司南")
 				continue
 			}
 			if rejected[id] == nil {

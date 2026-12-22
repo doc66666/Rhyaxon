@@ -26,6 +26,10 @@ type PlanGuide struct {
 }
 
 type TextWork struct {
+	LeaseUntil  int64             `json:"leaseUntil,omitempty"`
+	Consumers   map[string]string `json:"consumers,omitempty"`
+	Cache       *ProjectCache     `json:"-"`
+	Index       *ProjectIndex     `json:"index,omitempty"`
 	Files       []string          `json:"files,omitempty"`
 	Revision    uint64            `json:"revision"`
 	Project     bool              `json:"project,omitempty"`
@@ -41,6 +45,9 @@ type WorkResult struct {
 	Output   *Share `json:"output,omitempty"`
 }
 type turn struct {
+	attempt  string
+	lease    time.Time
+	timer    *time.Timer
 	revision uint64
 	file     string
 	step     string
@@ -53,17 +60,26 @@ type turn struct {
 // Called under the same lock as acceptance and completion.
 func (h *Host) drop(id string) {
 	if v := h.live[id]; v != nil {
+		if v.revokeFile != nil {
+			v.revokeFile()
+		}
 		for _, worker := range v.workers {
 			worker.Close()
 		}
 		for _, t := range v.turns {
+			t.stopLease()
 			t.cancel()
 			if t.file != "" {
-				delete(h.live, t.file)
+				h.drop(t.file)
 			}
 		}
 	}
 	delete(h.live, id)
+	for key, item := range h.live {
+		if id != "" && item.parent == id && item.Kind == readKind {
+			delete(h.live, key)
+		}
+	}
 }
 func (h *Host) lookupTurn(ctx context.Context, p c.Principal, op c.Operation) (c.Receipt, error) {
 	if ctx.Err() != nil {
@@ -78,6 +94,7 @@ func (h *Host) lookupTurn(ctx context.Context, p c.Principal, op c.Operation) (c
 	for _, v := range h.live {
 		if v.Kind == "plan" && v.bound == p.TaskID && v.Peer == p.Node {
 			if t := v.turns[op.OperationID]; t != nil && t.author == p {
+				t.checkLease()
 				return t.receipt, nil
 			}
 		}
@@ -95,8 +112,14 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	if work.Revision == 0 && r.PlanVersion == 1 {
 		work.Revision = 1
 	}
+	if work.Index != nil && (!work.Project || work.Source != nil || work.Index.Task != p.TaskID || work.Index.Attempt != r.AttemptID || !work.Index.valid()) {
+		return c.Receipt{}, c.ErrInvalid
+	}
 	if work.Revision != r.PlanVersion || work.Project != (r.Capability == ProjectCapability) || work.Source != nil && !work.Project {
 		return c.Receipt{}, c.ErrDenied
+	}
+	if (work.LeaseUntil != 0) != (r.CapabilityVersion == LeasedProject) {
+		return c.Receipt{}, c.ErrInvalid
 	}
 	digest := fingerprint([]any{r.PlanVersion, r.StepID, r.AttemptID, work})
 	profile := h.Profile()
@@ -112,6 +135,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 			if v != g || old.digest != digest {
 				return c.Receipt{}, c.ErrConflict
 			}
+			old.checkLease()
 			return old.receipt, nil
 		}
 	}
@@ -119,6 +143,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		return c.Receipt{}, c.ErrDenied
 	}
 	for _, old := range v.turns {
+		old.checkLease()
 		if old.step == r.StepID && (old.receipt.Status == c.Accepted || old.revision > r.PlanVersion) {
 			return c.Receipt{}, c.ErrConflict
 		}
@@ -136,9 +161,22 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	run, cancel := context.WithDeadline(context.Background(), minTime(v.Expires, r.ExpiresAt))
 	initial := c.Receipt{Operation: r.Operation(), TaskID: p.TaskID, Status: c.Accepted}
 	t := &turn{author: p, digest: digest, cancel: cancel, receipt: initial, step: r.StepID, revision: r.PlanVersion}
+	if work.LeaseUntil != 0 {
+		t.attempt = r.AttemptID
+		if !h.armLease(t, time.UnixMilli(work.LeaseUntil)) {
+			cancel()
+			return c.Receipt{}, c.ErrConflict
+		}
+	}
 	worker, existing := v.workers[r.StepID]
 	if !existing {
 		worker = h.OpenText()
+	}
+	if work.Project {
+		if v.cache == nil {
+			v.cache = &ProjectCache{}
+		}
+		work.Cache = v.cache
 	}
 	// Only admission runs under the grant lock. Completion is asynchronous.
 	err := worker.Start(run, p.Node, work, func(out string, file *Share, err error) {
@@ -153,6 +191,11 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 			}()
 		}
 		if h.live[v.ID] != v {
+			return
+		}
+		t.checkLease()
+		t.stopLease()
+		if t.receipt.Status != c.Accepted {
 			return
 		}
 		if err != nil || run.Err() != nil || strings.TrimSpace(out) == "" || len(out) > 32<<10 {
@@ -174,6 +217,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		t.receipt.Result = &c.Result{Summary: out, Data: data}
 	})
 	if err != nil {
+		t.stopLease()
 		cancel()
 		if !existing {
 			worker.Close()
@@ -215,6 +259,7 @@ func (h *Host) guideTurn(p c.Principal, r c.Request) (c.Receipt, error) {
 		}
 		return old.receipt, nil
 	}
+	target.checkLease()
 	if target.receipt.Status != c.Accepted || len(v.turns) >= 16 || g.Revision <= target.revision {
 		return c.Receipt{}, c.ErrConflict
 	}

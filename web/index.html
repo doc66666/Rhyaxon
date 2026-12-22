@@ -190,7 +190,7 @@
           <summary>司南 · 多节点计划</summary>
           <p>选择已授权的设备。补充要求会同步到依赖该步骤的后续工作。</p>
           <label><input id="planProject" type="checkbox"> Node.js 工程协作</label>
-          <small>开启后会转发依赖文件，在沙箱中运行测试，通过后写入工作区的新目录。</small>
+          <small>依赖文件按需读取，设备间优先直传。沙箱验收通过后，成果写入工作区的新目录。</small>
           <div id="planChoices"></div>
           <textarea id="planGoal" maxlength="5000" aria-label="计划目标" placeholder="这次想让设备一起完成什么？"></textarea>
           <div class="row"><button id="runPlan">启动计划</button><small>会调用所选设备和本机的模型</small></div>

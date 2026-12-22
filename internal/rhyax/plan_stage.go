@@ -1,0 +1,105 @@
+package rhyax
+
+import (
+	"context"
+	"path"
+	"regexp"
+	"strings"
+)
+
+// One immutable index per turn. Reads, tests and examples share the same
+// verified bytes. A retry of a failed fetch never observes a partial file.
+func (p *ProjectTurn) fetch(ctx context.Context, name string) (string, error) {
+	if p.loaded[name] {
+		return p.upstream[name], nil
+	}
+	text, err := p.Fetch(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	if err := (ProjectFiles{name: text}).Validate(); err != nil {
+		return "", err
+	}
+	if p.loaded == nil {
+		p.loaded = map[string]bool{}
+	}
+	p.loaded[name] = true
+	p.upstream[name] = text
+	clear(p.checks)
+	return text, nil
+}
+
+var localImport = regexp.MustCompile(`(?:\b(?:require(?:\.resolve)?|import)\s*\(\s*|\b(?:from|import)\s*)["'](\.\.?/[^"'\r\n]+)["']`)
+var testEntry = regexp.MustCompile(`(?:^|/)(?:test/.*|test|test-[^/]+|[^/]+[.\-_]test)\.(?:cjs|mjs|js)$`)
+
+// Stage static local imports from the selected entry points. The sandbox
+// has no ambient network access. Dynamic resources can be opened explicitly.
+func (p *ProjectTurn) stage(ctx context.Context, all ProjectFiles, args []string) error {
+	if len(args) < 2 || len(args) > 3 || args[0] != "node" {
+		return nil
+	}
+	visited := map[string]bool{}
+	var visit func(string) error
+	visit = func(name string) error {
+		if visited[name] {
+			return nil
+		}
+		visited[name] = true
+		text, ok := all[name]
+		if !ok {
+			return nil
+		}
+		if _, remote := p.upstream[name]; remote {
+			var err error
+			text, err = p.fetch(ctx, name)
+			if err != nil {
+				return err
+			}
+			all[name] = text
+		}
+		if args[1] == "--check" {
+			return nil
+		}
+		for dir := path.Dir(name); ; dir = path.Dir(dir) {
+			if err := visit(path.Join(dir, "package.json")); err != nil {
+				return err
+			}
+			if dir == "." || dir == "/" {
+				break
+			}
+		}
+		if path.Ext(name) == ".json" {
+			return nil
+		}
+		for _, match := range localImport.FindAllStringSubmatch(text, -1) {
+			base := path.Join(path.Dir(name), match[1])
+			for _, suffix := range []string{"", ".js", ".json", "/index.js", "/index.json"} {
+				dep := base + suffix
+				if _, ok := all[dep]; ok {
+					if err := visit(dep); err != nil {
+						return err
+					}
+					break
+				}
+			}
+		}
+		return nil
+	}
+	if len(args) == 2 && args[1] == "--test" {
+		for _, name := range all.Names() {
+			if testEntry.MatchString(name) {
+				if err := visit(name); err != nil {
+					return err
+				}
+			}
+		}
+	} else if err := visit(strings.TrimPrefix(args[len(args)-1], "./")); err != nil {
+		return err
+	}
+	for name := range p.upstream {
+		if !p.loaded[name] {
+			delete(all, name)
+		}
+	}
+	return nil
+}

@@ -28,14 +28,16 @@ type link interface {
 	Close() error
 }
 type station struct {
-	plans       planBook
-	guides      map[string]string
-	catalog     bridge.ReadCatalog
-	fingerprint string
-	tools       []string
-	engine      *rhyax.Engine
-	host        *bridge.Host
-	link        link
+	discoveryAddr      string
+	discoveryInterface string
+	plans              planBook
+	guides             map[string]string
+	catalog            bridge.ReadCatalog
+	fingerprint        string
+	tools              []string
+	engine             *rhyax.Engine
+	host               *bridge.Host
+	link               link
 }
 
 func localStation(e *rhyax.Engine, node string) *station {
@@ -46,6 +48,12 @@ func localStation(e *rhyax.Engine, node string) *station {
 	s := &station{engine: e, tools: discoverTools(), host: &bridge.Host{Node: node, Owner: owner, Store: e.TaskStore(node)}}
 	s.host.Profile = s.localResources
 	s.host.OpenText = s.openText
+	s.host.ProjectPin = func(id string) string {
+		if s.link == nil {
+			return ""
+		}
+		return s.link.Pin(id)
+	}
 	s.host.PlanGraph = s.planGraph
 	s.host.ChangePlan = s.changePlan
 	return s

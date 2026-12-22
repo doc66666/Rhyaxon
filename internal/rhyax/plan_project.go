@@ -19,8 +19,13 @@ import (
 type ProjectFiles = workspace.ProjectFiles
 
 type ProjectTurn struct {
-	Own        ProjectFiles
-	Load       func(context.Context) (ProjectFiles, error)
+	ReadTask func(context.Context) (string, error)
+	goal     string
+	Own      ProjectFiles
+	Load     func(context.Context) (ProjectFiles, error)
+	// Upstream entries without loaded content reserve the path for its owner.
+	Fetch      func(context.Context, string) (string, error)
+	loaded     map[string]bool
 	upstream   ProjectFiles
 	Commands   []string
 	checks     map[string]cachedProjectCheck
@@ -67,6 +72,11 @@ func (p *ProjectTurn) run(ctx context.Context, all ProjectFiles, cmd string) (st
 		}
 		return prev.reply + "\n" + advice, nil
 	}
+	if p.Fetch != nil {
+		if err := p.stage(ctx, all, args); err != nil {
+			return "", err
+		}
+	}
 	out, code, err := all.Run(ctx, command)
 	if err != nil && !errors.Is(err, workspace.ErrProjectTimeout) {
 		return "", err
@@ -87,7 +97,7 @@ func (p *ProjectTurn) run(ctx context.Context, all ProjectFiles, cmd string) (st
 			p.checks = make(map[string]cachedProjectCheck)
 		}
 		p.checks[command] = cachedProjectCheck{reply: reply, failed: !report.Passed}
-		if report.Kind == "child" || report.Kind == "timeout" || report.Kind == "incomplete" {
+		if report.Kind == "child" || report.Kind == "timeout" {
 			p.repairHint = clip(report.Brief, 180)
 		} else if report.Passed && command == "node --test" {
 			p.repairHint = ""
@@ -125,6 +135,18 @@ func (p *ProjectTurn) invoke(ctx context.Context, call functionCall) (string, er
 		return "", err
 	}
 	switch call.Name {
+	case "read_task":
+		if p.ReadTask == nil {
+			return "", errors.New("未提供原始任务")
+		}
+		if p.goal == "" {
+			goal, err := p.ReadTask(ctx)
+			if err != nil {
+				return "", err
+			}
+			p.goal = goal
+		}
+		return p.goal, nil
 	case "list_files":
 		data, _ := json.Marshal(map[string]any{"readonly": p.upstream.Names(), "writable": p.Own.Names()})
 		return string(data), nil
@@ -132,6 +154,9 @@ func (p *ProjectTurn) invoke(ctx context.Context, call functionCall) (string, er
 		text, ok := all[name]
 		if !ok {
 			return "", errors.New("当前步骤没有此文件")
+		}
+		if _, upstream := p.upstream[name]; upstream && p.Fetch != nil {
+			return p.fetch(ctx, name)
 		}
 		return text, nil
 	case "write_file":
@@ -170,6 +195,7 @@ func projectTools() []any {
 		name, description string
 		keys              []string
 	}{
+		{"read_task", "读取当前工程的用户原始需求，补充和修订以本次任务所附要求为准。", []string{}},
 		{"list_files", "列出工程文件。只读文件来自上游节点。", []string{}},
 		{"read_file", "读取工程内 UTF-8 文件，path 为相对路径。", []string{"path"}},
 		{"write_file", "创建或替换自己负责的完整文件，text 为全文。不能改动上游。", []string{"path", "text"}},

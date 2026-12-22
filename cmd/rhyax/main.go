@@ -36,7 +36,9 @@ func run() error {
 	gguf := flag.String("gguf", "", "local GGUF file")
 	node := flag.String("node", "", "optional P2 identity e.g. lab/pc")
 	guides := flag.String("guides", "", "optional local guide manifest (JSON, owner read only)")
-	listen := flag.String("mesh-listen", "127.0.0.1:0", "P2 loopback endpoint")
+	listen := flag.String("mesh-listen", "127.0.0.1:0", "paired mesh TCP endpoint (loopback by default)")
+	discovery := flag.String("mesh-discovery", "", "optional IPv4 multicast group:port for paired address changes")
+	discoveryInterface := flag.String("mesh-interface", "", "multicast interface name or local IPv4 address")
 	flag.Parse()
 	addr := "127.0.0.1:" + strconv.Itoa(*port)
 	l, err := net.Listen("tcp", addr)
@@ -102,6 +104,7 @@ func run() error {
 	}
 	defer stopNotices()
 	station := localStation(e, *node)
+	station.discoveryAddr, station.discoveryInterface = *discovery, *discoveryInterface
 	if *guides != "" {
 		unmount, err := station.mountGuides(ctx, *guides)
 		if err != nil {

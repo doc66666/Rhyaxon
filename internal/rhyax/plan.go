@@ -126,7 +126,7 @@ func (l *PlanLane) Start(ctx context.Context, role, system, body string) (<-chan
 	return l.start(ctx, role, system, body, nil)
 }
 func (l *PlanLane) start(ctx context.Context, role, system, body string, project *ProjectTurn) (<-chan PlanReply, error) {
-	if (role != "delegate" && role != "navigator" && role != "reconcile") || system == "" || body == "" || workspace.Redact(body) != body {
+	if (role != "delegate" && role != "navigator" && role != "reschedule" && role != "reconcile") || system == "" || body == "" || workspace.Redact(body) != body {
 		return nil, c.ErrInvalid
 	}
 	e := l.e

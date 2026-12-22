@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,12 +19,12 @@ import (
 
 const projectPolicy = `
 本次是离线 Node.js 工程。按最新消息的 stage 操作。所有回复只给一个 JSON 对象。
-navigator 阶段，按实际依赖、专长、空闲资源分配工程步骤。互不依赖的模块可分给不同设备同时做，共用接口先约定，汇合步骤列全直接依赖。约定路径、接口和文件归属，每步有独立文件。仅 depends 的上游文件能自动传入。集成测试由最后一步负责。每条 check 只写本步必要需求，不编写接口文档、测试清单或重复自测。输出 {"steps":[{"id":"短步骤名","node":"完整设备名","check":"本步要求","depends":[],"requires":{"tags":[]}}]}。
-reconcile 阶段，按目标与最新 changes 核对 results 和独立测试 integration。补充覆盖旧要求。通过且符合需求返回 {"answer":"简要交付说明"}。失败时定位根因，返回 {"redo":"责任步骤名","feedback":"指出差异及修正方向"}，其下游会重做。出现 pathConflict 时先在给出的 owners 中裁定一个责任步骤，要求该步骤移走冲突文件、保留自己的功能并更新引用，再由下游汇合。禁止为通过而弱化断言。确实受阻才返回 {"blocked":"原因"}。`
+navigator 按设备身份、可用资源和能力分工，输出 {"steps":[{"id":"步骤名","node":"设备全名","check":"该设备收到的任务","depends":[],"requires":{"tags":[]}}]}。最多八步，depends 是直接依赖。不同步骤不能写同名文件。有并行下游时上游可见分工摘要，依赖文件按需读取。司南在合并后运行 node --test。
+reschedule 收到连接或执行权变化时，由你决定 affected 步骤的接手设备。currentDevices 是最新授权与负载快照，优先于初始 devices。仅从 eligible 为真的设备中选择，输出 {"node":"完整设备名","reason":"简短理由"}，需等待时输出 {"wait":true,"reason":"原因"}。保留原步骤、依赖和需求版本，上游资料自动按需直传。
+runtimeTakeovers 是你已生效的改派，deliveredRevision 表示接手设备交付的版本。返工意见只发给步骤的当前执行者。
+reconcile 根据目标、changes、results 和 integration 返回 {"answer":"交付说明"}，需要返工则返回 {"redo":"责任步骤名","feedback":"具体差异"}。默认重做责任步骤及下游。已通过集成且仅纠正文档、不影响行为时可附 "docsOnly":true 保留下游。workerBlock 是节点报告的工作阻碍，需要从该步或其上游选出责任步骤并给出缺失信息。路径冲突从 pathConflict.owners 选一方。受阻返回 {"blocked":"原因"}。`
 
-const developerPolicy = `完成离线 Node.js 工程的 instruction，用工具直接写文件。changes 和用户中途更正优先于旧要求，feedback 是返工意见。files 是只读依赖，inputs 是上游说明。按需读取，能从接口判断时免读。只改自己负责的文件。
-只用内置模块。测试用 node:test 和 .test.mjs 或 .test.cjs，直接导入被测模块。沙箱禁用子进程，示例用 node 文件名 单独执行。集成节点负责完整测试，其他步骤按需自查，不额外生成临时测试。文件没变不重复跑。自己引起的错误先修复，上游问题保留断言并报告。
-交接只写实际导出和用法或测试结论，必要时说明未解决的差异。约 80 字，不复述源码、日志或需求。`
+const developerPolicy = `你在离线 Node.js 沙箱中执行 instruction，用工具交付自己的文件。changes 和本次补充优先于旧要求，feedback 是返工意见，inputs 为上游摘要，files 是只读目录。consumers 是依赖本步的并行分工摘要，仅供接口对齐。只用内置模块，禁用子进程。读文件时按需获取，运行时自动加载静态本地依赖，动态路径先用 read_file。全局验收命令是 node --test。分工不含全部需求，共用接口或业务信息不完整时可用 read_task 查本项目原始要求。依赖阻塞时返回 BLOCKED: 和具体差异。交接给下游时简述用法、结果或阻碍。`
 
 func probeProject(ctx context.Context) error {
 	f := rhyax.ProjectFiles{"ready.test.cjs": "require('node:test')('ready',()=>{})"}
@@ -99,13 +100,21 @@ func (s *station) openText() bridge.TextWorker {
 	lane := s.engine.NewPlanLane()
 	own := rhyax.ProjectFiles{}
 	return bridge.TextWorker{Guide: lane.Guide, Close: lane.Close, Start: func(ctx context.Context, peer string, work bridge.TextWork, finish func(string, *bridge.Share, error)) error {
-		source := work.Source
-		work.Source = nil // do not forward transport grants to a provider
+		source, idx := work.Source, work.Index
+		work.Source, work.Index = nil, nil // do not forward transport grants to a provider
 		raw, _ := json.Marshal(work)
 		var project *rhyax.ProjectTurn
 		var ch <-chan rhyax.PlanReply
 		var err error
 		if work.Project {
+			var directory rhyax.ProjectFiles
+			if idx != nil {
+				directory = rhyax.ProjectFiles{}
+				for name := range idx.Parts {
+					directory[name] = ""
+				}
+				work.Files = directory.Names()
+			}
 			// The planner already used capability requirements and performed admission.
 			// Only forward information needed for the actual development step.
 			raw, _ = json.Marshal(struct {
@@ -115,13 +124,23 @@ func (s *station) openText() bridge.TextWorker {
 				Feedback    string            `json:"feedback,omitempty"`
 				Files       []string          `json:"files,omitempty"`
 				Inputs      map[string]string `json:"inputs,omitempty"`
-			}{work.Revision, work.Instruction, work.Changes, work.Feedback, work.Files, work.Inputs})
+				Consumers   map[string]string `json:"consumers,omitempty"`
+			}{work.Revision, work.Instruction, work.Changes, work.Feedback, work.Files, work.Inputs, work.Consumers})
 			project = &rhyax.ProjectTurn{Own: maps.Clone(own), Load: func(ctx context.Context) (rhyax.ProjectFiles, error) {
+				if idx != nil {
+					return directory, nil
+				}
 				if source == nil {
 					return rhyax.ProjectFiles{}, nil
 				}
 				return s.receiveSource(ctx, peer, source)
 			}}
+			if idx != nil {
+				project.ReadTask = func(ctx context.Context) (string, error) { return s.projectGoal(ctx, peer, idx) }
+				project.Fetch = func(ctx context.Context, name string) (string, error) {
+					return s.pullProject(ctx, peer, idx, name, work.Cache)
+				}
+			}
 			ch, err = lane.StartProject(ctx, developerPolicy, string(raw), project)
 		} else {
 			ch, err = lane.Start(ctx, "delegate", workerInstruction, string(raw))
@@ -135,6 +154,10 @@ func (s *station) openText() bridge.TextWorker {
 				finish(r.Text, nil, r.Err)
 				return
 			}
+			if strings.HasPrefix(strings.TrimSpace(r.Text), "BLOCKED:") {
+				finish(clipReport(r.Text), nil, nil)
+				return
+			}
 			if len(project.Own) == 0 {
 				finish("BLOCKED: 工程步骤没有生成文件。"+clipReport(r.Text), nil, nil)
 				return
@@ -145,6 +168,9 @@ func (s *station) openText() bridge.TextWorker {
 				return
 			}
 			own = project.Own
+			for path, body := range own {
+				work.Cache.Remember(path, body)
+			}
 			text := clipReport(r.Text)
 			if n := len(project.Commands); n > 0 {
 				text += fmt.Sprintf(" [%s", project.Commands[n-1])
@@ -236,6 +262,46 @@ func (v *voyage) collect(step string) (rhyax.ProjectFiles, error) {
 		}
 	}
 	return files, nil
+}
+
+// A coordinator may keep a passed downstream build for a non-behavioural
+// correction to an existing Markdown-only step. Never skip final integration.
+type docRepair struct {
+	owner    string
+	revision uint64
+	files    map[string]rhyax.ProjectFiles
+	results  map[string]string
+}
+
+func onlyMarkdown(files rhyax.ProjectFiles) bool {
+	if len(files) == 0 {
+		return false
+	}
+	for name := range files {
+		if !strings.HasSuffix(name, ".md") {
+			return false
+		}
+	}
+	return true
+}
+func (k *docRepair) restore(v *voyage, results map[string]string) {
+	if v.view.Revision != k.revision || v.recovery.Edit != nil || !slices.Equal(k.files[k.owner].Names(), v.files[k.owner].Names()) {
+		return
+	}
+	count := 0
+	for id, summary := range k.results {
+		if results[id] != "" {
+			continue
+		}
+		v.files[id] = k.files[id]
+		results[id] = summary
+		v.view.Applied[id] = v.view.Required[id]
+		v.view.State[id] = "completed"
+		count++
+	}
+	if count > 0 {
+		v.view.Events = append(v.view.Events, fmt.Sprintf("仅修订文档，保留 %d 项交付并重新验收", count))
+	}
 }
 
 type integration struct {

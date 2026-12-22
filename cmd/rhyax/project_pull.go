@@ -1,0 +1,193 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/bridge"
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
+	"github.com/doc66666/Rhyaxon/internal/workspace"
+)
+
+func projectDigest(text string) string {
+	h := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(h[:])
+}
+
+// After a coordinator restart the file grants are deliberately absent from
+// disk. Re-discover only a still-live grant for the exact verified bundle.
+func (s *station) recoverOrigin(ctx context.Context, node string, files rhyax.ProjectFiles) bridge.Share {
+	raw, err := json.Marshal(files)
+	if err != nil || len(files) == 0 {
+		return bridge.Share{}
+	}
+	var shares []bridge.Share
+	call, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	if s.host.Call(call, s.link, node, bridge.Share{Task: "directory"}, "share.list", nil, &shares) != nil {
+		return bridge.Share{}
+	}
+	digest := projectDigest(string(raw))
+	for _, g := range shares {
+		if g.Project && g.Kind == "file" && g.Peer == s.host.Node && g.ID != "" && g.Expires.After(time.Now()) && g.Artifact != nil && g.Artifact.SHA256 == digest && g.Artifact.Bytes == int64(len(raw)) {
+			return g
+		}
+	}
+	return bridge.Share{}
+}
+
+// Work carries only an index. The coordinator always keeps its verified
+// integration copy so an offline producer cannot strand the consumer.
+func (s *station) projectIndex(ctx context.Context, v *voyage, step, peer, attempt string, files rhyax.ProjectFiles) (*bridge.ProjectIndex, error) {
+	reader := bridge.ProjectReader{Task: v.view.ID, Attempt: attempt, Peer: peer, Pin: v.recovery.Pins[peer]}
+	type source struct {
+		node  string
+		share bridge.Share
+		names []string
+		step  string
+		files rhyax.ProjectFiles
+	}
+	var sources []source
+	v.mu.Lock()
+	deps := ancestors(v.view.Steps, step)
+	for _, st := range v.view.Steps {
+		if deps[st.ID] && st.Node != peer && len(v.files[st.ID]) > 0 {
+			sources = append(sources, source{st.Node, v.origins[st.ID], v.files[st.ID].Names(), st.ID, v.files[st.ID]})
+		}
+	}
+	v.mu.Unlock()
+	idx := &bridge.ProjectIndex{Task: reader.Task, Attempt: attempt, Parts: map[string]bridge.ProjectPart{}}
+	for path, text := range files {
+		idx.Parts[path] = bridge.ProjectPart{Bytes: len(text), Digest: projectDigest(text)}
+	}
+	for _, src := range sources {
+		if s.link.Pin(src.node) != v.recovery.Pins[src.node] {
+			return nil, c.ErrDenied
+		}
+		if src.share.ID == "" {
+			src.share = s.recoverOrigin(ctx, src.node, src.files)
+			if src.share.ID == "" {
+				continue
+			}
+			v.mu.Lock()
+			if v.origins == nil {
+				v.origins = map[string]bridge.Share{}
+			}
+			v.origins[src.step] = src.share
+			v.mu.Unlock()
+		}
+		var token string
+		t, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
+		err := s.host.Call(t, s.link, src.node, src.share, "project.delegate", reader, &token)
+		stop()
+		if unavailable(err) || errors.Is(err, c.ErrUnsupported) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if token == "" {
+			return nil, c.ErrInvalid
+		}
+		for _, path := range src.names {
+			part := idx.Parts[path]
+			part.Token, part.Pin, part.Node = token, v.recovery.Pins[src.node], src.node
+			idx.Parts[path] = part
+		}
+	}
+	var err error
+	idx.Backup, err = s.host.ExposeProject(reader, files, v.view.Goal)
+	return idx, err
+}
+
+func (s *station) projectGoal(ctx context.Context, leader string, idx *bridge.ProjectIndex) (string, error) {
+	var goal string
+	for i := 0; ; i++ {
+		err := s.host.Call(ctx, s.link, leader, bridge.Share{ID: idx.Backup, Task: idx.Task}, "project.goal", idx.Attempt, &goal)
+		if err == nil {
+			if goal == "" || len(goal) > 16000 || workspace.Redact(goal) != goal {
+				return "", c.ErrInvalid
+			}
+			return goal, nil
+		}
+		if !unavailable(err) || i == 3 {
+			return "", err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Duration(i+1) * 450 * time.Millisecond):
+		}
+	}
+}
+
+func unavailable(err error) bool {
+	return errors.Is(err, c.ErrOffline) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// A fallback may resume at a verified chunk boundary. Never retry another
+// endpoint on denial, an identity mismatch or a digest error.
+func (s *station) pullProject(ctx context.Context, leader string, idx *bridge.ProjectIndex, path string, cache *bridge.ProjectCache) (string, error) {
+	part, ok := idx.Parts[path]
+	if !ok {
+		return "", c.ErrDenied
+	}
+	node, token := leader, idx.Backup
+	if part.Node != "" && part.Token != "" {
+		if pin := s.link.Pin(part.Node); pin != "" {
+			if pin != part.Pin {
+				return "", c.ErrDenied
+			}
+			node, token = part.Node, part.Token
+		}
+	}
+	prior, hit := cache.Cached(path, part.Digest)
+	body := make([]byte, 0, part.Bytes)
+	retries := 0
+	for len(body) < part.Bytes {
+		q := bridge.ProjectChunk{Attempt: idx.Attempt, Path: path, Offset: len(body)}
+		if hit && len(body) == 0 {
+			q.Have = part.Digest
+		}
+		var chunk []byte
+		t, stop := context.WithTimeout(ctx, 2500*time.Millisecond)
+		err := s.host.Call(t, s.link, node, bridge.Share{ID: token, Task: idx.Task}, "project.chunk", q, &chunk)
+		stop()
+		if unavailable(err) && ctx.Err() == nil {
+			if node != leader {
+				node, token = leader, idx.Backup
+				continue
+			}
+			if retries < 2 {
+				retries++
+				select {
+				case <-ctx.Done():
+					return "", ctx.Err()
+				case <-time.After(time.Duration(retries) * 350 * time.Millisecond):
+					continue
+				}
+			}
+		}
+		if err != nil {
+			return "", err
+		}
+		if q.Have != "" && len(chunk) == 0 && len(prior) == part.Bytes {
+			return prior, nil
+		}
+		if len(chunk) != min(bridge.ChunkSize, part.Bytes-len(body)) {
+			return "", errSource
+		}
+		body = append(body, chunk...)
+	}
+	text := string(body)
+	if projectDigest(text) != part.Digest {
+		return "", errSource
+	}
+	cache.Remember(path, text)
+	return text, nil
+}

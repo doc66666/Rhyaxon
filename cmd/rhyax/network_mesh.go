@@ -18,9 +18,11 @@ type meshLink struct {
 	*mesh.Node
 	station *station
 	unmount func()
+	pool    *peerPool
 }
 
 func (l *meshLink) Close() error {
+	l.pool.close()
 	l.unmount()
 	return l.Node.Close()
 }
@@ -35,7 +37,14 @@ func (s *station) connect(dir, addr string) error {
 		return err
 	}
 	h.Inbox = inbox
-	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: h})
+	pool := newPeerPool()
+	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: h,
+		DiscoveryAddr: s.discoveryAddr, DiscoveryInterface: s.discoveryInterface,
+		MuxHandler: func(sess *mesh.Session) {
+			sess.ServeHost(pool.ctx, func(ctx context.Context, st *mesh.Stream) {
+				serveArtifact(ctx, h, sess.PeerNode(), st)
+			})
+		}})
 	if err != nil {
 		return err
 	}
@@ -49,7 +58,7 @@ func (s *station) connect(dir, addr string) error {
 		n.Close()
 		return err
 	}
-	s.link = &meshLink{n, s, unmount}
+	s.link = &meshLink{Node: n, station: s, unmount: unmount, pool: pool}
 	if err = s.restorePlans(filepath.Join(dir, "plans")); err != nil {
 		s.link.Close()
 		s.link = nil

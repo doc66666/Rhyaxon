@@ -31,6 +31,12 @@ type Share struct {
 	Expires     time.Time    `json:"expires"`
 }
 type live struct {
+	fileLife   context.Context
+	revokeFile context.CancelFunc
+	cache      *ProjectCache
+	brief      string
+	parent     string
+	parts      map[string]string
 	Share
 	bound   string
 	turns   map[string]*turn
@@ -53,6 +59,7 @@ type PlanEdit struct {
 }
 
 type Host struct {
+	ProjectPin func(string) string
 	PlanGraph  func(string) (json.RawMessage, error)
 	ChangePlan func(context.Context, string, string, PlanEdit, func() bool) error
 	OpenText   func() TextWorker
@@ -172,6 +179,9 @@ func (h *Host) List(peer string) []Share {
 	h.prune()
 	out := []Share{}
 	for _, v := range h.live {
+		if v.Kind == readKind {
+			continue
+		}
 		if peer == "" || peer == v.Peer {
 			s := v.Share
 			s.BoundTask = v.bound
@@ -228,7 +238,7 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		}
 		return h.files().Accept(ctx, p, r)
 	}
-	if r.ProtocolVersion != c.Version || r.CapabilityVersion != 1 || r.Provider != "host" {
+	if r.ProtocolVersion != c.Version || (r.CapabilityVersion != 1 && !(r.Capability == ProjectCapability && r.CapabilityVersion == LeasedProject)) || r.Provider != "host" {
 		return c.Receipt{}, c.ErrUnsupported
 	}
 	if r.OperationID == "" || r.TaskID == "" || r.StepID == "" || r.AttemptID == "" || r.PlanVersion == 0 || r.MessageID == "" || !r.ExpiresAt.After(time.Now()) {
@@ -246,6 +256,9 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 	}
 	if r.Capability == PlanCapability || r.Capability == ProjectCapability {
 		return h.acceptTurn(ctx, p, r)
+	}
+	if r.Capability == LeaseCapability {
+		return h.renewTurn(p, r)
 	}
 	if r.Capability == GuideCapability {
 		return h.guideTurn(p, r)
@@ -269,6 +282,48 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		return receipt, err
 	}
 	switch {
+	case r.Capability == "project.release" && s.Project && s.Kind == "file":
+		var reader ProjectReader
+		if json.Unmarshal(r.Arguments, &reader) != nil || reader.Attempt == "" || reader.Task == "" || reader.Peer == "" {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		h.mu.Lock()
+		if h.live[s.ID] != v || !time.Now().Before(s.Expires) {
+			h.mu.Unlock()
+			return c.Receipt{}, c.ErrDenied
+		}
+		h.releaseReaderLocked(reader, p.Node)
+		h.mu.Unlock()
+		return result(true)
+	case r.Capability == "project.delegate" && s.Project && s.Kind == "file":
+		var args ProjectReader
+		if json.Unmarshal(r.Arguments, &args) != nil {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		token, err := h.delegateProject(v, args)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		return deliver(token)
+	case r.Capability == "project.goal" && s.Kind == readKind && v.brief != "":
+		var attempt string
+		if json.Unmarshal(r.Arguments, &attempt) != nil || attempt != v.bound {
+			return c.Receipt{}, c.ErrDenied
+		}
+		return deliver(v.brief)
+	case r.Capability == "project.chunk" && s.Kind == readKind:
+		var q ProjectChunk
+		if json.Unmarshal(r.Arguments, &q) != nil || q.Attempt == "" || q.Attempt != v.bound || q.Offset < 0 || q.Offset%ChunkSize != 0 {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		text, ok := v.parts[q.Path]
+		if !ok || q.Offset >= len(text) {
+			return c.Receipt{}, c.ErrDenied
+		}
+		if q.Offset == 0 && q.Have != "" && q.Have == hash([]byte(text)) {
+			return deliver([]byte{})
+		}
+		return deliver([]byte(text[q.Offset:min(q.Offset+ChunkSize, len(text))]))
 	case r.Capability == "sinan.snapshot" && s.Kind == PlanWatch && h.PlanGraph != nil:
 		graph, err := h.PlanGraph(s.Task)
 		if err != nil {
@@ -431,7 +486,17 @@ func (h *Host) Receive(ctx context.Context, tr c.Transport, peer c.Principal, s 
 		}
 		return c.ErrDenied
 	}
+	transport, _ := tr.(ArtifactTransport)
+	pull := artifactPull{tr: transport, open: stream}
+	defer pull.close()
 	grant, err := h.Inbox.StageStream(ctx, peer, r, stream, check, func(ctx context.Context, cursor c.ArtifactCursor) (c.ArtifactChunk, error) {
+		if pull.tr != nil {
+			part, err := pull.next(ctx, cursor)
+			if !errors.Is(err, c.ErrUnsupported) {
+				return part, err
+			}
+			pull.tr = nil
+		}
 		var data []byte
 		err := h.Call(ctx, tr, peer.Node, s, "artifact.chunk", cursor.NextOffset, &data)
 		return c.ArtifactChunk{StreamID: cursor.StreamID, Offset: cursor.NextOffset, Data: data, Final: cursor.NextOffset+int64(len(data)) == s.Artifact.Bytes}, err

@@ -42,6 +42,7 @@ type Share = {
 type Plan = {
   editable?: boolean
   pendingStep?: string
+  takeovers?: { step: string; from: string; to: string; revision: number; at: number; reason?: string; returned?: number }[]
   resumable?: boolean
   project?: boolean
   folder?: string
@@ -348,6 +349,13 @@ function draw() {
     el("flowTitle").textContent = `${plan.goal} · ${v.peer || device.node} · ${plan.id.slice(-5)} · v${plan.revision} · ${title(plan.phase)}`
     el("handoff").innerHTML = [
       info("执行设备", step?.node || "待定"),
+      ...(plan.takeovers ?? [])
+        .filter((change) => change.step === selected)
+        .flatMap((change) => [
+          info("司南改派", `${change.from} → ${change.to} · v${change.revision} · ${stamp(change.at)}`),
+          change.reason ? info("分工依据", change.reason) : "",
+          change.returned ? info("重连核对", `${change.from} · ${stamp(change.returned)} 已重连，原执行权已失效`) : "",
+        ]),
       info("需求版本", `目标 v${plan.required?.[selected] ?? 1} · ${plan.applied?.[selected] ? "已交付 v" + plan.applied[selected] : title(s.state)}`),
       info("初始分工", step?.check || ""),
       ...deps.map((id) => info("来自 " + id, plan.partial?.[id] || title(plan.state[id]))),
@@ -897,7 +905,7 @@ export function setupStation() {
     if (
       !peer ||
       !confirm(
-        `允许 ${peer} 在 15 分钟内发起一次工程计划？\n将替换此前对该设备的计划授权，分享本机档案，接收源码并在沙箱中运行 Node.js。工程内容会发送给本机模型，产出会交回对方。最多 16 项分工、补充或返工，可能产生模型费用。\n${describe({ ...device.resources, tags })}`,
+        `允许 ${peer} 在 15 分钟内发起一次工程计划？\n将替换此前对该设备的计划授权，分享本机档案，接收源码并在沙箱中运行 Node.js。本机模型可读取本项目需求与依赖。产出交回对方，已配对的下游设备可按需直取。最多 16 项分工、补充或返工，可能产生模型费用。\n${describe({ ...device.resources, tags })}`,
       )
     )
       return
@@ -916,7 +924,7 @@ export function setupStation() {
     if (
       !confirm(
         (project
-          ? "允许在沙箱运行交付的代码，并向以下设备及其模型分发任务、依赖文件和补充要求？\n"
+          ? "允许在沙箱运行交付代码，并让以下设备及其模型读取本项目原始需求、相关补充和依赖文件？已配对设备优先直传，司南保留交付副本。\n"
           : "允许向以下设备分发任务内容和相关结果？\n") + checked.join("、"),
       )
     )

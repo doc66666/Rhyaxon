@@ -118,6 +118,16 @@ func (s *station) restorePlans(dir string) error {
 		for _, a := range v.view.Changes {
 			v.changes[a.Origin] = append(v.changes[a.Origin], a.Text)
 		}
+		if v.view.Phase == "completed" {
+			// A new user edit is required. No watcher grants, worker sessions,
+			// or model jobs are restored from the previous instance.
+			if s.engine == nil || v.root != s.engine.PlanRoot() {
+				continue
+			}
+			close(v.done)
+			s.plans.items = append(s.plans.items, v)
+			continue
+		}
 		v.view.Phase = "blocked"
 		v.view.Resumable = true
 		v.view.Answer = "计划已恢复到上次记录。继续时先核对原回执，已完成的分工将保留。"
@@ -136,10 +146,16 @@ func (s *station) restorePlans(dir string) error {
 
 func (v *voyage) validRecord(node string) bool {
 	p, r := v.view, v.recovery
-	if len(p.Steps) == 0 || len(p.Steps) > 8 || p.Round < 1 || p.Round > 4 || p.Revision == 0 || p.State == nil || p.Applied == nil || p.Partial == nil || r.Pending == nil || r.Fixes == nil || v.files == nil {
+	if len(p.Steps) == 0 || len(p.Steps) > planStepLimit || p.Round < 1 || p.Round > 4 || p.Revision == 0 || p.State == nil || p.Applied == nil || p.Partial == nil || r.Pending == nil || r.Fixes == nil || v.files == nil {
 		return false
 	}
-	if p.Phase != "running" && p.Phase != "review" && !(p.Phase == "blocked" && p.Resumable) {
+	finished := p.Phase == "completed"
+	if finished {
+		if !p.Project || p.Resumable || r.Edit != nil || len(r.Pending) != 0 || len(p.Partial) != len(p.Steps) || v.root == "" || !strings.HasPrefix(p.Folder, "sinan-") || filepath.Base(p.Folder) != p.Folder {
+			return false
+		}
+	}
+	if !finished && p.Phase != "running" && p.Phase != "review" && !(p.Phase == "blocked" && p.Resumable) {
 		return false
 	}
 	var peers []c.VisiblePeer
@@ -156,6 +172,9 @@ func (v *voyage) validRecord(node string) bool {
 	count := 0
 	for _, st := range p.Steps {
 		id := st.ID
+		if finished && (p.State[id] != "completed" || p.Partial[id] == "" || r.Grants[st.Node] == "") {
+			return false
+		}
 		if p.Required[id] == 0 || st.Capability != capability(v) {
 			return false
 		}
