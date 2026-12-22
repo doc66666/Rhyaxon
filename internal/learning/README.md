@@ -17,7 +17,7 @@
 | 移除/撤回 | `Remove` 清理切片、索引与清单；移除当前版后检索返回 `ErrNotFound`，不偷偷回退到旧版或缓存 | 真实实现 |
 | `learning.search` Provider | `Provider.List` 仅对 owner 视图返回能力；`Invoke` 严格校验协议/能力/版本/来源/任务，解码 `SearchQuery`，越权返回空结果 + `ErrDenied`；零命中返回空结果（成功） | 真实实现 |
 | `Draft.Export` | 只导出指定修订的指定行/列（按请求顺序）；单列空值写为 `""` 以保证 CSV 回读保留缺测行；拒绝仅本地列与未知行列；UTF-8 无 BOM、LF、末行 LF；确定性字节与不透明 `exp-<摘要前 16 位>` 引用 | 真实实现，与 `approved.csv` 逐字节一致 |
-| 离线测试 | 63 个测试入口（含 P4 复测、自审边界、第三轮边界、属性测试与 #9 记忆排序 10 项）；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝、修订保留与记忆排序边界 | 真实实现（离线，无网络、无模型、无真机） |
+| 离线测试 | 74 个测试入口（含 P4 复测、自审边界、第三轮边界、属性测试、#9 记忆排序 10 项与实验 07 读数校验/更正 11 项）；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝、修订保留、记忆排序边界与实验 07 两版证据 | 真实实现（离线，无网络、无模型、无真机） |
 
 ## 明确仍是模拟、后续或未实现
 
@@ -25,11 +25,12 @@
 - **存储**：当前 `Store` 为进程内存储；`Manifest()` 是确定性的索引清单，宿主（角色 4）可按清单与本地源文件重建，或后续在 #6 约定持久化接口。本包不自行写账本或 SQLite。
 - **未实现**：
   - 向量/语义检索与外部 embedding（按 #9 明确先不引入；`Search` 的排序步骤可替换为其他检索器，前台与 Provider 不变）；
-  - 实验 07 的规则判定、学习记录修订历史与探头补测（L3/L4 的第二阶段，见后续 PR）；
-  - 单位冲突/双当前版本自动缺口检测（当前双当前不可能出现；单位冲突由校验阶段处理）；
+  - 实验 07 的探头离线状态/最后有效采样时间、人工录入 UI、待发冻结/授权作废/乙端零文件与 P3/P4 联调（由 P3/P4/P2 负责；P1 的整表校验与修订见下节）；
+  - 双当前版本自动缺口检测（当前双当前不可能出现；单位冲突/不可用质量由校验阶段返回 `Blocking`）；
   - `web/src/learning` 前端视图、Android 字段样图与教学 Skill 内容（后续 PR）；
+  - 真实查询的检索相关性样例（实验 07 之后，按 P4 分工）；
   - 对端跨网片段重新生成与传输：本包只产出独立字节与摘要，传输由角色 4/2 按授权完成。
-- **`contracts` 未改动**：`MemoryRetriever` 已按 #9 的 P4 决定在 `memory.go` 实现本地排序器（见下节）；未改 `internal/contracts/memory.go`。
+- **`contracts` 未改动**：`MemoryRetriever` 已按 #9 的 P4 决定在 `memory.go` 实现本地排序器；实验 07 直接使用 `contracts.Reading`，未改 `internal/contracts/memory.go` 或任何公共契约。
 
 ## 文件结构
 
@@ -46,7 +47,8 @@
 | `memory.go` | `MemoryRanker`：`contracts.MemoryRetriever` 的本地排序实现（#9 P1） |
 | `memory_aliases.go` | 可版本化基础词表（`MemoryAliasVersion = 1`）与确定性别名展开 |
 | `testdata/memory_samples.json` | #9 对照样例：9 个候选、S1–S11（版本与词表版本随文件记录） |
-| `*_test.go` | 63 个离线测试（P4 复测、自审边界、第三轮边界、属性测试、`memory_test.go` 记忆排序 10 项） |
+| `experiment.go` | 实验 07：`Rule`、`Evaluate`、`Experiment`/`Report`、`Correct`/`Reject`/`Basis`（#6 P1） |
+| `*_test.go` | 74 个离线测试（P4 复测、自审边界、第三轮边界、属性测试、`memory_test.go` 记忆排序 10 项、`experiment_test.go` 实验 07 11 项） |
 
 ## 接线点（交给角色 4）
 
@@ -107,11 +109,25 @@ _, _ = store.Index(ctx, owner, learning.IndexSpec{
 - **其他测试**：取消/超时/循环中/循环后/返回前取消（无部分结果）、排序与同分、`Limit`/重复 ID/空 ID/不凑数、重复 `Revision` 取最佳元数据且 `Limit` 按去重后计数、基础词表副本与课程级归一化、`Tags` 承载项目别名、`Allowed` 与 `Tags` 不被修改、并发调用安全、`Allowed` 顺序无关与重复调用一致；`property_test.go` 另含固定种子的随机性质测试（300 轮：排序、重复合并、`Limit`、`Allowed` 成员不变量）。
 - **接线**：宿主构造 `ranker := learning.NewMemoryRanker()` 并传给 `synapse.View.Rank(ctx, use, text, limit, ranker)`；身份/受众/作用域/项目/用途/期限/替代/撤销过滤与加载前复核均由宿主负责（见 `docs/plan/handoff.md` 的 #9 部分）。本包不做宿主回退、不签发许可、不持久化。
 
+## 实验 07 读数校验与更正（#6，P1）
+
+按 #6 的八项决定实现：接收 `contracts.Reading` 与宿主组装的结构化 `Rule`，不新增 Provider/公共契约/版本；不解析自然语言、不分配持久 ID/摘要校验值、不写账本、不冻结待发/作废授权/发送（由 P4/P2/P3 负责，见 `docs/plan/handoff.md` 的“实验 07 更正接口”）。
+
+- **入口**：`Evaluate(rule, readings)` 全表校验；`NewExperiment(taskID, rule, originalRef, readings, now)` 创建 rev 1；`Correct(Correction, now)` 追加修订并标记旧版被替代；`Reject(Correction, now, reason)` 记录拒绝；`Current()` 取最新；`Basis(currentGuide)` 检查依据；`LabRule("G1"/"G2")` 仅测试/教学样例。`Report`/`Evaluation`/`Change`/`Correction` 等均带 JSON tag，可序列化；P4 据此分配 ID、记录摘要校验值、账本/回执与版本链。
+- **Rule**：`GuideRevision/Section/Operator/Threshold/Unit/Consecutive/MaxIntervalSeconds`；比较符支持 `>=`、`>`、`<=`、`<`；样例 G1 用 `>`、G2 用 `>=`，阈值 30.0、单位 °C、连续 2 次、间隔 ≤10s、章节 `2.1`。触发取“末尾连续 `Consecutive` 个合格样本”，证据为这 N 个样本 ID；G2 三点连续会在第 2、3 点各触发一次（按逐对字面规则；`Consecutive=3` 时第 3、4 点各触发一次）。
+- **整表语义**：按 `elapsed_s` 排序逐行评估（不是检索 top-3）；`Value==nil` 或 `quality=="missing"` 为缺测（不插值）；`0` 是有效值；间隔 `> MaxIntervalSeconds` 或时间不前进 → `Gap` 且中断连续；`quality` 非 `valid`/空 → `unusable`、`Blocking` 并中断；单位不符/缺失 → `unit-conflict`、`Blocking`、不换算。`Conclusion`：有触发 `triggered`；无触发但有 `Blocking` `needs-review`；否则 `no-trigger`。
+- **Correct**：`Confirmation{TaskID, GuideRevision, SampleID, ConfirmedUntil}` 必须与实验任务、当前规则的指南、目标样本一致；`ConfirmedUntil` 必须严格晚于注入的 `now`（零值/等于截止/过期均 `ErrExpiredConfirmation`）。更正读数要求 `source`/`device` 明确、`quality=="valid"`、`value` 非空且有限、人工必须 `device=manual` 与 `source=manual-entry` 成对、不得以 `readings.csv` 作更正来源、单位与规则一致、`elapsed_s` 与当前样本一致、`revision` 严格大于当前样本。任何错误都不产生新修订、不改变当前报告；成功后旧报告保留（`SupersededBy`）、新报告 `Supersedes`、`Changes` 记录 before/after、`Corrections` 保留确认与备注。确认内容绑定与变更后作废旧确认由 P4 负责。
+- **拒绝/过期**：`Reject` 只记入 `Rejected`，不产生新修订；过期/零/等于截止的确认拒绝且当前报告不变；接受或拒绝更正都不自动恢复外发（P4/P2）。
+- **依据**：`Basis(currentGuide)` 返回 `current`/`mismatch`/`missing-current-guide`；缺当前指南提示不退回 G1/缓存（当前版本由 P4 从 `Manifest` 确定）。
+- **原始行约定**：`revision=1`、`source=readings.csv`、`temp_c→°C`、`private_note` 不进入 `Reading`；`OriginalRef` 保留文件版本/引用（样例 `readings.csv@r1`）；`SampledAt` 仅在设备提供真实绝对时间时记录（CSV 相对秒数不填导入时间）；`Original` 不可变，旧报告保留原读数与触发证据。
+- **样例结果**：G2 原始唯一触发 S3（证据 S2+S3）、S4 缺测、S5/S6 不触发；G1 无触发；接受 S3=29.9（probe-07/simulated，rev2）后无触发，旧报告标被替代且保留 30.2 与旧触发证据，`Changes` 记录 30.2→29.9；拒绝/过期保持 rev1；人工 rev2=29.9 后 rev3=30.3 恢复触发且两版证据保留；间隔 >10s/时间不前进/缺测中断连续；单位冲突与可疑读数进入 `Blocking`；`0` 有效。
+- **测试**：`experiment_test.go` 11 项（Lab G2/G1、接受修订两版证据、拒绝/过期、确认与更正校验 17 子用例、人工与二次修订、间隔/缺测/连续次数、单位冲突/Blocking、规则与输入校验、不可变与 JSON 序列化、0 值更正）。
+
 ## 验证
 
 ```sh
 go test -count=1 -v ./internal/learning/...
-go test -count=1 -run '^(TestMemory|TestReviewPR15|TestSelfReview|TestRound3|TestProperty)' -v ./internal/learning
+go test -count=1 -run '^(TestMemory|TestExperiment07|TestReviewPR15|TestSelfReview|TestRound3|TestProperty)' -v ./internal/learning
 go vet ./internal/learning/...
 gofmt -l internal/learning
 go test -count=1 ./internal/learning/... ./internal/contracts/... ./internal/bridge/... ./internal/mesh/...
@@ -120,13 +136,14 @@ go test -count=2 -shuffle=on ./internal/learning/...
 go test -count=1 -coverprofile=cover.out ./internal/learning/...   # 语句覆盖 98.9%
 ```
 
-本次运行记录（2026-12-21，Windows x64，Go 1.25.0，离线、无密钥；含 #9 记忆排序）：
+本次运行记录（2026-12-22，Windows x64，Go 1.25.0，离线、无密钥；含 #9 记忆排序与实验 07）：
 
-- `go test -count=1 -v ./internal/learning/...`：63 个测试全部通过（含 `p1_review_test.go` 4 项、`selfreview_test.go` 13 项、`round3_test.go` 16 项、`property_test.go` 6 项、`memory_test.go` 10 项）。
+- `go test -count=1 -v ./internal/learning/...`：74 个测试全部通过（含 `p1_review_test.go` 4 项、`selfreview_test.go` 13 项、`round3_test.go` 16 项、`property_test.go` 6 项、`memory_test.go` 10 项、`experiment_test.go` 11 项）。
+- `go test -count=1 -run '^TestExperiment07' ./internal/learning`：11 项通过（G2/G1 样例、接受 S3=29.9 两版证据、拒绝/过期、确认与更正校验 17 子用例、人工与二次修订、间隔/缺测/连续次数、单位冲突/Blocking、规则与输入校验、不可变与 JSON 序列化、0 值更正）。
 - `go test -count=1 -run '^TestMemory' ./internal/learning`：10 项通过（S1–S11 子用例、取消/超时/三段取消、排序、上限/重复/空 ID/最佳重复元数据、基础词表与副本、Tags 项目别名、Allowed 顺序无关、不修改 Allowed、Tags 承载别名、并发安全）。
 - `go vet ./internal/learning/...`：通过；`gofmt -l internal/learning`：无输出。
 - `go test -count=1 ./internal/learning/... ./internal/contracts/... ./internal/bridge/...`：通过（`contracttest`、`bridge`、`bridge/synapse` 基线无回归）。
-- 语句覆盖率 **98.9%**（`go tool cover -func`；剩余为防御性排序比较分支与 P4 在 `provider.go` 中的复核分支）。
+- 语句覆盖率 **98.9%**（`go tool cover -func`；剩余为防御性分支与 P4 在 `provider.go` 中的复核分支）。
 - 重点样本：
   - `TestSearchEvidenceViaCatalog`：`G2/2.1`、`G1/2.1` 两条来源的摘要/摘录与 `search-result.json` 完全一致；越权主体被拒且 provider 调用数不增加。
   - `TestExportMatchesApprovedArtifact`：导出字节与 `approved.csv` 逐字节一致、49 字节、摘要一致；不含 `LOCAL_ONLY_`、`private_note` 与其他读数。
@@ -170,8 +187,10 @@ go test -count=1 -coverprofile=cover.out ./internal/learning/...   # 语句覆�
 ## 已知限制
 
 - 词频基线不做 IDF/语义相似度；`为什么两组报警结论不同` 依赖同义归一化 + 比较查询逐版本取最佳小节；同义改写的更广覆盖留待 #9 P1 评估。
-- 记忆排序同为基础词频基线：同义改写依赖课程级基础词表（`报警/警报→告警`）与宿主写入 `Tags` 的项目别名；项目别名不在基础表中；不做向量/embedding，不加载正文；`Allowed` 的过滤、过期/替代/撤销与加载前复核全部由宿主负责（本包只验证只消费 `Allowed`）；与真实 `synapse.View` 的永久联合测试待 P4 接线（本地临时联验已通过 S5/S7、无词项重合空成功，以及真实 `MemoryRanker` 接入 `rhyax` 引擎后的命中/权威空结果场景；临时文件未提交）。
+- 记忆排序同为基础词频基线：同义改写依赖课程级基础词表（`报警/警报→告警`）与宿主写入 `Tags` 的项目别名；项目别名不在基础表中；不做向量/embedding，不加载正文；`Allowed` 的过滤、过期/替代/撤销与加载前复核全部由宿主负责（本包只验证只消费 `Allowed`）；P4 已在 `internal/bridge/synapse/learning_test.go` 用真实排序器联合回归（版本、跨项目隔离、空命中、过期、撤销）；本地还临时验证过真实 `MemoryRanker` 接入 `rhyax` 引擎后的命中/权威空结果（临时文件未提交）。
 - `MemoryRanker` 对 `Allowed` 中重复 `Revision` 取相关度最高的元数据（同分取更新时间较新，再同取先出现）；`Limit<=0` 返回空；`ctx` 取消/超时返回 `ctx.Err()` 且不返回部分结果。
+- 实验 07：`Experiment` 仅进程内、非并发安全（宿主按任务串行访问）；报告/修订/拒绝/依据由 P4 保存到账本、分配持久 ID 与摘要校验值；确认的内容绑定与失效、待发冻结、原授权作废、乙端零文件由 P4/P2/P3 负责；探头离线/最后有效采样时间/人工录入 UI 与真实设备由 P3 负责；真实查询的检索相关性样例尚未补；未与 P4 宿主/P3 前端完成端到端联调。
+- 实验 07 的 `Rule` 由宿主按当前指南、章节引用与学生确认组装；`LabRule` 的 G1/G2 参数仅供样例与测试，不在业务代码中解析讲义自然语言。
 - CSV 以首列作为行 ID；首列为空时回退为 `row-N`；要求首列 ID 唯一。导出按 `Selection.Rows`/`Columns` 的请求顺序输出。
 - `Store` 进程内存储；跨重启持久化、多集合并发管理与许可证校验由角色 4 的宿主接。
-- 只实现了 L1/L2、Provider/Draft 与 #9 本地 Rank；L3 前端、Skill、Android 字段、实验 07 读数更正与 L4 实测在后续 PR。
+- 已实现 L1/L2、Provider/Draft、#9 本地 Rank 与实验 07 读数校验/更正；L3 前端、Skill、Android 字段、真实查询检索相关性样例、P4/P3 端到端联调与 L4 实测在后续 PR。
