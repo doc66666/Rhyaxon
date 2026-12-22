@@ -50,6 +50,11 @@ func (s *station) connect(dir, addr string) error {
 		return err
 	}
 	s.link = &meshLink{n, s, unmount}
+	if err = s.restorePlans(filepath.Join(dir, "plans")); err != nil {
+		s.link.Close()
+		s.link = nil
+		return err
+	}
 	return nil
 }
 func (l *meshLink) Pin(id string) string {

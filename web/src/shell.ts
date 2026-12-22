@@ -394,7 +394,7 @@ export function createShell(actions: {
             (grantsHere
               .map((g) =>
                 row(
-                  g.share.kind === "task"
+                  (g.share.kind === "task" || g.share.kind === "sinan")
                     ? "task"
                     : g.share.kind === "profile"
                       ? "resource"
@@ -403,7 +403,7 @@ export function createShell(actions: {
                         : g.share.kind === "plan"
                           ? "plans"
                           : "transfers",
-                  g.share.kind === "task" ? JSON.stringify([g.peer, g.share.task]) : g.peer,
+                  (g.share.kind === "task" || g.share.kind === "sinan") ? JSON.stringify([g.peer, g.share.task]) : g.peer,
                   g.share.kind === "plan" ? (g.share.project ? "工程授权" : "计划授权") : title(g.share.kind),
                   when(Date.parse(g.share.expires)) + " 到期",
                 ),
@@ -435,12 +435,12 @@ export function createShell(actions: {
           "task",
           flowKey(v),
           phaseIcon(v.flow.phase) +
-            item(nameFor(v), title(v.flow.phase) + " · " + label(v.peer || localName())),
+            item(nameFor(v), title(v.flow.phase) + " · " + label(v.peer || localName()) + (v.plan ? " · " + v.plan.id.slice(-5) : "")),
           "listing" + (flowKey(v) === selected ? " chosen" : ""),
         ),
       )
       .join("")
-    return `<div class="boards"><div class="taskRail">${rows}</div><div class="mapBody"><div class="mapLabel"><b>${esc(nameFor(chosen))}</b><small>${chosen.plan ? "司南 · " + esc(title(f.phase)) : "第 " + f.round + " 轮"}</small>${line}${btn("details", selected, (chosen.plan ? "查看分工" : "详情与批注") + icon("right"))}</div><div id="miniGraph"></div></div></div>`
+    return `<div class="boards"><div class="taskRail">${rows}</div><div class="mapBody"><div class="mapLabel"><b>${esc(nameFor(chosen))}</b><small>${chosen.plan ? "司南 · " + esc(title(f.phase)) : "第 " + f.round + " 轮"}</small>${line}${btn("details", selected, (chosen.plan ? "查看交接与修改" : "详情与批注") + icon("right"))}</div><div id="miniGraph"></div></div></div>`
   }
   function network() {
     const { device } = stationView(),

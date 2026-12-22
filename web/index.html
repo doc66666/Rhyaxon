@@ -171,9 +171,9 @@
         <article>
           <div id="flowTitle"></div><div id="diagram"></div>
           <section id="annotation" hidden>
-            <strong id="selection"></strong><div id="marks"></div>
+            <strong id="selection"></strong><div id="handoff" hidden></div><div id="marks"></div>
             <textarea id="note" maxlength="1000" placeholder="记录判断，或把补充要求交给当前任务"></textarea>
-            <div class="row"><button id="pin">标记步骤</button><button id="saveNote">留批注</button><button id="guide">发送引导</button></div>
+            <div class="row"><button id="pin">标记步骤</button><button id="saveNote">留批注</button><button id="extendStep" hidden>让司南续做</button><button id="guide">发送引导</button></div>
           </section>
         </article>
       </section>
@@ -204,7 +204,7 @@
           <div class="row"><label>接收节点 <select id="recipient"></select></label><button id="shareScreen">共享窗口</button>
           <button id="shareFile">发送文件</button><input type="file" hidden id="outgoing"></div>
           <div class="row"><select id="shareFlow" aria-label="要共享的任务"></select><label><input id="allowGuide" type="checkbox"/> 允许任务引导</label><button id="publishFlow">共享进度</button></div>
-          <p>共享仅对所选设备开放 15 分钟，随时可撤回。任务会展示步骤、进度和批注。允许引导后，对方可以改变任务要求。</p>
+          <p>共享对所选设备开放 15 分钟，随时可撤回。司南计划会展示目标、分工、修改记录与交接摘要。允许引导后，对方可更改要求、触发返工和续做。</p>
         </section>
         <details id="profileTools"><summary>能力档案与委托候选</summary>
           <p>仅向所选节点展示本机身份、系统、逻辑处理器数、可用执行槽、已检测工具与能力标签。文件另行授权。</p>

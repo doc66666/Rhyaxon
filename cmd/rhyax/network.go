@@ -46,6 +46,8 @@ func localStation(e *rhyax.Engine, node string) *station {
 	s := &station{engine: e, tools: discoverTools(), host: &bridge.Host{Node: node, Owner: owner, Store: e.TaskStore(node)}}
 	s.host.Profile = s.localResources
 	s.host.OpenText = s.openText
+	s.host.PlanGraph = s.planGraph
+	s.host.ChangePlan = s.changePlan
 	return s
 }
 func (s *station) watch(ctx context.Context) {
@@ -138,12 +140,26 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		return s.startPlan(input)
 	case "plans":
 		return s.plans.list(), nil
+	case "editPlan":
+		var e bridge.PlanEdit
+		if decodeLocal(a.Payload, &e) != nil || a.ID == "" {
+			return nil, c.ErrInvalid
+		}
+		if a.Peer == "" {
+			return true, s.changePlan(ctx, a.ID, s.host.Node, e, func() bool { return true })
+		}
+		if a.Share.Kind != bridge.PlanWatch || a.Share.Task != a.ID || a.Share.Peer != s.host.Node {
+			return nil, c.ErrDenied
+		}
+		return true, h.Call(ctx, s.link, a.Peer, a.Share, "sinan.change", e, nil)
 	case "guidePlan":
 		var guide struct{ Attempt, Text string }
 		if json.Unmarshal(a.Payload, &guide) != nil {
 			return nil, c.ErrInvalid
 		}
 		return true, s.guidePlan(ctx, a.ID, a.Task, a.Peer, guide.Attempt, guide.Text)
+	case "resumePlan":
+		return true, s.resumePlan(a.ID)
 	case "stopPlan":
 		return true, s.plans.stop(a.ID)
 	case "invite", "accept", "complete":
@@ -183,6 +199,15 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		return s.allowProject(ctx, a.Peer, a.Tags)
 	case "profile":
 		return h.Publish(ctx, a.Peer, a.Tags)
+	case "sharePlan":
+		return h.Share(ctx, a.Peer, bridge.PlanWatch, a.Task, a.Guide, nil)
+	case "planGraph":
+		var snap planProgress
+		err := h.Call(ctx, s.link, a.Peer, a.Share, "sinan.snapshot", nil, &snap)
+		if err == nil && snap.ID != a.Share.Task {
+			return nil, c.ErrConflict
+		}
+		return snap, err
 	case "share", "screen":
 		k := "task"
 		if a.Op == "screen" {
