@@ -1,5 +1,4 @@
-// Temporary overlay for PR #17. Reuse the real simulator process from
-// probe_test.go until that package lands on the integration branch.
+// Exercise device and learning providers through the same host catalog.
 package devices_test
 
 import (

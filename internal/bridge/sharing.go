@@ -38,15 +38,31 @@ type live struct {
 	data    []byte
 	updated time.Time
 }
+
+// The watch grant exposes one coordinator's graph. It is independent of
+// a worker's permission to take jobs, upload files or execute tools.
+const PlanWatch = "sinan"
+
+type PlanEdit struct {
+	ID       string `json:"id"`
+	Step     string `json:"step"`
+	Revision uint64 `json:"revision"`
+	Attempt  string `json:"attempt,omitempty"`
+	Kind     string `json:"kind"`
+	Text     string `json:"text"`
+}
+
 type Host struct {
-	OpenText func() TextWorker
-	Profile  func() c.Resources
-	Node     string
-	Owner    string
-	Store    c.FlowStore
-	Inbox    *Inbox
-	mu       sync.Mutex
-	live     map[string]*live
+	PlanGraph  func(string) (json.RawMessage, error)
+	ChangePlan func(context.Context, string, string, PlanEdit, func() bool) error
+	OpenText   func() TextWorker
+	Profile    func() c.Resources
+	Node       string
+	Owner      string
+	Store      c.FlowStore
+	Inbox      *Inbox
+	mu         sync.Mutex
+	live       map[string]*live
 }
 
 func (h *Host) OwnerFor(task string) c.Principal {
@@ -74,6 +90,14 @@ func (h *Host) share(ctx context.Context, peer, kind, task string, guide bool, d
 	}
 	s := Share{Project: project, ViewVersion: 1, ID: nonce(), Peer: peer, Kind: kind, Task: task, Expires: time.Now().Add(15 * time.Minute)}
 	switch kind {
+	case PlanWatch:
+		if h.PlanGraph == nil {
+			return Share{}, c.ErrDisabled
+		}
+		if _, err := h.PlanGraph(task); err != nil {
+			return Share{}, err
+		}
+		s.Guide = guide
 	case "task":
 		if h.Store == nil {
 			return Share{}, c.ErrDisabled
@@ -112,7 +136,7 @@ func (h *Host) share(ctx context.Context, peer, kind, task string, guide bool, d
 		return Share{}, c.ErrConflict
 	}
 	for id, existing := range h.live {
-		if kind == existing.Kind && peer == existing.Peer && (kind == "screen" || kind == "task" && task == existing.Task) {
+		if kind == existing.Kind && peer == existing.Peer && (kind == "screen" || (kind == "task" || kind == PlanWatch) && task == existing.Task) {
 			delete(h.live, id)
 		}
 	}
@@ -245,6 +269,29 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		return receipt, err
 	}
 	switch {
+	case r.Capability == "sinan.snapshot" && s.Kind == PlanWatch && h.PlanGraph != nil:
+		graph, err := h.PlanGraph(s.Task)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		return deliver(graph)
+	case r.Capability == "sinan.change" && s.Kind == PlanWatch && h.ChangePlan != nil:
+		if !s.Guide {
+			return c.Receipt{}, c.ErrDenied
+		}
+		var edit PlanEdit
+		if len(r.Arguments) > 16384 || json.Unmarshal(r.Arguments, &edit) != nil || edit.ID != r.OperationID || edit.Step != r.StepID || edit.Revision != r.PlanVersion || (edit.Attempt != "" && edit.Attempt != r.AttemptID) {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		authorized := func() bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.live[s.ID] == v && time.Now().Before(s.Expires)
+		}
+		if err := h.ChangePlan(ctx, s.Task, p.Node, edit, authorized); err != nil {
+			return c.Receipt{}, err
+		}
+		return result(true)
 	case r.Capability == "screen.preview" && s.Kind == "screen":
 		if time.Since(updated) > 4*time.Second {
 			return c.Receipt{}, c.ErrOffline
@@ -316,6 +363,12 @@ func (h *Host) Call(ctx context.Context, tr c.Transport, to string, s Share, op 
 			return err
 		}
 		r.Arguments = raw
+		if edit, ok := input.(PlanEdit); ok {
+			r.OperationID, r.StepID, r.PlanVersion = edit.ID, edit.Step, edit.Revision
+			if edit.Attempt != "" {
+				r.AttemptID = edit.Attempt
+			}
+		}
 		if i, ok := input.(c.Intent); ok {
 			r.StepID = i.StepID
 			r.AttemptID = i.AttemptID

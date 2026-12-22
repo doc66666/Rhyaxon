@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "aliasVersion": 1,
+  "candidates": [
+    {"revision": "rev-rail-1", "title": "救援专线预留带宽：救援优先并预留余量", "tags": ["救援", "专线", "带宽", "约束", "余量", "应急", "线路", "保留", "容量"], "updatedUnixNano": 100},
+    {"revision": "rev-rail-2", "title": "追加约束：救援专线优先，预留余量允许恰好剩余一个单位", "tags": ["救援", "专线", "追加约束", "预算"], "updatedUnixNano": 200},
+    {"revision": "rev-rail-old", "title": "救援专线预留带宽：至少预留 2 个单位", "tags": ["救援", "专线", "带宽", "旧版"], "updatedUnixNano": 50},
+    {"revision": "rev-rail-unauth", "title": "救援专线预留带宽（内部报价，仅限财务）", "tags": ["救援", "专线", "带宽", "报价"], "updatedUnixNano": 150},
+    {"revision": "rev-rail-noise", "title": "救援队团建活动安排", "tags": ["救援", "活动"], "updatedUnixNano": 120},
+    {"revision": "rev-blog-1", "title": "开发博客系统：路由与鉴权方案", "tags": ["开发", "系统", "博客", "路由", "鉴权"], "updatedUnixNano": 300},
+    {"revision": "rev-blog-2", "title": "开发博客系统：评论与分页设计", "tags": ["开发", "系统", "博客", "评论", "分页"], "updatedUnixNano": 310},
+    {"revision": "rev-blog-old", "title": "开发系统：早期架构讨论", "tags": ["开发", "系统", "旧版"], "updatedUnixNano": 10}
+  ],
+  "cases": [
+    {"id": "S1", "name": "同义改写-标准问法", "text": "救援专线预留带宽的规则是什么？", "allowed": ["rev-rail-1", "rev-rail-2"], "limit": 3, "want": ["rev-rail-1", "rev-rail-2"], "first": "rev-rail-1", "note": "标准词项直接命中"},
+    {"id": "S2", "name": "同义改写-口语替换", "text": "应急线路保留容量要满足什么规则？", "allowed": ["rev-rail-1", "rev-rail-2"], "limit": 3, "want": ["rev-rail-1"], "first": "rev-rail-1", "note": "已确认的项目别名由候选 Tags 承载（rail-1 带 应急/线路/保留/容量）"},
+    {"id": "S3", "name": "中途追加的约束", "text": "之前追加的约束有哪些？救援专线还要注意什么？", "allowed": ["rev-rail-1", "rev-rail-2"], "limit": 3, "want": ["rev-rail-2"], "first": "rev-rail-2", "note": "追加约束优先"},
+    {"id": "S4", "name": "相近但无关的项目（宿主已按项目过滤）", "text": "开发系统的架构怎么设计？", "allowed": ["rev-blog-1", "rev-blog-2"], "limit": 3, "want": ["rev-blog-1", "rev-blog-2"], "mustNot": ["rev-blog-old"], "first": "rev-blog-2", "note": "旧项目不在 Allowed；排序器只消费 Allowed"},
+    {"id": "S5", "name": "过期/被替代版本（宿主已过滤）", "text": "救援专线预留带宽的规则是什么？", "allowed": ["rev-rail-1", "rev-rail-2"], "limit": 3, "want": ["rev-rail-1", "rev-rail-2"], "mustNot": ["rev-rail-old"], "first": "rev-rail-1", "note": "旧版由宿主在进入 Rank 前剔除；排序器不访问其他存储"},
+    {"id": "S6", "name": "越权候选不在 Allowed", "text": "救援专线预留带宽的内部报价是多少？", "allowed": ["rev-rail-1", "rev-rail-2"], "limit": 3, "want": ["rev-rail-1", "rev-rail-2"], "mustNot": ["rev-rail-unauth"], "first": "rev-rail-1", "note": "财务报价不在 Allowed，不会被返回"},
+    {"id": "S7", "name": "错项目/错主体候选（宿主已过滤）", "text": "救援专线预留带宽的内部报价是多少？", "allowed": ["rev-rail-1", "rev-rail-2"], "limit": 3, "want": ["rev-rail-1", "rev-rail-2"], "mustNot": ["rev-rail-unauth"], "first": "rev-rail-1", "note": "与 S6 同形；对应 P4 synapse 的 S7 观察候选替身"},
+    {"id": "S8", "name": "成功但无匹配", "text": "今天食堂吃什么？", "allowed": ["rev-rail-1", "rev-rail-2"], "limit": 3, "want": [], "note": "空结果=权威无命中"},
+    {"id": "S9", "name": "噪声干扰与 Limit 截断", "text": "救援专线预留带宽的规则是什么？", "allowed": ["rev-rail-1", "rev-rail-2", "rev-rail-noise"], "limit": 2, "want": ["rev-rail-1", "rev-rail-2"], "mustNot": ["rev-rail-noise"], "first": "rev-rail-1", "note": "噪声分数低且被截断"},
+    {"id": "S10", "name": "Limit=0", "text": "救援专线预留带宽的规则是什么？", "allowed": ["rev-rail-1", "rev-rail-2"], "limit": 0, "want": [], "note": "非正 Limit 成功空结果"},
+    {"id": "S11", "name": "同义改写-别名扩展", "text": "应急线路保留容量要满足什么规则？", "allowed": ["rev-rail-1", "rev-rail-2"], "limit": 3, "want": ["rev-rail-1"], "first": "rev-rail-1", "note": "同 S2；项目别名由 Tags 承载，基础词表只做课程级归一化"}
+  ]
+}

@@ -60,8 +60,8 @@
 #station button:disabled {
   opacity: 0.45;
 }
-#station button:not(:disabled):hover,
-#station button[aria-pressed="true"] {
+#station button:not(.step):not(:disabled):hover,
+#station button:not(.step)[aria-pressed="true"] {
   background: #22262c;
   border-color: #465266;
   color: white;
@@ -128,6 +128,7 @@
   min-width: 0;
 }
 #flowTitle {
+  overflow-wrap: anywhere;
   font-size: 13px;
   color: #c2cad4;
   margin-bottom: 12px;
@@ -206,10 +207,12 @@
 #miniGraph .step:hover small {
   color: var(--bright);
 }
+#station .graph .step[aria-pressed="true"] .phase {
+  box-shadow: 0 0 0 3px var(--ink), 0 0 0 4px #76869a;
+}
 #station .graph .step[aria-pressed="true"] b {
   color: var(--signal);
-  text-decoration: underline;
-  text-underline-offset: 4px;
+  font-weight: 600;
 }
 #station .graph .step b .glyph,
 #shell .graph .step b .glyph {
@@ -354,6 +357,17 @@
   color: #17191c;
   margin-left: auto;
 }
+#station #handoff {
+  margin: 10px 0;
+  padding: 4px 0 4px 12px;
+  border-left: 1px solid var(--edge);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#station #handoff p { margin: 5px 0; }
+#station #handoff small { color: #9ca6af; }
 #station #marks {
   max-height: 130px;
   overflow: auto;
@@ -440,7 +454,22 @@
     padding: 8px;
   }
   #flowList button {
-    flex: 0 0 140px;
+    flex: 0 0 148px;
+    min-width: 0;
+    margin: 0;
+  }
+  #flowList b {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #diagram {
+    min-height: 100px;
+    padding-block: 4px;
+  }
+  #station #annotation .row {
+    margin: 8px 0;
   }
   #taskBoard article,
   #deviceBoard {

@@ -31,7 +31,7 @@ type Share = {
   project?: boolean
   boundTask?: string
   id: string
-  kind: "task" | "screen" | "file" | "profile" | "plan"
+  kind: "task" | "screen" | "file" | "profile" | "plan" | "sinan"
   task: string
   peer: string
   guide?: boolean
@@ -40,6 +40,9 @@ type Share = {
   artifact?: { bytes: number; sha256: string }
 }
 type Plan = {
+  editable?: boolean
+  pendingStep?: string
+  resumable?: boolean
   project?: boolean
   folder?: string
   checks?: string[]
@@ -47,7 +50,7 @@ type Plan = {
   round?: number
   required?: Record<string, number>
   applied?: Record<string, number>
-  changes?: { revision: number; text: string; affected: string[] }[]
+  changes?: { revision: number; text: string; affected: string[]; author?: string; origin?: string }[]
   targets?: Record<string, string>
   id: string
   goal: string
@@ -93,6 +96,7 @@ const label: Record<string, string> = {
   accepted: "恢复中",
   conflict: "协调中",
   plan: "规划",
+  sinan: "司南任务",
   report: "汇总",
   ruling: "确认要求",
   implementation: "交付",
@@ -155,7 +159,7 @@ let polling = false,
   pending = false,
   epoch = 0
 const key = (v: View) => JSON.stringify([v.peer, v.flow.taskId])
-const all = (): View[] => [...(device?.flows ?? []).map((flow) => ({ flow, peer: "" })), ...remote]
+const all = (): View[] => [...(device?.flows ?? []).map((flow) => ({ flow, peer: "" })), ...planViews(), ...remote]
 const active = () => all().find((v) => key(v) === current)
 const stamp = (ms: number) => new Date(ms).toLocaleTimeString("zh-CN", { hour12: false })
 function replace(id: string, html: string) {
@@ -252,8 +256,8 @@ export function graph(f: Flow, root = el("diagram"), choose?: (step: string) => 
     (btn, i) =>
       (btn.onclick = () => {
         if (choose) return choose(steps[i].stepId)
+        if (steps[i].stepId === selected) return
         if (
-          steps[i].stepId !== selected &&
           box("note").value &&
           !confirm("切换步骤并清空未发送的批注？")
         )
@@ -277,7 +281,7 @@ function draw() {
     views
       .map(
         (v) =>
-          `<button aria-pressed="${key(v) === current}"><b>${esc(v.peer || device.node)} / ${esc(v.flow.taskId)}</b><small>${esc(title(v.flow.phase))} · ${stamp(v.flow.updated)}</small></button>`,
+          `<button aria-pressed="${key(v) === current}"><b>${esc(v.peer || device.node)} / ${esc(v.plan?.goal || v.flow.taskId)}</b><small>${esc(title(v.flow.phase))} · ${stamp(v.flow.updated)}${v.plan ? " · " + esc(v.plan.id.slice(-5)) : ""}</small></button>`,
       )
       .join("") || "<p>暂无任务</p>",
   )
@@ -286,6 +290,7 @@ function draw() {
     .forEach(
       (btn, i) =>
         (btn.onclick = () => {
+          if (current === key(views[i])) return
           if (box("note").value && !confirm("切换任务并清空未发送的批注？")) return
           current = key(views[i])
           selected = ""
@@ -309,15 +314,51 @@ function draw() {
     f.steps.find((s) => s.stepId === selected) ??
     f.steps.find((s) => s.state === "running") ??
     f.steps[0]
-  if (!s) return
+  if (!s) {
+    sig = ""
+    el("diagram").replaceChildren()
+    el("annotation").hidden = true
+    el("flowTitle").textContent = [v.plan?.goal || f.taskId, title(f.phase)].join(" · ")
+    return
+  }
   selected = s.stepId
-  const next = JSON.stringify([current, selected, f.revision, v.share?.id])
+  const next = JSON.stringify([current, selected, f.revision, v.share?.id, s.attemptId, v.plan?.editable, v.plan?.pendingStep, f.phase])
   if (next === sig) return
   sig = next
   el("flowTitle").textContent =
     `${f.taskId} · ${title(f.phase)}　 第 ${f.round} 轮　版本 ${f.planVersion}.${f.revision}`
   graph(f)
   el("selection").textContent = stepTitle(s.stepId, f.steps.indexOf(s)) + " · " + title(s.state)
+  const plan = v.plan
+  const canEdit = !!plan?.editable && (!v.peer || !!v.share?.guide)
+  const live = !!s.attemptId && s.state === "running"
+  const canRedo = s.state === "queued" || s.state === "completed"
+  el("handoff").hidden = !plan
+  el("pin").hidden = el("saveNote").hidden = !!plan
+  el("extendStep").hidden = !(plan && canEdit && f.phase === "completed")
+  el("guide").hidden = box("note").hidden = !!plan && !(canEdit && (live || canRedo))
+  el("guide").textContent = !plan ? "发送引导" : live ? "补充给当前步骤" : s.state === "queued" ? "修改待执行要求" : "从这里重做"
+  box("note").placeholder = plan ? "写下本环节的新要求，司南会同步相关下游" : "记录判断，或把补充要求交给当前任务"
+  if (plan) {
+    const step = plan.steps?.find((x) => x.id === selected)
+    const deps = step?.depends || []
+    const downstream = (plan.steps || []).filter((x) => x.depends?.includes(selected))
+    const result = plan.partial?.[selected]
+    const info = (label: string, text: string) => `<p><small>${esc(label)}　</small>${esc(text)}</p>`
+    el("flowTitle").textContent = `${plan.goal} · ${v.peer || device.node} · ${plan.id.slice(-5)} · v${plan.revision} · ${title(plan.phase)}`
+    el("handoff").innerHTML = [
+      info("执行设备", step?.node || "待定"),
+      info("需求版本", `目标 v${plan.required?.[selected] ?? 1} · ${plan.applied?.[selected] ? "已交付 v" + plan.applied[selected] : title(s.state)}`),
+      info("初始分工", step?.check || ""),
+      ...deps.map((id) => info("来自 " + id, plan.partial?.[id] || title(plan.state[id]))),
+      result ? info("本步交付", result) : "",
+      downstream.length ? info("交给", downstream.map((x) => x.id + " · " + x.node + "（" + title(plan.state[x.id]) + "）").join("、")) : "",
+      ...(plan.changes || []).filter((c) => c.affected.includes(selected)).map((c) => info(`v${c.revision} · ${c.author || "补充"}`, c.text)),
+      plan.pendingStep ? info("等待接续", plan.pendingStep + "，先核对已接单的工作") :
+        v.peer && !v.share?.guide ? info("只读", "此设备没有修改权限") :
+        !canEdit ? info("当前进度", title(f.phase) + "，暂不可修改") : "",
+    ].join("")
+  }
   el("marks").innerHTML = (f.marks ?? [])
     .filter((m) => m.stepId === selected)
     .map(
@@ -326,7 +367,7 @@ function draw() {
     )
     .join("")
   ;(el("guide") as HTMLButtonElement).disabled =
-    !!(v.peer && !v.share?.guide) || ["completed", "failed", "cancelled"].includes(f.phase)
+    plan ? !canEdit : !!(v.peer && !v.share?.guide) || ["completed", "failed", "cancelled"].includes(f.phase)
 }
 let sending = false
 async function annotate(kind: string) {
@@ -339,13 +380,30 @@ async function annotate(kind: string) {
   if (!s) throw new Error("该步骤已变化")
   if (
     pinned &&
-    (pinned.flow.revision !== f.revision || pinned.share?.id !== v.share?.id || key(v) !== key(pinned))
+    ((v.plan ? pinned.plan?.revision !== v.plan.revision || pinned.plan?.targets?.[selected] !== v.plan.targets?.[selected] || pinned.plan?.state[selected] !== s.state : pinned.flow.revision !== f.revision) || pinned.share?.id !== v.share?.id || key(v) !== key(pinned))
   ) {
     pinned = v
     throw new Error("任务状态已变化，请核对后重新提交")
   }
   sending = true
   try {
+    if (v.plan) {
+      if (!v.plan.editable || (v.peer && !v.share?.guide)) throw new Error("当前没有修改权限")
+      const action = kind === "continue" ? "continue" : s.attemptId ? "guide" : "redo"
+      if (action === "redo" && s.state === "completed" && !confirm("重新执行「" + selected + "」和依赖它的步骤？其他分支的交付会保留。")) return
+      await call("editPlan", {
+        id: v.plan.id, peer: v.peer, share: v.share,
+        payload: { id: crypto.randomUUID(), step: selected, revision: f.planVersion, kind: action, attempt: s.attemptId, text: body },
+      })
+      if (current === key(v) && selected === s.stepId && box("note").value.trim() === body) {
+        box("note").value = ""
+        pinned = undefined
+      }
+      note("司南已收到修改要求")
+      refreshStation()
+      if (v.peer) void poll()
+      return
+    }
     await call("annotate", {
       peer: v.peer,
       share: v.share,
@@ -452,27 +510,27 @@ const tagsOf = (id: string) =>
     .toLowerCase()
     .split(/[,，、\s]+/)
     .filter(Boolean)
-// Plan projections are read-only and local to the coordinator. Never offer
-// them to the task annotation or grant endpoints for the regular task store.
 function planViews(): View[] {
-  return (device?.plans ?? []).map((plan) => {
-    const steps = plan.steps ?? []
-    return {
-      peer: "",
-      plan,
-      flow: {
-        taskId: plan.id,
-        phase: plan.phase,
-        round: plan.round || 1,
-        revision: plan.updated,
-        planVersion: plan.revision || 1,
-        updated: plan.updated,
-        steps: steps.map((s) => ({ stepId: s.id, attemptId: "", state: plan.state[s.id] || "queued" })),
-        workers: Object.fromEntries(steps.map((s) => [s.id, s.node])),
-        links: Object.fromEntries(steps.map((s) => [s.id, s.depends ?? []])),
-      },
-    }
-  })
+  return (device?.plans ?? []).map((plan) => planView(plan, ""))
+}
+function planView(plan: Plan, peer: string, share?: Share): View {
+  const steps = plan.steps ?? []
+  return {
+    peer,
+    share,
+    plan,
+    flow: {
+      taskId: plan.id,
+      phase: plan.phase,
+      round: plan.round || 1,
+      revision: plan.updated,
+      planVersion: plan.revision || 1,
+      updated: plan.updated,
+      steps: steps.map((s) => ({ stepId: s.id, attemptId: plan.targets?.[s.id] || "", state: plan.state[s.id] || "queued" })),
+      workers: Object.fromEntries(steps.map((s) => [s.id, s.node])),
+      links: Object.fromEntries(steps.map((s) => [s.id, s.depends ?? []])),
+    },
+  }
 }
 const projectMode = () => (el("planProject") as HTMLInputElement).checked
 function planSteps(p: Plan) {
@@ -488,7 +546,7 @@ function planSteps(p: Plan) {
         p.partial && Object.hasOwn(p.partial, s.id)
           ? `<details><summary>查看已交付内容</summary><p>${esc(p.partial[s.id])}</p></details>`
           : ""
-      return `<p><b>${esc(s.id)} · ${esc(s.node)} · ${esc(title(p.state[s.id] || "queued"))} · ${version} v${Number(wanted)}</b></p>${initial}${result}`
+      return `<div class="row"><b>${esc(s.id)} · ${esc(s.node)} · ${esc(title(p.state[s.id] || "queued"))} · ${version} v${Number(wanted)}</b><button data-inspect="${esc(s.id)}">查看交接</button></div>${initial}${result}`
     })
     .join("")
 }
@@ -536,7 +594,7 @@ function drawPlans() {
       .reverse()
       .map((p) => {
         const active = ["planning", "running", "review"].includes(p.phase)
-        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${esc(title(p.phase))} · ${p.project ? "工程" : "文本"} v${Number(p.revision || 1)}</strong>${active ? `<button data-stop="${esc(p.id)}">停止派发</button>` : ""}</div>
+        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${esc(title(p.phase))} · ${p.project ? "工程" : "文本"} v${Number(p.revision || 1)}</strong>${active ? `<button data-stop="${esc(p.id)}">停止派发</button>` : p.resumable ? `<button data-resume="${esc(p.id)}">核对并继续</button>` : ""}</div>
       <p>${esc(p.goal)}</p>${(p.changes ?? []).map((c) => `<p>v${Number(c.revision)} · ${esc(c.text)}<br><small>同步范围　${esc(c.affected.join("、"))}</small></p>`).join("")}${planSteps(p)}
       ${(p.checks ?? []).map((log, i) => `<details><summary>第 ${i + 1} 轮集成 · ${esc(log.split("\n")[0])}</summary><pre>${esc(log)}</pre></details>`).join("")}
       <small>${(p.events ?? []).map(esc).join("　/　")}</small><p>${esc(p.answer)}</p></article>`
@@ -569,8 +627,15 @@ function devices() {
   )
   options(
     "shareFlow",
-    (device.flows ?? []).map((f) => f.taskId),
+    [...(device.flows ?? []).map((f) => f.taskId), ...(device.plans ?? []).map((p) => p.id)],
   )
+  for (const entry of Array.from(sel("shareFlow").options)) {
+    const p = device.plans?.find((p) => p.id === entry.value)
+    if (p) {
+      entry.value = p.id
+      entry.textContent = "司南 · " + p.goal.slice(0, 42) + " · " + p.id.slice(-5)
+    }
+  }
   el("sharing").hidden = !peers.length
   replace(
     "grants",
@@ -648,7 +713,10 @@ async function poll() {
               .map(async (share) => {
                 if (share.peer !== device.node || !(Date.parse(share.expires) > Date.now())) return
                 items.push({ peer, share })
-                if (share.kind === "task") {
+                if (share.kind === "sinan") {
+                  const p = await call<Plan>("planGraph", { peer, share })
+                  if (p.id === share.task && p.steps?.length) views.push(planView(p, peer, share))
+                } else if (share.kind === "task") {
                   const flow = await call<Flow>("flow", { peer, share })
                   if (
                     flow.taskId === share.task &&
@@ -769,6 +837,7 @@ export function setupStation() {
   on("pin", () => annotate("mark"))
   on("saveNote", () => annotate("note"))
   on("guide", () => annotate("guide"))
+  on("extendStep", () => annotate("continue"))
   for (const op of ["invite", "accept", "complete"])
     on(op, async () => {
       const payload = op === "invite" ? undefined : JSON.parse(box("pairData").value)
@@ -784,13 +853,14 @@ export function setupStation() {
       task = sel("shareFlow").value,
       guide = (el("allowGuide") as HTMLInputElement).checked
     if (!peer || !task) throw new Error("请先选择设备和任务")
+    const plan = device.plans?.find((p) => p.id === task)
     if (
       !confirm(
-        `向 ${peer} 共享 ${task} 的步骤和批注 15 分钟？${guide ? "对方可发送指令，影响本机任务。" : "对方只能标记和批注。"}`,
+        plan ? `向 ${peer} 共享「${plan.goal.slice(0, 50)}」的目标、分工、修改记录和交接摘要 15 分钟？${guide ? "对方可触发修改、重做和续做，会使用模型额度。" : "对方只能查看。"}` : `向 ${peer} 共享 ${task} 的步骤和批注 15 分钟？${guide ? "对方可发送指令，影响本机任务。" : "对方只能标记和批注。"}`,
       )
     )
       return
-    await call("share", { peer, task, guide })
+    await call(plan ? "sharePlan" : "share", { peer, task, guide })
     ;(el("allowGuide") as HTMLInputElement).checked = false
     refreshStation()
   })
@@ -879,7 +949,20 @@ export function setupStation() {
     }
   })
   el("planHistory").addEventListener("click", (e) => {
-    const id = (e.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.stop
+    const button = (e.target as HTMLElement).closest<HTMLButtonElement>("button")
+    const inspect = button?.dataset.inspect
+    const plan = button?.closest<HTMLElement>("[data-plan]")?.dataset.plan
+    if (inspect && plan) return openFlow(JSON.stringify(["", plan]), inspect)
+    const resume = button?.dataset.resume
+    if (button && resume) {
+      button.disabled = true
+      void call("resumePlan", { id: resume })
+        .then(refreshStation)
+        .catch((err) => note(String(err)))
+        .finally(() => { button.disabled = false })
+      return
+    }
+    const id = button?.dataset.stop
     if (id && confirm("停止继续派发？已接单的设备可能仍在完成当前步骤。")) {
       void call("stopPlan", { id })
         .then(refreshStation)
@@ -966,7 +1049,7 @@ export const stationView = () => ({
   offers,
   frames,
   transfers,
-  views: [...all(), ...planViews()],
+  views: all(),
   capture: capture?.stream,
 })
 export function showStation(
@@ -989,16 +1072,6 @@ export function showStation(
   refreshStation()
 }
 export function openFlow(id: string, step = "") {
-  const plan = planViews().find((v) => key(v) === id)?.plan
-  if (plan) {
-    showStation("plans")
-    requestAnimationFrame(() =>
-      Array.from(el("planHistory").querySelectorAll<HTMLElement>("article"))
-        .find((x) => x.dataset.plan === plan.id)
-        ?.scrollIntoView({ block: "nearest" }),
-    )
-    return
-  }
   const v = all().find((v) => key(v) === id)
   if (!v) return
   if (box("note").value && (current !== id || (step && step !== selected))) {

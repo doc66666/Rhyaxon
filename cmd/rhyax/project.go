@@ -18,8 +18,8 @@ import (
 
 const projectPolicy = `
 本次是离线 Node.js 工程。按最新消息的 stage 操作。所有回复只给一个 JSON 对象。
-navigator 阶段，按实际依赖、专长、空闲资源分配工程步骤。约定路径、接口和文件归属，每步有独立文件。仅 depends 的上游文件能自动传入。集成测试由最后一步负责。每条 check 只写本步必要需求，不编写接口文档、测试清单或重复自测。输出 {"steps":[{"id":"短步骤名","node":"完整设备名","check":"本步要求","depends":[],"requires":{"tags":[]}}]}。
-reconcile 阶段，按目标与最新 changes 核对 results 和独立测试 integration。补充覆盖旧要求。通过且符合需求返回 {"answer":"简要交付说明"}。失败时定位根因，返回 {"redo":"责任步骤名","feedback":"指出差异及修正方向"}，其下游会重做。禁止为通过而弱化断言。确实受阻才返回 {"blocked":"原因"}。`
+navigator 阶段，按实际依赖、专长、空闲资源分配工程步骤。互不依赖的模块可分给不同设备同时做，共用接口先约定，汇合步骤列全直接依赖。约定路径、接口和文件归属，每步有独立文件。仅 depends 的上游文件能自动传入。集成测试由最后一步负责。每条 check 只写本步必要需求，不编写接口文档、测试清单或重复自测。输出 {"steps":[{"id":"短步骤名","node":"完整设备名","check":"本步要求","depends":[],"requires":{"tags":[]}}]}。
+reconcile 阶段，按目标与最新 changes 核对 results 和独立测试 integration。补充覆盖旧要求。通过且符合需求返回 {"answer":"简要交付说明"}。失败时定位根因，返回 {"redo":"责任步骤名","feedback":"指出差异及修正方向"}，其下游会重做。出现 pathConflict 时先在给出的 owners 中裁定一个责任步骤，要求该步骤移走冲突文件、保留自己的功能并更新引用，再由下游汇合。禁止为通过而弱化断言。确实受阻才返回 {"blocked":"原因"}。`
 
 const developerPolicy = `完成离线 Node.js 工程的 instruction，用工具直接写文件。changes 和用户中途更正优先于旧要求，feedback 是返工意见。files 是只读依赖，inputs 是上游说明。按需读取，能从接口判断时免读。只改自己负责的文件。
 只用内置模块。测试用 node:test 和 .test.mjs 或 .test.cjs，直接导入被测模块。沙箱禁用子进程，示例用 node 文件名 单独执行。集成节点负责完整测试，其他步骤按需自查，不额外生成临时测试。文件没变不重复跑。自己引起的错误先修复，上游问题保留断言并报告。
@@ -62,7 +62,20 @@ func (s *station) receiveSource(ctx context.Context, node string, share *bridge.
 	if !ok || peer.Node != node {
 		return nil, c.ErrDenied
 	}
+	// A transfer retry uses the same approved share and durable cursor. No
+	// new worker invocation. Authorization, digest or content failures stop.
 	receipt, err := s.host.Receive(ctx, s.link, peer, *share)
+	for _, delay := range []time.Duration{250 * time.Millisecond, 750 * time.Millisecond, 1500 * time.Millisecond} {
+		if !errors.Is(err, c.ErrOffline) && !errors.Is(err, context.DeadlineExceeded) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+		receipt, err = s.host.Receive(ctx, s.link, peer, *share)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -174,13 +187,49 @@ func clipReport(s string) string {
 	return strings.TrimSpace(string(prefix[:end])) + notice
 }
 
+// An ambiguous path is never merged by completion order. Report only
+// the conflicting names and owners, not the source bodies.
+type pathConflict struct {
+	Owners [2]string `json:"owners"`
+	Paths  [2]string `json:"paths"`
+}
+
+func (e *pathConflict) Error() string {
+	return fmt.Sprintf("成果路径冲突：%s 的 %s 和 %s 的 %s", e.Owners[0], e.Paths[0], e.Owners[1], e.Paths[1])
+}
+
 func (v *voyage) collect(step string) (rhyax.ProjectFiles, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	files := rhyax.ProjectFiles{}
-	for id := range ancestors(v.view.Steps, step) {
+	deps := ancestors(v.view.Steps, step)
+	type entry struct {
+		step, name, prefix string
+		file               bool
+	}
+	seen := map[string]entry{}
+	for _, st := range v.view.Steps {
+		id := st.ID
+		if !deps[id] {
+			continue
+		}
 		if v.view.Applied[id] != v.view.Required[id] || len(v.files[id]) == 0 {
 			return nil, errRevision
+		}
+		for _, name := range v.files[id].Names() {
+			prefix := ""
+			for _, part := range strings.Split(name, "/") {
+				prefix += part
+				key := strings.ToLower(prefix)
+				old, exists := seen[key]
+				if exists && (old.file || prefix == name || old.prefix != prefix) {
+					return nil, &pathConflict{[2]string{old.step, id}, [2]string{old.name, name}}
+				}
+				if !exists {
+					seen[key] = entry{id, name, prefix, prefix == name}
+				}
+				prefix += "/"
+			}
 		}
 		if err := files.Merge(v.files[id]); err != nil {
 			return nil, fmt.Errorf("%w: %v", errSource, err)

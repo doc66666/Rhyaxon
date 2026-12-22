@@ -13,6 +13,8 @@ var errRevision = errors.New("回执的需求版本与当前分工不符，已�
 var errSource = errors.New("未收到可验证的工程文件")
 
 type amendment struct {
+	Author   string   `json:"author,omitempty"`
+	Action   string   `json:"action,omitempty"`
 	Revision uint64   `json:"revision"`
 	Origin   string   `json:"origin"`
 	Text     string   `json:"text"`
