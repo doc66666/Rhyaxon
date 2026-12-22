@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -206,6 +207,11 @@ func Evaluate(rule Rule, readings []contracts.Reading) (Evaluation, error) {
 		return ordered[i].ElapsedSeconds < ordered[j].ElapsedSeconds
 	})
 
+	// Keep the fixture's 30.0 spelling without rounding more precise rules.
+	threshold := strconv.FormatFloat(rule.Threshold, 'f', -1, 64)
+	if !strings.Contains(threshold, ".") {
+		threshold += ".0"
+	}
 	var prev contracts.Reading
 	hasPrev := false
 	var run []contracts.Reading // consecutive usable passing readings
@@ -261,7 +267,7 @@ func Evaluate(rule Rule, readings []contracts.Reading) (Evaluation, error) {
 			case !pass:
 				run = nil
 				row.State = RowNoTrigger
-				row.Reason = fmt.Sprintf("value does not satisfy %s %.1f", rule.Operator, rule.Threshold)
+				row.Reason = fmt.Sprintf("value does not satisfy %s %s", rule.Operator, threshold)
 				if gapReason != "" {
 					row.State, row.Reason = RowGap, gapReason
 				}
@@ -273,7 +279,7 @@ func Evaluate(rule Rule, readings []contracts.Reading) (Evaluation, error) {
 						ids = append(ids, item.SampleID)
 					}
 					row.State = RowTrigger
-					row.Reason = fmt.Sprintf("%d consecutive samples satisfy %s %.1f", rule.Consecutive, rule.Operator, rule.Threshold)
+					row.Reason = fmt.Sprintf("%d consecutive samples satisfy %s %s", rule.Consecutive, rule.Operator, threshold)
 					if gapReason != "" {
 						row.Reason += "; continuity reset before this run"
 					}
