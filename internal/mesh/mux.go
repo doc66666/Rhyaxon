@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"sync"
 	"time"
 
@@ -881,16 +880,12 @@ func (n *Node) dialPeerMux(ctx context.Context, target TrustedPeer) (*tls.Conn, 
 		return nil, fmt.Errorf("%w: %v", c.ErrOffline, err)
 	}
 	var last error
-	for _, address := range target.Addresses {
-		var dialer net.Dialer
-		raw, err := dialer.DialContext(ctx, "tcp", address)
-		if err != nil {
-			last = err
-			continue
+	for i, address := range target.Addresses {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		tlsConn := tls.Client(raw, muxClientTLSConfig(cert))
-		if err := tlsConn.HandshakeContext(ctx); err != nil {
-			_ = raw.Close()
+		tlsConn, err := n.dialCandidate(ctx, address, len(target.Addresses)-i, muxClientTLSConfig(cert))
+		if err != nil {
 			last = err
 			continue
 		}
