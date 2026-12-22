@@ -2,7 +2,7 @@
 
 [项目首页](../README.md)　/　[网络](network.md)　/　[任务协作](orchestration.md)　/　[运行时与数据](runtime.md)　/　[验收场景](acceptance.md)
 
-> **设计提案 v0.1 · 2026-12-16**　这里记录目标、建议选型和验证方法。已实现的单节点能力见[开发指南](development.md)，图中的跨节点进度和数字均为示例。
+> **设计提案**　本文记录目标和选型，图中的进度与数字均为示例。请从[文档导航](README.md)查看版本范围，或直接阅读[工作台指南](development.md)与[多节点实测](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-studio.md)。
 
 **设备自己找路，用户决定信任谁，Boss 负责任务协作。** 一个人可以拥有跨越家庭、校园和云端的个人子网。两个人的设备即使接入同一个 Wi-Fi，也各自保留独立的权限边界。
 
