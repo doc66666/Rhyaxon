@@ -2,7 +2,7 @@
 
 [总体架构](architecture.md)　/　[网络](network.md)　/　[任务协作](orchestration.md)　/　[验收场景](acceptance.md)
 
-> [单节点原型](development.md) 已实现流式对话、图片输入、无状态分派、Axon 复用、本机工具、每日暂存、Git 上下文池、定时任务与偏好。下文的跨设备能力、隔离和清理策略属于长期设计。
+> **运行时设计目标**　[本机开发指南](development.md)介绍常驻对话、上下文和定时任务，[司南操作指南](sinan-plan.md)介绍已配对设备的协作。下文还包含长期设计，实际支持范围见[文档导航](README.md)。
 
 ## 当前单机运行时
 
