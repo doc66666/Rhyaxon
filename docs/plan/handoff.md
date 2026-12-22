@@ -2,6 +2,10 @@
 
 [公共接口 v1](contracts.md) · [#6 能力与传输](https://github.com/doc66666/Rhyaxon/issues/6) · [#9 群体记忆](https://github.com/doc66666/Rhyaxon/issues/9)
 
+## 实验 07 与外设分工联测
+
+本轮接口、工作台入口、复现命令与后续分工见[能力目录与授权采样](peripherals.md)。这里的本机授权与网络授权分别核验。已配对不自动拥有读取权限。
+
 ## 从同一基线开始
 
 P1、P2、P3 在各自的长期分支合入 #6 标记的集成提交，保留各自的提交历史。后续 PR 的目标仍为 `character4`。不需要 API 密钥。下列命令在仓库根目录运行。
@@ -32,7 +36,7 @@ defer unmount() // 演示作用域，长期挂载请保存到授权结束
 
 ### 本机验证
 
-已配置开发环境时可在启动命令中加 `-guides docs/plan/lab/guides.json`。只读[清单](lab/guides.json)明确指定的相对路径，支持 Markdown 和纯文本。缺文件、越界路径或无效当前版本会拒绝整个集合。未传清单时关闭资料挂载。每次启动从清单重建，不扫描目录。单机无需开启网络。使用 `mesh` 构建并指定节点时，`mesh.peers` 也通过该目录调用。
+已配置开发环境时可在启动命令中加 `-guides docs/plan/lab/guides.json`。仅加载[清单](lab/guides.json)明确指定的相对路径，支持 Markdown 和纯文本讲义，实验 07 另有经校验的教学 CSV。缺文件、越界路径或无效当前版本会拒绝整个集合。未传清单时关闭资料挂载。每次启动从清单重建，不扫描目录。单机无需开启网络。使用 `mesh` 构建并指定节点时，`mesh.peers` 也通过该目录调用。
 
 以下请求分别提交给本机同源的 `POST /api/station`，内容类型为 `application/json`。前端不能指定身份、远端、命令、程序路径或自签发任务授权。宿主创建短期本机 `directory` 请求。这里没有跨网转发或按名称自动授权。
 
@@ -58,7 +62,7 @@ go test -count=1 -v -run '^TestP4JointHandoff$' ./internal/extensions/devices
 
 ## 实验 07 更正接口
 
-按 [#6 的八项约定](https://github.com/doc66666/Rhyaxon/issues/6#issuecomment-7934893923) 分工。以下为下一轮交接目标。[用例与合成材料](lab/README.md)给出两条教学路径。
+按 [#6 的八项约定](https://github.com/doc66666/Rhyaxon/issues/6#issuecomment-7934893923) 分工。下面的本机复核、受限采样和预览确认已接入，跨设备接续同一份教学报告及真机验证仍待完成。[用例与合成材料](lab/README.md)给出两条教学路径。
 
 - P1 在 `internal/learning` 接收 `contracts.Reading` 和 P4 按已确认讲义组装的规则，依次检查依据、单位、时间连续性与阈值。单位冲突列明阻塞行。缺现行 G2 时不采用旧版或缓存。返回可序列化报告、修订号、旧版引用、引用来源、行级证据和缺口。
 - P3 提供设备、来源、最后有效采样时间和在线状态。本套原件是 readings.csv 第 1 版，温度单位 °C。保留相对秒数，仅真实采样时间写入 sampledAt。探头补测为 probe-07 / simulated，人工为 manual / manual-entry。只有来源明确、有效、值非空且有限的读数可更正，0 有效。

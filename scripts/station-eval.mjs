@@ -323,6 +323,49 @@ try {
   console.log("OK cross-node GUI guidance and task completion")
   await left.click("#devicesTab")
   await right.click("#devicesTab")
+  await left.click("#labPanel summary")
+  await left.click("#toggleProbe")
+  await left.click("#readProbe")
+  await left.locator("#probeValue").filter({ hasText: "29.9" }).waitFor()
+  await left.click("#reviewStart")
+  await left.locator("#reportSummary").filter({ hasText: "S3（20 秒）告警" }).waitFor()
+  await left.click("#previewLab")
+  await left.locator("#labCSV").filter({ hasText: "S3,20,30.2" }).waitFor()
+  assert.equal(
+    await left.locator("#labCSV").textContent(),
+    "sample_id,elapsed_s,temp_c\nS2,10,30.0\nS3,20,30.2\n",
+  )
+  const initial = await a.post({ op: "lab07.status" })
+  const draft = await a.post({
+    op: "lab07.preview",
+    payload: { base: initial.digest, recipient: "lab/pad" },
+  })
+  await left.click("#useProbe")
+  await left.locator("#proposalText").filter({ hasText: "29.9" }).waitFor()
+  assert.ok(await left.locator("#labPreview").isHidden())
+  await assert.rejects(() => a.post({ op: "lab07.share", id: draft.id }))
+  await left.click("#confirmSample")
+  await left.locator("#reportSummary").filter({ hasText: "第 2 版 · S3 29.9 °C · G2 未触发" }).waitFor()
+  await left.click("#previewLab")
+  await left.locator("#labCSV").filter({ hasText: "S3,20,29.9" }).waitFor()
+  assert.ok(!(await a.flows()).shares.some((x) => x.kind === "file"))
+  await left.click("#labPanel summary")
+  await assert.rejects(() => a.post({ op: "lab07.share", id: draft.id }))
+  const revised = await a.post({ op: "lab07.status" })
+  const updated = await a.post({
+    op: "lab07.preview",
+    payload: { base: revised.digest, recipient: "lab/pad" },
+  })
+  const approved = await a.post({ op: "lab07.share", id: updated.id })
+  await assert.rejects(() => a.post({ op: "lab07.share", id: updated.id }))
+  assert.equal(
+    (await b.post({ op: "receive", peer, share: approved })).toString(),
+    "sample_id,elapsed_s,temp_c\nS2,10,30.0\nS3,20,29.9\n",
+  )
+  await a.post({ op: "revoke", id: approved.id })
+  console.log(
+    "OK probe, version comparison, stale preview denial, explicit two-row delivery and replay denial",
+  )
   await left.click("#shareScreen")
   const img = right.locator("#screens img")
   await img.waitFor()

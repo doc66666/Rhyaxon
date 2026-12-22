@@ -100,10 +100,13 @@ func TestReadCatalogGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unview()
-	if items, err := d.List(ctx, viewer.Principal); err != nil || len(items) != 1 || items[0].ExpiresAt == nil || !items[0].ExpiresAt.Equal(g.ExpiresAt) {
+	if items, err := d.List(ctx, viewer.Principal); err != nil || len(items) != 1 || !items[0].ViewOnly || items[0].ExpiresAt == nil || !items[0].ExpiresAt.Equal(g.ExpiresAt) {
 		t.Fatal(items, err)
 	}
 	deny(viewer.Principal, r, c.ErrDenied)
+	probe.Item.ViewOnly = true
+	deny(g.Principal, r, c.ErrDenied)
+	probe.Item.ViewOnly = false
 	probe.Item.Online = false
 	deny(g.Principal, r, c.ErrOffline)
 	probe.Item.Online = true
