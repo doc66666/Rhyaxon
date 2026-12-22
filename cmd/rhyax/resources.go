@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,7 +17,14 @@ var _ c.Directory = (*station)(nil)
 
 func (s *station) localResources() c.Resources {
 	h := s.host
-	return c.Resources{Devices: s.peripherals.snapshot(), Node: h.Node, Subject: h.Owner, Fingerprint: s.fingerprint, OS: runtime.GOOS, Arch: runtime.GOARCH, CPU: runtime.NumCPU(), Slots: s.engine.FreeSlots(), Tools: s.tools, Online: true, Route: "local"}
+	var material string
+	if s.guides != nil {
+		name := strings.ToLower(s.guides["collection"] + "." + s.guides["current"])
+		if bridge.ValidMaterial(name) {
+			material = name
+		}
+	}
+	return c.Resources{Material: material, PeerReads: true, Devices: s.peripherals.snapshot(), Node: h.Node, Subject: h.Owner, Fingerprint: s.fingerprint, OS: runtime.GOOS, Arch: runtime.GOARCH, CPU: runtime.NumCPU(), Slots: s.engine.FreeSlots(), Tools: s.tools, Online: true, Route: "local"}
 }
 func discoverTools() []string {
 	tools := []string{}

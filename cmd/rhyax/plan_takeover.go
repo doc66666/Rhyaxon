@@ -97,6 +97,23 @@ func (v *voyage) reassign(ctx context.Context, i int, st c.PlanStep, devices []d
 		"goal": p.Goal, "steps": p.Steps, "state": p.State,
 		"changes": p.Changes, "revision": d.revision, "currentDevices": devices,
 	}
+	if !p.Project {
+		// The same leader lane already has the plan. Only send a compact
+		// update for peers with the capability in question.
+		var relevant []deviceStatus
+		for _, x := range devices {
+			if !x.Eligible && x.Node != st.Node {
+				continue
+			}
+			x.Tools = nil
+			relevant = append(relevant, x)
+		}
+		event := "execution_unavailable"
+		if d.available[st.Node] > 0 {
+			event = "load_changed"
+		}
+		data = map[string]any{"event": event, "cause": cause, "affected": st, "revision": d.revision, "currentDevices": relevant, "eligibleCount": len(d.available)}
+	}
 	d.err = v.think(ctx, "reschedule", data, &d)
 	if !d.Wait && d.err == nil && d.available[d.Node] == 0 {
 		d.err = c.ErrConflict
@@ -110,15 +127,16 @@ func (v *voyage) reassign(ctx context.Context, i int, st c.PlanStep, devices []d
 
 // Retired operations never become writable again. Observe the original
 // receipt on reconnect for reconciliation only, without renewing or
-// importing a late result. The watcher ends with the current plan round.
+// importing a late result. The watcher ends with the plan run.
 func (s *station) observeReturn(ctx context.Context, v *voyage, old c.Request) {
-	tick := time.NewTicker(1500 * time.Millisecond)
+	tick := time.NewTimer(350 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			tick.Reset(1500 * time.Millisecond)
 		}
 		if s.link.Pin(old.To) != v.recovery.Pins[old.To] {
 			return
@@ -145,10 +163,14 @@ func (s *station) observeReturn(ctx context.Context, v *voyage, old c.Request) {
 	}
 }
 
+func (s *station) offlineProjectPeer(ctx context.Context, v *voyage, req c.Request) bool {
+	return v.view.Project && req.Capability == bridge.ProjectCapability && s.confirmOffline(ctx, v, req.To)
+}
+
 // Directory uses a fresh authenticated connection, independent of the
 // pooled receipt path. A directory error or a missing identity proves nothing.
-func (s *station) offlineProjectPeer(ctx context.Context, v *voyage, req c.Request) bool {
-	if !v.view.Project || req.Capability != bridge.ProjectCapability || ctx.Err() != nil || v.recovery.Pins[req.To] == "" || s.link.Pin(req.To) != v.recovery.Pins[req.To] {
+func (s *station) confirmOffline(ctx context.Context, v *voyage, node string) bool {
+	if ctx.Err() != nil || v.recovery.Pins[node] == "" || s.link.Pin(node) != v.recovery.Pins[node] {
 		return false
 	}
 	list, err := s.link.Directory(ctx)
@@ -156,7 +178,7 @@ func (s *station) offlineProjectPeer(ctx context.Context, v *voyage, req c.Reque
 		return false
 	}
 	for _, p := range list {
-		if p.Node == req.To {
+		if p.Node == node {
 			return !p.Online && p.Route == "offline"
 		}
 	}
@@ -175,6 +197,9 @@ func (v *voyage) candidatePins(waiting map[string]c.Request) map[string]string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	pins := maps.Clone(v.recovery.Pins)
+	if !v.view.Project {
+		return pins
+	}
 	for _, old := range v.view.Takeovers {
 		delete(pins, old.From)
 	}

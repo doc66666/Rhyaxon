@@ -8,6 +8,7 @@ import (
 // Peripheral is a public projection. Ref changes on re-registration. It is
 // never sufficient to read a device without a separate, task-scoped grant.
 type Peripheral struct {
+	Sample      string `json:"sample,omitempty"`
 	Ref         string `json:"ref"`
 	Kind        string `json:"kind"`
 	Source      string `json:"source"`
@@ -22,6 +23,8 @@ type Peripheral struct {
 // Identity comes from the authenticated peer pin. Resources are hints for
 // planning, never evidence of a grant. Tools describe presence, not versions.
 type Resources struct {
+	Material    string       `json:"material,omitempty"`
+	PeerReads   bool         `json:"peerReads,omitempty"`
 	Devices     []Peripheral `json:"devices,omitempty"`
 	Node        string       `json:"node"`
 	Subject     string       `json:"subject"`
@@ -38,14 +41,21 @@ type Resources struct {
 	Expires     time.Time    `json:"expires"`
 }
 type Needs struct {
-	Devices []string `json:"devices,omitempty"`
-	OS      string   `json:"os,omitempty"`
-	Arch    string   `json:"arch,omitempty"`
-	CPU     int      `json:"cpu,omitempty"`
-	Tools   []string `json:"tools,omitempty"`
-	Tags    []string `json:"tags,omitempty"`
-	SHA256  []string `json:"sha256,omitempty"`
+	Material string   `json:"material,omitempty"`
+	Sample   string   `json:"sample,omitempty"`
+	Devices  []string `json:"devices,omitempty"`
+	OS       string   `json:"os,omitempty"`
+	Arch     string   `json:"arch,omitempty"`
+	CPU      int      `json:"cpu,omitempty"`
+	Tools    []string `json:"tools,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
+	SHA256   []string `json:"sha256,omitempty"`
 }
+
+// Evidence tasks are read-only. An explicit device is pinned. A named
+// sample allows Sinan to select another grant for that same measurement.
+func (n Needs) Evidence() bool { return n.Material != "" || n.Sample != "" || len(n.Devices) > 0 }
+
 type Directory interface {
 	Candidates(context.Context, Principal, Needs) ([]Resources, error)
 }

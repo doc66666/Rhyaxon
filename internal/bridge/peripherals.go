@@ -7,6 +7,56 @@ import (
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
+// WithdrawDevice removes just this device from one grant. Stop in-flight
+// reads, discard their receipts and revoke any delegated read tickets.
+func (h *Host) WithdrawDevice(grant, ref string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.prune()
+	v := h.live[grant]
+	if v == nil || v.Profile == nil || ref == "" {
+		return c.ErrDenied
+	}
+	p := *v.Profile
+	pos := slices.IndexFunc(p.Devices, func(d c.Peripheral) bool { return d.Ref == ref })
+	if pos < 0 {
+		return c.ErrDenied
+	}
+	p.Devices = slices.Delete(slices.Clone(p.Devices), pos, pos+1)
+	v.Profile = &p
+	for _, t := range v.turns {
+		if t.device == ref {
+			t.cancel()
+			// Keep the operation identity so replay cannot rebind to another
+			// sensor. A late callback sees a terminal receipt and is discarded.
+			t.receipt.Status = c.Cancelled
+			t.receipt.Code = "resource_denied"
+			t.receipt.Result = nil
+		}
+	}
+	for id, g := range h.live {
+		if g.parent == grant && g.device == ref {
+			delete(h.live, id)
+		}
+	}
+	return nil
+}
+func ValidMaterial(id string) bool {
+	labels, err := Labels([]string{id})
+	return err == nil && len(labels) == 1 && labels[0] == id
+}
+func validSample(s string) bool { return s == "lab07.S3" || s == "lab07.S5" }
+func DeviceRef(devices []c.Peripheral, n c.Needs, now time.Time) string {
+	for _, d := range devices {
+		if d.ViewOnly || !d.Online || d.Busy || dStale(d, now) {
+			continue
+		}
+		if len(n.Devices) == 1 && d.Ref == n.Devices[0] && n.Sample == "" || len(n.Devices) == 0 && validSample(n.Sample) && d.Sample == n.Sample {
+			return d.Ref
+		}
+	}
+	return ""
+}
 func validRef(ref string) bool {
 	if len(ref) < 1 || len(ref) > 64 {
 		return false
@@ -29,7 +79,7 @@ func refreshedDevices(granted, current []c.Peripheral) []c.Peripheral {
 	var out []c.Peripheral
 	for _, g := range granted {
 		for _, d := range current {
-			if g.Ref == d.Ref && g.Kind == d.Kind && g.Source == d.Source && g.Unit == d.Unit {
+			if g.Ref == d.Ref && g.Sample == d.Sample && g.Kind == d.Kind && g.Source == d.Source && g.Unit == d.Unit {
 				d.ViewOnly = d.ViewOnly || g.ViewOnly
 				out = append(out, d)
 				break
@@ -47,7 +97,7 @@ func DeviceView(src []c.Peripheral, viewOnly bool) []c.Peripheral {
 	}
 	var out []c.Peripheral
 	for _, d := range src {
-		if !validRef(d.Ref) || d.Kind != "sensor.temperature" || d.Unit != "°C" || d.Source != "simulated" || slices.ContainsFunc(out, func(x c.Peripheral) bool { return x.Ref == d.Ref }) {
+		if d.Sample != "" && !validSample(d.Sample) || !validRef(d.Ref) || d.Kind != "sensor.temperature" || d.Unit != "°C" || d.Source != "simulated" || slices.ContainsFunc(out, func(x c.Peripheral) bool { return x.Ref == d.Ref }) {
 			return nil
 		}
 		if dStale(d, time.Now()) {

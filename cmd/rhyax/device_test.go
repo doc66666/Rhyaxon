@@ -14,8 +14,8 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == "--rhyaxon-lab07-simulator" {
-		serveProbe(os.Stdin, os.Stdout)
+	if len(os.Args) == 3 && os.Args[1] == "--rhyaxon-lab07-simulator" && (os.Args[2] == "S3" || os.Args[2] == "S5") {
+		serveProbe(os.Stdin, os.Stdout, os.Args[2])
 		return
 	}
 	os.Exit(m.Run())

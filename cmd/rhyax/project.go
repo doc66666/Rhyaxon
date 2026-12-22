@@ -99,7 +99,7 @@ func (s *station) receiveSource(ctx context.Context, node string, share *bridge.
 func (s *station) openText() bridge.TextWorker {
 	lane := s.engine.NewPlanLane()
 	own := rhyax.ProjectFiles{}
-	return bridge.TextWorker{Guide: lane.Guide, Close: lane.Close, Start: func(ctx context.Context, peer string, work bridge.TextWork, finish func(string, *bridge.Share, error)) error {
+	start := func(ctx context.Context, peer string, work bridge.TextWork, finish func(string, *bridge.Share, error)) error {
 		if len(work.Requires.Devices) > 0 {
 			if work.Project || len(work.Requires.Devices) != 1 {
 				return c.ErrDenied
@@ -198,6 +198,27 @@ func (s *station) openText() bridge.TextWorker {
 				text = "文件已生成"
 			}
 			finish(text, &file, nil)
+		}()
+		return nil
+	}
+	return bridge.TextWorker{Guide: lane.Guide, Close: lane.Close, Start: func(ctx context.Context, peer string, work bridge.TextWork, finish func(string, *bridge.Share, error)) error {
+		if len(work.Reads) == 0 && work.Requires.Material == "" {
+			return start(ctx, peer, work, finish)
+		}
+		// Host.Start runs under the grant lock. Do all remote reads outside it.
+		go func() {
+			if work.Requires.Material != "" {
+				result, err := s.readMaterial(ctx, work)
+				finish(result, nil, err)
+				return
+			}
+			err := s.loadEvidence(ctx, &work)
+			if err == nil {
+				err = start(ctx, peer, work, finish)
+			}
+			if err != nil {
+				finish("", nil, err)
+			}
 		}()
 		return nil
 	}}

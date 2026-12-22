@@ -15,6 +15,7 @@ type Flow = {
   updated: number
 }
 type Probe = {
+  sample?: string
   ref: string
   source: string
   online: boolean
@@ -43,6 +44,8 @@ type Review = {
   pending?: { id: string; candidate: { reading: Sample; confirmation: { confirmedUntil: string } } }
 }
 type Profile = {
+  material?: string
+  peerReads?: boolean
   devices?: Probe[]
   node: string
   subject: string
@@ -365,8 +368,15 @@ function draw() {
   const canRedo = s.state === "queued" || s.state === "completed"
   el("handoff").hidden = !plan
   el("pin").hidden = el("saveNote").hidden = !!plan
-  el("extendStep").hidden = !(plan && canEdit && f.phase === "completed")
-  el("guide").hidden = box("note").hidden = !!plan && !(canEdit && (live || canRedo))
+  const canExtend =
+    canEdit &&
+    (f.phase === "completed" ||
+      (!plan?.project &&
+        f.phase === "running" &&
+        ["queued", "running", "recovering", "completed"].includes(s.state)))
+  el("extendStep").hidden = !canExtend
+  el("guide").hidden = !!plan && !(canEdit && (live || canRedo))
+  box("note").hidden = el("guide").hidden && !canExtend
   el("guide").textContent = !plan ? "发送引导" : live ? "补充给当前步骤" : s.state === "queued" ? "修改待执行要求" : "从这里重做"
   box("note").placeholder = plan ? "写下本环节的新要求，司南会同步相关下游" : "记录判断，或把补充要求交给当前任务"
   if (plan) {
@@ -429,8 +439,17 @@ async function annotate(kind: string) {
       const action = kind === "continue" ? "continue" : s.attemptId ? "guide" : "redo"
       if (action === "redo" && s.state === "completed" && !confirm("重新执行「" + selected + "」和依赖它的步骤？其他分支的交付会保留。")) return
       await call("editPlan", {
-        id: v.plan.id, peer: v.peer, share: v.share,
-        payload: { id: crypto.randomUUID(), step: selected, revision: f.planVersion, kind: action, attempt: s.attemptId, text: body },
+        id: v.plan.id,
+        peer: v.peer,
+        share: v.share,
+        payload: {
+          id: crypto.randomUUID(),
+          step: selected,
+          revision: f.planVersion,
+          kind: action,
+          attempt: action === "guide" ? s.attemptId : undefined,
+          text: body,
+        },
       })
       if (current === key(v) && selected === s.stepId && box("note").value.trim() === body) {
         box("note").value = ""
@@ -529,7 +548,12 @@ async function startScreen() {
 }
 const probeStatus = (d: Probe) =>
   !d.online || Date.now() - d.checkedAt > 45000 ? "离线或状态过期" : d.busy ? "忙碌" : "在线"
-const selectedProbe = () => device?.resources?.devices?.[0]
+const selectedProbe = () =>
+  device?.resources?.devices?.find(
+    (d) => (d.sample ?? "lab07.S3") === "lab07." + sel("probePoint").value,
+  )
+const shareGuide = () => el("includeGuide") as HTMLInputElement
+const shareDirect = () => el("includeDirect") as HTMLInputElement
 const optIn = () => el("includeProbe") as HTMLInputElement
 let probeBinding = "",
   review: Review | undefined,
@@ -537,7 +561,13 @@ let probeBinding = "",
 function renderProbe() {
   const d = selectedProbe()
   const binding = JSON.stringify([d?.ref, sel("recipient").value])
+  const material = device?.resources?.material
+  el("guideOpt").hidden = !material
+  if (el("materialName").textContent !== (material ?? "")) shareGuide().checked = false
+  el("materialName").textContent = material ?? ""
   if (binding !== probeBinding) {
+    shareGuide().checked = false
+    shareDirect().checked = false
     optIn().checked = false
     el("probeValue").textContent = ""
     probeBinding = binding
@@ -546,10 +576,12 @@ function renderProbe() {
   el("labTransfer").hidden = !review?.task || !!review.pending || !sel("recipient").value
   el("toggleProbe").textContent = d ? "移除模拟探头" : "启用模拟温度探头"
   for (const id of ["checkProbe", "readProbe", "probeOpt"]) el(id).hidden = !d
-  for (const id of ["readProbe", "useProbe"])
-    (el(id) as HTMLButtonElement).disabled = !d || probeStatus(d) !== "在线"
+  ;(el("readProbe") as HTMLButtonElement).disabled = !d || probeStatus(d) !== "在线"
+  ;(el("useProbe") as HTMLButtonElement).disabled =
+    !d || probeStatus(d) !== "在线" || sel("probePoint").value !== "S3"
   el("probeInfo").textContent = d
-    ? "模拟温度 · " +
+    ? (d.sample ?? "lab07.S3") +
+      " · 模拟温度 · " +
       probeStatus(d) +
       " · 检查于 " +
       stamp(d.checkedAt) +
@@ -615,11 +647,12 @@ function bindLab() {
   el("labPanel").addEventListener("toggle", () => {
     if ((el("labPanel") as HTMLDetailsElement).open) void update("status").catch((e) => note(e.message))
   })
+  sel("probePoint").addEventListener("change", renderProbe)
   sel("recipient").addEventListener("change", renderProbe)
   on("toggleProbe", async () => {
     const d = selectedProbe()
     if (d && !confirm("移除此探头？原有授权将无法再读取该探头。")) return
-    await call(d ? "probe.remove" : "probe.register", { id: d?.ref })
+    await call(d ? "probe.remove" : "probe.register", { id: d?.ref ?? sel("probePoint").value })
     refreshStation()
   })
   on("checkProbe", async () => {
@@ -683,7 +716,12 @@ function describe(p: Profile) {
     p.slots + " 空闲槽",
     p.tools?.join(" · "),
     p.tags?.join(" · "),
-    p.devices?.map((d) => "模拟温度 · " + probeStatus(d) + (d.viewOnly ? " · 仅查看" : "")).join("，"),
+    p.devices
+      ?.map(
+        (d) =>
+          (d.sample ?? "lab07.S3") + " · 模拟温度 · " + probeStatus(d) + (d.viewOnly ? " · 仅查看" : ""),
+      )
+      .join("，"),
     p.files?.length ? p.files.length + " 份文件" : "",
   ]
     .filter(Boolean)
@@ -758,7 +796,7 @@ function drawPlans() {
     list
       .map(
         ({ peer, share }) =>
-          `<label><input type="checkbox" value="${esc(peer)}"> ${esc(peer)} <small>${esc(share.profile?.tags?.join(" · "))} · ${share.profile?.slots ? "空闲 " + Number(share.profile.slots) : "忙碌"}${esc(share.profile?.devices?.map(d=>" · 模拟温度 "+probeStatus(d)+(d.viewOnly?"（仅查看）":"")).join(""))}</small></label>`,
+          `<label><input type="checkbox" value="${esc(peer)}"> ${esc(peer)} <small>${esc(share.profile?.tags?.join(" · "))} · ${share.profile?.slots ? "空闲 " + Number(share.profile.slots) : "忙碌"}${esc(share.profile?.devices?.map((d) => " · " + (d.sample ?? "lab07.S3") + " " + probeStatus(d) + (d.viewOnly ? "（仅查看）" : "")).join(""))}${share.profile?.material ? " · " + esc(share.profile.material) : ""}${share.profile?.peerReads ? " · 允许直取" : ""}</small></label>`,
       )
       .join("") ||
       "<small>暂无可选设备。请在协作设备的「能力档案与委托候选」中选择本机并授权相应类型的计划。</small>",
@@ -832,12 +870,20 @@ function devices() {
     device.shares
       .map(
         (v) =>
-          `<div class="row">${v.kind === "task" ? "任务 " + esc(v.task) : v.kind === "plan" ? (v.project ? "工程授权" : "计划授权") + (v.boundTask ? " · 已使用" : "") : title(v.kind)} → ${esc(v.peer)}${v.profile?.devices?.length ? v.kind==="plan"?" · 可读取模拟探头":" · 仅查看探头状态":""} · 至 ${stamp(Date.parse(v.expires))}<button>撤回</button></div>`,
+          `<div class="row">${v.kind === "task" ? "任务 " + esc(v.task) : v.kind === "plan" ? (v.project ? "工程授权" : "计划授权") + (v.boundTask ? " · 已使用" : "") : title(v.kind)} → ${esc(v.peer)}${v.profile?.devices?.length ? (v.kind === "plan" ? " · 可读取模拟探头" : " · 仅查看探头状态") : ""}${v.profile?.material ? " · " + esc(v.profile.material) : ""}${v.profile?.peerReads ? " · 可直取" : ""} · 至 ${stamp(Date.parse(v.expires))}<button class="revokeGrant">撤回</button>${(v.profile?.devices ?? []).map((d) => `<button data-withdraw="${esc(v.id)}" data-ref="${esc(d.ref)}">撤回测点 ${esc(d.sample)}</button>`).join("")}</div>`,
       )
       .join(""),
   )
   el("grants")
-    .querySelectorAll("button")
+    .querySelectorAll<HTMLButtonElement>("button[data-withdraw]")
+    .forEach((btn) => {
+      btn.onclick = () =>
+        void call("probe.withdraw", { id: btn.dataset.withdraw, payload: { ref: btn.dataset.ref } })
+          .then(refreshStation)
+          .catch((e) => note(e.message))
+    })
+  el("grants")
+    .querySelectorAll<HTMLButtonElement>("button.revokeGrant")
     .forEach(
       (btn, i) =>
         (btn.onclick = () => {
@@ -1076,16 +1122,19 @@ export function setupStation() {
     refreshStation()
   })
   on("allowPlan", async () => {
+    const material = shareGuide().checked ? device.resources.material : undefined
+    const peerReads = shareDirect().checked
     const peer = sel("recipient").value,
       tags = tagsOf("profileTags")
     if (
       !peer ||
       !confirm(
-        `允许 ${peer} 在 15 分钟内发起一次文本计划？\n${probeScope(peer).length ? "允许本次计划采集模拟读数并转给参与设备及模型。" : "不包含外设。"}将共享本机档案和能力标签。最多接收 16 项分工、补充或返工，可能产生模型费用。本机保留本次任务记录，不共享工具和私有历史。\n${describe({ ...device.resources, devices: undefined, tags })}`,
+        `允许 ${peer} 在 15 分钟内发起一次文本计划？\n${probeScope(peer).length ? "允许本次计划采集模拟读数并转给参与设备及模型。" : "不包含外设。"}${material ? "允许检索 " + material + " 的现行讲义并将摘录提交模型。" : ""}${peerReads ? "允许同一计划内已配对节点直取步骤结果。" : ""}将共享本机档案和能力标签。最多接收 16 项分工、补充或返工，可能产生模型费用。本机保留本次任务记录，不共享工具和私有历史。\n${describe({ ...device.resources, devices: undefined, tags })}`,
       )
     )
       return
-    await call("allowPlan", { peer, tags, devices: probeScope(peer) })
+    await call("allowPlan", { peer, tags, devices: probeScope(peer), material, peerReads })
+    shareGuide().checked = shareDirect().checked = false
     optIn().checked = false
     refreshStation()
     note("已允许这台设备发起一次计划")

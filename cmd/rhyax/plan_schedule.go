@@ -13,6 +13,28 @@ import (
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
+var errReadLost = errors.New("只读操作的资源已撤权或来源设备已确认离线")
+
+func evidenceGone(st c.PlanStep, peers []candidate) bool {
+	for _, p := range peers {
+		if p.Node != st.Node {
+			continue
+		}
+		n := st.Requires
+		if n.Material != "" {
+			return p.Material != n.Material
+		}
+		for _, d := range p.Devices {
+			if d.Online && !d.ViewOnly && (n.Sample != "" && d.Sample == n.Sample || slices.Contains(n.Devices, d.Ref)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func evidenceStep(st c.PlanStep) bool { return st.Requires != nil && st.Requires.Evidence() }
+
 // Match the whole ready set. A general task can move to a second choice
 // when the first device is the only one able to run another ready task.
 func assignReady(steps []c.PlanStep, ready []int, peers []candidate, occupied map[string]bool, rejected map[string]map[string]bool, busy map[string]time.Time) map[int]candidate {
@@ -21,8 +43,8 @@ func assignReady(steps []c.PlanStep, ready []int, peers []candidate, occupied ma
 	for _, i := range ready {
 		st := steps[i]
 		for _, p := range eligible(peers, st, now) {
-			if st.Capability == bridge.ProjectCapability && st.Node != p.Node {
-				continue // Only Sinan can change a project owner.
+			if (st.Capability == bridge.ProjectCapability || evidenceStep(st)) && st.Node != p.Node {
+				continue // A pinned step needs an explicit reassignment.
 			}
 			if !occupied[p.Node] && !rejected[st.ID][p.Node] && !now.Before(busy[p.Node]) {
 				options[i] = append(options[i], p)
@@ -77,7 +99,7 @@ func parallelConsumers(steps []c.PlanStep, id string) map[string]string {
 	return out
 }
 
-func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep, results map[string]string, keep *docRepair) error {
+func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep, results map[string]string, keep *docRepair, watchReturn func(c.Request)) error {
 	ctx, stop := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer func() { stop(); workers.Wait() }()
@@ -97,6 +119,10 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 	deciding := false
 	approved := map[string]assignmentDecision{}
 	waiting := map[string]map[string]int{}
+	// A load review precedes admission. Unlike an interrupted operation,
+	// it permits keeping the originally planned worker.
+	loadReview := map[string]bool{}
+	planned := maps.Clone(v.recovery.PlannedSlots)
 	var admissionErr error
 	pending := maps.Clone(v.recovery.Pending)
 	launch := func(i int, p candidate, req c.Request) {
@@ -106,7 +132,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 		// Operations admitted earlier are drained, including recovered tickets.
 		v.mu.Lock()
 		if req.OperationID == "" {
-			if v.recovery.Edit != nil {
+			if v.holdForEdit() {
 				v.mu.Unlock()
 				return
 			}
@@ -116,7 +142,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			}
 			if replacing {
 				d, ok := approved[st.ID]
-				if !ok || d.Node != p.Node || v.view.Required[st.ID] != d.revision || (old.OperationID != "" && !v.ownsAttemptLocked(old)) || old.To == p.Node || !v.view.Project {
+				if !ok || d.Node != p.Node || v.view.Required[st.ID] != d.revision || (old.OperationID != "" && !v.ownsAttemptLocked(old)) || (!loadReview[st.ID] && (old.To == p.Node || !v.view.Project && !evidenceStep(st))) {
 					v.mu.Unlock()
 					admissionErr = errCheckpoint
 					return
@@ -125,10 +151,17 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				delete(missing, st.ID)
 				delete(causes, st.ID)
 				delete(approved, st.ID)
+				delete(loadReview, st.ID)
 				steps[i].Node = p.Node
-				v.view.Takeovers = append(v.view.Takeovers, takeover{Step: st.ID, From: old.To, To: p.Node, Revision: v.view.Required[st.ID], Slots: p.Slots, At: time.Now().UnixMilli(), Reason: d.Reason})
-				note = fmt.Sprintf("司南决定接管 %s 的分工，空闲槽位 %d，需求 v%d", old.To, p.Slots, v.view.Required[st.ID])
+				if old.To != p.Node {
+					v.view.Takeovers = append(v.view.Takeovers, takeover{Step: st.ID, From: old.To, To: p.Node, Revision: v.view.Required[st.ID], Slots: p.Slots, At: time.Now().UnixMilli(), Reason: d.Reason})
+					note = fmt.Sprintf("司南决定接管 %s 的分工，空闲槽位 %d，需求 v%d", old.To, p.Slots, v.view.Required[st.ID])
+				} else {
+					note = "司南核对负载后保留原分工 " + d.Reason
+				}
 			}
+			delete(planned, st.ID)
+			delete(v.recovery.PlannedSlots, st.ID)
 			v.markLocked(st.ID, p.Node, "running", note)
 			if replacing {
 				if err := v.saveLocked(); err != nil {
@@ -139,21 +172,37 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			}
 		}
 		changes, revision := v.requirements(st.ID)
+		// A continuation is already decomposed in the new checks. Do not
+		// forward the global request to a lookup as a second, conflicting job.
+		if evidenceStep(st) {
+			changes = nil
+			for _, a := range v.view.Changes {
+				if a.Action != "continue" && slices.Contains(a.Affected, st.ID) {
+					changes = append(changes, a.Text)
+				}
+			}
+		}
 		v.mu.Unlock()
 		occupied[p.Node], running[st.ID] = true, true
 		work := bridge.TextWork{Revision: revision, Project: v.view.Project, Instruction: st.Check, Feedback: v.recovery.Fixes[st.ID], Changes: changes, Inputs: map[string]string{}}
 		if work.Project {
 			work.Consumers = parallelConsumers(steps, st.ID)
 		}
-		for _, dep := range st.Depends {
-			work.Inputs[dep] = results[dep]
+		// An isolated lookup consumes no upstream payload. Its dependency
+		// edges can still impose an ordering constraint.
+		if !evidenceStep(st) {
+			for _, dep := range st.Depends {
+				work.Inputs[dep] = results[dep]
+			}
 		}
 		if st.Requires != nil {
 			work.Requires = *st.Requires
 		}
 		if replacing && old.OperationID != "" {
-			workers.Go(func() { s.releaseAttempt(ctx, v, old) })
-			workers.Go(func() { s.observeReturn(ctx, v, old) })
+			if v.view.Project {
+				workers.Go(func() { s.releaseAttempt(ctx, v, old) })
+			}
+			watchReturn(old)
 		}
 		workers.Go(func() {
 			result, err := s.dispatch(ctx, v, st, p, work, req)
@@ -170,7 +219,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			return err
 		}
 		v.mu.Lock()
-		editing := v.recovery.Edit != nil
+		editing := v.holdForEdit()
 		v.mu.Unlock()
 		if editing && len(running) == 0 && !deciding {
 			if len(missing) > 0 {
@@ -195,11 +244,57 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 		}
 		if len(ready) > 0 {
 			pins := v.candidatePins(missing)
-			peers := slices.DeleteFunc(s.available(ctx, v.view.ID, pins), func(p candidate) bool {
-				return v.recovery.Grants[p.Node] != p.grant || p.project != v.view.Project
-			})
+			fetch := func(nodes map[string]string) []candidate {
+				return slices.DeleteFunc(s.available(ctx, v.view.ID, nodes), func(p candidate) bool {
+					return v.recovery.Grants[p.Node] != p.grant || p.project != v.view.Project
+				})
+			}
+			// Refresh just the selected owners when they can all accept work.
+			// Ask for alternatives only on contention, loss or a pending takeover.
+			var peers []candidate
+			owners := map[string]string{}
+			preferred := steps
+			if !v.view.Project {
+				// After a decision, verify the selected peer against the live
+				// grant. A second full-directory sweep adds no information
+				// unless this choice has become stale or contested.
+				if len(approved) > 0 {
+					preferred = slices.Clone(steps)
+				}
+				for _, i := range ready {
+					id := steps[i].ID
+					if _, lost := missing[id]; lost {
+						d, ok := approved[id]
+						if !ok {
+							break
+						}
+						preferred[i].Node = d.Node
+					}
+					node := preferred[i].Node
+					if pin := pins[node]; pin != "" {
+						owners[node] = pin
+					}
+				}
+			}
+			if len(owners) == len(ready) && len(owners) < len(pins) {
+				peers = fetch(owners)
+				matches := assignReady(preferred, ready, peers, occupied, rejected, busy)
+				if slices.ContainsFunc(ready, func(i int) bool {
+					id, node := preferred[i].ID, preferred[i].Node
+					minSlots := planned[id]
+					if d, ok := approved[id]; ok {
+						minSlots = d.available[node]
+					}
+					return matches[i].Node != node || matches[i].Slots < minSlots
+				}) {
+					peers = nil
+				}
+			}
+			if peers == nil {
+				peers = fetch(pins)
+			}
 			v.mu.Lock()
-			editing = v.recovery.Edit != nil
+			editing = v.holdForEdit()
 			v.mu.Unlock()
 			if editing {
 				continue
@@ -209,6 +304,34 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				st := steps[i]
 				if _, lost := missing[st.ID]; lost {
 					continue
+				}
+				if evidenceStep(st) && !occupied[st.Node] && evidenceGone(st, peers) {
+					missing[st.ID] = c.Request{To: st.Node, StepID: st.ID, TaskID: v.view.ID, Capability: bridge.PlanCapability}
+					causes[st.ID] = "原设备已离线、失去授权或不再提供所需资源"
+					v.mark(st.ID, st.Node, "recovering", "只读资源不可用，已通知司南")
+					continue
+				}
+				// A drop can matter even when the original peer still has a free
+				// slot. Only ask Sinan when a matching, less loaded peer exists.
+				if before := planned[st.ID]; before > 0 && !occupied[st.Node] {
+					current := slices.IndexFunc(peers, func(p candidate) bool { return p.Node == st.Node })
+					if current >= 0 && peers[current].Slots < before {
+						slots := peers[current].Slots
+						_, alternatives := replacementOptions(st, peers, occupied, rejected[st.ID], busy)
+						for _, other := range alternatives {
+							if other.Slots <= slots {
+								continue
+							}
+							loadReview[st.ID] = true
+							missing[st.ID] = c.Request{To: st.Node, StepID: st.ID, TaskID: v.view.ID, Capability: bridge.PlanCapability}
+							causes[st.ID] = fmt.Sprintf("派发前原节点空闲槽位从 %d 降为 %d，请按实时条件确认分工", before, slots)
+							v.mark(st.ID, st.Node, "recovering", causes[st.ID])
+							break
+						}
+						if loadReview[st.ID] {
+							continue
+						}
+					}
 				}
 				if v.view.Project && !occupied[st.Node] && !slices.ContainsFunc(peers, func(p candidate) bool { return p.Node == st.Node }) {
 					// Planned but never admitted. A prior loss may have retired this peer.
@@ -235,9 +358,15 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				if _, lost := missing[st.ID]; !lost || deciding {
 					continue
 				}
-				devices, valid := replacementOptions(st, peers, occupied, rejected[st.ID], busy)
+				match := st
+				if loadReview[st.ID] {
+					match.Node = "" // no retired owner, all authorized peers may compete
+				}
+				devices, valid := replacementOptions(match, peers, occupied, rejected[st.ID], busy)
 				if d, ok := approved[st.ID]; ok {
-					if p, ok := valid[d.Node]; ok {
+					p, ok := valid[d.Node]
+					stale := !v.view.Project && p.Slots < d.available[d.Node] && slices.ContainsFunc(devices, func(x deviceStatus) bool { return x.Eligible && x.Slots > p.Slots })
+					if ok && !stale {
 						launch(i, p, c.Request{})
 						assigned[i] = p
 						continue
@@ -300,7 +429,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			deciding = false
 			id := steps[decision.index].ID
 			idle = time.Now()
-			if decision.err != nil || decision.Wait || decision.Node == "" || decision.Node == missing[id].To {
+			if decision.err != nil || decision.Wait || decision.Node == "" || decision.Node == missing[id].To && !loadReview[id] {
 				if decision.Wait && decision.err == nil {
 					waiting[id] = decision.available
 				} else {
@@ -325,10 +454,10 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			if errors.Is(d.err, errCheckpoint) {
 				return d.err
 			}
-			if errors.Is(d.err, errProjectLost) || errors.Is(d.err, errLeaseEnded) {
+			if errors.Is(d.err, errProjectLost) || errors.Is(d.err, errLeaseEnded) || errors.Is(d.err, errReadLost) {
 				v.mu.Lock()
 				old, ok := v.recovery.Pending[id]
-				if !ok || old.To != d.node || !v.view.Project {
+				if !ok || old.To != d.node || (!v.view.Project && !evidenceStep(steps[d.index])) {
 					v.mu.Unlock()
 					return errUncertain
 				}
@@ -379,7 +508,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			}
 			// A missing business contract is shared by every alternative
 			// executor. Let the coordinator resolve the owner, not the scheduler.
-			if b, ok := d.err.(workerBlock); ok && v.view.Project {
+			if b, ok := d.err.(workerBlock); ok && (v.view.Project || evidenceStep(steps[d.index])) {
 				if issue == nil {
 					issue = &projectBlock{Step: id, Reason: b.reason}
 				}
@@ -389,9 +518,18 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			}
 			// A definitive project rejection or terminal worker error may
 			// change the owner only through the same coordinator decision.
-			if v.view.Project && !errors.Is(d.err, c.ErrConflict) {
-				missing[id] = c.Request{TaskID: v.view.ID, To: d.node, StepID: id, Capability: bridge.ProjectCapability}
+			if (v.view.Project || evidenceStep(steps[d.index])) && !errors.Is(d.err, c.ErrConflict) {
+				if rejected[id] == nil {
+					rejected[id] = map[string]bool{}
+				}
+				rejected[id][d.node] = true
+				missing[id] = c.Request{TaskID: v.view.ID, To: d.node, StepID: id, Capability: steps[d.index].Capability}
 				causes[id] = "原设备拒绝接单或报告执行失败"
+				if errors.Is(d.err, c.ErrDenied) {
+					causes[id] = "该资源授权已失效"
+				} else if errors.Is(d.err, c.ErrOffline) {
+					causes[id] = "资源已离线"
+				}
 				v.mark(id, d.node, "recovering", "当前设备无法执行，已通知司南")
 				continue
 			}

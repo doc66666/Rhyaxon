@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -26,25 +27,28 @@ type PlanGuide struct {
 }
 
 type TextWork struct {
-	LeaseUntil  int64             `json:"leaseUntil,omitempty"`
-	Consumers   map[string]string `json:"consumers,omitempty"`
-	Cache       *ProjectCache     `json:"-"`
-	Index       *ProjectIndex     `json:"index,omitempty"`
-	Files       []string          `json:"files,omitempty"`
-	Revision    uint64            `json:"revision"`
-	Project     bool              `json:"project,omitempty"`
-	Source      *Share            `json:"source,omitempty"`
-	Changes     []string          `json:"changes,omitempty"`
-	Instruction string            `json:"instruction"`
-	Inputs      map[string]string `json:"inputs,omitempty"`
-	Requires    c.Needs           `json:"requires,omitempty"`
-	Feedback    string            `json:"feedback,omitempty"`
+	Reads       map[string]EvidenceRead `json:"reads,omitempty"`
+	LeaseUntil  int64                   `json:"leaseUntil,omitempty"`
+	Consumers   map[string]string       `json:"consumers,omitempty"`
+	Cache       *ProjectCache           `json:"-"`
+	Index       *ProjectIndex           `json:"index,omitempty"`
+	Files       []string                `json:"files,omitempty"`
+	Revision    uint64                  `json:"revision"`
+	Project     bool                    `json:"project,omitempty"`
+	Source      *Share                  `json:"source,omitempty"`
+	Changes     []string                `json:"changes,omitempty"`
+	Instruction string                  `json:"instruction"`
+	Inputs      map[string]string       `json:"inputs,omitempty"`
+	Requires    c.Needs                 `json:"requires,omitempty"`
+	Feedback    string                  `json:"feedback,omitempty"`
 }
 type WorkResult struct {
 	Revision uint64 `json:"revision"`
 	Output   *Share `json:"output,omitempty"`
 }
 type turn struct {
+	device   string
+	evidence bool
 	attempt  string
 	lease    time.Time
 	timer    *time.Timer
@@ -112,6 +116,16 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	if work.Revision == 0 && r.PlanVersion == 1 {
 		work.Revision = 1
 	}
+	if len(work.Reads) > 0 {
+		if work.Project || work.Requires.Material != "" || len(work.Reads) > 16 || work.Requires.Sample != "" || len(work.Requires.Devices) > 0 {
+			return c.Receipt{}, c.ErrDenied
+		}
+		for id, read := range work.Reads {
+			if id == "" || len(id) > 128 || work.Inputs[id] != "" || read.Node == h.Node || read.Node == p.Node || read.Task != r.TaskID || read.Attempt != r.AttemptID || read.Token == "" || read.Pin == "" || read.Bytes <= 0 || read.Bytes > 32<<10 || len(read.Digest) != 64 {
+				return c.Receipt{}, c.ErrDenied
+			}
+		}
+	}
 	if work.Index != nil && (!work.Project || work.Source != nil || work.Index.Task != p.TaskID || work.Index.Attempt != r.AttemptID || !work.Index.valid()) {
 		return c.Receipt{}, c.ErrInvalid
 	}
@@ -128,6 +142,9 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	h.prune()
 	v := h.live[r.GrantRef]
 	if v == nil || v.Kind != "plan" || v.Peer != p.Node || v.Project != work.Project || v.Profile == nil || v.bound != "" && v.bound != p.TaskID {
+		return c.Receipt{}, c.ErrDenied
+	}
+	if len(work.Reads) > 0 && !v.Profile.PeerReads {
 		return c.Receipt{}, c.ErrDenied
 	}
 	for _, g := range h.live {
@@ -151,7 +168,10 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	profile.Expires = v.Expires
 	profile.Tags = v.Profile.Tags
 	profile.Devices = refreshedDevices(v.Profile.Devices, profile.Devices)
-	if work.Project && len(work.Requires.Devices) > 0 {
+	if profile.Material != v.Profile.Material {
+		profile.Material = ""
+	}
+	if work.Project && work.Requires.Evidence() {
 		return c.Receipt{}, c.ErrDenied
 	}
 	if match, err := Match([]c.Resources{profile}, work.Requires, time.Now()); err != nil || len(match) == 0 {
@@ -164,13 +184,21 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	// the running turn. Never infer cancellation from a lost reply.
 	run, cancel := context.WithDeadline(context.Background(), minTime(v.Expires, r.ExpiresAt))
 	initial := c.Receipt{Operation: r.Operation(), TaskID: p.TaskID, Status: c.Accepted}
-	t := &turn{author: p, digest: digest, cancel: cancel, receipt: initial, step: r.StepID, revision: r.PlanVersion}
+	t := &turn{device: DeviceRef(profile.Devices, work.Requires, time.Now()), evidence: v.Profile.PeerReads, author: p, digest: digest, cancel: cancel, receipt: initial, step: r.StepID, revision: r.PlanVersion}
 	if work.LeaseUntil != 0 {
 		t.attempt = r.AttemptID
 		if !h.armLease(t, time.UnixMilli(work.LeaseUntil)) {
 			cancel()
 			return c.Receipt{}, c.ErrConflict
 		}
+	}
+	if work.Requires.Sample != "" {
+		if t.device == "" {
+			cancel()
+			return c.Receipt{}, c.ErrConflict
+		}
+		work.Requires.Devices = []string{t.device}
+		work.Requires.Sample = ""
 	}
 	worker, existing := v.workers[r.StepID]
 	if !existing {
@@ -194,7 +222,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 				}
 			}()
 		}
-		if h.live[v.ID] != v {
+		if h.live[v.ID] != v || v.turns[r.OperationID] != t {
 			return
 		}
 		t.checkLease()
@@ -205,6 +233,18 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		if err != nil || run.Err() != nil || strings.TrimSpace(out) == "" || len(out) > 32<<10 {
 			t.receipt.Status = c.Cancelled
 			t.receipt.Code = "worker_failed"
+			switch {
+			case run.Err() != nil:
+				t.receipt.Code = "operation_cancelled"
+			case errors.Is(err, c.ErrDenied):
+				t.receipt.Code = "resource_denied"
+			case errors.Is(err, c.ErrInvalid):
+				t.receipt.Code = "invalid_output"
+			case errors.Is(err, c.ErrOffline):
+				t.receipt.Code = "resource_offline"
+			case err == nil:
+				t.receipt.Code = "invalid_output"
+			}
 			return
 		}
 		if why, blocked := strings.CutPrefix(out, "BLOCKED:"); blocked {

@@ -31,6 +31,7 @@ type Share struct {
 	Expires     time.Time    `json:"expires"`
 }
 type live struct {
+	device     string
 	fileLife   context.Context
 	revokeFile context.CancelFunc
 	cache      *ProjectCache
@@ -169,6 +170,13 @@ func (h *Host) Frame(id string, data []byte) error {
 	v.updated = time.Now()
 	return nil
 }
+
+// DirectoryFilter is optional. Older peers may return the full authorized
+// list, so clients still verify every grant and its kind locally.
+type DirectoryFilter struct {
+	Kind string `json:"kind"`
+}
+
 func (h *Host) List(peer string) []Share {
 	var current c.Resources
 	if h.Profile != nil {
@@ -188,6 +196,9 @@ func (h *Host) List(peer string) []Share {
 			if s.Profile != nil {
 				r := *s.Profile
 				r.Slots = current.Slots
+				if r.Material != current.Material {
+					r.Material = ""
+				}
 				r.Devices = refreshedDevices(r.Devices, current.Devices)
 				s.Profile = &r
 			}
@@ -253,7 +264,15 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		return c.Receipt{TaskID: r.TaskID, Operation: r.Operation(), Status: c.Committed, Result: &c.Result{Data: raw}}, nil
 	}
 	if r.Capability == "share.list" && r.TaskID == "directory" {
-		return result(h.List(p.Node))
+		var filter DirectoryFilter
+		if len(r.Arguments) != 0 && json.Unmarshal(r.Arguments, &filter) != nil {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		shares := h.List(p.Node)
+		if filter.Kind != "" {
+			shares = slices.DeleteFunc(shares, func(s Share) bool { return s.Kind != filter.Kind })
+		}
+		return result(shares)
 	}
 	if r.Capability == PlanCapability || r.Capability == ProjectCapability {
 		return h.acceptTurn(ctx, p, r)
@@ -283,6 +302,16 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		return receipt, err
 	}
 	switch {
+	case r.Capability == "plan.delegate" && s.Kind == "plan" && !s.Project:
+		var d EvidenceDelegation
+		if json.Unmarshal(r.Arguments, &d) != nil {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		token, err := h.delegateEvidence(v, d)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		return deliver(token)
 	case r.Capability == "project.release" && s.Project && s.Kind == "file":
 		var reader ProjectReader
 		if json.Unmarshal(r.Arguments, &reader) != nil || reader.Attempt == "" || reader.Task == "" || reader.Peer == "" {

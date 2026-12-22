@@ -9,9 +9,19 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/learning"
 )
 
+func probeSample(point string) c.Reading {
+	r := learning.Sample07()
+	if point == "S5" {
+		v := 31.4
+		r.Device, r.SampleID, r.ElapsedSeconds, r.Value = "probe-09", "S5", 40, &v
+	}
+	return r
+}
+
 // Bundled teaching fixture. No shell, configurable executable, network or
 // sensor address is accepted. Each session serves one approved operation.
-func serveProbe(in io.Reader, out io.Writer) {
+func serveProbe(in io.Reader, out io.Writer, point string) {
+	sample := probeSample(point)
 	scan := bufio.NewScanner(in)
 	enc := json.NewEncoder(out)
 	stage := 0
@@ -45,12 +55,11 @@ func serveProbe(in io.Reader, out io.Writer) {
 			if q.Method != "tools/list" {
 				return
 			}
-			result = map[string]any{"tools": []any{map[string]any{"name": "read_sample", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"device": map[string]string{"type": "string", "const": "probe-07"}}, "required": []string{"device"}, "additionalProperties": false}}}}
+			result = map[string]any{"tools": []any{map[string]any{"name": "read_sample", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"device": map[string]string{"type": "string", "const": sample.Device}}, "required": []string{"device"}, "additionalProperties": false}}}}
 		case 3:
-			if q.Method != "tools/call" || q.Params.Name != "read_sample" || q.Params.Arguments.Device != "probe-07" {
+			if q.Method != "tools/call" || q.Params.Name != "read_sample" || q.Params.Arguments.Device != sample.Device {
 				return
 			}
-			sample := learning.Sample07()
 			raw, _ := json.Marshal(sample)
 			result = map[string]any{"content": []any{map[string]string{"type": "text", "text": string(raw)}}, "structuredContent": sample}
 		default:

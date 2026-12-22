@@ -32,19 +32,19 @@ func Labels(tags []string) ([]string, error) {
 	return out, nil
 }
 func (h *Host) Publish(ctx context.Context, peer string, tags []string) (Share, error) {
-	return h.publish(ctx, peer, tags, "profile", false)
+	return h.publish(ctx, peer, tags, "profile", false, false, "")
 }
 func (h *Host) AllowPlan(ctx context.Context, peer string, tags []string) (Share, error) {
 	if h.OpenText == nil {
 		return Share{}, c.ErrDisabled
 	}
-	return h.publish(ctx, peer, tags, "plan", false)
+	return h.publish(ctx, peer, tags, "plan", false, false, "")
 }
 func (h *Host) AllowProject(ctx context.Context, peer string, tags []string) (Share, error) {
 	if h.OpenText == nil || h.Inbox == nil {
 		return Share{}, c.ErrDisabled
 	}
-	return h.publish(ctx, peer, tags, "plan", true)
+	return h.publish(ctx, peer, tags, "plan", true, false, "")
 }
 
 // GrantDevices is an explicit opt-in separate from ordinary profiles and
@@ -60,9 +60,17 @@ func (h *Host) GrantDevices(ctx context.Context, peer string, tags, refs []strin
 		}
 		kind = "plan"
 	}
-	return h.publish(ctx, peer, tags, kind, false, refs...)
+	return h.publish(ctx, peer, tags, kind, false, false, "", refs...)
 }
-func (h *Host) publish(ctx context.Context, peer string, tags []string, kind string, project bool, refs ...string) (Share, error) {
+
+// AllowResources binds the approved edition and authenticated handoffs to one plan.
+func (h *Host) AllowResources(ctx context.Context, peer string, tags []string, material string, refs []string, direct bool) (Share, error) {
+	if h.OpenText == nil || len(refs) > 16 {
+		return Share{}, c.ErrInvalid
+	}
+	return h.publish(ctx, peer, tags, "plan", false, direct, material, refs...)
+}
+func (h *Host) publish(ctx context.Context, peer string, tags []string, kind string, project, direct bool, material string, refs ...string) (Share, error) {
 	if h.Profile == nil || peer == "" || peer == h.Node {
 		return Share{}, c.ErrInvalid
 	}
@@ -74,6 +82,11 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 		return Share{}, err
 	}
 	r := h.Profile()
+	if material != "" && (r.Material != material || !ValidMaterial(material)) {
+		return Share{}, c.ErrDenied
+	}
+	r.Material = material
+	r.PeerReads = direct && kind == "plan" && !project && r.PeerReads
 	r.Tags = tags
 	r.Files = nil
 	available := r.Devices
@@ -135,6 +148,9 @@ func Match(profiles []c.Resources, n c.Needs, now time.Time) ([]c.Resources, err
 			return nil, c.ErrInvalid
 		}
 	}
+	if n.Material != "" && (!ValidMaterial(n.Material) || n.Sample != "" || len(n.Devices) > 0) || n.Sample != "" && (len(n.Devices) > 0 || !validSample(n.Sample)) {
+		return nil, c.ErrInvalid
+	}
 	if len(n.Devices) > 1 || len(n.Devices) == 1 && !validRef(n.Devices[0]) {
 		return nil, c.ErrInvalid
 	}
@@ -147,9 +163,10 @@ func Match(profiles []c.Resources, n c.Needs, now time.Time) ([]c.Resources, err
 		for _, a := range r.Files {
 			ids = append(ids, a.SHA256)
 		}
-		if len(n.Devices) > 0 && !slices.ContainsFunc(r.Devices, func(d c.Peripheral) bool {
-			return d.Ref == n.Devices[0] && !d.ViewOnly && d.Online && !d.Busy && !dStale(d, now)
-		}) {
+		if n.Material != "" && r.Material != n.Material {
+			continue
+		}
+		if (n.Sample != "" || len(n.Devices) > 0) && DeviceRef(r.Devices, n, now) == "" {
 			continue
 		}
 		if covers(ids, n.SHA256) {

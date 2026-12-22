@@ -116,11 +116,11 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 	if !completed && v.view.Phase != "running" {
 		return c.ErrConflict
 	}
-	if e.Attempt != "" || (e.Kind != "redo" && e.Kind != "continue") || (e.Kind == "continue" && !completed) {
+	if e.Attempt != "" || (e.Kind != "redo" && e.Kind != "continue") || (e.Kind == "continue" && !completed && v.view.Project) {
 		return c.ErrInvalid
 	}
 	state := v.view.State[e.Step]
-	if state != "completed" && state != "queued" {
+	if state != "completed" && state != "queued" && !(e.Kind == "continue" && (state == "running" || state == "recovering")) {
 		return c.ErrConflict
 	}
 	if completed {
@@ -153,6 +153,12 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 		s.launch(v)
 	}
 	return nil
+}
+
+// Appending work does not invalidate already admitted operations. Let
+// the original graph settle before designing its extension. Caller holds mu.
+func (v *voyage) holdForEdit() bool {
+	return v.recovery.Edit != nil && v.recovery.Edit.Edit.Kind != "continue"
 }
 
 // Only apply a rollback between dispatches. Every accepted sibling must have

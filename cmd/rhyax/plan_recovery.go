@@ -25,6 +25,8 @@ type continuation struct {
 	Until               time.Time
 	Local               string
 	Pins, Grants, Fixes map[string]string
+	Direct              map[string]bool `json:"direct,omitempty"`
+	PlannedSlots        map[string]int  `json:"plannedSlots,omitempty"`
 	Pending             map[string]c.Request
 }
 

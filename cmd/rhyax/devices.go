@@ -38,15 +38,21 @@ func (d *deviceRegistry) snapshot() []c.Peripheral {
 	return bridge.DeviceView(out, false)
 }
 func (s *station) registerDemo(ctx context.Context) (c.Peripheral, error) {
+	return s.registerPoint(ctx, "S3")
+}
+func (s *station) registerPoint(ctx context.Context, point string) (c.Peripheral, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return c.Peripheral{}, err
 	}
-	return s.registerProbe(ctx, devices.Command{Path: exe, Dir: filepath.Dir(exe), Args: []string{"--rhyaxon-lab07-simulator"}})
+	if point != "S3" && point != "S5" {
+		return c.Peripheral{}, c.ErrInvalid
+	}
+	return s.registerProbe(ctx, point, devices.Command{Path: exe, Dir: filepath.Dir(exe), Args: []string{"--rhyaxon-lab07-simulator", point}})
 }
-func (s *station) registerProbe(ctx context.Context, cmd devices.Command) (c.Peripheral, error) {
+func (s *station) registerProbe(ctx context.Context, point string, cmd devices.Command) (c.Peripheral, error) {
 	owner := s.host.OwnerFor("directory")
-	const id = "probe-07"
+	id := probeSample(point).Device
 	p, err := devices.Register(ctx, id, owner, cmd, nil)
 	if err != nil {
 		return c.Peripheral{}, err
@@ -62,7 +68,7 @@ func (s *station) registerProbe(ctx context.Context, cmd devices.Command) (c.Per
 	if d.entries == nil {
 		d.entries = make(map[string]*registeredDevice)
 	}
-	info := c.Peripheral{Ref: rand.Text(), Kind: "sensor.temperature", Unit: "°C", Source: "simulated", Online: true, CheckedAt: time.Now().UnixMilli()}
+	info := c.Peripheral{Sample: "lab07." + point, Ref: rand.Text(), Kind: "sensor.temperature", Unit: "°C", Source: "simulated", Online: true, CheckedAt: time.Now().UnixMilli()}
 	d.entries[info.Ref] = &registeredDevice{info: info, provider: id, probe: p, unmount: unmount}
 	return info, nil
 }
@@ -143,7 +149,7 @@ func (s *station) sampleDevice(ctx context.Context, ref string) (c.Reading, erro
 	args, _ := json.Marshal(c.DeviceQuery{Device: p.provider})
 	res, err := s.localPropose(ctx, localRead{Provider: p.provider, Capability: "device.read", Version: 1, Arguments: args})
 	var sample c.Reading
-	if err == nil && (res.Result == nil || json.Unmarshal(res.Result.Data, &sample) != nil || sample.Device != p.provider || sample.Source != p.info.Source || sample.Unit != p.info.Unit) {
+	if err == nil && (res.Result == nil || json.Unmarshal(res.Result.Data, &sample) != nil || sample.Device != p.provider || sample.Source != p.info.Source || sample.Unit != p.info.Unit || "lab07."+sample.SampleID != p.info.Sample) {
 		err = c.ErrInvalid
 	}
 	if ctx.Err() != nil {

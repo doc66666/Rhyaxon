@@ -108,18 +108,20 @@ type eventPage struct {
 }
 
 type request struct {
-	AfterSeq uint64
-	Devices  []string
-	Tags     []string
-	Needs    c.Needs
-	Op       string
-	Peer     string
-	ID       string
-	Guide    bool
-	Task     string
-	Payload  json.RawMessage
-	Share    bridge.Share
-	Intent   c.Intent
+	AfterSeq  uint64
+	PeerReads bool
+	Material  string
+	Devices   []string
+	Tags      []string
+	Needs     c.Needs
+	Op        string
+	Peer      string
+	ID        string
+	Guide     bool
+	Task      string
+	Payload   json.RawMessage
+	Share     bridge.Share
+	Intent    c.Intent
 }
 
 func (s *station) action(ctx context.Context, a request) (any, error) {
@@ -130,7 +132,16 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		}
 		switch a.Op {
 		case "probe.register":
+			if a.ID != "" {
+				return s.registerPoint(ctx, a.ID)
+			}
 			return s.registerDemo(ctx)
+		case "probe.withdraw":
+			var q struct{ Ref string }
+			if decodeLocal(a.Payload, &q) != nil {
+				return nil, c.ErrInvalid
+			}
+			return true, h.WithdrawDevice(a.ID, q.Ref)
 		case "probe.remove":
 			return true, s.peripherals.remove(a.ID)
 		case "probe.check":
@@ -224,6 +235,9 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	}
 	switch a.Op {
 	case "allowPlan":
+		if a.Material != "" || a.PeerReads {
+			return h.AllowResources(ctx, a.Peer, a.Tags, a.Material, a.Devices, a.PeerReads)
+		}
 		if len(a.Devices) > 0 {
 			return h.GrantDevices(ctx, a.Peer, a.Tags, a.Devices, true)
 		}
