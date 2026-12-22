@@ -68,6 +68,7 @@
 - 每流窗口与接收缓冲一致：control 32、task_events 16、artifact 4、media 4 帧。接收端在**应用 `Recv` 消费**后才发累计 `frameAck`，不会仅因内核/TLS 读到缓冲就确认，从而形成真正的背压。重复/旧 ACK 不会凭空返还 credit。
 - 数据只能由 `StreamOpen.From`（生产者）发往 `To`（消费者）；消费方向的数据/续传帧由传输层控制帧承载，不占用任务事件序号。`Recv` 在同一流内严格按 `seq` 交付，收到乱序/偏移缺口视为协议错误并重置该流。
 - `Stream.Reset(code)` 先丢弃该流尚未发送的排队帧，再把 Reset 排入最高优先级的 control 队列（排在所有文件、事件和媒体帧之前）；阻塞在 credit 的发送者会立即解除。`Close` 对生产者按本流优先级在已入队数据之后发送 End，对消费者发送 Reset；已送达但应用未消费的缓冲在 Reset 后不再交付。
+- `Session.Accept` 对调用方已取消、尚未被接受的排队流跳过并继续接受下一条流（对应 P4 复核 PR #19 的取消隔离问题）；不会因为一个已取消的 `OpenStream` 让 MuxHandler 退出或关闭整个会话，既有控制流与后续新流保持可用。
 
 ### artifact 续传与 `StageStream`
 
@@ -137,9 +138,10 @@ go test -count=1 ./internal/contracts/... ./internal/bridge/...
 
 工作目录为角色 2 的 `character2` 分支，使用本地下载的 Go 1.27.5、便携 WinLibs MinGW-w64 GCC 16.2.0（UCRT）与模块代理；没有设置或调用任何真实模型密钥。GCC 压缩包经官方发布 SHA-256 校验后解压到被忽略的 `.local/tools/mingw64`，仅通过本次进程环境设置 `CGO_ENABLED=1` 与 `CC`，未修改系统 PATH。
 
-- `go test -count=1 ./internal/mesh/... ./internal/contracts/... ./internal/bridge/...`：通过。`internal/mesh` 共 31 个 `Test` 入口，其中 30 个实际执行通过，`TestMeshHelperProcess` 只在父测试启动的子进程中运行、普通列表中被跳过；`contracts/contracttest`、`bridge` 与 `bridge/synapse` 基线通过。
-- `go test -count=1 -cover ./internal/mesh/...`：语句覆盖率 77.8%（`internal/mesh/memorysync` 80.4%）。
+- `go test -count=1 ./internal/mesh/... ./internal/contracts/... ./internal/bridge/...`：通过（并复跑 `bridge/synapse`、`learning`）。`internal/mesh` 共 32 个 `Test` 入口，其中 31 个实际执行通过，`TestMeshHelperProcess` 只在父测试启动的子进程中运行、普通列表中被跳过；`contracts/contracttest`、`bridge` 与 `bridge/synapse` 基线通过。
+- `go test -count=1 -cover ./internal/mesh/...`：语句覆盖率 78.0%（`internal/mesh/memorysync` 80.4%）。
 - `go test -race -count=3 ./internal/mesh/...`：通过（CGO_ENABLED=1，MinGW-w64 GCC 16.2.0），包含并发证书续期、并发重发、双进程、mux 优先级/流控/续传与 StageStream 集成测试。
+- 已并入 P4 的回归 `TestMuxCancelledPendingOpenDoesNotCloseOtherStreams`；`go test -count=10 -p 1 -tags=mesh -run '^TestMuxCancelledPendingOpenDoesNotCloseOtherStreams$' ./internal/mesh` 通过。
 - `go test -race -count=1 ./internal/contracts/... ./internal/bridge/...`：通过。
 - `go vet ./internal/mesh/... ./internal/contracts/... ./internal/bridge/...`：通过。
 
