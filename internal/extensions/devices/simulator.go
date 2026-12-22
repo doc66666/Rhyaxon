@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"unicode/utf8"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
@@ -197,6 +198,6 @@ func validReading(raw json.RawMessage, s c.Reading, device string) bool {
 			return false
 		}
 	}
-	return s.Device == device && s.Source == "simulated" && s.SampleID != "" && len(s.SampleID) <= 64 && s.Unit == "°C" && s.Revision > 0 && s.ElapsedSeconds >= 0 &&
+	return s.Device == device && s.Source == "simulated" && s.SampleID != "" && utf8.RuneCountInString(s.SampleID) <= 64 && s.Unit == "°C" && s.Revision > 0 && s.ElapsedSeconds >= 0 &&
 		((s.Quality == "valid" && s.Value != nil) || (s.Quality == "missing" && s.Value == nil))
 }

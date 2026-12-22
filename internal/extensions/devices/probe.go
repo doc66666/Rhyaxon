@@ -91,6 +91,9 @@ func (p *Probe) Reconnect(ctx context.Context) error {
 	if revoked {
 		return c.ErrDenied
 	}
+	if ctx.Err() == context.Canceled {
+		return context.Canceled
+	}
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
 	_, err := p.command.run(ctx, p.id, nil)
@@ -102,11 +105,16 @@ func (p *Probe) Reconnect(ctx context.Context) error {
 	if gen != p.generation {
 		return c.ErrConflict
 	}
-	p.generation++
-	p.online = err == nil && ctx.Err() == nil
-	if ctx.Err() != nil {
-		return ctx.Err()
+	// A caller withdrawing a refresh says nothing about device health.
+	// Keep both the last observation and any in-flight read's generation.
+	if cause := ctx.Err(); cause != nil {
+		if cause == context.Canceled {
+			return cause
+		}
+		err = cause
 	}
+	p.generation++
+	p.online = err == nil
 	return err
 }
 
