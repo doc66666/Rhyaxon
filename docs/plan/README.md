@@ -21,11 +21,12 @@
 
 ## 以哪份代码为准
 
-2026-12-17 核对。`main` 发布设计和本计划，[source · 27c7374](https://github.com/doc66666/Rhyaxon/tree/27c7374ca30f148382e265afc2ac4a931c9860e7) 是可运行源码，[tests · becaee0](https://github.com/doc66666/Rhyaxon/tree/becaee05551e44eb102a9602de0048508af48024) 已包含该源码及测试。[开发指南](https://github.com/doc66666/Rhyaxon/blob/becaee05551e44eb102a9602de0048508af48024/docs/development.md)给出启动和复现方法。
+[项目进度与协作索引](https://github.com/doc66666/Rhyaxon/blob/main/docs/README.md)列出各组进度、待验收项和问题入口。下方里程碑是开发计划，完成情况请结合实测查看。
 
-- **已有**　本机 Rhyax 前台时间线、按需复用 Axon、定向补充、主 Axon 协作与裁决、任务目录、Git 上下文、验收与恢复。单节点仍有[待核实的交付](https://github.com/doc66666/Rhyaxon/issues/5)。
-- **待实现**　通用能力目录、课程 RAG、真实 P2P、跨节点计划与蜂群、Android、画面、MCP 和硬件。现有 `TaskGraph` 描述本机分工。`mesh-trial` 记录单机完成多模块开发的实验，不能充当 P2P 实测。
-- **命名**　用户说的“前台 Axon”在本计划指 Rhyax 前台可查询和提议调用的能力视图。后台 Axon 是可复用的本机执行器，远端始终由对方 Rhyax 决定如何处理。Boss 是子网协调职责。
+- **运行工作台**　使用 [source](https://github.com/doc66666/Rhyaxon/tree/source) 和对应的[开发指南](https://github.com/doc66666/Rhyaxon/blob/source/docs/development.md)。源码版支持常驻对话和已配对设备的司南计划。
+- **参与联调**　角色 1 至 3 的 PR 仍指向 [character4](https://github.com/doc66666/Rhyaxon/tree/character4)。[联调约定](https://github.com/doc66666/Rhyaxon/blob/tests/docs/plan/handoff.md)包含本机能力、实验 07 和群体记忆接口。公共同步基线由 [#6](https://github.com/doc66666/Rhyaxon/issues/6) 约定。
+- **复核结果**　[tests 实验索引](https://github.com/doc66666/Rhyaxon/blob/tests/docs/README.md)区分早期单机多模块实验和多节点 TLS 回环。当前已覆盖[任务图修改与续做](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-studio.md)、[失联改派](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-reassignment.md)。真实异地联机、Android 审批和蜂群交接仍需验证。
+- **协调职责**　早期设计中的 Boss 指协调角色。计划模式下由发起设备担任本次任务的司南。远端设备独立决定是否接受任务。
 
 ## 里程碑与取舍
 

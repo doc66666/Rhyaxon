@@ -2,7 +2,7 @@
 
 [总体架构](architecture.md)　/　[网络](network.md)　/　[运行时与数据](runtime.md)　/　[验收场景](acceptance.md)
 
-> **关键取舍**　一个子网有一位生效的 Boss。节点之间仍可直接通信和传输文件。计划模式由 Boss 选择下一步，蜂群模式由当前执行者选择，只有异常才请 Boss 分析。两种模式都受本地运行时的权限和预算约束。
+> **编排设计目标**　下文用 Boss 描述子网协调职责。现有[司南计划](https://github.com/doc66666/Rhyaxon/blob/source/docs/sinan-plan.md)由每个任务的发起端协调，各计划可以有不同的司南。[蜂群交接](https://github.com/doc66666/Rhyaxon/issues/12)仍待端到端验证。[返回导航](README.md)
 
 ## 谁可以担任 Boss
 

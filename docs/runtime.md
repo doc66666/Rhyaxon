@@ -2,7 +2,7 @@
 
 [总体架构](architecture.md)　/　[网络](network.md)　/　[任务协作](orchestration.md)　/　[验收场景](acceptance.md)
 
-> 目标是让任务可以换设备继续，让每个执行者只拿到当前步骤所需的输入。下面记录目标设计。已有能力见[单节点开发指南](https://github.com/doc66666/Rhyaxon/blob/tests/docs/development.md)，跨端接入见[四人开发计划](plan/README.md)。
+> **运行时设计目标**　[本机开发指南](https://github.com/doc66666/Rhyaxon/blob/source/docs/development.md)介绍常驻对话、上下文和定时任务，[司南操作指南](https://github.com/doc66666/Rhyaxon/blob/source/docs/sinan-plan.md)介绍已配对设备的协作。下文还包含长期设计，实际支持范围见[文档导航](README.md)。
 
 ## 同一套 Agent 内核，多个入口
 

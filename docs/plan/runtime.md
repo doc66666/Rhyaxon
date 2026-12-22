@@ -2,7 +2,7 @@
 
 > **开发分支 `character4`**　接收前三个分支的 PR。各模块达到独立验收条件后，由你分批接入并处理必要耦合。[分支与交接规范](../../CONTRIBUTING.md)
 
-[总计划](README.md) · [接口约定](contracts.md) · [协调 Issue #6](https://github.com/doc66666/Rhyaxon/issues/6) · [现有开发与回归指南](https://github.com/doc66666/Rhyaxon/blob/becaee05551e44eb102a9602de0048508af48024/docs/development.md)
+[总计划](README.md) · [接口约定](contracts.md) · [协调 Issue #6](https://github.com/doc66666/Rhyaxon/issues/6) · [开发指南](https://github.com/doc66666/Rhyaxon/blob/character4/docs/development.md) · [实测与回归](https://github.com/doc66666/Rhyaxon/blob/tests/docs/README.md)
 
 **首要目标是保住现有单机体验。** 原型已经支持独立前台、并发执行、定向补充和多 Axon 协作。先提供外部适配、假执行器和回归样本。其他角色不需要等新内核，也不能通过改调度器来完成模块联调。
 
@@ -24,7 +24,9 @@
 4. **可靠性。** 将接单、预算预留、操作意图与待发事件保存在本机事务中。网络、工具和模型调用均在事务和引擎锁外进行。回执返回后核对执行尝试、审批版本和产物摘要。崩溃恢复先按操作号和资源证据对账。保留原有本地 JSON、Git 上下文与手动恢复，新增存储不接管历史迁移。
 5. **改善复杂任务。** 先在同一构建重跑“中途改需求 → 冲突裁决 → 失效旧审批 → 定向返工 → 复核”。只重验依赖已变化输入的步骤。保留工具摘要、原始证据引用、失败原因和未解决项，缺证据则停在待核实。提炼最小用例后再考虑变更引擎。
 
-## 现有问题和接手方式
+<a id="现有问题和接手方式"></a>
+
+## 问题与回归场景
 
 | 优先检查 | 先做什么 | 什么才算解决 |
 |---|---|---|
@@ -32,7 +34,7 @@
 | [#4 长上下文](https://github.com/doc66666/Rhyaxon/issues/4) | 用两个同标签不同版本的材料，在压缩、引导、重启后检查来源、工具结果与失败详情 | 不跨任务串入历史，引用能定位原件，缺失明确可见 |
 | [#2 定时意图](https://github.com/doc66666/Rhyaxon/issues/2)、[#3 维护容错](https://github.com/doc66666/Rhyaxon/issues/3) | 在当前基线复现误判、时间边界、暂停、归档损坏和部分清理失败 | 固定时钟和故障样本能回归，非定时任务继续处理。不能复现则记录版本差异 |
 
-#2–#4 源自早期静态审查，先复现再下结论。[多模块试验](https://github.com/doc66666/Rhyaxon/blob/becaee05551e44eb102a9602de0048508af48024/docs/mesh-trial.md)里的不同构建不能混作同版成功率。上层用[约定状态](contracts.md)区分已收、执行、待核实和完成。
+#2、#3、#4 已关闭，表中保留相应回归场景。#5 仍跟踪验收与恢复，跨设备故障另见 [#18](https://github.com/doc66666/Rhyaxon/issues/18)。[多模块试验](https://github.com/doc66666/Rhyaxon/blob/becaee05551e44eb102a9602de0048508af48024/docs/mesh-trial.md)里的不同构建不能混作同版成功率。上层用[约定状态](contracts.md)区分已收、执行、待核实和完成。
 
 ## 核心保护与救援
 

@@ -1,49 +1,42 @@
 ![Rhyaxon · 潮生 — Every device a peer. Every user a network.](./assets/tide.svg)
 
 <p align="center">
-  <a href="./README.md">简体中文</a>　/　<strong>English</strong>　 · 　<a href="./docs/architecture.md">Architecture (中文)</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">Join the discussion</a>　 · 　<a href="./assets/rhyaxon.svg">Brand mark</a>
+  <a href="./README.md">简体中文</a>　/　<strong>English</strong>　 · 　<a href="./docs/README.md">Docs (中文)</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/tree/source">Source</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">Issues</a>
 </p>
 
-> **Role branches** · Use `character1`, `character2`, `character3` and `character4` for roles 1–4 respectively. **Roles 1–3 target `character4` in PRs.** See [handoff rules](./CONTRIBUTING.md) and [v1 contracts](./docs/plan/contracts.md).
+**Rhyaxon** is a peer-to-peer network for AI agents. Bring your devices into a personal network, then choose which tasks and files a teammate’s network can access. The current workbench runs locally and coordinates paired devices.
 
-**Rhyaxon** is a project exploring two layers of peer discovery for AI agents. Your devices discover each other and form a personal network. You and a teammate can then discover one another through those networks and choose what to share.
+> This branch contains the public documentation. Get the runnable workbench from [source](https://github.com/doc66666/Rhyaxon/tree/source).
 
-> **[Four-person development plan (中文)](./docs/plan/README.md)** · [Integration contracts](./docs/plan/contracts.md) · [Reproducible lab scenario](./docs/plan/lab/README.md)
->
-> `main` hosts our designs and plans. The [single-node prototype](https://github.com/doc66666/Rhyaxon/tree/source) and [tests](https://github.com/doc66666/Rhyaxon/tree/tests) live on separate branches. The cross-device workflows below are planned. Track progress in [#1](https://github.com/doc66666/Rhyaxon/issues/1).
+## See a task change while it runs
 
-## One request across two networks
+An editor changed the subtitle gap from 400 to 250 milliseconds while another device was building search. **Sinan**, the device coordinating this project, reran captions and search. It kept the timeline, transcript and chapters. When the editor asked for a listening tool after delivery, Sinan added four steps and kept all nine original files intact.
 
-You're on the train home. Your workstation is still at the office. You tell the agent on your phone:
+[Follow the 11-step project](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-studio.md) · [See how a disconnected worker was replaced](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-reassignment.md) · [Browse integration evidence](https://github.com/doc66666/Rhyaxon/blob/tests/docs/README.md)
 
-> Run the tests on my workstation. If anything fails, show me the logs first. Once I approve, send only the excerpts I selected to Lin’s agent for a second opinion.
+These tests used separate node identities and TLS connections on one Windows host. The latest integration results can be ahead of the reviewed source snapshot. Physical devices on different networks still need validation.
 
-![Your phone, laptop and server form one network. Lin’s devices form another. Peer discovery connects the two.](./assets/discovery.svg)
+## Run the workbench
 
-### Layer 1 · Devices find devices
+On Windows x64, install Git, Node.js and npm. For DeepSeek, run the following in PowerShell. API calls may incur charges.
 
-Your phone, computers and servers discover one another inside your personal network. From your phone, you can view screens, send work and approve requests. Switch to a laptop and pick up the same task with its progress and results intact. Only an authorized desktop GUI can request keyboard and mouse control.
+```powershell
+git clone --branch source https://github.com/doc66666/Rhyaxon.git
+cd Rhyaxon
+.\configure-deepseek.ps1
+.\dev.ps1 -Setup -DeepSeek
+```
 
-### Layer 2 · People find people
+Open the [local workbench](http://127.0.0.1:47831/). For later runs use `.\dev.ps1 -DeepSeek`. For local inference, OpenAI-compatible providers and permissions, see the [setup guide](https://github.com/doc66666/Rhyaxon/blob/source/docs/development.md). To connect paired devices, follow the [Sinan guide](https://github.com/doc66666/Rhyaxon/blob/source/docs/sinan-plan.md).
 
-Your network and Lin’s discover one another as peers. Once you both agree, Lin’s agent receives only the selected excerpts and returns its analysis to the original task. The source code stays on your workstation.
+## Two layers of discovery
 
-## One network, two ways to collaborate
+![Devices form a personal network and exchange approved work with a teammate’s network](./assets/discovery.svg)
 
-Each personal network designates a **Boss** to negotiate work. In plan mode, the Boss maps out verifiable steps. Any authorized client can follow the same live task graph. In swarm mode, agents choose their next collaborator. If work keeps circulating without progress, the runtime pauses handoffs and asks the Boss to intervene.
+**Within your network** each device can publish its capabilities and accept a scoped assignment. Pairing alone grants no file access. The integration build supports optional LAN address updates for known peers.
 
-A **Lighthouse** helps peers find one another and can relay encrypted traffic when direct connections fail. Users can run their own Lighthouses. Each network keeps control over its tasks and permissions.
+**Between networks** the goal is to let two people share a selected result while keeping the rest of the project local. Discovery across public networks, mobile coordination and remote keyboard or mouse control remain development goals.
 
-The [architecture proposal](./docs/architecture.md) and [validation scenarios](./docs/acceptance.md) are available in Chinese.
+## Contribute
 
-## First milestone
-
-- [ ] **Discover** · Connect a phone, a computer and a server. Show each device’s availability and capabilities.
-- [ ] **Resume** · Start a task from the phone and run it on the workstation. Disconnect the phone and recover the same task’s progress and result on another device.
-- [ ] **Collaborate** · Have two people on separate networks discover one another, authorize one log review and get the analysis back. Verify that unselected files never leave the source device.
-
-Which two devices would you connect first? [Share a use case](https://github.com/doc66666/Rhyaxon/issues) and tell us what data needs to stay on your machine.
-
----
-
-<p align="center"><em>Every device a peer. Every user a network.</em></p>
+[Architecture](./docs/architecture.md) · [Development and handoff](./CONTRIBUTING.md) · [Integration branch](https://github.com/doc66666/Rhyaxon/tree/character4) · [Project tracker](https://github.com/doc66666/Rhyaxon/issues/1) · [Interface decisions](https://github.com/doc66666/Rhyaxon/issues/6) · [Brand mark](./assets/rhyaxon.svg)
