@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -309,7 +311,7 @@ func loopbackInterface(t *testing.T) *net.Interface {
 
 func freeUDPPort(t *testing.T) int {
 	t.Helper()
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,11 +332,37 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 }
 
 func TestLANDiscoveryUpdatesOnlyPairedPeersAndReconnectAfterRestart(t *testing.T) {
-	iface := loopbackInterface(t)
-	group := fmt.Sprintf("239.255.42.99:%d", freeUDPPort(t))
+	var local LoopbackGroup
+	t.Cleanup(func() {
+		local.members.Range(func(_, _ any) bool {
+			t.Error("leaked loopback membership")
+			return false
+		})
+	})
+	group, iface := "", ""
+	if runtime.GOOS == "windows" && os.Getenv("RHYAX_TEST_MULTICAST") == "1" {
+		iface = loopbackInterface(t).Name
+		group = "239.255.42.99:47900"
+	} else if runtime.GOOS != "windows" {
+		iface = loopbackInterface(t).Name
+		group = fmt.Sprintf("239.255.42.99:%d", freeUDPPort(t))
+	}
+	join := func(n *Node) {
+		if group != "" {
+			return
+		}
+		if err := local.Join(n); err != nil {
+			t.Fatal(err)
+		}
+		n.discMu.Lock()
+		defer n.discMu.Unlock()
+		if !n.disc.conn.LocalAddr().(*net.UDPAddr).IP.IsLoopback() {
+			t.Fatal("unexpected non-local UDP listener")
+		}
+	}
 	discovery := func(cfg *Config) {
 		cfg.DiscoveryAddr = group
-		cfg.DiscoveryInterface = iface.Name
+		cfg.DiscoveryInterface = iface
 		cfg.DiscoveryInterval = 25 * time.Millisecond
 		cfg.AddressTTL = 5 * time.Second
 	}
@@ -347,13 +375,16 @@ func TestLANDiscoveryUpdatesOnlyPairedPeersAndReconnectAfterRestart(t *testing.T
 		cfg.MuxHandler = keepSession
 	})
 	stranger := newTestNode(t, dirC, "C/other", "C", nil, discovery)
+	join(a)
+	join(b)
+	join(stranger)
 	pairTestNodes(t, a, b)
 	bAddr := b.Addr()
-	waitFor(t, 4*time.Second, "A to learn B address through multicast", func() bool {
+	waitFor(t, 4*time.Second, "A to learn B address through discovery", func() bool {
 		peers := a.TrustedPeers()
 		return len(peers) == 1 && peers[0].AddressSeq > 0 && len(peers[0].Addresses) == 1 && peers[0].Addresses[0] == bAddr
 	})
-	waitFor(t, 4*time.Second, "B to learn A address through multicast", func() bool {
+	waitFor(t, 4*time.Second, "B to learn A address through discovery", func() bool {
 		peers := b.TrustedPeers()
 		return len(peers) == 1 && peers[0].AddressSeq > 0 && len(peers[0].Addresses) > 0 && peers[0].Addresses[0] == a.Addr()
 	})
@@ -376,6 +407,7 @@ func TestLANDiscoveryUpdatesOnlyPairedPeersAndReconnectAfterRestart(t *testing.T
 		cfg.ListenAddr = newAddr
 		cfg.MuxHandler = keepSession
 	})
+	join(b2)
 	waitFor(t, 4*time.Second, "A to follow B restart address", func() bool {
 		peers := a.TrustedPeers()
 		return len(peers) == 1 && peers[0].AddressSeq > seqBefore && len(peers[0].Addresses) == 1 && peers[0].Addresses[0] == newAddr

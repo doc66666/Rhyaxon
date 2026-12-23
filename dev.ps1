@@ -11,6 +11,15 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-Location -LiteralPath $PSScriptRoot
 if ($DeepSeek -and $env:RHYAX_BASE_URL) { throw 'Unset RHYAX_BASE_URL before selecting the official DeepSeek service.' }
+if ($env:OS -eq 'Windows_NT') {
+    $network = '.\scripts\windows-network.ps1'
+    # Require consent before any download, package installation or launch.
+    if ($Setup) {
+        & $network -Action Install -Listen $MeshListen
+    } elseif ($MeshListen -notmatch '^(127\.0\.0\.1|localhost|\[::1\]):\d+$' -or !(Test-Path 'node_modules\.bin\tsc.cmd')) {
+        & $network -Action Check -Listen $MeshListen
+    }
+}
 $useCloud = $DeepSeek -or $env:DEEPSEEK_API_KEY -or $env:RHYAX_BASE_URL
 if (-not $PSBoundParameters.ContainsKey('StatePath') -and ($DeepSeek -or ($env:DEEPSEEK_API_KEY -and -not $env:RHYAX_BASE_URL))) {
     $StatePath = '.local\deepseek.json'
@@ -58,7 +67,7 @@ if ($Setup -or -not (Test-Path 'node_modules\.bin\tsc.cmd')) {
     if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
 }
 $binary = '.\.local\rhyax.exe'
-if ($Node) {
+if ($Node -or $env:OS -eq 'Windows_NT') {
     & .\scripts\with-mesh.ps1 build
     $binary = '.\.local\rhyax-mesh.exe'
 } else {
