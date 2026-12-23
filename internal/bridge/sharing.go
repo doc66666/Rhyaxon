@@ -18,19 +18,25 @@ const ChunkSize = c.MaxChunkSize
 
 // Share is a live, recipient-specific grant. No grant is restored on restart.
 type Share struct {
-	Project     bool         `json:"project,omitempty"`
-	ViewVersion uint64       `json:"viewVersion,omitempty"`
-	Profile     *c.Resources `json:"profile,omitempty"`
-	ID          string       `json:"id"`
-	Peer        string       `json:"peer"`
-	Kind        string       `json:"kind"`
-	BoundTask   string       `json:"boundTask,omitempty"`
-	Task        string       `json:"task"`
-	Guide       bool         `json:"guide,omitempty"`
-	Artifact    *c.Artifact  `json:"artifact,omitempty"`
-	Expires     time.Time    `json:"expires"`
+	Reuse         *ProjectReuse `json:"reuse,omitempty"`
+	LocalReceipts bool          `json:"localReceipts,omitempty"`
+	Tags          []string      `json:"tags,omitempty"` // explicit introduction only
+	Project       bool          `json:"project,omitempty"`
+	ViewVersion   uint64        `json:"viewVersion,omitempty"`
+	Profile       *c.Resources  `json:"profile,omitempty"`
+	ID            string        `json:"id"`
+	Peer          string        `json:"peer"`
+	Kind          string        `json:"kind"`
+	BoundTask     string        `json:"boundTask,omitempty"`
+	Task          string        `json:"task"`
+	Guide         bool          `json:"guide,omitempty"`
+	Artifact      *c.Artifact   `json:"artifact,omitempty"`
+	Expires       time.Time     `json:"expires"`
 }
 type live struct {
+	readerKey  []byte
+	issuerPin  string
+	offers     map[string]swarmAcceptance
 	device     string
 	fileLife   context.Context
 	revokeFile context.CancelFunc
@@ -60,17 +66,19 @@ type PlanEdit struct {
 }
 
 type Host struct {
-	ProjectPin func(string) string
-	PlanGraph  func(string) (json.RawMessage, error)
-	ChangePlan func(context.Context, string, string, PlanEdit, func() bool) error
-	OpenText   func() TextWorker
-	Profile    func() c.Resources
-	Node       string
-	Owner      string
-	Store      c.FlowStore
-	Inbox      *Inbox
-	mu         sync.Mutex
-	live       map[string]*live
+	DirectoryRPC func(context.Context, c.Principal, c.Request) (any, error)
+	ProjectPin   func(string) string
+	ProjectEdge  func(issuer, peer, pin string, key []byte) bool
+	PlanGraph    func(string) (json.RawMessage, error)
+	ChangePlan   func(context.Context, string, string, PlanEdit, func() bool) error
+	OpenText     func() TextWorker
+	Profile      func() c.Resources
+	Node         string
+	Owner        string
+	Store        c.FlowStore
+	Inbox        *Inbox
+	mu           sync.Mutex
+	live         map[string]*live
 }
 
 func (h *Host) OwnerFor(task string) c.Principal {
@@ -174,10 +182,15 @@ func (h *Host) Frame(id string, data []byte) error {
 // DirectoryFilter is optional. Older peers may return the full authorized
 // list, so clients still verify every grant and its kind locally.
 type DirectoryFilter struct {
-	Kind string `json:"kind"`
+	Kind        string `json:"kind"`
+	ProjectTask string `json:"projectTask,omitempty"`
 }
 
 func (h *Host) List(peer string) []Share {
+	return h.listShares(peer, "")
+}
+
+func (h *Host) listShares(peer, projectTask string) []Share {
 	var current c.Resources
 	if h.Profile != nil {
 		current = h.Profile()
@@ -193,6 +206,10 @@ func (h *Host) List(peer string) []Share {
 		if peer == "" || peer == v.Peer {
 			s := v.Share
 			s.BoundTask = v.bound
+			s.Reuse = nil
+			if peer != "" && projectTask != "" && v.Project && v.Kind == "plan" && v.bound == projectTask {
+				s.Reuse = v.projectReuse()
+			}
 			if s.Profile != nil {
 				r := *s.Profile
 				r.Slots = current.Slots
@@ -263,12 +280,22 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		}
 		return c.Receipt{TaskID: r.TaskID, Operation: r.Operation(), Status: c.Committed, Result: &c.Result{Data: raw}}, nil
 	}
+	if r.TaskID == "directory" && strings.HasPrefix(r.Capability, "directory.") && h.DirectoryRPC != nil {
+		reply, err := h.DirectoryRPC(ctx, p, r)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		return result(reply)
+	}
 	if r.Capability == "share.list" && r.TaskID == "directory" {
 		var filter DirectoryFilter
 		if len(r.Arguments) != 0 && json.Unmarshal(r.Arguments, &filter) != nil {
 			return c.Receipt{}, c.ErrInvalid
 		}
-		shares := h.List(p.Node)
+		if filter.Kind != "plan" {
+			filter.ProjectTask = ""
+		}
+		shares := h.listShares(p.Node, filter.ProjectTask)
 		if filter.Kind != "" {
 			shares = slices.DeleteFunc(shares, func(s Share) bool { return s.Kind != filter.Kind })
 		}
@@ -302,7 +329,17 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		return receipt, err
 	}
 	switch {
-	case r.Capability == "plan.delegate" && s.Kind == "plan" && !s.Project:
+	case r.Capability == "swarm.offer" && s.Kind == "swarm":
+		var q SwarmOffer
+		if json.Unmarshal(r.Arguments, &q) != nil {
+			return c.Receipt{}, c.ErrInvalid
+		}
+		token, err := h.offerSwarm(v, q)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		return deliver(token)
+	case r.Capability == "plan.delegate" && (s.Kind == "plan" || s.Kind == "swarm") && !s.Project:
 		var d EvidenceDelegation
 		if json.Unmarshal(r.Arguments, &d) != nil {
 			return c.Receipt{}, c.ErrInvalid
@@ -330,15 +367,28 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		if json.Unmarshal(r.Arguments, &args) != nil {
 			return c.Receipt{}, c.ErrInvalid
 		}
-		token, err := h.delegateProject(v, args)
+		ticket, err := h.delegateProject(v, args)
 		if err != nil {
 			return c.Receipt{}, err
 		}
-		return deliver(token)
+		if ticket.Introduce {
+			return deliver(ticket)
+		}
+		return deliver(ticket.Token)
 	case r.Capability == "project.goal" && s.Kind == readKind && v.brief != "":
 		var attempt string
-		if json.Unmarshal(r.Arguments, &attempt) != nil || attempt != v.bound {
+		var check GoalCheck
+		if json.Unmarshal(r.Arguments, &attempt) != nil {
+			if json.Unmarshal(r.Arguments, &check) != nil || len(check.Have) != 64 {
+				return c.Receipt{}, c.ErrDenied
+			}
+			attempt = check.Attempt
+		}
+		if attempt == "" || attempt != v.bound {
 			return c.Receipt{}, c.ErrDenied
+		}
+		if check.Have != "" && check.Have == hash([]byte(v.brief)) {
+			return deliver("")
 		}
 		return deliver(v.brief)
 	case r.Capability == "project.chunk" && s.Kind == readKind:

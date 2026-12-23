@@ -1,8 +1,10 @@
 package bridge
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,9 +16,69 @@ import (
 // performs an authenticated conditional read for every new assignment.
 type ProjectCache struct {
 	mu    sync.Mutex
+	brief string
 	files map[string]string
+	keys  map[string]string
 	size  int
 }
+
+// ProjectReuse is an advisory snapshot for the coordinator of this grant.
+// No paths, text, read permissions or inference history are exported.
+type ProjectReuse struct {
+	Steps []string `json:"steps,omitempty"`
+	Files []string `json:"files,omitempty"`
+}
+
+// Cache keys are for scheduling only. Actual reads still verify the full
+// digest and the current per-attempt authorization.
+func ProjectCacheKey(name, body string) string {
+	return hash([]byte(name + "\x00" + body))[:24]
+}
+
+// Caller owns the grant lock. Accepted or cancelled attempts alone are not
+// evidence that a reusable conversation has been saved.
+func (v *live) projectReuse() *ProjectReuse {
+	var out ProjectReuse
+	for _, t := range v.turns {
+		if t.receipt.Status == c.Committed && v.workers[t.step].Start != nil && !slices.Contains(out.Steps, t.step) {
+			out.Steps = append(out.Steps, t.step)
+		}
+	}
+	if v.cache != nil {
+		v.cache.mu.Lock()
+		for _, key := range v.cache.keys {
+			out.Files = append(out.Files, key)
+		}
+		v.cache.mu.Unlock()
+	}
+	if len(out.Steps)+len(out.Files) == 0 {
+		return nil
+	}
+	slices.Sort(out.Steps)
+	slices.Sort(out.Files)
+	return &out
+}
+
+// Each live project grant owns its own cache. A cached brief still requires
+// a successful conditional read under the current attempt's read ticket.
+func (c *ProjectCache) Brief() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.brief
+}
+func (c *ProjectCache) RememberBrief(body string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.brief = body
+}
+
+type GoalCheck struct{ Attempt, Have string }
 
 func (c *ProjectCache) Cached(path, digest string) (string, bool) {
 	if c == nil {
@@ -36,19 +98,48 @@ func (c *ProjectCache) Remember(name, text string) {
 	if c.files == nil {
 		c.files = map[string]string{}
 	}
+	if c.keys == nil {
+		c.keys = map[string]string{}
+	}
 	if c.size-len(c.files[name])+len(text) > 1<<20 || len(c.files) >= 96 {
 		clear(c.files)
+		clear(c.keys)
 		c.size = 0
 	}
 	c.size += len(text) - len(c.files[name])
 	c.files[name] = text
+	c.keys[name] = ProjectCacheKey(name, text)
 }
 
 // Read grants never appear in share.list. They carry no permission to
 // run tools, discover other plans or delegate a second time.
 const readKind = "project-read"
 
-type ProjectReader struct{ Task, Attempt, Peer, Pin string }
+type ProjectReader struct {
+	Task, Attempt, Peer, Pin string
+	Key                      []byte `json:",omitempty"`
+}
+type ProjectRoute struct {
+	Key       []byte
+	Addresses []string
+}
+
+// A producer explicitly requests an introduction only when the consumer is
+// not paired. Existing peers and older servers return a plain string ticket.
+type ProjectTicket struct {
+	Token     string
+	Introduce bool
+}
+
+func (t *ProjectTicket) UnmarshalJSON(raw []byte) error {
+	*t = ProjectTicket{}
+	if len(raw) > 0 && raw[0] == '"' {
+		return json.Unmarshal(raw, &t.Token)
+	}
+	type wire ProjectTicket
+	return json.Unmarshal(raw, (*wire)(t))
+}
+
 type ProjectChunk struct {
 	Have          string `json:",omitempty"`
 	Path, Attempt string
@@ -60,6 +151,8 @@ type ProjectPart struct {
 	Node, Pin, Token string `json:",omitempty"`
 }
 type ProjectIndex struct {
+	Routes                map[string]ProjectRoute `json:",omitempty"`
+	ConditionalGoal       bool                    `json:",omitempty"`
 	Task, Attempt, Backup string
 	Parts                 map[string]ProjectPart
 }
@@ -128,25 +221,31 @@ func (h *Host) releaseReaderLocked(r ProjectReader, issuer string) {
 	}
 }
 
-func (h *Host) delegateProject(output *live, r ProjectReader) (string, error) {
+func (h *Host) delegateProject(output *live, r ProjectReader) (ProjectTicket, error) {
 	if h.ProjectPin == nil || r.Peer == h.Node || r.Peer == output.Peer || r.Pin == "" {
-		return "", c.ErrDenied
+		return ProjectTicket{}, c.ErrDenied
 	}
-	// Both sides must already know this peer with the same identity.
+	var readerKey []byte
 	if pin := h.ProjectPin(r.Peer); pin == "" {
-		return "", c.ErrOffline
+		if len(r.Key) == 0 || h.ProjectEdge == nil {
+			return ProjectTicket{}, c.ErrOffline
+		}
+		if !h.ProjectEdge(output.Peer, r.Peer, r.Pin, r.Key) {
+			return ProjectTicket{}, c.ErrDenied
+		}
+		readerKey = r.Key
 	} else if pin != r.Pin {
-		return "", c.ErrDenied
+		return ProjectTicket{}, c.ErrDenied
 	}
 	var files workspace.ProjectFiles
 	if json.Unmarshal(output.data, &files) != nil || files.Validate() != nil {
-		return "", c.ErrInvalid
+		return ProjectTicket{}, c.ErrInvalid
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.prune()
 	if h.live[output.ID] != output {
-		return "", c.ErrDenied
+		return ProjectTicket{}, c.ErrDenied
 	}
 	for _, g := range h.live {
 		if g.Kind != "plan" || !g.Project || g.bound != r.Task || g.Peer != output.Peer {
@@ -154,9 +253,36 @@ func (h *Host) delegateProject(output *live, r ProjectReader) (string, error) {
 		}
 		for _, turn := range g.turns {
 			if turn.file == output.ID && turn.receipt.Status == c.Committed {
-				return h.exposeLocked(r, files, output.ID, minTime(minTime(g.Expires, output.Expires), time.Now().Add(6*time.Minute)))
+				id, err := h.exposeLocked(r, files, output.ID, minTime(minTime(g.Expires, output.Expires), time.Now().Add(6*time.Minute)))
+				if err == nil && len(readerKey) > 0 {
+					h.live[id].readerKey = bytes.Clone(readerKey)
+					h.live[id].issuerPin = h.ProjectPin(output.Peer)
+					return ProjectTicket{Token: id, Introduce: true}, nil
+				}
+				return ProjectTicket{Token: id}, err
 			}
 		}
 	}
-	return "", c.ErrDenied
+	return ProjectTicket{}, c.ErrDenied
+}
+
+// ResolveProjectReader is used only by the authenticated, read-only mesh
+// endpoint. A retained socket gives no authority to read a new task.
+func (h *Host) ResolveProjectReader(key []byte, ticket string) string {
+	if len(key) == 0 || h.ProjectPin == nil {
+		return ""
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.prune()
+	for _, v := range h.live {
+		if v.Kind != readKind || ticket != "" && ticket != v.ID || !bytes.Equal(key, v.readerKey) {
+			continue
+		}
+		parent := h.live[v.parent]
+		if parent != nil && v.issuerPin != "" && h.ProjectPin(parent.Peer) == v.issuerPin {
+			return v.Peer
+		}
+	}
+	return ""
 }

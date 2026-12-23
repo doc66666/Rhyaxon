@@ -18,7 +18,11 @@ func (n *Node) trackSession(sess *Session) error {
 	n.sessionsMu.Lock()
 	defer n.sessionsMu.Unlock()
 	p, ok := n.trust.get(sess.PeerNode())
-	if !ok || !bytes.Equal(p.PublicKey, sess.peer.PublicKey) || !p.PairedAt.Equal(sess.peer.PairedAt) {
+	if sess.readOnly {
+		if !n.AllowsProjectEdge(sess.peer.Node, sess.peer.PublicKey) {
+			return c.ErrDenied
+		}
+	} else if !ok || !bytes.Equal(p.PublicKey, sess.peer.PublicKey) || !p.PairedAt.Equal(sess.peer.PairedAt) {
 		return fmt.Errorf("%w: pairing changed during handshake", c.ErrDenied)
 	}
 	n.sessions[sess] = struct{}{}

@@ -34,6 +34,15 @@ func Labels(tags []string) ([]string, error) {
 func (h *Host) Publish(ctx context.Context, peer string, tags []string) (Share, error) {
 	return h.publish(ctx, peer, tags, "profile", false, false, "")
 }
+
+// AllowIntroduction permits a paired neighbor to repeat the node label and
+// matching tags only. It grants neither profile access nor task execution.
+func (h *Host) AllowIntroduction(ctx context.Context, peer string, tags []string) (Share, error) {
+	if len(tags) == 0 || len(tags) > 8 {
+		return Share{}, c.ErrInvalid
+	}
+	return h.publish(ctx, peer, tags, "intro", false, false, "")
+}
 func (h *Host) AllowPlan(ctx context.Context, peer string, tags []string) (Share, error) {
 	if h.OpenText == nil {
 		return Share{}, c.ErrDisabled
@@ -86,7 +95,11 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 		return Share{}, c.ErrDenied
 	}
 	r.Material = material
-	r.PeerReads = direct && kind == "plan" && !project && r.PeerReads
+	execution := kind == "plan" || kind == "swarm"
+	r.PeerReads = direct && execution && !project && r.PeerReads
+	if kind == "swarm" && !r.PeerReads {
+		return Share{}, c.ErrDisabled
+	}
 	r.Tags = tags
 	r.Files = nil
 	available := r.Devices
@@ -97,13 +110,18 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 			return Share{}, c.ErrDenied
 		}
 		d := available[i]
-		if kind == "plan" && (d.ViewOnly || !d.Online || d.Busy) {
+		if execution && (d.ViewOnly || !d.Online || d.Busy) {
 			return Share{}, c.ErrDenied
 		}
-		d.ViewOnly = kind != "plan"
+		d.ViewOnly = !execution
 		r.Devices = append(r.Devices, d)
 	}
 	s := Share{ID: nonce(), Kind: kind, Peer: peer, Expires: time.Now().Add(15 * time.Minute), Profile: &r, Project: project}
+	s.LocalReceipts = kind == "plan" && r.PeerReads
+	if kind == "intro" {
+		s.Tags = tags
+		s.Profile = nil
+	}
 	s.Task = s.ID
 	r.Expires = s.Expires
 	h.mu.Lock()

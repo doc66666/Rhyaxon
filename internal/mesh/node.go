@@ -59,6 +59,10 @@ type Config struct {
 	// paired peer. It should call Session.Accept (usually in a loop) until the
 	// session closes. Nil disables mux connections and rejects their streams.
 	MuxHandler func(*Session)
+	// ProjectReader resolves a temporary reader's authenticated TLS key.
+	// An empty ticket checks admission only. Each RPC checks its own ticket.
+	// No reader is added to the paired directory or admitted to ordinary RPC.
+	ProjectReader func(key []byte, ticket string) string
 	// DiscoveryAddr enables a signed LAN discovery beacon on an IPv4 multicast
 	// group, for example "239.255.42.99:47899". Empty disables discovery and
 	// opens no UDP socket. Discovery only updates already paired peers.
@@ -414,6 +418,13 @@ func (n *Node) serveConn(raw net.Conn) {
 	}
 	peer, ok := n.trust.byKey(pub)
 	if !ok {
+		if n.cfg.ProjectReader != nil && tlsConn.ConnectionState().NegotiatedProtocol == muxProtocol {
+			id := n.cfg.ProjectReader(pub, "")
+			if id != "" && n.AllowsProjectEdge(id, pub) {
+				_ = tlsConn.SetDeadline(time.Time{})
+				n.acceptReader(tlsConn, TrustedPeer{Node: id, Subject: n.cfg.Subject, PublicKey: pub, Audience: "project-read"})
+			}
+		}
 		// A stranger may finish its local view of the handshake, but it gets
 		// no reply and no access to dispatch, executor, or directory state.
 		return

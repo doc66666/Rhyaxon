@@ -247,7 +247,14 @@ func (s *Session) serveRPC(ctx context.Context, in, out *Stream) {
 		out.Reset("invalid")
 		return
 	}
-	reply := s.node.dispatch(ctx, s.peer, f)
+	var reply wireReply
+	if s.readOnly && (f.Kind != kindSend || f.Request == nil || f.Request.Capability != "project.chunk" ||
+		f.Request.GrantRef == "" || s.node.cfg.ProjectReader == nil ||
+		s.node.cfg.ProjectReader(s.peer.PublicKey, f.Request.GrantRef) != s.peer.Node) {
+		reply = wireReply{Version: uint32(c.Version), RPCID: f.RPCID, Error: errorCode(c.ErrDenied)}
+	} else {
+		reply = s.node.dispatch(ctx, s.peer, f)
+	}
 	if s.node.cfg.ReplyFault != nil && s.node.cfg.ReplyFault(f.Kind) != nil {
 		out.Reset("unknown")
 		return

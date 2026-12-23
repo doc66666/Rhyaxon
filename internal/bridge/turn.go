@@ -27,38 +27,41 @@ type PlanGuide struct {
 }
 
 type TextWork struct {
-	Reads       map[string]EvidenceRead `json:"reads,omitempty"`
-	LeaseUntil  int64                   `json:"leaseUntil,omitempty"`
-	Consumers   map[string]string       `json:"consumers,omitempty"`
-	Cache       *ProjectCache           `json:"-"`
-	Index       *ProjectIndex           `json:"index,omitempty"`
-	Files       []string                `json:"files,omitempty"`
-	Revision    uint64                  `json:"revision"`
-	Project     bool                    `json:"project,omitempty"`
-	Source      *Share                  `json:"source,omitempty"`
-	Changes     []string                `json:"changes,omitempty"`
-	Instruction string                  `json:"instruction"`
-	Inputs      map[string]string       `json:"inputs,omitempty"`
-	Requires    c.Needs                 `json:"requires,omitempty"`
-	Feedback    string                  `json:"feedback,omitempty"`
+	Local       map[string]LocalEvidence `json:"local,omitempty"`
+	Swarm       *SwarmTurn               `json:"swarm,omitempty"`
+	Reads       map[string]EvidenceRead  `json:"reads,omitempty"`
+	LeaseUntil  int64                    `json:"leaseUntil,omitempty"`
+	Consumers   map[string]string        `json:"consumers,omitempty"`
+	Cache       *ProjectCache            `json:"-"`
+	Index       *ProjectIndex            `json:"index,omitempty"`
+	Files       []string                 `json:"files,omitempty"`
+	Revision    uint64                   `json:"revision"`
+	Project     bool                     `json:"project,omitempty"`
+	Source      *Share                   `json:"source,omitempty"`
+	Changes     []string                 `json:"changes,omitempty"`
+	Instruction string                   `json:"instruction"`
+	Inputs      map[string]string        `json:"inputs,omitempty"`
+	Requires    c.Needs                  `json:"requires,omitempty"`
+	Feedback    string                   `json:"feedback,omitempty"`
 }
 type WorkResult struct {
 	Revision uint64 `json:"revision"`
 	Output   *Share `json:"output,omitempty"`
 }
 type turn struct {
-	device   string
-	evidence bool
-	attempt  string
-	lease    time.Time
-	timer    *time.Timer
-	revision uint64
-	file     string
-	step     string
-	author   c.Principal
-	digest   string
-	cancel   context.CancelFunc
-	receipt  c.Receipt
+	swarmWorker bool
+	device      string
+	evidence    bool
+	attempt     string
+	lease       time.Time
+	timer       *time.Timer
+	revision    uint64
+	file        string
+	step        string
+	author      c.Principal
+	digest      string
+	cancel      context.CancelFunc
+	receipt     c.Receipt
 }
 
 // Called under the same lock as acceptance and completion.
@@ -96,7 +99,7 @@ func (h *Host) lookupTurn(ctx context.Context, p c.Principal, op c.Operation) (c
 	defer h.mu.Unlock()
 	h.prune()
 	for _, v := range h.live {
-		if v.Kind == "plan" && v.bound == p.TaskID && v.Peer == p.Node {
+		if (v.Kind == "plan" || v.Kind == "swarm") && v.bound == p.TaskID && v.Peer == p.Node {
 			if t := v.turns[op.OperationID]; t != nil && t.author == p {
 				t.checkLease()
 				return t.receipt, nil
@@ -141,7 +144,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	defer h.mu.Unlock()
 	h.prune()
 	v := h.live[r.GrantRef]
-	if v == nil || v.Kind != "plan" || v.Peer != p.Node || v.Project != work.Project || v.Profile == nil || v.bound != "" && v.bound != p.TaskID {
+	if v == nil || !h.validSwarmTurn(v, r, work) || v.Peer != p.Node || v.Project != work.Project || v.Profile == nil || v.bound != "" && v.bound != p.TaskID {
 		return c.Receipt{}, c.ErrDenied
 	}
 	if len(work.Reads) > 0 && !v.Profile.PeerReads {
@@ -155,6 +158,22 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 			old.checkLease()
 			return old.receipt, nil
 		}
+	}
+	if len(work.Local) > 0 && !v.resolveLocal(p, r.StepID, &work) {
+		return c.Receipt{}, c.ErrDenied
+	}
+	if work.Swarm != nil {
+		for _, old := range v.turns {
+			if old.step == r.StepID {
+				return c.Receipt{}, c.ErrConflict
+			}
+		}
+		if !v.localInputs(r.StepID, &work) {
+			return c.Receipt{}, c.ErrDenied
+		}
+		work.Swarm.Ticket = ""
+		work.Swarm.Self = h.Node
+		work.Swarm.Roles = v.Profile.Tags
 	}
 	if len(v.turns) >= 16 {
 		return c.Receipt{}, c.ErrDenied
@@ -171,6 +190,18 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	if profile.Material != v.Profile.Material {
 		profile.Material = ""
 	}
+	if work.Swarm != nil {
+		work.Swarm.Material = ""
+		work.Swarm.Samples = nil
+		if work.Swarm.Kind == "worker" {
+			work.Swarm.Material = profile.Material
+			for _, d := range profile.Devices {
+				if d.Sample != "" && d.Online && !d.Busy && !d.ViewOnly {
+					work.Swarm.Samples = append(work.Swarm.Samples, d.Sample)
+				}
+			}
+		}
+	}
 	if work.Project && work.Requires.Evidence() {
 		return c.Receipt{}, c.ErrDenied
 	}
@@ -184,7 +215,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	// the running turn. Never infer cancellation from a lost reply.
 	run, cancel := context.WithDeadline(context.Background(), minTime(v.Expires, r.ExpiresAt))
 	initial := c.Receipt{Operation: r.Operation(), TaskID: p.TaskID, Status: c.Accepted}
-	t := &turn{device: DeviceRef(profile.Devices, work.Requires, time.Now()), evidence: v.Profile.PeerReads, author: p, digest: digest, cancel: cancel, receipt: initial, step: r.StepID, revision: r.PlanVersion}
+	t := &turn{swarmWorker: work.Swarm != nil && work.Swarm.Kind == "worker", device: DeviceRef(profile.Devices, work.Requires, time.Now()), evidence: v.Profile.PeerReads, author: p, digest: digest, cancel: cancel, receipt: initial, step: r.StepID, revision: r.PlanVersion}
 	if work.LeaseUntil != 0 {
 		t.attempt = r.AttemptID
 		if !h.armLease(t, time.UnixMilli(work.LeaseUntil)) {
@@ -200,7 +231,8 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		work.Requires.Devices = []string{t.device}
 		work.Requires.Sample = ""
 	}
-	worker, existing := v.workers[r.StepID]
+	lane := v.laneKey(r.StepID)
+	worker, existing := v.workers[lane]
 	if !existing {
 		worker = h.OpenText()
 	}
@@ -272,7 +304,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		v.turns = map[string]*turn{}
 		v.workers = map[string]TextWorker{}
 	}
-	v.workers[r.StepID] = worker
+	v.workers[lane] = worker
 	v.bound = p.TaskID
 	v.turns[r.OperationID] = t
 	return initial, nil
@@ -289,7 +321,7 @@ func (h *Host) guideTurn(p c.Principal, r c.Request) (c.Receipt, error) {
 	defer h.mu.Unlock()
 	h.prune()
 	v := h.live[r.GrantRef]
-	if v == nil || v.Kind != "plan" || v.Peer != p.Node || v.bound != p.TaskID {
+	if v == nil || (v.Kind != "plan" && v.Kind != "swarm") || v.Peer != p.Node || v.bound != p.TaskID {
 		return c.Receipt{}, c.ErrDenied
 	}
 	target := v.turns[g.Operation]
@@ -307,7 +339,7 @@ func (h *Host) guideTurn(p c.Principal, r c.Request) (c.Receipt, error) {
 	if target.receipt.Status != c.Accepted || len(v.turns) >= 16 || g.Revision <= target.revision {
 		return c.Receipt{}, c.ErrConflict
 	}
-	if err := v.workers[target.step].Guide(g.Text); err != nil {
+	if err := v.workers[v.laneKey(target.step)].Guide(g.Text); err != nil {
 		return c.Receipt{}, err
 	}
 	target.revision = g.Revision

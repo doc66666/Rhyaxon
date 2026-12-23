@@ -36,6 +36,7 @@ type Session struct {
 	peer      TrustedPeer
 	localNode string
 	server    bool
+	readOnly  bool
 	ctx       context.Context
 	cancel    context.CancelFunc
 
