@@ -36,25 +36,16 @@ type relayAnswer struct {
 	Matches []suggestion
 }
 
-func coversTags(have, want []string) bool {
-	for _, v := range want {
-		if !slices.Contains(have, v) {
-			return false
-		}
-	}
-	return true
-}
-
 func matchGrant(peer localPeer, q searchSpec) (bridge.Share, bool) {
 	for _, g := range peer.Shares {
-		if g.Kind == "intro" && q.Kind == "intro" && coversTags(g.Tags, q.Tags) {
+		if g.Kind == "intro" && q.Kind == "intro" && bridge.HasLabels(g.Tags, q.Tags) {
 			return g, true
 		}
 		want := q.Kind
 		if want == "project" {
 			want = "plan"
 		}
-		if g.Kind == want && g.Project == (q.Kind == "project") && g.ID != "" && g.BoundTask == "" && g.Profile != nil && g.Profile.Slots > 0 && coversTags(g.Profile.Tags, q.Tags) {
+		if g.Kind == want && g.Project == (q.Kind == "project") && g.ID != "" && g.BoundTask == "" && g.Profile != nil && g.Profile.Slots > 0 && bridge.HasCapabilities(*g.Profile, q.Tags) {
 			return g, true
 		}
 	}
@@ -65,18 +56,20 @@ func matchGrant(peer localPeer, q searchSpec) (bridge.Share, bool) {
 // number of unobserved peers. No dialing just to score or sort neighbors.
 func (l *meshLink) priority(q searchSpec) []localPeer {
 	peers := l.localPeers().Peers
-	var first, other []localPeer
+	var first, warm, other []localPeer
 	for _, peer := range peers {
-		if peer.Tier == "cooldown" {
+		if peer.Tier == "cooldown" || q.automatic && peer.Subject != l.station.host.Owner {
 			continue
 		}
 		if _, ok := matchGrant(peer, q); ok {
 			first = append(first, peer)
+		} else if q.Kind == "intro" && (peer.Online || peer.Connected) {
+			warm = append(warm, peer)
 		} else {
 			other = append(other, peer)
 		}
 	}
-	return append(first, other...)
+	return append(append(first, warm...), other...)
 }
 
 func (l *meshLink) lookup(ctx context.Context, q searchSpec) (discoveryResult, error) {
@@ -85,6 +78,7 @@ func (l *meshLink) lookup(ctx context.Context, q searchSpec) (discoveryResult, e
 	if err != nil || !slices.Contains([]string{"profile", "plan", "project", "swarm"}, q.Kind) || q.Limit < 0 || q.Limit > maxHints || !q.localOnly && (len(tags) == 0 || len(tags) > 8) {
 		return out, c.ErrInvalid
 	}
+	tags = bridge.SearchLabels(tags)
 	q.Tags = tags
 	if q.Limit == 0 {
 		q.Limit = 1
@@ -95,6 +89,9 @@ func (l *meshLink) lookup(ctx context.Context, q searchSpec) (discoveryResult, e
 	budget := min(maxHints, l.pool.policy.low+1)
 	for _, peer := range direct {
 		if _, ok := matchGrant(peer, q); !ok {
+			if q.automatic && !q.localOnly {
+				break // Ask neighbors before probing unobserved paired devices.
+			}
 			// A limit is a ceiling, not a reason to probe unrelated devices.
 			if len(out.Hints) > 0 && !q.localOnly {
 				break
@@ -102,6 +99,14 @@ func (l *meshLink) lookup(ctx context.Context, q searchSpec) (discoveryResult, e
 			if peer.Online && len(peer.Shares) > 0 && !q.localOnly {
 				continue
 			}
+		}
+		if q.automatic && !q.localOnly {
+			// Only a hint. The coordinator checks the issuer before planning.
+			out.Hints = append(out.Hints, discoveryHint{peer.Node, "observed", time.Now().Add(directoryTTL).UnixMilli()})
+			if len(out.Hints) == q.Limit {
+				break
+			}
+			continue
 		}
 		if budget == 0 {
 			break
@@ -187,7 +192,10 @@ func (l *meshLink) introduce(ctx context.Context, from string, q relayQuery) (re
 	p.mu.Unlock()
 	h := l.station.host
 	for _, g := range h.List(from) {
-		if g.Kind == "intro" && g.Expires.After(now) && coversTags(g.Tags, q.Tags) {
+		if g.Kind == "intro" && g.Expires.After(now) && bridge.HasLabels(g.Tags, q.Tags) {
+			p.mu.Lock()
+			p.stats.Introductions++
+			p.mu.Unlock()
 			return relayAnswer{Status: "found", Matches: []suggestion{{h.Node, min(g.Expires.UnixMilli(), now.Add(directoryTTL).UnixMilli())}}}, nil
 		}
 	}
@@ -207,6 +215,12 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 		if peer.Subject != h.Owner || seen[peer.Node] {
 			continue
 		}
+		// A fresh unrelated introduction cannot resolve this last hop.
+		if q.Hops == 1 && peer.Online && slices.ContainsFunc(peer.Shares, func(g bridge.Share) bool { return g.Kind == "intro" }) {
+			if _, ok := matchGrant(peer, searchSpec{Kind: "intro", Tags: q.Tags}); !ok {
+				continue
+			}
+		}
 		if n == relayFanout {
 			break
 		}
@@ -218,6 +232,12 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 		}
 		call, cancel := context.WithTimeout(ctx, min(remain, time.Duration(q.Hops)*700*time.Millisecond))
 		var ans relayAnswer
+		l.pool.mu.Lock()
+		l.pool.stats.FindQueries++
+		if from != "" {
+			l.pool.stats.RelayedQueries++
+		}
+		l.pool.mu.Unlock()
 		err := l.control(call, peer.Node, "directory.find", q, &ans)
 		cancel()
 		if err != nil {

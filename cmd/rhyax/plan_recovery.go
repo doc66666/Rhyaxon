@@ -20,8 +20,9 @@ var errCheckpoint = errors.New("无法保存恢复记录，已停止新派发")
 // A saved operation is a query ticket, never an outbox. Do not store the
 // original arguments, temporary transfer grant or the model transcript.
 type continuation struct {
-	Discover            bool         `json:"discover,omitempty"`
-	Swarm               *swarmLedger `json:"swarm,omitempty"`
+	Profiles            map[string]planningProfile `json:"profiles,omitempty"`
+	Discover            bool                       `json:"discover,omitempty"`
+	Swarm               *swarmLedger               `json:"swarm,omitempty"`
 	Edit                *recordedEdit
 	Seen                map[string]bridge.PlanEdit
 	Until               time.Time

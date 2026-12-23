@@ -38,6 +38,7 @@ func (s *station) planGraph(id string) (json.RawMessage, error) {
 	}
 	p := v.snapshot()
 	p.Folder, p.Answer, p.Resumable = "", "", false
+	p.Assignments = nil
 	p.Checks, p.Events = nil, nil
 	for i := range p.Steps {
 		p.Steps[i].Requires = nil

@@ -58,6 +58,20 @@ func clonePublic(pub ed25519.PublicKey) ed25519.PublicKey {
 	return append(ed25519.PublicKey(nil), pub...)
 }
 
+// SavedNode returns the verified public name without creating an identity.
+func SavedNode(dir string) (string, error) {
+	if _, err := os.Stat(filepath.Join(dir, "identity.json")); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	id, err := loadOrCreateIdentity(dir, "", "")
+	if err != nil {
+		return "", err
+	}
+	return id.Node, nil
+}
+
 func loadOrCreateIdentity(dir, node, subject string) (*Identity, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("%w: state directory is required", c.ErrInvalid)

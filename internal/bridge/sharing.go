@@ -73,12 +73,14 @@ type Host struct {
 	ChangePlan   func(context.Context, string, string, PlanEdit, func() bool) error
 	OpenText     func() TextWorker
 	Profile      func() c.Resources
-	Node         string
-	Owner        string
-	Store        c.FlowStore
-	Inbox        *Inbox
-	mu           sync.Mutex
-	live         map[string]*live
+	// The actual host inventory is independent of the editable public card.
+	Inventory func() []string
+	Node      string
+	Owner     string
+	Store     c.FlowStore
+	Inbox     *Inbox
+	mu        sync.Mutex
+	live      map[string]*live
 }
 
 func (h *Host) OwnerFor(task string) c.Principal {
@@ -212,11 +214,14 @@ func (h *Host) listShares(peer, projectTask string) []Share {
 			}
 			if s.Profile != nil {
 				r := *s.Profile
+				r.Tags = slices.Clone(r.Tags)
+				r.Tools = h.approvedTools(s.Profile)
 				r.Slots = current.Slots
 				if r.Material != current.Material {
 					r.Material = ""
 				}
 				r.Devices = refreshedDevices(r.Devices, current.Devices)
+				r.CapabilityIDs = CapabilityIDs(r)
 				s.Profile = &r
 			}
 			out = append(out, s)

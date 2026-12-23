@@ -202,6 +202,15 @@ func checkInvitationTime(now, issued, expires time.Time, skew time.Duration) err
 	return nil
 }
 
+// CheckInvitation verifies an invitation before the first local identity
+// is created. AcceptInvitation repeats the checks before storing a pin.
+func CheckInvitation(inv Invitation, now time.Time) error {
+	if err := validateInvitation(inv); err != nil {
+		return err
+	}
+	return checkInvitationTime(now.UTC(), inv.IssuedAt, inv.ExpiresAt, defaultClockSkew)
+}
+
 // CreateInvitation creates a signed, one-to-one pairing invitation. ttl <= 0
 // uses five minutes; the maximum lifetime is 24 hours.
 func (n *Node) CreateInvitation(ttl time.Duration, joinerAudience string) (*Invitation, error) {
@@ -325,6 +334,12 @@ func (n *Node) AcceptInvitation(inv *Invitation, opts AcceptOptions) (*Acceptanc
 // accepter using the audience fixed in that invitation. Replays fail because
 // the pending invitation is removed after the trust record is saved.
 func (n *Node) CompleteInvitation(acc *Acceptance) (TrustedPeer, error) {
+	return n.CompletePair(acc, nil)
+}
+
+// CompletePair checks the application scope against the signed joiner
+// identity before committing the pairing.
+func (n *Node) CompletePair(acc *Acceptance, allow func(audience, node, subject string) bool) (TrustedPeer, error) {
 	if acc == nil {
 		return TrustedPeer{}, fmt.Errorf("%w: missing acceptance", c.ErrInvalid)
 	}
@@ -343,6 +358,9 @@ func (n *Node) CompleteInvitation(acc *Acceptance) (TrustedPeer, error) {
 	}
 	if err := validateAcceptance(*acc, inv); err != nil {
 		return TrustedPeer{}, err
+	}
+	if allow != nil && !allow(inv.JoinerAudience, acc.Accepter.Node, acc.Accepter.Subject) {
+		return TrustedPeer{}, c.ErrDenied
 	}
 	if acc.Accepter.Node == n.identity.Node || bytes.Equal(acc.Accepter.PublicKey, n.identity.PublicKey) {
 		return TrustedPeer{}, fmt.Errorf("%w: cannot pair a node with itself", c.ErrInvalid)

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>连接我的设备 · 潮生</title>
+  <link rel="stylesheet" href="/station.css">
+  <script src="/enroll.js" defer></script>
+</head>
+<body class="enrollment">
+  <main>
+    <header><img src="/beacons.svg" alt="" width="48"> Rhyaxon · 潮生</header>
+    <h1>连接我的设备</h1>
+    <p>每台设备都拥有独立身份。加入子网后，你可以查看检测结果，补充这台设备适合承担的工作。</p>
+    <section id="choices">
+      <button id="create" type="button">首台设备 · 创建我的子网</button>
+      <h2>已有其他设备</h2>
+      <label for="invitation">在自己的已入网设备上打开「配对设备」，选择「添加我的设备」，在下方粘贴邀请。</label>
+      <textarea id="invitation" spellcheck="false" placeholder="粘贴 5 分钟内有效的设备邀请"></textarea>
+      <button id="join" type="button">加入已有子网</button>
+    </section>
+    <section id="reply" hidden>
+      <h2>还差一步</h2>
+      <p>将下面的回执复制到邀请设备，选择「完成配对」。两端确认后即可按需授权。</p>
+      <textarea readonly aria-label="配对回执" id="receipt"></textarea>
+      <button id="copy">复制回执</button>
+      <button id="enter">查看本机档案</button>
+    </section>
+    <p id="status" role="status"></p>
+  </main>
+</body>
+</html>

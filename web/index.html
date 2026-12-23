@@ -180,10 +180,32 @@
       <section id="deviceBoard" hidden>
         <p id="connectHint"></p>
         <div id="localResources"></div>
+        <details id="myCard" hidden>
+          <summary id="myCardTitle">本机身份与能力</summary>
+          <p id="cardIdentity"></p>
+          <p id="cardFacts"></p>
+          <fieldset id="cardEditor" disabled>
+            <div class="cardFields">
+              <label>设备名称<input id="cardName" maxlength="48" placeholder="例如 剪辑工作站"></label>
+              <label>主要角色<input id="cardRole" maxlength="48" placeholder="例如 视频制作"></label>
+            </div>
+            <label>能力标签<input id="cardTags" placeholder="用空格或逗号分隔"></label>
+            <label>分工说明<textarea id="cardDescription" maxlength="240" placeholder="适合处理哪些工作，有哪些使用偏好？"></textarea></label>
+            <fieldset><legend>可列入档案的工具</legend><div id="cardTools"></div></fieldset>
+            <p>扫描仅检查已知工具、系统和已登记资源。共享时对方和参与分工的模型可见名称、角色、说明与选中工具。文件、资料和外设需另行授权。</p>
+            <div class="row"><button id="suggestCard">生成分工建议</button><button id="scanCard">重新扫描</button><button id="resetCard">还原草稿</button><button id="saveCard">确认并保存</button></div>
+            <div id="cardProposal" hidden>
+              <strong id="cardProposalRole"></strong>
+              <p id="cardProposalText"></p><p id="cardProposalTags"></p>
+              <div class="row"><button id="applyProposal">填入草稿</button><button id="dismissProposal">保留原稿</button></div>
+            </div>
+          </fieldset>
+          <p id="cardStatus" role="status">正在读取本机档案…</p>
+        </details>
         <details id="pair"><summary>配对设备</summary>
           <p>只与已核对身份的设备交换配对信息。邀请在 5 分钟后过期。</p>
           <textarea id="pairData" spellcheck="false" placeholder="在对端粘贴邀请并接受，再将返回凭据粘回发起端"></textarea>
-          <div class="row"><button id="invite">创建邀请</button><button id="accept">接受邀请</button><button id="complete">完成配对</button></div>
+          <div class="row"><button id="inviteOwn" hidden>添加我的设备</button><button id="invite">创建邀请</button><button id="accept">接受邀请</button><button id="complete">完成配对</button></div>
         </details>
         <div id="peers"></div>
         <details id="planBoard" hidden>
@@ -191,6 +213,7 @@
           <p id="planHint">选择已授权的设备。补充要求会同步到依赖该步骤的后续工作。</p>
           <label><input id="planSwarm" type="checkbox"> 蜂群协作 · 试用</label>
           <label><input id="planProject" type="checkbox"> Node.js 工程协作</label>
+          <label id="findOption"><input id="findByGoal" type="checkbox"> 让司南根据需求查找我的设备</label>
           <label id="poolOption" hidden><input id="projectPool" type="checkbox"> 让司南从本用户已授权的工程设备中按需选择，允许依赖设备临时直连和失联接管</label>
           <small id="projectHint" hidden>依赖文件按需读取，设备间优先直传。沙箱验收通过后，成果写入工作区的新目录。</small>
           <div class="row"><input id="discoverTags" placeholder="能力标签，如 财务" aria-label="查找协作能力"><button id="discover">按需查找</button></div>

@@ -184,12 +184,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 			return c.Receipt{}, c.ErrConflict
 		}
 	}
-	profile.Expires = v.Expires
-	profile.Tags = v.Profile.Tags
-	profile.Devices = refreshedDevices(v.Profile.Devices, profile.Devices)
-	if profile.Material != v.Profile.Material {
-		profile.Material = ""
-	}
+	profile = h.admissionProfile(v, profile)
 	if work.Swarm != nil {
 		work.Swarm.Material = ""
 		work.Swarm.Samples = nil

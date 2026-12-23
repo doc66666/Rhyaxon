@@ -38,7 +38,7 @@ func run() error {
 	dir := flag.String("workspace", ".", "local tool root")
 	llama := flag.String("llama", "", "llama-server executable")
 	gguf := flag.String("gguf", "", "local GGUF file")
-	node := flag.String("node", "", "optional P2 identity e.g. lab/pc")
+	node := flag.String("node", "", "auto for subnet setup, or an existing alias such as lab/pc")
 	guides := flag.String("guides", "", "optional local guide manifest (JSON, owner read only)")
 	listen := flag.String("mesh-listen", "127.0.0.1:0", "paired mesh TCP endpoint (loopback by default)")
 	discovery := flag.String("mesh-discovery", "", "optional IPv4 multicast group:port for paired address changes")
@@ -107,29 +107,55 @@ func run() error {
 		return err
 	}
 	defer stopNotices()
-	station := localStation(e, *node)
-	if err = station.lesson.open(*db + ".lab07.json"); err != nil {
+	boot := &stationBoot{dir: *db + ".network"}
+	boot.open = func(id string, invitation json.RawMessage) (http.Handler, any, func(), error) {
+		station := localStation(e, id)
+		if err := station.lesson.open(*db + ".lab07.json"); err != nil {
+			return nil, nil, nil, err
+		}
+		station.discoveryAddr, station.discoveryInterface = *discovery, *discoveryInterface
+		unmount := func() {}
+		if *guides != "" {
+			stop, err := station.mountGuides(ctx, *guides)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("load approved guides: %w", err)
+			}
+			unmount = stop
+		}
+		var reply any
+		if id != "" {
+			if err := station.connect(boot.dir, *listen); err != nil {
+				unmount()
+				return nil, nil, nil, err
+			}
+			if len(invitation) > 0 {
+				acc, err := station.action(ctx, request{Op: "accept", Payload: invitation})
+				if err != nil {
+					station.link.Close()
+					unmount()
+					return nil, nil, nil, err
+				}
+				reply = acc
+			}
+		}
+		watchCtx, done := context.WithCancel(ctx)
+		go station.peripherals.watch(watchCtx)
+		if id != "" {
+			go station.watch(watchCtx)
+		}
+		return station.handler(e, addr), reply, func() {
+			done()
+			if station.link != nil {
+				station.link.Close()
+			}
+			unmount()
+		}, nil
+	}
+	if err := boot.start(*node); err != nil {
 		return err
 	}
-	go station.peripherals.watch(ctx)
-	station.discoveryAddr, station.discoveryInterface = *discovery, *discoveryInterface
-	if *guides != "" {
-		unmount, err := station.mountGuides(ctx, *guides)
-		if err != nil {
-			return fmt.Errorf("load approved guides: %w", err)
-		}
-		defer unmount()
-	}
-	if *node != "" {
-		if err = station.connect(*db+".network", *listen); err != nil {
-			return err
-		}
-		defer station.link.Close()
-		watchCtx, done := context.WithCancel(ctx)
-		defer done()
-		go station.watch(watchCtx)
-	}
-	srv := http.Server{Handler: station.handler(e, addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	defer boot.close()
+	srv := http.Server{Handler: localOnly(addr, boot), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	log.Printf("Rhyaxon · 潮生  http://%s  ·  %s", addr, name)
 	err = srv.Serve(l)
@@ -265,6 +291,10 @@ func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 			}
 		}
 	})
+	return localOnly(addr, mux)
+}
+
+func localOnly(addr string, mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if r.Host != addr || origin != "" && origin != "http://"+addr || r.Header.Get("Sec-Fetch-Site") == "cross-site" {

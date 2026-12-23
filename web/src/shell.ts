@@ -68,7 +68,12 @@ export function createShell(actions: {
   const screenDialog = el("bigScreen") as HTMLDialogElement
   const showPeer = () => (room.kind === "local" ? "" : room.peer)
   const localName = () => stationView().device?.node || "local"
-  const label = (node: string) => (node === "local" ? "本机" : nickname(node))
+  const label = (node: string) => {
+    if (node === "local") return "本机"
+    const name = node === localName() ? stationView().device?.resources.displayName :
+      offers().find(o => o.peer === node && o.share.profile?.displayName && !o.share.boundTask)?.share.profile?.displayName
+    return name || (/^u-[a-f0-9]{32}\/d-[a-f0-9]{32}$/.test(node) ? "设备 " + node.slice(-6) : nickname(node))
+  }
   const own = (p: Peer) => !!p.subject && p.subject === stationView().device?.resources.subject
   const available = (x: string) => stationView().peers.find((p) => p.node === x)
   const allowedPeers = (group: string) =>

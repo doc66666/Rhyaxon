@@ -62,6 +62,11 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	}
 	l.Node = n
 	s.fingerprint = n.LocalFingerprint()
+	if err = s.openCard(dir); err != nil {
+		pool.close()
+		_ = n.Close()
+		return err
+	}
 	if err = n.Start(); err != nil {
 		pool.close()
 		n.Close()
@@ -108,7 +113,22 @@ func (l *meshLink) Identity(id string) (c.Principal, bool) {
 	return c.Principal{}, false
 }
 func (l *meshLink) Pair(op string, b json.RawMessage) (any, error) {
+	owner := l.station.host.Owner
+	allowed := func(audience, node, subject string) bool {
+		if !strings.HasPrefix(node, subject+"/") || strings.Contains(subject, "/") {
+			return false
+		}
+		if audience == "own-device" {
+			return managedOwner(owner) && owner == subject && validManagedNode(node, subject)
+		}
+		return audience == "member" && (!managedOwner(owner) || owner != subject)
+	}
 	switch op {
+	case "inviteOwn":
+		if !managedOwner(owner) {
+			return nil, c.ErrInvalid
+		}
+		return l.CreateInvitation(5*time.Minute, "own-device")
 	case "invite":
 		return l.CreateInvitation(5*time.Minute, "member")
 	case "accept":
@@ -116,13 +136,16 @@ func (l *meshLink) Pair(op string, b json.RawMessage) (any, error) {
 		if json.Unmarshal(b, &inv) != nil {
 			return nil, c.ErrInvalid
 		}
-		return l.AcceptInvitation(&inv, mesh.AcceptOptions{InviterAudience: "member"})
+		if !allowed(inv.JoinerAudience, inv.Inviter.Node, inv.Inviter.Subject) {
+			return nil, c.ErrDenied
+		}
+		return l.AcceptInvitation(&inv, mesh.AcceptOptions{InviterAudience: inv.JoinerAudience})
 	case "complete":
 		var acc mesh.Acceptance
 		if json.Unmarshal(b, &acc) != nil {
 			return nil, c.ErrInvalid
 		}
-		peer, err := l.CompleteInvitation(&acc)
+		peer, err := l.CompletePair(&acc, allowed)
 		return peer.Node, err
 	}
 	return nil, c.ErrInvalid

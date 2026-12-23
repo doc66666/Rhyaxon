@@ -1,3 +1,28 @@
+.enrollment {
+  margin: 0;
+  background: #0b0c0e;
+  color: #eceef0;
+  font: 15px/1.65 system-ui, sans-serif;
+  color-scheme: dark;
+}
+.enrollment main { max-width: 530px; margin: 9vh auto; padding: 24px; }
+.enrollment header { display: flex; align-items: center; gap: 14px; letter-spacing: .08em; }
+.enrollment h1 { margin: 42px 0 12px; font-size: 30px; }
+.enrollment h2 { font-size: 16px; margin: 36px 0 10px; padding-top: 24px; border-top: 1px solid #303236; }
+.enrollment p, .enrollment label { color: #abb2be; overflow-wrap: anywhere; }
+.enrollment textarea { display: block; width: 100%; box-sizing: border-box; margin: 16px 0; height: 104px; padding: 12px; border-radius: 9px; background: #131518; color: #dedfe4; border: 1px solid #35383d; }
+.enrollment button { padding: 10px 18px; border: 1px solid #383b41; border-radius: 8px; background: #1b1e22; font: inherit; cursor: pointer; }
+.enrollment button:hover { background: #292d33; }
+.enrollment #create, #station #saveCard { background: #e4e7ec; color: #121417; }
+#station #cardIdentity { overflow-wrap: anywhere; white-space: pre-line; font-variant-numeric: tabular-nums; }
+#station .cardFields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+#station #myCard label { display: block; }
+#station #myCard input:not([type=checkbox]), #station #myCard textarea { width: 100%; box-sizing: border-box; margin: 6px 0 12px; }
+#station #myCard fieldset { margin: 0; border: 1px solid #34373b; border-radius: 9px; }
+#station #myCard #cardEditor { padding: 0; border: 0; min-width: 0; }
+#station #cardProposal { border-left: 2px solid #647382; padding: 4px 12px; margin: 14px 0; overflow-wrap: anywhere; }
+#station #cardTools { display: flex; gap: 6px 16px; flex-wrap: wrap; }
+#station #cardTools label { display: inline-flex; align-items: center; }
 #labPanel #labCSV {
   overflow: auto;
   padding: 10px 14px;
