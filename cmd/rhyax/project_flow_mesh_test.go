@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -218,8 +219,9 @@ func (l *meteredLink) Send(ctx context.Context, p c.Principal, r c.Request) (c.R
 }
 
 func TestSelectivePeerRead(t *testing.T) {
-	for _, mode := range []string{"direct", "fallback", "blocked"} {
-		drop := mode == "fallback"
+	for _, mode := range []string{"direct", "fallback", "blocked", "temporary", "temporary-fallback"} {
+		drop := strings.HasSuffix(mode, "fallback")
+		ephemeral := strings.HasPrefix(mode, "temporary")
 		blocked := mode == "blocked"
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
@@ -287,12 +289,18 @@ func TestSelectivePeerRead(t *testing.T) {
 				grantProject(t, leader, s, name)
 				workers = append(workers, s)
 			}
-			pairPlan(t, workers[0], workers[1])
+			if ephemeral {
+				for _, s := range workers {
+					mustPlan(t, leader.link.refresh(t.Context(), s.host.Node))
+				}
+			} else {
+				pairPlan(t, workers[0], workers[1])
+			}
 			n.attach(leader)
 			for _, s := range workers {
 				n.attach(s)
 			}
-			id, err := leader.startPlan(planInput{Goal: "check", Project: true, Peers: []string{"lab/one", "lab/two"}})
+			id, err := leader.startPlan(planInput{Goal: "check", Project: true, Discover: ephemeral, Peers: []string{"lab/one", "lab/two"}})
 			mustPlan(t, err)
 			v := leader.plans.get(id)
 			defer v.cancel()
@@ -300,6 +308,9 @@ func TestSelectivePeerRead(t *testing.T) {
 			case <-v.done:
 			case <-time.After(40 * time.Second):
 				t.Fatal("timeout")
+			}
+			if ephemeral && !drop && v.snapshot().Phase == "completed" {
+				checkDependencyPool(t, leader, v, workers[0], workers[1])
 			}
 			n.mu.Lock()
 			defer n.mu.Unlock()
@@ -342,7 +353,13 @@ func TestDocumentRepair(t *testing.T) {
 					return `{"steps":[{"id":"docs","node":"lab/docs","check":"describe"},{"id":"code","node":"lab/code","check":"build","depends":["docs"]}]}`, nil
 				}
 				if reviews.Add(1) == 1 {
+					if !strings.Contains(in.Goal, `"unresolvedExamples":{"README.md":["./index.js","./route.js"]}`) {
+						return "", errors.New("missing stale documentation references")
+					}
 					return `{"redo":"docs","feedback":"correct name","docsOnly":true}`, nil
+				}
+				if strings.Contains(in.Goal, "unresolvedExamples") || !strings.Contains(in.Goal, "本轮合并后已实际运行") {
+					return "", errors.New("stale review evidence")
 				}
 				return `{"answer":"ok"}`, nil
 			}), t.TempDir())
@@ -354,7 +371,7 @@ func TestDocumentRepair(t *testing.T) {
 					if role == "docs" {
 						switch docs.Add(1) {
 						case 1:
-							write(1, "README.md", "old")
+							write(1, "README.md", "require('./index.js'); require('./route.js'); require('./index.js'); require('./ok.test.cjs')")
 							return
 						case 3:
 							write(3, "README.md", "new")

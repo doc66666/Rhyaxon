@@ -1,0 +1,175 @@
+//go:build mesh
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/bridge"
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
+)
+
+type projectDirectoryFixture struct {
+	link
+	peers []localPeer
+}
+
+func (d projectDirectoryFixture) localPeers() localNetwork { return localNetwork{Peers: d.peers} }
+
+func TestProjectDiscoverySpecialistBeyondBatch(t *testing.T) {
+	pins, grants := map[string]string{}, map[string]string{}
+	d := projectDirectoryFixture{}
+	for i := 0; i < 12; i++ {
+		id := fmt.Sprintf("lab/node%d", i)
+		pins[id], grants[id] = id, id
+		r := &c.Resources{Slots: 3, Tools: []string{"node"}}
+		if i == 11 {
+			r.Slots = 1
+			r.Tags = []string{"寻路"}
+		}
+		d.peers = append(d.peers, localPeer{VisiblePeer: c.VisiblePeer{Node: id}, Shares: []bridge.Share{{ID: id, Project: true, Profile: r, Expires: time.Now().Add(time.Minute)}}})
+	}
+	s := station{link: d}
+	v := &voyage{recovery: continuation{Grants: grants}, view: planProgress{Goal: "做一个寻路模块"}}
+	got := s.projectShortlist(v, pins, nil, true)
+	if len(got) != planBatchLimit || got["lab/node11"] == "" {
+		t.Fatal(got)
+	}
+}
+
+func TestProjectDiscoveryLoadChange(t *testing.T) {
+	var busy atomic.Bool
+	leader := projectStation(t, "lead", modelFunc(func(_ context.Context, in rhyax.Input) (string, error) {
+		switch in.Role {
+		case "navigator":
+			busy.Store(true)
+			return `{"steps":[{"id":"a","node":"lab/first","check":"build"},{"id":"b","node":"lab/first","check":"test","depends":["a"]}]}`, nil
+		case "reschedule":
+			if !strings.Contains(in.Goal, "lab/second") {
+				return "", errors.New("no spare")
+			}
+			return `{"node":"lab/second","reason":"spare"}`, nil
+		default:
+			return `{"answer":"ok"}`, nil
+		}
+	}), t.TempDir())
+	for _, name := range []string{"first", "second"} {
+		var count atomic.Int32
+		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if count.Add(1) > 1 {
+				replyProjectTool(w, 0, "", nil)
+				return
+			}
+			path, body := "a.js", "module.exports=42"
+			if name == "first" {
+				path, body = "b.test.js", "require('node:test')('b',()=>require('node:assert').equal(require('./a.js'),42))"
+			} else {
+				busy.Store(false)
+			}
+			replyProjectTool(w, 1, "write_file", map[string]string{"path": path, "text": body})
+		}))
+		t.Cleanup(h.Close)
+		m, err := rhyax.NewChatModel(h.URL, "local-test", "fixture")
+		mustPlan(t, err)
+		n := planNode(t, name, m)
+		n.host.Profile = func() c.Resources {
+			r := n.localResources()
+			if name == "first" && busy.Load() {
+				r.Slots = 0
+			}
+			return r
+		}
+		grantProject(t, leader, n, "build")
+		mustPlan(t, leader.link.refresh(t.Context(), n.host.Node))
+	}
+	id, err := leader.startPlan(planInput{Project: true, Discover: true, Goal: "build"})
+	mustPlan(t, err)
+	v := leader.plans.get(id)
+	defer v.cancel()
+	select {
+	case <-v.done:
+	case <-time.After(40 * time.Second):
+		t.Fatal("stalled", v.snapshot())
+	}
+	p := v.snapshot()
+	if p.Phase != "completed" || len(p.Takeovers) != 1 || !p.Takeovers[0].Rebalanced || p.Steps[0].Node != "lab/second" || p.Steps[1].Node != "lab/first" {
+		t.Fatal(p.Phase, p.Events, p.Takeovers)
+	}
+}
+
+func TestProjectBriefConditionalAndRevoke(t *testing.T) {
+	a, b := planNode(t, "sinan", offline{}), planNode(t, "worker", offline{})
+	pairPlan(t, a, b)
+	m := &traffic{start: time.Now()}
+	m.attach(b)
+	cache := &bridge.ProjectCache{}
+	for i, tc := range []struct {
+		goal        string
+		conditional bool
+		bytes       int
+	}{
+		{floodGoal, true, len(floodGoal)}, {floodGoal, true, 0}, {"changed", true, 7}, {"changed", false, 7},
+	} {
+		reader := bridge.ProjectReader{Task: "project", Attempt: string(rune('a' + i)), Peer: b.host.Node}
+		token, err := a.host.ExposeProject(reader, nil, tc.goal)
+		mustPlan(t, err)
+		idx := &bridge.ProjectIndex{Task: reader.Task, Attempt: reader.Attempt, Backup: token, ConditionalGoal: tc.conditional}
+		read := func() (string, error) { return b.projectGoal(t.Context(), a.host.Node, idx, cache) }
+		body, err := read()
+		mustPlan(t, err)
+		if body != tc.goal || m.events[len(m.events)-1].Bytes != tc.bytes {
+			t.Fatal("wrong brief or size", m.events)
+		}
+		idx.Attempt = "stale"
+		if _, err = read(); !errors.Is(err, c.ErrDenied) {
+			t.Fatal("wrong attempt", err)
+		}
+		idx.Attempt = reader.Attempt
+		a.host.Revoke(token)
+		if _, err = read(); !errors.Is(err, c.ErrDenied) {
+			t.Fatal("revoked cache", err)
+		}
+	}
+	t.Log("conditional reads", m.events)
+}
+func TestProjectDiscoveryGrantBoundary(t *testing.T) {
+	a := planNode(t, "boss", offline{})
+	b, d := planNode(t, "builder", offline{}), planNode(t, "editor", offline{})
+	pairPlan(t, a, b)
+	pairPlan(t, a, d)
+	for _, p := range []*station{b, d} {
+		_, err := p.host.AllowProject(t.Context(), a.host.Node, []string{p.host.Node[4:]})
+		mustPlan(t, err)
+		mustPlan(t, a.link.refresh(t.Context(), p.host.Node))
+	}
+	ids, grants, err := a.projectScope([]string{b.host.Node})
+	mustPlan(t, err)
+	if len(ids) != 1 || grants[d.host.Node] != "" {
+		t.Fatal(ids)
+	}
+	pins := map[string]string{b.host.Node: a.link.Pin(b.host.Node), d.host.Node: a.link.Pin(d.host.Node)}
+	v := &voyage{recovery: continuation{Grants: grants}, view: planProgress{ID: "task"}}
+	if len(a.projectShortlist(v, pins, nil, true)) != 1 {
+		t.Fatal("outside scope")
+	}
+	needs := []c.PlanStep{{Requires: &c.Needs{Tags: []string{"editor"}}}}
+	if len(a.projectShortlist(v, pins, needs, false)) != 0 {
+		t.Fatal("ineligible option")
+	}
+	b.host.Revoke(grants[b.host.Node])
+	_, err = b.host.AllowProject(t.Context(), a.host.Node, []string{"builder"})
+	mustPlan(t, err)
+	mustPlan(t, a.link.refresh(t.Context(), b.host.Node))
+	if len(a.projectShortlist(v, pins, nil, true)) != 0 {
+		t.Fatal("reissued grant replaced the original")
+	}
+}

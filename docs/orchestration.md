@@ -2,7 +2,7 @@
 
 [总体架构](architecture.md)　/　[网络](network.md)　/　[运行时与数据](runtime.md)　/　[验收场景](acceptance.md)
 
-> **编排设计目标**　下文用 Boss 描述子网协调职责。现有[司南计划](sinan-plan.md)由每个任务的发起端协调，各计划可以有不同的司南。[蜂群交接](https://github.com/doc66666/Rhyaxon/issues/12)仍待端到端验证。[返回导航](README.md)
+> **编排设计目标**　下文用 Boss 描述子网协调职责。现有[司南计划](sinan-plan.md)由每个任务的发起端协调，各计划可以有不同的司南。[蜂群试用版与展馆实测](sinan-swarm.md)记录了已接通的路径和首次模型试验的阻塞点。[后续设计](https://github.com/doc66666/Rhyaxon/issues/12)包括异常裁决和改派。[返回导航](README.md)
 
 ## 谁可以担任 Boss
 

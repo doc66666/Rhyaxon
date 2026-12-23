@@ -8,6 +8,7 @@
 
 | 需要核对的现象 | 报告 | 原始记录 |
 | --- | --- | --- |
+| 蜂群自主咨询、委托、交接与反复查资料 | [展馆交班 · 试用与离线复现](sinan-swarm.md) | [首次 GPT 请求](sinan-swarm-usage.csv) |
 | 同测点撤权、同版资料接管与追加物流需求 | [模拟冷库签收 · 首轮受阻与修订后冷启动](sinan-dock.md) | [请求](sinan-dock-usage.csv) · [直传](sinan-dock-traffic.csv)（`initial`、`revised`） |
 | 多候选负载变化、重连与旧回执核对 | [16 个候选节点的选择与接管](sinan-dock-competition.md) | [请求](sinan-dock-usage.csv) · [直传](sinan-dock-traffic.csv)（`competition`） |
 | 已完成环节回退、局部重做与交付后续做 | [播客出版与复听 · 11 步任务图](sinan-studio.md) | [请求](sinan-studio-usage.csv) · [传输](sinan-studio-traffic.csv) |

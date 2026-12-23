@@ -22,6 +22,10 @@ import (
 
 func projectStation(t *testing.T, name string, m rhyax.Model, root string) *station {
 	t.Helper()
+	return projectStationAt(t, name, m, root, nil)
+}
+func projectStationAt(t *testing.T, name string, m rhyax.Model, root string, advertise []string) *station {
+	t.Helper()
 	mustPlan(t, os.MkdirAll(root, 0700))
 	w, err := workspace.Open(root)
 	mustPlan(t, err)
@@ -30,7 +34,7 @@ func projectStation(t *testing.T, name string, m rhyax.Model, root string) *stat
 	mustPlan(t, err)
 	t.Cleanup(e.Close)
 	s := localStation(e, "lab/"+name)
-	mustPlan(t, s.connect(t.TempDir(), "127.0.0.1:0"))
+	mustPlan(t, s.listenMesh(t.TempDir(), "127.0.0.1:0", advertise))
 	t.Cleanup(func() { s.link.Close() })
 	return s
 }
