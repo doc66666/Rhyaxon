@@ -84,8 +84,60 @@ func AssessProject(command, out string, code int, err error) ProjectCheck {
 		}
 	}
 	detail := strings.Join(details, "\n")
+	if isTest && counts["fail"] > 1 && len([]rune(detail)) > 1100 {
+		if groups := failureGroups(lines); groups != "" {
+			detail = groups + "\n" + detail
+		}
+	}
 	if detail == "" {
 		detail = out
 	}
 	return ProjectCheck{Kind: kind, Brief: strings.TrimSpace(summary + "\n" + hint + "\n" + shortLog(detail, 1100))}
+}
+
+// A long series of identical assertion failures otherwise crowds every
+// other symptom out of the model's bounded feedback window.
+func failureGroups(lines []string) string {
+	type sample struct{ title, expected, actual, reason string }
+	var cur sample
+	var keys []string
+	titles := map[string]string{}
+	counts := map[string]int{}
+	flush := func() {
+		if cur.title == "" {
+			return
+		}
+		key := cur.reason
+		if cur.expected != "" && cur.actual != "" {
+			key = cur.expected + " / " + cur.actual
+		}
+		if key == "" || key == "error: |-" || key == "error: |" {
+			return
+		}
+		if counts[key] == 0 {
+			keys = append(keys, key)
+			titles[key] = cur.title
+		}
+		counts[key]++
+	}
+	for _, line := range lines {
+		s := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(s, "not ok "):
+			flush()
+			cur = sample{title: shortLog(s, 60)}
+		case strings.HasPrefix(s, "expected: "):
+			cur.expected = shortLog(s, 70)
+		case strings.HasPrefix(s, "actual: "):
+			cur.actual = shortLog(s, 70)
+		case strings.HasPrefix(s, "error: "):
+			cur.reason = shortLog(s, 130)
+		}
+	}
+	flush()
+	var out []string
+	for _, k := range keys[:min(4, len(keys))] {
+		out = append(out, fmt.Sprintf("%d × %s (%s)", counts[k], k, titles[k]))
+	}
+	return shortLog(strings.Join(out, "\n"), 540)
 }

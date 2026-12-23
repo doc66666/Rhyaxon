@@ -125,7 +125,10 @@ func (p *ProjectTurn) invoke(ctx context.Context, call functionCall) (string, er
 		return "", ctx.Err()
 	}
 	p.record = ""
-	var a struct{ Path, Text, Command string }
+	var a struct {
+		Path, Command, Old string
+		Text               *string
+	}
 	if json.Unmarshal([]byte(call.Arguments), &a) != nil {
 		return "", errors.New("无效的工程参数")
 	}
@@ -159,23 +162,35 @@ func (p *ProjectTurn) invoke(ctx context.Context, call functionCall) (string, er
 			return p.fetch(ctx, name)
 		}
 		return text, nil
-	case "write_file":
+	case "edit_file", "write_file":
 		if _, ok := p.upstream[name]; ok {
 			return "", errors.New("依赖为只读，请向司南报告具体差异")
 		}
-		if strings.TrimSpace(a.Text) == "" {
+		if a.Text == nil {
+			return "", errors.New("缺少 text 参数")
+		}
+		text := *a.Text
+		if call.Name == "edit_file" {
+			body, ok := p.Own[name]
+			first := strings.Index(body, a.Old)
+			if !ok || a.Old == "" || first < 0 || first != strings.LastIndex(body, a.Old) {
+				return "", errors.New("只能修改自己的文件，old 必须唯一匹配")
+			}
+			text = body[:first] + text + body[first+len(a.Old):]
+		}
+		if strings.TrimSpace(text) == "" {
 			return "", errors.New("需要完整文件内容")
 		}
-		if p.Own[name] == a.Text {
+		if p.Own[name] == text {
 			return "内容未变", nil
 		}
-		all[name] = a.Text
+		all[name] = text
 		if err := all.Validate(); err != nil {
 			return "", err
 		}
 		p.changed()
-		p.Own[name] = a.Text
-		return fmt.Sprintf("已保存 %s，%d 字节", name, len(a.Text)), nil
+		p.Own[name] = text
+		return fmt.Sprintf("已保存 %s，%d 字节", name, len(text)), nil
 	case "remove_file":
 		if _, ok := p.Own[name]; !ok {
 			return "", errors.New("只能移除当前步骤自己生成的文件")
@@ -199,6 +214,7 @@ func projectTools() []any {
 		{"list_files", "列出工程文件。只读文件来自上游节点。", []string{}},
 		{"read_file", "读取工程内 UTF-8 文件，path 为相对路径。", []string{"path"}},
 		{"write_file", "创建或替换自己负责的完整文件，text 为全文。不能改动上游。", []string{"path", "text"}},
+		{"edit_file", "局部修订自己的文件，将唯一匹配的 old 片段替换为 text，无需重写全文。", []string{"path", "old", "text"}},
 		{"remove_file", "移除本步骤生成的临时文件，不影响上游或本机其他目录。", []string{"path"}},
 		{"run_command", "在隔离的工程副本中运行 node --test，node --test 文件名，node --check 文件名 或 node 文件名。", []string{"command"}},
 	} {

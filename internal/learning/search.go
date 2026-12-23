@@ -169,8 +169,8 @@ func sectionAt(sections []Section, location string) (Section, bool) {
 	return Section{}, false
 }
 
-// citationFor builds a citation whose excerpt is the best-scoring sentence of
-// the section. With no sentence-level match the longest sentence is shown (the
+// citationFor anchors a citation at the best-scoring sentence of
+// the section, including a neighbour if it adds a requested fact. With no sentence-level match the longest sentence is shown (the
 // earliest on ties) so comparison queries can still display the rule text that
 // matched at section/heading level. Excerpts are substrings of the source and
 // are capped for projection length.
@@ -184,6 +184,9 @@ func citationFor(rev *Revision, sec Section, query map[string]int) contracts.Cit
 
 func excerptFor(sec Section, query map[string]int) string {
 	sentences := splitSentences(sec.Text)
+	if len(sentences) == 0 {
+		return windowExcerpt(sec.Heading, query, maxExcerptRunes)
+	}
 	best := 0
 	bestScore := -1
 	bestLen := -1
@@ -198,6 +201,37 @@ func excerptFor(sec Section, query map[string]int) string {
 	// the returned evidence still contains the matched terms and resolves.
 	if bestScore == 0 && sec.Heading != "" && matchScore(query, tokenize(sec.Heading)) > 0 {
 		return windowExcerpt(sec.Heading, query, maxExcerptRunes)
+	}
+	// A question may ask for two facts in consecutive sentences. Include
+	// one neighbour only if it contributes a missing search term and the
+	// exact contiguous quotation still fits the existing excerpt limit.
+	base := tokenize(sentences[best])
+	for _, i := range []int{best + 1, best - 1} {
+		if i < 0 || i >= len(sentences) {
+			continue
+		}
+		adds := false
+		for term := range tokenize(sentences[i]) {
+			if query[term] > 0 && base[term] == 0 {
+				adds = true
+				break
+			}
+		}
+		if !adds {
+			continue
+		}
+		left, right := sentences[min(best, i)], sentences[max(best, i)]
+		start := strings.Index(sec.Text, left)
+		if start < 0 {
+			continue
+		}
+		next := strings.TrimLeftFunc(sec.Text[start+len(left):], unicode.IsSpace)
+		if strings.HasPrefix(next, right) {
+			raw := sec.Text[start : len(sec.Text)-len(next)+len(right)]
+			if len([]rune(raw)) <= maxExcerptRunes {
+				return raw
+			}
+		}
 	}
 	return windowExcerpt(sentences[best], query, maxExcerptRunes)
 }

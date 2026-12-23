@@ -32,6 +32,42 @@ func (p *ProjectTurn) fetch(ctx context.Context, name string) (string, error) {
 var localImport = regexp.MustCompile(`(?:\b(?:require(?:\.resolve)?|import)\s*\(\s*|\b(?:from|import)\s*)["'](\.\.?/[^"'\r\n]+)["']`)
 var testEntry = regexp.MustCompile(`(?:^|/)(?:test/.*|test|test-[^/]+|[^/]+[.\-_]test)\.(?:cjs|mjs|js)$`)
 
+// UnresolvedExamples gives the reviewer filenames only. A snippet may
+// describe a hypothetical file, so these are hints, not integration failures.
+func UnresolvedExamples(files ProjectFiles) map[string][]string {
+	missing := map[string][]string{}
+	count := 0
+	for _, name := range files.Names() {
+		if !strings.EqualFold(path.Ext(name), ".md") {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, m := range localImport.FindAllStringSubmatch(files[name], -1) {
+			ref := m[1]
+			switch path.Ext(ref) {
+			case ".js", ".cjs", ".mjs", ".json":
+			default:
+				continue
+			}
+			if len(ref) > 160 || seen[ref] {
+				continue
+			}
+			seen[ref] = true
+			_, relative := files[path.Join(path.Dir(name), ref)]
+			_, root := files[path.Clean(ref)]
+			if relative || root {
+				continue
+			}
+			missing[name] = append(missing[name], ref)
+			count++
+			if count == 8 {
+				return missing
+			}
+		}
+	}
+	return missing
+}
+
 // Stage static local imports from the selected entry points. The sandbox
 // has no ambient network access. Dynamic resources can be opened explicitly.
 func (p *ProjectTurn) stage(ctx context.Context, all ProjectFiles, args []string) error {

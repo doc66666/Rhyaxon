@@ -5,6 +5,14 @@ import (
 	"testing"
 )
 
+func TestProjectFeedbackRepeatedAssertion(t *testing.T) {
+	body := strings.Repeat("not ok 1 - example\n  expected: 'active'\n  actual: 'idle'\n  location: 'index.js:12'\n", 16) + "not ok 17 - late\n  error: 'other error'\n# tests 17\n# pass 0\n# fail 17\n"
+	check := AssessProject("node --test", body, 1, nil)
+	if !strings.Contains(check.Brief, "16 ×") || !strings.Contains(check.Brief, "other error") || len([]rune(check.Brief)) > 1200 {
+		t.Fatal(check.Brief)
+	}
+}
+
 func TestProjectFeedback(t *testing.T) {
 	command := "node --test"
 	counts := "\n# tests 100\n# pass 100\n# fail 0\n# cancelled 0\n# skipped 0\n"

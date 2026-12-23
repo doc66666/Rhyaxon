@@ -49,3 +49,23 @@ func TestProjectSelfCheckReuse(t *testing.T) {
 		t.Fatal("removed file kept a cached result")
 	}
 }
+func TestProjectLocalEdit(t *testing.T) {
+	p := &ProjectTurn{Own: ProjectFiles{"own.js": "aaa ready"}, upstream: ProjectFiles{"up.js": "upstream"}, checks: map[string]cachedProjectCheck{"x": {}}}
+	edit := func(args string) error {
+		_, err := p.invoke(t.Context(), functionCall{Name: "edit_file", Arguments: args})
+		return err
+	}
+	for _, bad := range []string{
+		`{"path":"own.js","old":"aa","text":"b"}`,
+		`{"path":"own.js","old":"ready"}`,
+		`{"path":"own.js","old":"wrong","text":"b"}`,
+		`{"path":"up.js","old":"upstream","text":"b"}`,
+	} {
+		if edit(bad) == nil || len(p.checks) != 1 || p.Own["own.js"] != "aaa ready" {
+			t.Fatal(bad)
+		}
+	}
+	if err := edit(`{"path":"own.js","old":"ready","text":"done"}`); err != nil || p.Own["own.js"] != "aaa done" || len(p.checks) > 0 {
+		t.Fatal(err, p.Own)
+	}
+}
