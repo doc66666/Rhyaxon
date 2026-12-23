@@ -16,7 +16,7 @@ import (
 
 const (
 	relayFanout = 2
-	relayDepth  = 2
+	relayDepth  = 3
 	relayBudget = 3 * time.Second
 )
 
@@ -140,8 +140,17 @@ func (l *meshLink) lookup(ctx context.Context, q searchSpec) (discoveryResult, e
 	}
 	if len(out.Hints) == 0 && !q.localOnly {
 		// Only explicit searches send labels beyond a directly paired device.
-		ask := relayQuery{rand.Text(), tags, relayDepth, q.Limit, time.Now().Add(relayBudget).UnixMilli()}
+		// Search the usual two hops first. Expand only an unresolved
+		// frontier, with the same deadline. Do not walk past a valid hit.
+		ask := relayQuery{rand.Text(), tags, 2, q.Limit, time.Now().Add(relayBudget).UnixMilli()}
 		reply := l.forward(ctx, "", ask)
+		if reply.Status == "deeper" && ctx.Err() == nil {
+			ask.ID, ask.Hops = rand.Text(), relayDepth
+			reply = l.forward(ctx, "", ask)
+			if reply.Status == "deeper" {
+				reply.Status = "not_found"
+			}
+		}
 		if reply.Status != "not_found" && reply.Status != "found" {
 			out.Status = reply.Status
 		}
@@ -177,6 +186,21 @@ func (l *meshLink) introduce(ctx context.Context, from string, q relayQuery) (re
 	if !expiry.After(now) {
 		return relayAnswer{Status: "expired"}, nil
 	}
+	h := l.station.host
+	var allowedUntil time.Time
+	for _, g := range h.List(from) {
+		if g.Kind == "intro" && g.Expires.After(now) && bridge.HasLabels(g.Tags, q.Tags) {
+			allowedUntil = g.Expires
+			break
+		}
+	}
+	// An earlier request through a different, unauthorized neighbor must
+	// not suppress the owner's response to the authorized neighbor. Forward
+	// a query at most once per node, independent of the incoming edge.
+	key := q.ID
+	if !allowedUntil.IsZero() {
+		key += "\x00" + from
+	}
 	p := l.pool
 	p.mu.Lock()
 	for id, t := range p.seen {
@@ -184,26 +208,31 @@ func (l *meshLink) introduce(ctx context.Context, from string, q relayQuery) (re
 			delete(p.seen, id)
 		}
 	}
-	if _, seen := p.seen[q.ID]; seen || len(p.seen) >= 256 {
+	if _, seen := p.seen[key]; seen || len(p.seen) >= 256 {
 		p.mu.Unlock()
 		return relayAnswer{Status: "not_found"}, nil
 	}
-	p.seen[q.ID] = expiry
-	p.mu.Unlock()
-	h := l.station.host
-	for _, g := range h.List(from) {
-		if g.Kind == "intro" && g.Expires.After(now) && bridge.HasLabels(g.Tags, q.Tags) {
-			p.mu.Lock()
-			p.stats.Introductions++
-			p.mu.Unlock()
-			return relayAnswer{Status: "found", Matches: []suggestion{{h.Node, min(g.Expires.UnixMilli(), now.Add(directoryTTL).UnixMilli())}}}, nil
-		}
+	p.seen[key] = expiry
+	if !allowedUntil.IsZero() {
+		p.stats.Introductions++
+		p.mu.Unlock()
+		return relayAnswer{Status: "found", Matches: []suggestion{{h.Node, min(allowedUntil.UnixMilli(), now.Add(directoryTTL).UnixMilli())}}}, nil
 	}
+	p.mu.Unlock()
 	if q.Hops == 1 {
+		for _, peer := range l.TrustedPeers() {
+			if peer.Subject == h.Owner && peer.Node != from {
+				return relayAnswer{Status: "deeper"}, nil
+			}
+		}
 		return relayAnswer{Status: "denied"}, nil
 	}
 	q.Hops--
-	return l.forward(ctx, from, q), nil
+	answer := l.forward(ctx, from, q)
+	if answer.Status == "not_found" {
+		answer.Status = "denied"
+	}
+	return answer, nil
 }
 
 func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relayAnswer {
@@ -211,6 +240,7 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 	h := l.station.host
 	seen := map[string]bool{h.Node: true, from: true}
 	n := 0
+	deeper := false
 	for _, peer := range l.priority(searchSpec{Kind: "intro", Tags: q.Tags}) {
 		if peer.Subject != h.Owner || seen[peer.Node] {
 			continue
@@ -218,6 +248,7 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 		// A fresh unrelated introduction cannot resolve this last hop.
 		if q.Hops == 1 && peer.Online && slices.ContainsFunc(peer.Shares, func(g bridge.Share) bool { return g.Kind == "intro" }) {
 			if _, ok := matchGrant(peer, searchSpec{Kind: "intro", Tags: q.Tags}); !ok {
+				deeper = true
 				continue
 			}
 		}
@@ -247,6 +278,9 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 			}
 			continue
 		}
+		if ans.Status == "deeper" {
+			deeper = true
+		}
 		if ans.Status == "denied" || ans.Status == "unreachable" || ans.Status == "expired" {
 			out.Status = ans.Status
 		}
@@ -255,7 +289,7 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 		}
 		for _, item := range ans.Matches {
 			owner, name, ok := strings.Cut(item.Node, "/")
-			if seen[item.Node] || !ok || owner != h.Owner || name == "" || len(name) > 128 || strings.ContainsAny(name, "/\r\n\t") || q.Hops == 1 && item.Node != peer.Node {
+			if seen[item.Node] || !ok || owner != h.Owner || name == "" || len(name) > 128 || strings.ContainsAny(name, "/\r\n\t") || q.Hops == 1 && item.Node != peer.Node || managedOwner(owner) && !validManagedNode(item.Node, owner) {
 				continue
 			}
 			now := time.Now()
@@ -276,6 +310,8 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 	}
 	if len(out.Matches) > 0 {
 		out.Status = "found"
+	} else if deeper {
+		out.Status = "deeper"
 	}
 	return out
 }

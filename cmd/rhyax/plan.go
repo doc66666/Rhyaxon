@@ -38,30 +38,31 @@ type planInput struct {
 	Peers    []string `json:"peers"`
 }
 type planProgress struct {
-	Assignments map[string]assignmentLabel `json:"assignments,omitempty"`
-	Swarm       bool                       `json:"swarm,omitempty"`
-	Takeovers   []takeover                 `json:"takeovers,omitempty"`
-	Editable    bool                       `json:"editable,omitempty"`
-	PendingStep string                     `json:"pendingStep,omitempty"`
-	Resumable   bool                       `json:"resumable,omitempty"`
-	Round       int                        `json:"round"`
-	Project     bool                       `json:"project,omitempty"`
-	Revision    uint64                     `json:"revision"`
-	Required    map[string]uint64          `json:"required"`
-	Applied     map[string]uint64          `json:"applied"`
-	Changes     []amendment                `json:"changes,omitempty"`
-	Folder      string                     `json:"folder,omitempty"`
-	Checks      []string                   `json:"checks,omitempty"`
-	Updated     int64                      `json:"updated"`
-	ID          string                     `json:"id"`
-	Goal        string                     `json:"goal"`
-	Phase       string                     `json:"phase"`
-	Steps       []c.PlanStep               `json:"steps"`
-	State       map[string]string          `json:"state"`
-	Targets     map[string]string          `json:"targets,omitempty"`
-	Events      []string                   `json:"events"`
-	Partial     map[string]string          `json:"partial,omitempty"`
-	Answer      string                     `json:"answer"`
+	Assignments    map[string]assignmentLabel `json:"assignments,omitempty"`
+	Swarm          bool                       `json:"swarm,omitempty"`
+	Takeovers      []takeover                 `json:"takeovers,omitempty"`
+	Editable       bool                       `json:"editable,omitempty"`
+	PendingStep    string                     `json:"pendingStep,omitempty"`
+	Resumable      bool                       `json:"resumable,omitempty"`
+	AwaitingAccess bool                       `json:"awaitingAccess,omitempty"`
+	Round          int                        `json:"round"`
+	Project        bool                       `json:"project,omitempty"`
+	Revision       uint64                     `json:"revision"`
+	Required       map[string]uint64          `json:"required"`
+	Applied        map[string]uint64          `json:"applied"`
+	Changes        []amendment                `json:"changes,omitempty"`
+	Folder         string                     `json:"folder,omitempty"`
+	Checks         []string                   `json:"checks,omitempty"`
+	Updated        int64                      `json:"updated"`
+	ID             string                     `json:"id"`
+	Goal           string                     `json:"goal"`
+	Phase          string                     `json:"phase"`
+	Steps          []c.PlanStep               `json:"steps"`
+	State          map[string]string          `json:"state"`
+	Targets        map[string]string          `json:"targets,omitempty"`
+	Events         []string                   `json:"events"`
+	Partial        map[string]string          `json:"partial,omitempty"`
+	Answer         string                     `json:"answer"`
 }
 type planBook struct {
 	dir   string
@@ -272,7 +273,8 @@ func (s *station) launch(v *voyage) {
 		default:
 			v.view.Phase = "completed"
 		}
-		v.view.Resumable = ctx.Err() == nil && (errors.Is(err, errUncertain) || errors.Is(err, errAwaitPeer)) && time.Now().Before(v.recovery.Until)
+		v.view.AwaitingAccess = ctx.Err() == nil && errors.Is(err, errAwaitAccess)
+		v.view.Resumable = ctx.Err() == nil && (v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAwaitPeer)) && time.Now().Before(v.recovery.Until)
 		if v.view.Folder != "" {
 			answer += "\n已保存到工作区的 " + v.view.Folder + " 目录。"
 		}
@@ -299,6 +301,9 @@ func (s *station) launch(v *voyage) {
 		}
 		v.view.Answer = answer
 		name := []rune(strings.Join(strings.Fields(v.view.Goal), " "))
+		// A completed plan must no longer keep idle connections alive when
+		// observers see done, even if posting the chat notice takes time.
+		cancel()
 		close(v.done)
 		v.mu.Unlock()
 		if len(name) > 28 {

@@ -83,6 +83,7 @@ type Plan = {
   pendingStep?: string
   takeovers?: { step: string; from: string; to: string; revision: number; at: number; reason?: string; returned?: number }[]
   resumable?: boolean
+  awaitingAccess?: boolean
   project?: boolean
   folder?: string
   checks?: string[]
@@ -868,7 +869,14 @@ function bindCard() {
     cardEditor().disabled = true
     ++cardRequest
     try {
-      const result = await call<Card>("profile.save", {payload:{draft, scan:card.scan}})
+      // Pairing in another window renews the scan. Reuse the new token only
+      // when the identity, draft revision and offered tools are unchanged.
+      const latest = await call<Card>("profile.review")
+      if (latest.resources.fingerprint !== card.resources.fingerprint || latest.draft.version !== draft.version)
+        throw Error("设备或档案版本已变化。请先复制草稿，再还原最新版本。")
+      if (JSON.stringify(latest.found) !== JSON.stringify(card.found))
+        throw Error("可用工具已变化。请重新扫描并确认，当前输入已保留。")
+      const result = await call<Card>("profile.save", {payload:{draft, scan:latest.scan}})
       editingCard = false
       profileTagsEdited = false
       device.resources = result.resources
@@ -1011,7 +1019,9 @@ function drawPlans() {
       .reverse()
       .map((p) => {
         const active = ["planning", "running", "review"].includes(p.phase)
-        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${esc(title(p.phase))} · ${p.swarm ? "蜂群" : p.project ? "工程" : "文本"} v${Number(p.revision || 1)}</strong>${active ? `<button data-stop="${esc(p.id)}">停止派发</button>` : p.resumable ? `<button data-resume="${esc(p.id)}">核对并继续</button>` : ""}</div>
+        const waiting = p.awaitingAccess && p.resumable
+        const access = waiting ? '<button data-open-pair>前往配对</button>' : ""
+        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${waiting ? "等待授权" : esc(title(p.phase))} · ${p.swarm ? "蜂群" : p.project ? "工程" : "文本"} v${Number(p.revision || 1)}</strong>${active ? `<button data-stop="${esc(p.id)}">停止派发</button>` : p.resumable ? `${access}<button data-resume="${esc(p.id)}">${waiting ? "核验并继续" : "核对并继续"}</button>` : ""}</div>
       <p>${esc(p.goal)}</p>${(p.changes ?? []).map((c) => `<p>v${Number(c.revision)} · ${esc(c.text)}<br><small>同步范围　${esc(c.affected.join("、"))}</small></p>`).join("")}${planSteps(p)}
       ${(p.checks ?? []).map((log, i) => `<details><summary>第 ${i + 1} 轮集成 · ${esc(log.split("\n")[0])}</summary><pre>${esc(log)}</pre></details>`).join("")}
       <small>${(p.events ?? []).map(esc).join("　/　")}</small><p>${esc(p.answer)}</p></article>`
@@ -1502,6 +1512,7 @@ export function setupStation() {
     const inspect = button?.dataset.inspect
     const plan = button?.closest<HTMLElement>("[data-plan]")?.dataset.plan
     if (inspect && plan) return openFlow(JSON.stringify(["", plan]), inspect)
+    if (button?.hasAttribute("data-open-pair")) return showStation("pair")
     const resume = button?.dataset.resume
     if (button && resume) {
       button.disabled = true

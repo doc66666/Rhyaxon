@@ -20,6 +20,7 @@ var errCheckpoint = errors.New("无法保存恢复记录，已停止新派发")
 // A saved operation is a query ticket, never an outbox. Do not store the
 // original arguments, temporary transfer grant or the model transcript.
 type continuation struct {
+	Search              *pendingSearch             `json:"search,omitempty"`
 	Profiles            map[string]planningProfile `json:"profiles,omitempty"`
 	Discover            bool                       `json:"discover,omitempty"`
 	Swarm               *swarmLedger               `json:"swarm,omitempty"`
@@ -136,7 +137,11 @@ func (s *station) restorePlans(dir string) error {
 		}
 		v.view.Phase = "blocked"
 		v.view.Resumable = true
-		v.view.Answer = "计划已恢复到上次记录。继续时先核对原回执，已完成的分工将保留。"
+		if v.view.AwaitingAccess {
+			v.autoText = true
+		} else {
+			v.view.Answer = "计划已恢复到上次记录。继续时先核对原回执，已完成的分工将保留。"
+		}
 		for _, st := range v.view.Steps {
 			if _, ok := v.recovery.Pending[st.ID]; ok {
 				v.view.State[st.ID] = "uncertain"
@@ -152,6 +157,13 @@ func (s *station) restorePlans(dir string) error {
 
 func (v *voyage) validRecord(node string) bool {
 	p, r := v.view, v.recovery
+	if p.AwaitingAccess || r.Search != nil {
+		return p.AwaitingAccess && p.Phase == "blocked" && p.Resumable && p.Revision == 1 &&
+			!p.Swarm && !p.Project && !r.Discover && r.Swarm == nil && r.Edit == nil &&
+			len(p.Steps)+len(p.Partial)+len(p.Changes)+len(r.Pending)+len(r.Pins)+len(r.Grants)+len(v.files) == 0 &&
+			r.Pins != nil && r.Grants != nil && r.Pending != nil && r.Fixes != nil && v.files != nil &&
+			p.State != nil && p.Required != nil && p.Applied != nil && r.Search.valid(node)
+	}
 	if p.Swarm != (r.Swarm != nil) || (p.Swarm && (p.Project || r.Pins[r.Swarm.Entry] == "" || len(r.Swarm.Moves) > 8 || r.Swarm.Moves == nil || r.Edit != nil)) {
 		return false
 	}
@@ -246,7 +258,13 @@ func (s *station) resumePlan(id string) error {
 			v.view.State[st.ID] = "queued"
 		}
 	}
-	v.view.Events = append(v.view.Events, "接续原计划，核对未确认的回执")
+	if v.view.AwaitingAccess {
+		v.view.AwaitingAccess = false
+		v.view.Phase = "planning"
+		v.view.Events = append(v.view.Events, "继续原任务，核验配对和本次授权")
+	} else {
+		v.view.Events = append(v.view.Events, "接续原计划，核对未确认的回执")
+	}
 	s.launch(v)
 	return nil
 }
