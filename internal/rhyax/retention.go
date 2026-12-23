@@ -257,6 +257,9 @@ func (e *Engine) purge(selected []Choice, now time.Time) (int, error) {
 	for _, day := range days {
 		delete(e.state.Archives, day)
 	}
+	e.state.Runs = slices.DeleteFunc(e.state.Runs, func(r TimerRun) bool {
+		return slices.Contains(days, r.Day) && e.owner().messageByID(r.Message) == nil
+	})
 	for _, c := range selected {
 		delete(e.state.Access, c.Key)
 	}

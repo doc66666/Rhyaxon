@@ -642,6 +642,48 @@ body:not(.reading) #input {
   overflow-wrap: anywhere;
   text-align: left;
 }
+#deskRoom {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  min-width: 0;
+}
+#deskThread { overflow-wrap:anywhere }
+.deskMessage { max-width: 84%; margin-bottom: 28px; color: var(--bright) }
+.deskMessage p { white-space: pre-wrap; line-height: 1.75; margin: 8px 0; font-size: 15px }
+.deskMessage.fromMe { margin-left: auto; width: fit-content; text-align: right }
+.deskMessage.fromMe p { background: var(--raised); padding: 10px 15px; border-radius: 16px 4px 16px 16px; text-align: left }
+#deskCompose, #deskJobs { width: min(88%, 820px); margin: 0 auto 10px }
+#deskJobs { max-height: 96px; overflow: auto }
+#deskCompose {
+  background: var(--card);
+  border: 1px solid var(--edge);
+  padding: 12px;
+  border-radius: 18px;
+  margin-bottom: 24px;
+}
+#deskCompose:focus-within { border-color: #474d53 }
+#deskText { background: transparent; border: none; resize: vertical; width: 100%; color: var(--bright); font: inherit; outline: none }
+#deskCompose .row, #runBody .row, #deskQuote, #localQuote { display:flex; align-items:center; gap: 8px; flex-wrap: wrap }
+#deskQuote, #localQuote { color:var(--signal); font-size: 12px; justify-content: space-between; border-bottom: 1px solid var(--edge); margin-bottom: 8px; padding: 4px 8px }
+#deskQuote span, #localQuote span { overflow-wrap: anywhere; flex: 1 }
+#execScope, #deskMode { background: var(--card); border: 1px solid var(--fine); border-radius: 8px; color: var(--muted); padding: 5px 3px; font-size: 12px; max-width: 84px }
+#runResult { width: min(560px, 94vw); padding: 0; border: 1px solid var(--edge); border-radius: 18px; background: var(--panel); color:var(--bright) }
+#runBody { padding: 22px; overflow: auto; max-height: 75vh; overflow-wrap: anywhere }
+#runBody pre { white-space: pre-wrap; font: inherit; line-height:1.75; padding: 14px 0; border-block: 1px solid var(--fine) }
+#deskRoom small,#runBody small { color: var(--quiet); font-size:12px }
+#runBody button,#deskRoom button,#schedule button[data-ui="deskFile"] { color:var(--signal); padding:7px 10px; border-radius: 9px; font-size:13px; background:var(--raised); margin-right:4px; overflow-wrap:anywhere }
+#runBody [data-ui="deskQuote"],#deskRoom #deskSubmit { background:var(--bright);color:var(--ink) }
+#shell .deskNotice { display:flex; text-align:left; padding:12px; gap:10px; align-items:center; min-width:0; max-width:100%; width:100%; border-bottom:1px solid var(--fine) }
+#shell .deskNotice:hover { background:var(--card) }
+.deskNotice .caption { flex:1; min-width:0 }
+#schedule details, #schedule p { color:var(--muted); overflow-wrap:anywhere; font-size:13px; line-height:1.6 }
+@media(max-width:640px) {
+  #execScope { max-width:62px }
+  #local .bar:has(#execScope:not([hidden])) #modelName { display:none }
+  #deskStatus { max-width: 40%; overflow-wrap:anywhere }
+}
 #channelsView,
 #privateRoom {
   min-height: 0;

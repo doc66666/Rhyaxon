@@ -1,0 +1,376 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/bridge"
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+)
+
+type deskSubmission struct {
+	Choice deskChoice
+	Digest string
+	Until  int64
+}
+
+// Reserve a route before any network I/O. Even if the reply is lost,
+// retrying the same operation cannot move it to the new default.
+func (s *station) reservePlan(id string, in planInput, choice deskChoice) (deskChoice, error) {
+	d := &s.desk
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	digest := stampDesk(in)
+	if old, ok := d.state.Submitted[id]; ok {
+		if old.Digest != digest || old.Until < time.Now().UnixMilli() || s.leaderPin(old.Choice.Node) != old.Choice.Pin {
+			return deskChoice{}, c.ErrConflict
+		}
+		return old.Choice, nil
+	}
+	err := d.update(func(st *deskState) {
+		if st.Submitted == nil {
+			st.Submitted = map[string]deskSubmission{}
+		}
+		now := time.Now()
+		for key, r := range st.Submitted {
+			if r.Until < now.Add(-24*time.Hour).UnixMilli() {
+				delete(st.Submitted, key)
+			}
+		}
+		st.Submitted[id] = deskSubmission{choice, digest, now.Add(12 * time.Minute).UnixMilli()}
+	})
+	return choice, err
+}
+
+type planBinding struct {
+	Home           string `json:"home,omitempty"`
+	Term           uint64 `json:"term,omitempty"`
+	Former         string `json:"former,omitempty"`
+	Creator        string `json:"creator,omitempty"`
+	Coordinator    string `json:"coordinator,omitempty"`
+	CoordinatorPin string `json:"coordinatorPin,omitempty"`
+	Generation     uint64 `json:"generation,omitempty"`
+	Issuer         string `json:"issuer,omitempty"`
+	Previous       string `json:"previous,omitempty"`
+	Deadline       int64  `json:"deadline,omitempty"`
+}
+
+func (s *station) allPlans() []planProgress {
+	plans := s.plans.list()
+	d := &s.desk
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.state.Remote) == 0 {
+		return plans
+	}
+	epochs := s.ownerEpochs()
+	for _, p := range d.state.Remote {
+		if epoch := epochs[p.Coordinator]; epoch != "" && epoch == d.state.Allow[p.Coordinator] && strings.HasPrefix(epoch, p.CoordinatorPin+"@") {
+			if time.Now().UnixMilli() >= p.Deadline {
+				p.Resumable = false
+				p.Editable = false
+			}
+			if i := slices.IndexFunc(plans, func(old planProgress) bool { return old.ID == p.ID }); i >= 0 {
+				if plans[i].Home == p.Home && plans[i].Term < p.Term {
+					plans[i] = p
+				}
+				continue
+			}
+			plans = append(plans, p)
+		}
+	}
+	slices.SortStableFunc(plans, func(a, b planProgress) int {
+		if a.Updated < b.Updated {
+			return -1
+		}
+		if a.Updated > b.Updated {
+			return 1
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return plans
+}
+func (s *station) planOwner(id string) string {
+	d := &s.desk
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.state.Remote[id].Coordinator
+}
+func (s *station) ownerOffers(ctx context.Context) (any, error) {
+	var offers []map[string]any
+	for _, p := range s.link.localPeers().Peers {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		for _, g := range p.Shares {
+			if g.Kind != "plan" && g.Kind != "swarm" || g.BoundTask != "" || g.Peer != s.host.Node || !g.Expires.After(time.Now()) {
+				continue
+			}
+			// The issuer keeps the actual grant and verifies it at dispatch.
+			offers = append(offers, map[string]any{"peer": p.Node, "share": map[string]any{"kind": g.Kind, "project": g.Project, "expires": g.Expires, "profile": g.Profile}})
+		}
+	}
+	return offers, nil
+}
+func (s *station) routePlan(ctx context.Context, in planInput, key string) (string, error) {
+	d := &s.desk
+	d.mu.Lock()
+	choice := d.state.Choice
+	if choice.Node == "" || in.Swarm {
+		choice = deskChoice{s.host.Node, s.fingerprint, 1, s.host.Node}
+	}
+	pin := s.leaderPin(choice.Node)
+	d.mu.Unlock()
+	if pin == "" || choice.Pin != pin {
+		return "", c.ErrDenied
+	}
+	if key == "" {
+		key = rand.Text()
+	}
+	if len(key) > 128 {
+		return "", c.ErrInvalid
+	}
+	id := "S-" + stampDesk([]string{s.host.Node, key})
+	if managedOwner(s.host.Owner) {
+		var err error
+		choice, err = s.reservePlan(id, in, choice)
+		if err != nil {
+			return "", err
+		}
+	}
+	return s.assignPlan(ctx, choice, in, id, "")
+}
+func (s *station) assignPlan(ctx context.Context, x deskChoice, in planInput, id, previous string) (string, error) {
+	in.id = id
+	in.binding = planBinding{Creator: s.host.Node, Coordinator: x.Node, CoordinatorPin: x.Pin, Generation: x.Version, Issuer: x.Writer, Previous: previous}
+	if x.Node == s.host.Node {
+		if in.Project && in.Backup != "" {
+			s.desk.mu.Lock()
+			ok := s.grantedLocked(in.Backup)
+			s.desk.mu.Unlock()
+			if !ok {
+				return "", c.ErrDenied
+			}
+			in.binding.Home, in.binding.Term = in.Backup, 1
+		}
+		return s.issueDeskPlan(in)
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return "", err
+	}
+	val, err := s.callDesk(ctx, x.Node, deskRequest{Action: "start", ID: id, Choice: &x, Data: raw, Step: previous})
+	if err != nil {
+		return "", err
+	}
+	var p planProgress
+	if json.Unmarshal(val.(json.RawMessage), &p) != nil || p.ID != id || p.Creator != s.host.Node || p.Coordinator != x.Node || p.CoordinatorPin != x.Pin {
+		return "", c.ErrConflict
+	}
+	d := &s.desk
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !s.grantedLocked(x.Node) {
+		return "", c.ErrDenied
+	}
+	return id, d.update(func(st *deskState) { st.remember(p) })
+}
+
+// Once the issuer has admitted this request, replay can only return the
+// existing plan. If it has already been evicted or the process restarted
+// without a recoverable checkpoint, fail closed instead of running it again.
+func (s *station) issueDeskPlan(in planInput) (string, error) {
+	if !managedOwner(s.host.Owner) {
+		return s.startPlan(in)
+	}
+	d := &s.desk
+	d.issue.Lock()
+	defer d.issue.Unlock()
+	digest := stampDesk([]any{in, in.binding.Creator, in.binding.Previous})
+	d.mu.Lock()
+	if old, ok := d.state.Issued[in.id]; ok {
+		d.mu.Unlock()
+		if old.Digest == digest && s.plans.get(in.id) != nil {
+			return in.id, nil
+		}
+		return "", c.ErrConflict
+	}
+	err := d.update(func(st *deskState) {
+		if st.Issued == nil {
+			st.Issued = map[string]deskSubmission{}
+		}
+		now := time.Now()
+		for key, r := range st.Issued {
+			if r.Until < now.UnixMilli() {
+				delete(st.Issued, key)
+			}
+		}
+		st.Issued[in.id] = deskSubmission{Digest: digest, Until: now.Add(24 * time.Hour).UnixMilli()}
+	})
+	d.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	id, err := s.startPlan(in)
+	if err != nil {
+		d.mu.Lock()
+		_ = d.update(func(st *deskState) { delete(st.Issued, in.id) })
+		d.mu.Unlock()
+	}
+	return id, err
+}
+func validDeskPlanID(id string) bool {
+	if len(id) != 26 || !strings.HasPrefix(id, "S-") {
+		return false
+	}
+	for _, r := range id[2:] {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return false
+		}
+	}
+	return true
+}
+func (s *station) servePlan(ctx context.Context, actor string, q deskRequest) (any, error) {
+	if q.Action == "start" {
+		var in planInput
+		if q.Choice == nil || !validDeskPlanID(q.ID) || decodeLocal(q.Data, &in) != nil || in.Swarm {
+			return nil, c.ErrInvalid
+		}
+		x := *q.Choice
+		if x.Node != s.host.Node || x.Pin != s.fingerprint {
+			return nil, c.ErrDenied
+		}
+		in.id = q.ID
+		in.binding = planBinding{Creator: actor, Coordinator: x.Node, CoordinatorPin: x.Pin, Generation: x.Version, Issuer: x.Writer, Previous: q.Step}
+		if in.Project {
+			in.binding.Home, in.binding.Term = actor, 1
+		}
+		id, err := s.issueDeskPlan(in)
+		if err != nil {
+			return nil, err
+		}
+		v := s.plans.get(id)
+		if v == nil {
+			return nil, c.ErrNotFound
+		}
+		return compactPlan(v.snapshot()), nil
+	}
+	v := s.plans.get(q.ID)
+	if v == nil {
+		return nil, c.ErrNotFound
+	}
+	p := v.snapshot()
+	if p.Coordinator != s.host.Node || p.CoordinatorPin != s.fingerprint {
+		return nil, c.ErrDenied
+	}
+	switch q.Action {
+	case "stopPlan":
+		return true, s.plans.stop(q.ID)
+	case "resumePlan":
+		return true, s.resumePlan(q.ID)
+	case "editPlan":
+		var e bridge.PlanEdit
+		if decodeLocal(q.Data, &e) != nil {
+			return nil, c.ErrInvalid
+		}
+		return true, s.changePlan(ctx, q.ID, actor, e, func() bool { return true })
+	case "guidePlan":
+		var guide struct{ Attempt, Text string }
+		if decodeLocal(q.Data, &guide) != nil {
+			return nil, c.ErrInvalid
+		}
+		return true, s.steer(ctx, q.ID, q.Step, q.Worker, guide.Attempt, guide.Text, actor, bridge.PlanEdit{}, func() bool { return true })
+	case "retire":
+		if actor != p.Creator || p.Project || p.Swarm || !validDeskPlanID(q.Step) {
+			return nil, c.ErrDenied
+		}
+		return s.retirePlan(ctx, v, q.Step)
+	}
+	return nil, c.ErrUnsupported
+}
+
+// Explicit handoff is separate from changing the default. Do not transfer
+// project grants, replay writes or turn an uncertain receipt into success.
+func (s *station) retirePlan(ctx context.Context, v *voyage, next string) (planProgress, error) {
+	v.editMu.Lock()
+	defer v.editMu.Unlock()
+	v.mu.Lock()
+	if v.view.Phase == "completed" {
+		v.mu.Unlock()
+		return planProgress{}, c.ErrConflict
+	}
+	v.cancel()
+	done := v.done
+	v.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return planProgress{}, ctx.Err()
+	case <-done:
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.view.Phase == "completed" || len(v.recovery.Pending) > 0 {
+		return planProgress{}, c.ErrConflict
+	}
+	if err := v.forget(); err != nil {
+		return planProgress{}, err
+	}
+	v.view.Resumable = false
+	v.recovery.Until = time.Time{}
+	v.view.Phase = "cancelled"
+	v.view.Answer = "已停止派发，移交至 " + next
+	v.view.Updated = time.Now().UnixMilli()
+	return v.view, nil
+}
+
+func (s *station) takeoverDesk(ctx context.Context, id string) (string, error) {
+	d := &s.desk
+	d.mu.Lock()
+	if _, ok := d.state.Projects[id]; ok {
+		d.mu.Unlock()
+		return s.takeProject(ctx, id)
+	}
+	p := d.state.Remote[id]
+	choice := d.state.Choice
+	old := d.state.Retired[id]
+	d.mu.Unlock()
+	if p.ID == "" || p.Creator != s.host.Node || p.Coordinator == choice.Node || p.Swarm || p.Project || p.Phase == "completed" {
+		return "", c.ErrConflict
+	}
+	next := "S-" + stampDesk([]string{"handoff", id})
+	if old != "" && old != choice.Node {
+		return "", c.ErrConflict
+	}
+	// Before expiry require confirmation of retirement. After the issuer's
+	// hard deadline and grace period only read-only text work can restart.
+	if p.Deadline == 0 || time.Now().Before(time.UnixMilli(p.Deadline).Add(time.Minute)) {
+		raw, err := s.callDesk(ctx, p.Coordinator, deskRequest{Action: "retire", ID: id, Step: next})
+		if err != nil {
+			return "", err
+		}
+		if json.Unmarshal(raw.(json.RawMessage), &p) != nil || p.ID != id {
+			return "", c.ErrConflict
+		}
+	} else if strings.HasSuffix(p.Goal, "…") {
+		return "", c.ErrConflict
+	}
+	d.mu.Lock()
+	if old = d.state.Retired[id]; old != "" && old != choice.Node {
+		d.mu.Unlock()
+		return "", c.ErrConflict
+	}
+	err := d.update(func(st *deskState) { st.Retired[id] = choice.Node })
+	d.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	goal := p.Goal
+	for _, m := range p.Changes {
+		goal += "\n" + m.Text
+	}
+	return s.assignPlan(ctx, choice, planInput{Goal: goal, Discover: true}, next, id)
+}

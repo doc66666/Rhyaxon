@@ -34,16 +34,17 @@ type Share struct {
 	Expires       time.Time     `json:"expires"`
 }
 type live struct {
-	readerKey  []byte
-	issuerPin  string
-	offers     map[string]swarmAcceptance
-	device     string
-	fileLife   context.Context
-	revokeFile context.CancelFunc
-	cache      *ProjectCache
-	brief      string
-	parent     string
-	parts      map[string]string
+	predecessor string
+	readerKey   []byte
+	issuerPin   string
+	offers      map[string]swarmAcceptance
+	device      string
+	fileLife    context.Context
+	revokeFile  context.CancelFunc
+	cache       *ProjectCache
+	brief       string
+	parent      string
+	parts       map[string]string
 	Share
 	bound   string
 	turns   map[string]*turn
@@ -66,6 +67,7 @@ type PlanEdit struct {
 }
 
 type Host struct {
+	EmbeddingRPC func(context.Context, c.Principal, c.Request) (any, error)
 	DirectoryRPC func(context.Context, c.Principal, c.Request) (any, error)
 	ProjectPin   func(string) string
 	ProjectEdge  func(issuer, peer, pin string, key []byte) bool
@@ -285,6 +287,16 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		}
 		return c.Receipt{TaskID: r.TaskID, Operation: r.Operation(), Status: c.Committed, Result: &c.Result{Data: raw}}, nil
 	}
+	if r.TaskID == "embedding" && strings.HasPrefix(r.Capability, "embedding.") && h.EmbeddingRPC != nil {
+		if p.Subject != h.Owner || p.Audience != "own-device" || len(r.Arguments) > 32<<10 {
+			return c.Receipt{}, c.ErrDenied
+		}
+		reply, err := h.EmbeddingRPC(ctx, p, r)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		return result(reply)
+	}
 	if r.TaskID == "directory" && strings.HasPrefix(r.Capability, "directory.") && h.DirectoryRPC != nil {
 		reply, err := h.DirectoryRPC(ctx, p, r)
 		if err != nil {
@@ -308,6 +320,9 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 	}
 	if r.Capability == PlanCapability || r.Capability == ProjectCapability {
 		return h.acceptTurn(ctx, p, r)
+	}
+	if r.Capability == ProjectHandoffCapability {
+		return h.handoffProject(ctx, p, r)
 	}
 	if r.Capability == LeaseCapability {
 		return h.renewTurn(p, r)

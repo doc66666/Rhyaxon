@@ -22,6 +22,8 @@ const (
 )
 
 type State struct {
+	Runs           []TimerRun              `json:"timerRuns,omitempty"`
+	DeviceRequests []deviceReceipt         `json:"deviceRequests,omitempty"`
 	Deliveries     []Delivery              `json:"deliveries,omitempty"`
 	ContextWindows map[string]int          `json:"contextWindows,omitempty"`
 	Flows          map[string]*progressLog `json:"flows,omitempty"`
@@ -67,6 +69,7 @@ type Usage struct {
 }
 
 type Message struct {
+	RunID  string       `json:"runId,omitempty"`
 	Work   *WorkOptions `json:"work,omitempty"`
 	ranked *rankedMemory
 	Rounds []RoundReceipt `json:"rounds,omitempty"`
@@ -98,6 +101,7 @@ type Event struct {
 
 // ID identifies a reusable local executor. Invocation data is replaced atomically.
 type Axon struct {
+	RunQuote    *Exchange `json:"runQuote,omitempty"`
 	Unsandboxed bool      `json:"unsandboxed,omitempty"`
 	Guides      []string  `json:"guides,omitempty"`
 	Advisory    bool      `json:"advisory,omitempty"`

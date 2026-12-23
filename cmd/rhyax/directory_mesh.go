@@ -157,6 +157,15 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		return nil, c.ErrDenied
 	}
 	switch r.Capability {
+	case "directory.desk":
+		if p.Subject != l.station.host.Owner || p.Audience != "own-device" {
+			return nil, c.ErrDenied
+		}
+		var q deskRequest
+		if decodeLocal(r.Arguments, &q) != nil {
+			return nil, c.ErrInvalid
+		}
+		return l.station.serveDesk(ctx, p.Node, q)
 	case "directory.changed", "directory.pulse":
 		if len(r.Arguments) != 0 {
 			return nil, c.ErrInvalid
@@ -203,6 +212,9 @@ type controlLink struct {
 }
 
 func (t controlLink) Send(ctx context.Context, who c.Principal, r c.Request) (c.Receipt, error) {
+	if t.link.pool.ctx.Err() != nil {
+		return c.Receipt{}, c.ErrOffline
+	}
 	pin := t.link.Pin(r.To)
 	if pin == "" {
 		return c.Receipt{}, c.ErrDenied

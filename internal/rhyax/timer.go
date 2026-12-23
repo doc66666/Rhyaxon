@@ -387,7 +387,8 @@ func (timerAxon) trigger(e *Engine, now time.Time) bool {
 		}
 		if strings.HasPrefix(t.Goal, "提醒") {
 			msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(t.Goal, "提醒"), "我"))
-			e.notice("⏰ "+strings.TrimLeft(msg, "，,：: "), nil)
+			m := e.notice("⏰ "+strings.TrimLeft(msg, "，,：: "), nil)
+			e.recordRun(m, t.ID, t.Goal, e.state.id("F"))
 		} else {
 			a := slot
 			if a == nil {

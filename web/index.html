@@ -52,6 +52,15 @@
       </aside>
       <section id="center">
         <section id="channelsView" hidden aria-label="设备通信"></section>
+        <section id="deskRoom" hidden aria-label="设备工作台">
+          <div id="deskThread" class="scrollChat"></div>
+          <div id="deskJobs"></div>
+          <form id="deskCompose">
+            <div id="deskQuote" hidden></div>
+            <textarea id="deskText" maxlength="6000" rows="2" aria-label="发给当前设备" placeholder="在这台设备上处理…"></textarea>
+            <div class="row"><select id="deskMode" aria-label="执行范围"><option value="device">当前设备</option><option value="plan">司南计划</option><option value="swarm">蜂群协作</option></select><span class="spacer"></span><small id="deskStatus" role="status"></small><button id="deskSubmit">发送</button></div>
+          </form>
+        </section>
         <section id="privateRoom" hidden aria-label="私聊"></section>
         <main id="local">
       <section id="thread" aria-label="对话">
@@ -66,6 +75,7 @@
         <div id="work" aria-label="进行中的工作" hidden></div>
         <div id="approvals" role="status" hidden></div>
         <form id="compose">
+          <div id="localQuote" hidden></div>
           <div id="target" hidden></div>
           <div id="images" hidden></div>
           <textarea
@@ -96,6 +106,7 @@
             <button type="button" id="root" data-act="settings" aria-label="工作目录">
               <span data-icon="folder"></span><span id="folderName"></span>
             </button>
+            <select id="execScope" aria-label="执行范围" hidden><option value="device">本机</option><option value="plan">司南计划</option><option value="swarm">蜂群协作</option></select>
             <button type="button" id="workMode" aria-expanded="false"
               aria-controls="workOptions" title="本次任务选项">简约</button>
             <div id="workOptions" role="group" aria-label="本次任务选项" hidden>
@@ -161,6 +172,7 @@
       <div id="body"></div>
     </dialog>
     <div id="notice" hidden role="alert"></div>
+    <dialog id="runResult" aria-label="定时任务结果"><div id="runBody"></div></dialog>
     <dialog id="station" aria-label="节点协作">
       <header><strong>节点协作</strong><small id="hostName"></small><div class="spacer"></div>
         <button id="checkRuntime">运行检查</button><button id="closeStation" aria-label="关闭协作面板">×</button>
@@ -180,6 +192,20 @@
       <section id="deviceBoard" hidden>
         <p id="connectHint"></p>
         <div id="localResources"></div>
+        <details id="deskSettings" hidden>
+          <summary>我的设备与默认司南</summary>
+          <p>两端分别开启工作台后，可查看对话、日程、偏好和交付文件，并以设备所有者身份发送任务。桌面共享另行授权。</p>
+          <div id="deskPermissions"></div>
+          <div class="row"><select id="leader" aria-label="默认司南"></select><button id="saveLeader">设为司南</button></div>
+          <p id="leaderHint"></p>
+        </details>
+        <details id="vectorSettings" hidden>
+          <summary>语义检索与 GPU 共享</summary>
+          <div class="row"><span id="embeddingInfo" role="status"></span><button id="gpuToggle">启用本机 GPU</button></div>
+          <p>仅用 GPU 编码。没有可用设备时使用基础检索，恢复后自动补齐索引。</p>
+          <p>双方开启共享后，可通过配对连接发送经脱敏、截短的查询、历史标题和标签。正文和向量索引保留在本机。工作台权限单独管理。</p>
+          <div id="vectorPermissions"></div>
+        </details>
         <details id="myCard" hidden>
           <summary id="myCardTitle">本机身份与能力</summary>
           <p id="cardIdentity"></p>
@@ -216,8 +242,11 @@
           <label id="findOption"><input id="findByGoal" type="checkbox"> 让司南根据需求查找我的设备</label>
           <label id="poolOption" hidden><input id="projectPool" type="checkbox"> 让司南从本用户已授权的工程设备中按需选择，允许依赖设备临时直连和失联接管</label>
           <small id="projectHint" hidden>依赖文件按需读取，设备间优先直传。沙箱验收通过后，成果写入工作区的新目录。</small>
+          <label id="backupRow" hidden>工程进度备份<select id="projectBackup"></select></label>
+          <small id="backupHint" hidden></small>
           <div class="row"><input id="discoverTags" placeholder="能力标签，如 财务" aria-label="查找协作能力"><button id="discover">按需查找</button></div>
           <small id="discoveryStatus" role="status">先查已配对设备。需要时仅向同一用户下的邻居转询标签，最多两跳。</small>
+          <p id="planIssuer"></p>
           <div id="planChoices"></div>
           <label id="swarmEntryRow" hidden>首位接单设备 <select id="swarmEntry"></select></label>
           <textarea id="planGoal" maxlength="5000" aria-label="计划目标" placeholder="这次想让设备一起完成什么？"></textarea>

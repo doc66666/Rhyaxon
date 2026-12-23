@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -20,6 +21,7 @@ var errCheckpoint = errors.New("无法保存恢复记录，已停止新派发")
 // A saved operation is a query ticket, never an outbox. Do not store the
 // original arguments, temporary transfer grant or the model transcript.
 type continuation struct {
+	Serial              uint64                     `json:"serial,omitempty"`
 	Search              *pendingSearch             `json:"search,omitempty"`
 	Profiles            map[string]planningProfile `json:"profiles,omitempty"`
 	Discover            bool                       `json:"discover,omitempty"`
@@ -53,6 +55,12 @@ func (b *planBook) checkpointPath(id string) string {
 // Serialize with receipt completion and guide acceptance. Persist before
 // Send so that a crash at either side of Send can only lead to Query.
 func (v *voyage) saveLocked() error {
+	if err := v.syncProjectLocked(false); err != nil {
+		return err
+	}
+	return v.saveLocalLocked()
+}
+func (v *voyage) saveLocalLocked() error {
 	if v.path == "" {
 		return nil
 	}
@@ -113,7 +121,7 @@ func (s *station) restorePlans(dir string) error {
 		if len(s.plans.items) >= 16 {
 			continue
 		}
-		v := &voyage{view: d.View, path: name, recovery: d.Resume, root: d.Root, files: d.Files, next: d.View.Revision,
+		v := &voyage{station: s, view: d.View, path: name, recovery: d.Resume, root: d.Root, files: d.Files, next: d.View.Revision,
 			changes: map[string][]string{}, active: map[string]*guideRoute{}, done: make(chan struct{}), cancel: func() {}}
 		// Partial is omitted from JSON until the first successful handoff.
 		if v.view.Partial == nil {
@@ -228,6 +236,11 @@ func (v *voyage) validRecord(node string) bool {
 }
 
 func (s *station) resumePlan(id string) error {
+	if v := s.plans.get(id); v != nil {
+		if err := s.checkProjectOwner(context.Background(), v.snapshot()); err != nil {
+			return err
+		}
+	}
 	b := &s.plans
 	b.mu.Lock()
 	defer b.mu.Unlock()

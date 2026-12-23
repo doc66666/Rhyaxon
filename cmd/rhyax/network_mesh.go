@@ -23,6 +23,9 @@ type meshLink struct {
 }
 
 func (l *meshLink) Close() error {
+	if l.station != nil {
+		l.station.vectors.close()
+	}
 	l.pool.close()
 	l.unmount()
 	return l.Node.Close()
@@ -63,18 +66,28 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	}
 	l.Node = n
 	s.fingerprint = n.LocalFingerprint()
+	if err = s.openDesk(dir); err != nil {
+		pool.close()
+		_ = n.Close()
+		return err
+	}
 	if err = s.openCard(dir); err != nil {
 		pool.close()
 		_ = n.Close()
 		return err
 	}
+	if managedOwner(h.Owner) {
+		s.initVectors(dir)
+	}
 	if err = n.Start(); err != nil {
+		s.vectors.close()
 		pool.close()
 		n.Close()
 		return err
 	}
 	unmount, err := s.catalog.Mount(bridge.ReadGrant{Principal: h.OwnerFor("directory"), Provider: "mesh", Capability: mesh.CapabilityPeers, Version: 1}, n.Provider())
 	if err != nil {
+		s.vectors.close()
 		pool.close()
 		n.Close()
 		return err
@@ -85,6 +98,9 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 		s.link.Close()
 		s.link = nil
 		return err
+	}
+	if s.vectors != nil {
+		s.vectors.start()
 	}
 	return nil
 }
@@ -104,6 +120,15 @@ func (l *meshLink) Pin(id string) string {
 		}
 	}
 	return ""
+}
+func (l *meshLink) ownerEpochs() map[string]string {
+	epochs := map[string]string{}
+	for _, p := range l.TrustedPeers() {
+		if p.Audience == "own-device" && p.Subject == l.station.host.Owner && validManagedNode(p.Node, p.Subject) {
+			epochs[p.Node] = mesh.Fingerprint(p.PublicKey) + "@" + p.PairedAt.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	return epochs
 }
 func (l *meshLink) Identity(id string) (c.Principal, bool) {
 	for _, p := range l.TrustedPeers() {

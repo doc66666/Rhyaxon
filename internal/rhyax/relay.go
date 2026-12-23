@@ -642,6 +642,8 @@ func (e *Engine) closeRelay(t *Timer, title, summary string) {
 		m.Notice = false
 		m.ReplyTo = r.Source
 	}
+	m.Failed = title != "持续任务已完成"
+	e.recordRun(m, t.ID, t.Goal, t.ID)
 	e.state.Timers = slices.DeleteFunc(e.state.Timers, func(item *Timer) bool { return item.ID == t.ID })
 }
 

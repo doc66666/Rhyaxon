@@ -43,6 +43,8 @@ type Block struct {
 }
 type Reference struct{ ID, Commit, Caption string }
 type Store struct {
+	generation uint64
+
 	dir      string
 	mu       sync.RWMutex
 	write    sync.Mutex
@@ -135,6 +137,7 @@ func (s *Store) git(input []byte, args ...string) ([]byte, error) {
 }
 
 func (s *Store) index(v Version) {
+	s.generation++
 	s.addRun(v)
 	s.versions[v.ID] = v
 	s.byScope[v.Scope] = append(s.byScope[v.Scope], v.ID)

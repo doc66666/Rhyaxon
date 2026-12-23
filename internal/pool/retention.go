@@ -74,6 +74,7 @@ func (s *Store) Join(scope string, legacy []string) {
 	s.reindex()
 }
 func (s *Store) reindex() {
+	s.generation++ // also invalidate observers when the last run is removed
 	vs := make([]Version, 0, len(s.versions))
 	for _, v := range s.versions {
 		vs = append(vs, v)

@@ -222,12 +222,15 @@ func (l *meshLink) session(ctx context.Context, peer string) (*mesh.Session, err
 }
 
 func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out c.Receipt, err error) {
+	if l.pool.ctx.Err() != nil {
+		return out, c.ErrOffline
+	}
 	if route, _ := ctx.Value(dependencyKey{}).(*dependencyRoute); route != nil && r.Capability != "project.chunk" {
 		return out, c.ErrDenied
 	}
 	// Checking candidate load must not allocate a long-lived session to
 	// every standby. Reuse an existing one if this is an active participant.
-	if r.TaskID == "directory" && r.Capability == "share.list" {
+	if r.TaskID == "directory" && (r.Capability == "share.list" || r.Capability == "directory.desk") || r.Capability == "embedding.describe" {
 		l.pool.mu.Lock()
 		open := l.pool.peers[r.To] != nil
 		l.pool.mu.Unlock()
@@ -235,7 +238,7 @@ func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out 
 			return (controlLink{l.Node, l}).Send(ctx, who, r)
 		}
 	}
-	passive := r.TaskID == "directory" || r.Capability == "task.snapshot" || r.Capability == "task.events" || r.Capability == "sinan.snapshot" || r.Capability == "screen.preview"
+	passive := r.TaskID == "directory" || r.Capability == "embedding.describe" || r.Capability == "task.snapshot" || r.Capability == "task.events" || r.Capability == "sinan.snapshot" || r.Capability == "screen.preview"
 	sess, release, err := l.acquire(ctx, r.To)
 	if errors.Is(err, c.ErrUnsupported) {
 		return l.Node.Send(ctx, who, r)
@@ -252,6 +255,9 @@ func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out 
 	return out, err
 }
 func (l *meshLink) Query(ctx context.Context, who c.Principal, op c.Operation) (c.Receipt, error) {
+	if l.pool.ctx.Err() != nil {
+		return c.Receipt{}, c.ErrOffline
+	}
 	sess, release, err := l.acquire(ctx, op.To)
 	if errors.Is(err, c.ErrUnsupported) {
 		return l.Node.Query(ctx, who, op)

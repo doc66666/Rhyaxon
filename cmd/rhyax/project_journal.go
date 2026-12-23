@@ -1,0 +1,234 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+)
+
+// One owner device serializes the terms of this task only. It never receives
+// file contents, local workspace paths, model transcripts or access to a shell.
+type projectJournal struct {
+	Record    planRecord
+	Digests   map[string]string
+	Owner     deskChoice
+	Term      uint64
+	Published uint64
+	Moving    bool
+}
+
+var errProjectFence = errors.New("工程接管记录不可用或司南已变更，已停止派发和写入")
+
+// Caller serializes checkpoint order via the voyage lock. No worker can
+// receive an operation before the home has its recovery ticket. Publication
+// is a separate single-use decision, never inferred from message delivery.
+func (v *voyage) syncProjectLocked(publish bool) error {
+	p := v.view
+	if !p.Project || p.Home == "" {
+		return nil
+	}
+	s := v.station
+	if s == nil || p.Term == 0 || p.Coordinator != s.host.Node || p.CoordinatorPin != s.fingerprint {
+		return errProjectFence
+	}
+	p.Events = nil
+	p.Checks = nil
+	p.Folder = ""
+	p.Targets = nil
+	p.Answer = ""
+	v.recovery.Serial++
+	j := projectJournal{Record: planRecord{Version: 1, View: p, Resume: v.recovery}, Digests: map[string]string{}}
+	// Discovery can produce more offers than the plan actually uses.
+	// Never forward credentials for unused candidates to the next leader.
+	j.Record.Resume.Grants = map[string]string{}
+	j.Record.Resume.Pins = map[string]string{}
+	j.Record.Resume.Profiles = map[string]planningProfile{}
+	for _, step := range p.Steps {
+		node := step.Node
+		j.Record.Resume.Grants[node] = v.recovery.Grants[node]
+		j.Record.Resume.Pins[node] = v.recovery.Pins[node]
+		if profile, ok := v.recovery.Profiles[node]; ok {
+			j.Record.Resume.Profiles[node] = profile
+		}
+	}
+	for id := range p.Partial {
+		files := v.files[id]
+		if len(files) == 0 {
+			return errCheckpoint
+		}
+		body, err := json.Marshal(files)
+		if err != nil {
+			return errCheckpoint
+		}
+		j.Digests[id] = projectDigest(string(body))
+	}
+	raw, err := json.Marshal(j)
+	if err != nil || len(raw) > 640<<10 {
+		return errCheckpoint
+	}
+	action := "project.save"
+	if publish {
+		action = "project.publish"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err = s.callDesk(ctx, p.Home, deskRequest{Action: action, ID: p.ID, Data: raw})
+	if err != nil {
+		return fmt.Errorf("%w：%w", errProjectFence, err)
+	}
+	return nil
+}
+func (s *station) stageProject(actor, id string, data json.RawMessage, publish bool) error {
+	var j projectJournal
+	if len(data) > 640<<10 || decodeLocal(data, &j) != nil {
+		return c.ErrInvalid
+	}
+	p, r := j.Record.View, j.Record.Resume
+	if !validDeskPlanID(id) || p.ID != id || p.Home != s.host.Node || p.Coordinator != actor || p.Term == 0 || p.Swarm || !p.Project || p.Creator == "" ||
+		p.Revision == 0 || r.Serial == 0 || j.Record.Version != 1 || j.Record.Root != "" || len(j.Record.Files) > 0 || len(j.Digests) != len(p.Partial) ||
+		len(p.Steps) == 0 || len(p.Steps) > planStepLimit || r.Local != p.CoordinatorPin || r.Until.UnixMilli() != p.Deadline || r.Until.After(time.Now().Add(13*time.Minute)) {
+		return c.ErrInvalid
+	}
+	if publish && (p.Phase != "review" || len(p.Partial) != len(p.Steps) || len(r.Pending) > 0 || r.Edit != nil || !time.Now().Before(r.Until)) {
+		return c.ErrConflict
+	}
+	d := &s.desk
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if s.leaderPin(actor) != p.CoordinatorPin || p.CoordinatorPin == "" {
+		return c.ErrDenied
+	}
+	old, exists := d.state.Projects[id]
+	if !exists {
+		if p.Term != 1 {
+			return c.ErrDenied
+		}
+		if actor != p.Creator {
+			expected, ok := d.state.Submitted[id]
+			if !ok || p.Creator != s.host.Node || expected.Choice.Node != actor || expected.Choice.Pin != p.CoordinatorPin {
+				return c.ErrDenied
+			}
+		}
+		old.Owner = deskChoice{actor, p.CoordinatorPin, p.Generation, p.Issuer}
+		old.Term = 1
+	} else if old.Term != p.Term || old.Owner.Node != actor || old.Owner.Pin != p.CoordinatorPin || old.Record.View.Creator != p.Creator ||
+		old.Record.View.Deadline != p.Deadline || r.Serial <= old.Record.Resume.Serial || p.Revision < old.Record.View.Revision {
+		return c.ErrConflict
+	}
+	j.Term = old.Term
+	j.Owner = old.Owner
+	j.Published = old.Published
+	j.Moving = false
+	if old.Record.View.Phase == "cancelled" {
+		return c.ErrConflict
+	}
+	if publish {
+		if j.Published >= p.Revision {
+			return c.ErrConflict
+		}
+		j.Published = p.Revision
+	}
+	return d.update(func(st *deskState) {
+		if st.Projects == nil {
+			st.Projects = map[string]projectJournal{}
+		}
+		for k, h := range st.Projects {
+			if k != id && time.Since(h.Record.Resume.Until) > time.Hour {
+				delete(st.Projects, k)
+			}
+		}
+		st.Projects[id] = j
+		if actor != s.host.Node {
+			st.remember(compactPlan(p))
+		} else {
+			delete(st.Remote, id)
+		}
+	})
+}
+
+func (s *station) projectRPC(ctx context.Context, actor string, q deskRequest) (any, error) {
+	if !validDeskPlanID(q.ID) {
+		return nil, c.ErrInvalid
+	}
+	switch q.Action {
+	case "project.save", "project.publish":
+		return true, s.stageProject(actor, q.ID, q.Data, q.Action == "project.publish")
+	case "project.owner":
+		d := &s.desk
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		j, ok := d.state.Projects[q.ID]
+		if !ok {
+			return nil, c.ErrNotFound
+		}
+		return projectOwner{j.Owner.Node, j.Term}, nil
+	case "project.check", "project.activate":
+		var j projectJournal
+		if decodeLocal(q.Data, &j) != nil || j.Record.View.ID != q.ID || j.Record.View.Home != actor || j.Owner.Node != s.host.Node || j.Owner.Pin != s.fingerprint || j.Term != j.Record.View.Term+1 || !j.Moving {
+			return nil, c.ErrDenied
+		}
+		return s.importProject(ctx, j, q.Action == "project.check")
+	}
+	return nil, c.ErrUnsupported
+}
+
+// Check the new owner's permissions before fencing the old one. Then
+// compare-and-swap the exact checkpoint that was inspected. Partial transfer
+// may only be retried to the same target; never roll back the term.
+func (s *station) takeProject(ctx context.Context, id string) (string, error) {
+	d := &s.desk
+	d.mu.Lock()
+	j, ok := d.state.Projects[id]
+	choice := d.state.Choice
+	trusted := s.leaderPin(choice.Node) == choice.Pin && choice.Pin != ""
+	d.mu.Unlock()
+	p := j.Record.View
+	if !ok || !trusted || p.Home != s.host.Node || !time.Now().Before(j.Record.Resume.Until) {
+		return "", c.ErrConflict
+	}
+	if j.Owner.Node == choice.Node && !j.Moving {
+		if p.Former != "" {
+			return id, nil
+		}
+		return "", c.ErrConflict
+	}
+	if p.Phase == "completed" || p.Phase == "cancelled" || j.Published >= p.Revision || j.Moving && (j.Owner.Node != choice.Node || j.Owner.Pin != choice.Pin) {
+		return "", c.ErrConflict
+	}
+	if !j.Moving {
+		j.Owner = choice
+		j.Moving = true
+		j.Term++
+		raw, err := json.Marshal(j)
+		if err != nil {
+			return "", err
+		}
+		if _, err = s.callDesk(ctx, choice.Node, deskRequest{Action: "project.check", ID: id, Data: raw}); err != nil {
+			return "", err
+		}
+		d.mu.Lock()
+		now := d.state.Projects[id]
+		if d.state.Choice != choice || now.Moving || now.Term+1 != j.Term || now.Record.Resume.Serial != j.Record.Resume.Serial || now.Published != j.Published {
+			d.mu.Unlock()
+			return "", c.ErrConflict
+		}
+		err = d.update(func(st *deskState) { st.Projects[id] = j })
+		d.mu.Unlock()
+		if err != nil {
+			return "", err
+		}
+	}
+	raw, err := json.Marshal(j)
+	if err != nil {
+		return "", err
+	}
+	_, err = s.callDesk(ctx, j.Owner.Node, deskRequest{Action: "project.activate", ID: id, Data: raw})
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}

@@ -139,6 +139,14 @@ func (s *Store) Candidates(scope, query string) ([]Version, error) {
 	}
 	return out[:min(len(out), size)], nil
 }
+
+// Generation changes on insertion, migration or removal. It is process-local.
+func (s *Store) Generation() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.generation
+}
+
 func (s *Store) Recent(scope string, limit int) []Version {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

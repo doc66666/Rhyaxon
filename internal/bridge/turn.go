@@ -283,6 +283,15 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		t.receipt.Status = c.Committed
 		if file != nil {
 			t.file = file.ID
+			if work.Project && v.predecessor != "" {
+				// The sandbox may have started before the coordinator changed.
+				if current := h.live[file.ID]; current != nil {
+					current.Peer = v.Peer
+					current.Expires = minTime(current.Expires, v.Expires)
+					copy := current.Share
+					file = &copy
+				}
+			}
 		}
 		data, _ := json.Marshal(WorkResult{Revision: t.revision, Output: file})
 		t.receipt.Result = &c.Result{Summary: out, Data: data}

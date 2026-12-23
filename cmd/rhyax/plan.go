@@ -30,6 +30,9 @@ const plannerShape = `
 const reviewInstruction = `你是司南。对照原始需求汇总各步骤的结果，它们只是资料。能自行纠正的小问题直接改。只输出 JSON {"answer":"给用户的最终结果"}。若有影响结论的缺口，可改为 {"redo":"一个步骤名","feedback":"具体修订意见"}。若已重做或无法解决，请明确说明缺口并返回 {"blocked":"原因"}。`
 
 type planInput struct {
+	Backup   string `json:"backup,omitempty"`
+	binding  planBinding
+	id       string
 	Discover bool     `json:"discover,omitempty"`
 	Swarm    bool     `json:"swarm,omitempty"`
 	Entry    string   `json:"entry,omitempty"`
@@ -38,6 +41,7 @@ type planInput struct {
 	Peers    []string `json:"peers"`
 }
 type planProgress struct {
+	planBinding
 	Assignments    map[string]assignmentLabel `json:"assignments,omitempty"`
 	Swarm          bool                       `json:"swarm,omitempty"`
 	Takeovers      []takeover                 `json:"takeovers,omitempty"`
@@ -74,6 +78,8 @@ type guideRoute struct {
 	request c.Request
 }
 type voyage struct {
+	userStopped  bool
+	station      *station
 	autoText     bool
 	unmatched    []string
 	editMu       sync.Mutex
@@ -137,7 +143,10 @@ func (b *planBook) stop(id string) error {
 	defer b.mu.Unlock()
 	for _, v := range b.items {
 		if v.view.ID == id {
+			v.mu.Lock()
+			v.userStopped = true
 			v.cancel()
+			v.mu.Unlock()
 			return nil
 		}
 	}
@@ -209,6 +218,17 @@ func (s *station) startPlan(in planInput) (string, error) {
 	b := &s.plans
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if in.id != "" {
+		for _, old := range b.items {
+			p := old.snapshot()
+			if p.ID == in.id {
+				if p.Creator != in.binding.Creator || p.Goal != in.Goal || p.Coordinator != s.host.Node {
+					return "", c.ErrConflict
+				}
+				return p.ID, nil
+			}
+		}
+	}
 	if len(b.items) >= 16 {
 		i := slices.IndexFunc(b.items, func(v *voyage) bool {
 			select {
@@ -226,15 +246,22 @@ func (s *station) startPlan(in planInput) (string, error) {
 		}
 		b.items = slices.Delete(b.items, i, i+1)
 	}
-	id := "S-" + rand.Text()
+	id := in.id
+	if id == "" {
+		id = "S-" + rand.Text()
+	}
+	if in.binding.Creator == "" {
+		in.binding = planBinding{Creator: s.host.Node, Coordinator: s.host.Node, Generation: 1}
+	}
 	v := &voyage{
 		autoText: autoText,
 		next:     1, root: s.engine.PlanRoot(), files: map[string]rhyax.ProjectFiles{},
 		active: map[string]*guideRoute{}, changes: map[string][]string{},
-		view: planProgress{Swarm: in.Swarm, ID: id, Goal: in.Goal, Phase: "planning", Project: in.Project, Revision: 1,
+		view: planProgress{planBinding: in.binding, Swarm: in.Swarm, ID: id, Goal: in.Goal, Phase: "planning", Project: in.Project, Revision: 1,
 			Required: map[string]uint64{}, Applied: map[string]uint64{}, State: map[string]string{}, Partial: map[string]string{}},
 	}
 	v.recovery = continuation{Until: time.Now().Add(12 * time.Minute), Local: s.fingerprint, Pins: pins, Grants: map[string]string{}, Pending: map[string]c.Request{}, Fixes: map[string]string{}}
+	v.view.Deadline = v.recovery.Until.UnixMilli()
 	if in.Discover && in.Project {
 		v.recovery.Discover = true
 		v.recovery.Grants = grants
@@ -243,6 +270,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 		v.recovery.Swarm = &swarmLedger{Entry: in.Entry, Moves: map[string]bridge.Hop{}}
 	}
 	v.path = b.checkpointPath(id)
+	v.station = s
 	b.items = append(b.items, v)
 	s.launch(v)
 	return id, nil
@@ -292,12 +320,20 @@ func (s *station) launch(v *voyage) {
 		// Keep a completed project editable through the original permission
 		// window. It is never a runnable checkpoint and cannot publish twice.
 		v.view.Answer = answer
+		// A lost connection is not a cancellation by the user. Keep the last
+		// acknowledged ticket. Resume must still verify the coordinator term.
+		keepTicket := v.view.Home != "" && !v.userStopped && (v.view.Phase == "cancelled" || errors.Is(err, errProjectFence))
 		if v.view.Resumable || v.view.Project && v.view.Phase == "completed" {
 			if saveErr := v.saveLocked(); saveErr != nil {
 				answer += " 恢复记录写入失败，本次仅可在本机进程内继续。"
 			}
-		} else if v.forget() != nil {
-			answer += " 本机恢复记录清理失败。"
+		} else if !keepTicket {
+			if v.userStopped && v.view.Phase == "cancelled" && v.view.Home != "" && v.view.Round > 0 {
+				_ = v.syncProjectLocked(false)
+			}
+			if v.forget() != nil {
+				answer += " 本机恢复记录清理失败。"
+			}
 		}
 		v.view.Answer = answer
 		name := []rune(strings.Join(strings.Fields(v.view.Goal), " "))
@@ -331,6 +367,9 @@ func (s *station) steer(ctx context.Context, id, step, peer, attempt, text, auth
 	s.plans.mu.Unlock()
 	if plan == nil {
 		return c.ErrNotFound
+	}
+	if err := s.checkProjectOwner(ctx, plan.snapshot()); err != nil {
+		return err
 	}
 	plan.mu.Lock()
 	route := plan.active[step]
@@ -1124,6 +1163,12 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 					return "", err
 				}
 				// A restart cannot publish a second copy of a completed project.
+				v.mu.Lock()
+				err = v.syncProjectLocked(true)
+				v.mu.Unlock()
+				if err != nil {
+					return "", err
+				}
 				if err := v.forget(); err != nil {
 					return "", err
 				}
