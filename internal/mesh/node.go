@@ -112,6 +112,9 @@ type Node struct {
 	discMu sync.Mutex
 	disc   *discoveryRuntime
 
+	eventsMu    sync.RWMutex
+	subscribers map[chan NodeEvent]struct{}
+
 	mu       sync.Mutex
 	listener net.Listener
 	addr     string

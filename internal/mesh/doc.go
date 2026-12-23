@@ -26,6 +26,11 @@
 // local peer revocation with persisted tombstones and active mux closure, and
 // reconnect to a restarted peer's announced address.
 //
+// For host connection pools, Node.Snapshot and Node.Subscribe expose local
+// non-dialing state and lifecycle/address/revocation notifications; Session
+// State/Reserve/CloseIfIdle let the host atomically retire an idle session
+// without racing a just-started or in-flight stream.
+//
 // Not implemented here: mDNS-compatible advertisements, libp2p, NAT traversal,
 // relays/Lighthouses, QUIC, offline store-and-forward queues, WebRTC/ICE media
 // capture/transport, Android or host UI wiring. Those belong to later role 2

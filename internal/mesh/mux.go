@@ -39,15 +39,17 @@ type Session struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 
-	mu       sync.Mutex
-	streams  map[string]*Stream
-	incoming chan *Stream
-	queues   [priorityCount][]queuedFrame
-	closed   bool
-	closeErr error
-	done     chan struct{}
-	wake     chan struct{}
-	wg       sync.WaitGroup
+	mu        sync.Mutex
+	streams   map[string]*Stream
+	incoming  chan *Stream
+	queues    [priorityCount][]queuedFrame
+	closed    bool
+	closeErr  error
+	done      chan struct{}
+	wake      chan struct{}
+	wg        sync.WaitGroup
+	activeOps int
+	startedAt time.Time
 }
 
 type queuedFrame struct {
@@ -62,6 +64,7 @@ func newSession(node *Node, conn *tls.Conn, peer TrustedPeer, server bool) *Sess
 		server: server, ctx: ctx, cancel: cancel,
 		streams: map[string]*Stream{}, incoming: make(chan *Stream, maxStreamsPerSess),
 		done: make(chan struct{}), wake: make(chan struct{}, 1),
+		startedAt: node.now().UTC(),
 	}
 }
 
