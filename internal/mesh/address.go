@@ -175,5 +175,10 @@ func (n *Node) ApplyAddressRecord(rec AddressRecord) (TrustedPeer, error) {
 	if !ed25519.Verify(normalized.PublicKey, addressRecordPreimage(normalized), normalized.Signature) {
 		return TrustedPeer{}, fmt.Errorf("%w: address record signature is invalid", c.ErrDenied)
 	}
-	return n.trust.updateAddresses(normalized.Node, normalized.PublicKey, normalized.Addresses, normalized.Seq, normalized.ExpiresAt)
+	updated, err := n.trust.updateAddresses(normalized.Node, normalized.PublicKey, normalized.Addresses, normalized.Seq, normalized.ExpiresAt)
+	if err != nil {
+		return TrustedPeer{}, err
+	}
+	n.emitPeerAddressUpdated(updated)
+	return updated, nil
 }

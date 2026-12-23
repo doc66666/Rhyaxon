@@ -327,6 +327,7 @@ func (n *Node) AcceptInvitation(inv *Invitation, opts AcceptOptions) (*Acceptanc
 	if err := n.trust.put(peer); err != nil {
 		return nil, err
 	}
+	n.emitPeerTrusted(peer)
 	return &acceptance, nil
 }
 
@@ -380,6 +381,7 @@ func (n *Node) CompletePair(acc *Acceptance, allow func(audience, node, subject 
 	if err := n.trust.put(peer); err != nil {
 		return TrustedPeer{}, err
 	}
+	n.emitPeerTrusted(peer)
 	delete(n.pending, acc.InvitationID)
 	saved, ok := n.trust.get(peer.Node)
 	if !ok {

@@ -94,6 +94,11 @@ func (s *Session) exchange(parent context.Context, p c.Principal, f wireFrame) (
 	if err := s.node.checkLocal(p, true); err != nil {
 		return zero, err
 	}
+	release, err := s.Reserve()
+	if err != nil {
+		return zero, err
+	}
+	defer release()
 	id, err := newRPCID()
 	if err != nil {
 		return zero, err

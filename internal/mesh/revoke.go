@@ -11,27 +11,34 @@ import (
 // Close and RevokePeer. Never hold either lock across TLS or session I/O.
 func (n *Node) trackSession(sess *Session) error {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	if n.closed {
+		n.mu.Unlock()
 		return fmt.Errorf("%w: node is closed", c.ErrConflict)
 	}
 	n.sessionsMu.Lock()
-	defer n.sessionsMu.Unlock()
 	p, ok := n.trust.get(sess.PeerNode())
 	if sess.readOnly {
 		if !n.AllowsProjectEdge(sess.peer.Node, sess.peer.PublicKey) {
+			n.sessionsMu.Unlock()
+			n.mu.Unlock()
 			return c.ErrDenied
 		}
 	} else if !ok || !bytes.Equal(p.PublicKey, sess.peer.PublicKey) || !p.PairedAt.Equal(sess.peer.PairedAt) {
+		n.sessionsMu.Unlock()
+		n.mu.Unlock()
 		return fmt.Errorf("%w: pairing changed during handshake", c.ErrDenied)
 	}
 	n.sessions[sess] = struct{}{}
 	sess.start()
+	n.sessionsMu.Unlock()
+	n.mu.Unlock()
+	n.emitSession(EventSessionOpened, sess)
 	go func() {
 		<-sess.done
 		n.sessionsMu.Lock()
 		delete(n.sessions, sess)
 		n.sessionsMu.Unlock()
+		n.emitSession(EventSessionClosed, sess)
 	}()
 	return nil
 }
@@ -77,6 +84,7 @@ func (n *Node) RevokePeer(node string) error {
 	if _, err := n.trust.revoke(node, n.now().UTC()); err != nil {
 		return err
 	}
+	n.emitPeerRevoked(node)
 	n.closeSessionsForPeer(node)
 	return nil
 }
@@ -87,7 +95,11 @@ func (n *Node) ClearRevocation(node string) error {
 	if node == "" {
 		return fmt.Errorf("%w: node is required", c.ErrInvalid)
 	}
-	return n.trust.clearRevocation(node)
+	if err := n.trust.clearRevocation(node); err != nil {
+		return err
+	}
+	n.emitPeerRevocationCleared(node)
+	return nil
 }
 
 // RevokedPeers returns a copy of local revocation tombstones for diagnostics.
