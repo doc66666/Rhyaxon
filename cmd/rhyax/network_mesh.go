@@ -19,6 +19,7 @@ type meshLink struct {
 	station *station
 	unmount func()
 	pool    *peerPool
+	known   map[string]mesh.TrustedPeer // last local snapshot, protected by pool.mu
 }
 
 func (l *meshLink) Close() error {

@@ -215,6 +215,37 @@ func (p *peerPool) rankLocked(ids []string, now time.Time) []rankedPeer {
 func (p *peerPool) reap(now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	for _, victim := range p.idleCandidatesLocked(now) {
+		v := p.peers[victim.id]
+		if v != victim.conn || v.reaping != nil || v.active() || v.last != victim.last {
+			continue
+		}
+		// Session.CloseIfIdle atomically checks pending inbound streams and
+		// reservations. Never hold the pool mutex across TLS shutdown.
+		v.reaping = make(chan struct{})
+		p.mu.Unlock()
+		closed, err := v.session.CloseIfIdle()
+		p.mu.Lock()
+		if err == nil && closed {
+			p.retireLocked(victim.id, v)
+		}
+		close(v.reaping)
+		v.reaping = nil
+	}
+}
+
+type idleCandidate struct {
+	id   string
+	conn *peerConn
+	last time.Time
+}
+
+func (p *peerPool) idleCandidatesLocked(now time.Time) []idleCandidate {
+	var victims []idleCandidate
+	selectPeer := func(id string) {
+		v := p.peers[id]
+		victims = append(victims, idleCandidate{id, v, v.last})
+	}
 	var ids []string
 	// A new dial gets a grace period. Counting it as pressure before
 	// it becomes eligible would evict established neighbours instead.
@@ -224,7 +255,7 @@ func (p *peerPool) reap(now time.Time) {
 			continue
 		}
 		n++
-		if !v.active() {
+		if v.reaping == nil && !v.active() && v.session.State().Idle {
 			ids = append(ids, id)
 		}
 	}
@@ -247,12 +278,12 @@ func (p *peerPool) reap(now time.Time) {
 	}
 	for _, id := range ids {
 		if !keep[id] {
-			p.retireLocked(id, p.peers[id])
+			selectPeer(id)
 			n--
 		}
 	}
 	if n <= p.policy.high {
-		return
+		return victims
 	}
 	// Under pressure allow the working set to span low..high. Give
 	// recurring peers spare capacity below high, leaving room for a
@@ -290,7 +321,8 @@ func (p *peerPool) reap(now time.Time) {
 		if n <= c.limit {
 			break
 		}
-		p.retireLocked(c.id, p.peers[c.id])
+		selectPeer(c.id)
 		n--
 	}
+	return victims
 }

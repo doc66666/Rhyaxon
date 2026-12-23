@@ -9,8 +9,14 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/mesh"
 )
 
-// Inert sessions isolate policy boundaries from transport jitter. Paired
-// loopback tests exercise the corresponding live sessions.
+// Inert sessions isolate policy boundaries from transport jitter. They
+// have no TLS writer or done channel, so only apply the policy selection.
+func applyIdlePolicy(p *peerPool, now time.Time) {
+	for _, victim := range p.idleCandidatesLocked(now) {
+		p.retireLocked(victim.id, victim.conn)
+	}
+}
+
 func TestSparseRetention(t *testing.T) {
 	now := time.Now()
 	p := &peerPool{peers: map[string]*peerConn{}, history: map[string]*peerRecord{}, policy: defaultPolicy()}
@@ -29,7 +35,7 @@ func TestSparseRetention(t *testing.T) {
 		add(id, 5, 5)
 	}
 	p.peers["w"].users = 1
-	p.reap(now)
+	applyIdlePolicy(p, now)
 	if len(p.peers) != 8 {
 		t.Fatal("grace displaced established peers")
 	}
@@ -40,7 +46,7 @@ func TestSparseRetention(t *testing.T) {
 	}
 	add("old", 200, 190, 135, 105, 75, 15)
 	add("periodic", 55, 50, 15, 14, 13)
-	p.reap(now)
+	applyIdlePolicy(p, now)
 	// The four hot peers survive despite low=3. LRU-2 picks periodic
 	// over the higher-scoring old hotspot and a scan gets no spare slot.
 	for _, id := range []string{"a", "b", "c", "d", "periodic"} {
@@ -51,7 +57,7 @@ func TestSparseRetention(t *testing.T) {
 	if len(p.peers) != 5 || !p.history["periodic"].previousTouch.Equal(now.Add(-50*time.Second)) {
 		t.Fatal("wrong retention or duplicate heat")
 	}
-	p.reap(now.Add(10 * time.Minute))
+	applyIdlePolicy(p, now.Add(10*time.Minute))
 	if len(p.peers) != 0 {
 		t.Fatal("did not drain")
 	}
@@ -69,7 +75,7 @@ func TestSparseRefillDeadline(t *testing.T) {
 		t.Fatal("late refill")
 	}
 	p.peers[peer.Node] = &peerConn{session: &mesh.Session{}, retire: make(chan struct{}), opened: cutoff, last: cutoff}
-	p.reap(now.Add(p.policy.backbone))
+	applyIdlePolicy(p, now.Add(p.policy.backbone))
 	if len(p.peers) != 0 {
 		t.Fatal("refill bought another lifetime")
 	}

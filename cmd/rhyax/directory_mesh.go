@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -18,21 +19,68 @@ import (
 
 const directoryTTL = 30 * time.Second
 
+// Notification loss is harmless. Each wake-up and the regular maintenance
+// tick read a fresh snapshot. Do not derive authority from event contents.
+func (l *meshLink) networkChanges(ctx context.Context) <-chan struct{} {
+	events, unsubscribe := l.Subscribe(64)
+	changed := make(chan struct{}, 1)
+	go func() {
+		defer unsubscribe()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-l.pool.ctx.Done():
+				return
+			case _, ok := <-events:
+				if !ok {
+					return
+				}
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	return changed
+}
+
 // The UI and model read only this local projection. Cached grants are display
 // hints. Admission and each new assignment still go to the pinned issuer.
 func (l *meshLink) localPeers() localNetwork {
-	known := l.TrustedPeers()
-	subjects := make(map[string]string, len(known))
+	p := l.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	snap := l.Snapshot()
+	known := snap.TrustedPeers
+	current := make(map[string]mesh.TrustedPeer, len(known))
 	pins := make(map[string]string, len(known))
 	ids := make([]string, 0, len(known))
 	for _, peer := range known {
-		subjects[peer.Node] = peer.Subject
+		current[peer.Node] = peer
 		pins[peer.Node] = mesh.Fingerprint(peer.PublicKey)
 		ids = append(ids, peer.Node)
+		if old, ok := l.known[peer.Node]; ok {
+			// Re-pairing starts a new trust epoch even for an unchanged key.
+			if !peer.PairedAt.Equal(old.PairedAt) {
+				delete(p.history, peer.Node)
+			} else if r := p.history[peer.Node]; r != nil && peer.AddressSeq > old.AddressSeq &&
+				!slices.Equal(old.Addresses, peer.Addresses) {
+				// A signed new route can bypass the old route's cooldown.
+				// Repeated beacons for the same address must not defeat backoff.
+				r.failures, r.retry = 0, time.Time{}
+			}
+		}
 	}
-	now, p := time.Now(), l.pool
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	l.known = current
+	now := time.Now()
+	connected := make(map[string]bool)
+	for _, sess := range snap.Sessions {
+		if !sess.Closed && !sess.ReadOnly {
+			connected[sess.Peer] = true
+		}
+	}
 	for id, v := range p.peers {
 		// A task-only endpoint is absent from the paired directory by
 		// design. Leave it to the ordinary pool reaper while its issuer
@@ -52,10 +100,7 @@ func (l *meshLink) localPeers() localNetwork {
 	net := localNetwork{Peers: make([]localPeer, 0, len(ids)), Stats: p.stats}
 	ranked := p.rankLocked(ids, now)
 	add := func(id, tier string) {
-		peer := localPeer{VisiblePeer: c.VisiblePeer{Node: id, Route: "unknown"}, Subject: subjects[id], Tier: tier}
-		if v := p.peers[id]; v != nil && v.session != nil {
-			peer.Connected = true
-		}
+		peer := localPeer{VisiblePeer: c.VisiblePeer{Node: id, Route: "unknown"}, Subject: current[id].Subject, Tier: tier, Connected: connected[id]}
 		if r := p.history[id]; r != nil {
 			if !r.seen.IsZero() {
 				peer.ObservedAt = r.seen.UnixMilli()

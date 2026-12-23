@@ -39,6 +39,7 @@ type peerConn struct {
 	pin          string
 	route        *dependencyRoute
 	retire       chan struct{}
+	reaping      chan struct{} // only this peer waits while CloseIfIdle does I/O
 }
 
 func newPeerPool() *peerPool {
@@ -109,7 +110,7 @@ func (l *meshLink) dial(id string, v *peerConn) {
 	}
 	_ = session.Close()
 	p.mu.Lock()
-	if p.peers[id] == v {
+	if p.peers[id] == v && v.reaping == nil {
 		delete(p.peers, id)
 		if p.ctx.Err() == nil {
 			p.observeLocked(id, v.pin, c.ErrOffline, 0)
@@ -127,6 +128,7 @@ func (l *meshLink) validEndpoint(peer string, v *peerConn) bool {
 
 func (l *meshLink) acquire(ctx context.Context, peer string) (*mesh.Session, func(), error) {
 	p := l.pool
+retry:
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -148,6 +150,18 @@ func (l *meshLink) acquire(ctx context.Context, peer string) (*mesh.Session, fun
 		return nil, nil, c.ErrOffline
 	}
 	v := p.peers[peer]
+	if v != nil && v.reaping != nil {
+		done := v.reaping
+		p.mu.Unlock()
+		select {
+		case <-done:
+			goto retry
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-p.ctx.Done():
+			return nil, nil, c.ErrOffline
+		}
+	}
 	if v != nil && (v.pin != pin || (v.route == nil) != (route == nil) || route != nil && !bytes.Equal(v.route.target.Key, route.target.Key)) {
 		p.retireLocked(peer, v)
 		v = nil
@@ -187,7 +201,11 @@ func (l *meshLink) acquire(ctx context.Context, peer string) (*mesh.Session, fun
 			err = c.ErrDenied
 		}
 		if err == nil {
-			return v.session, release, nil
+			var unpin func()
+			unpin, err = v.session.Reserve()
+			if err == nil {
+				return v.session, func() { unpin(); release() }, nil
+			}
 		}
 	}
 	release()
