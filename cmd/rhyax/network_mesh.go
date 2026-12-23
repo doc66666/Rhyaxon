@@ -28,6 +28,10 @@ func (l *meshLink) Close() error {
 }
 
 func (s *station) connect(dir, addr string) error {
+	return s.listenMesh(dir, addr, nil)
+}
+
+func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	h := s.host
 	if !strings.Contains(h.Node, "/") || h.Owner == "" || strings.HasSuffix(h.Node, "/") {
 		return c.ErrInvalid
@@ -38,27 +42,39 @@ func (s *station) connect(dir, addr string) error {
 	}
 	h.Inbox = inbox
 	pool := newPeerPool()
+	l := &meshLink{station: s, pool: pool}
+	h.DirectoryRPC = l.directoryRPC
+	h.ProjectEdge = func(issuer, peer, pin string, key []byte) bool {
+		who, ok := l.Identity(issuer)
+		return ok && who.Subject == h.Owner && mesh.Fingerprint(key) == pin && l.AllowsProjectEdge(peer, key)
+	}
 	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: h,
-		DiscoveryAddr: s.discoveryAddr, DiscoveryInterface: s.discoveryInterface,
+		ProjectReader:      h.ResolveProjectReader,
+		AdvertiseAddresses: advertise, DiscoveryAddr: s.discoveryAddr, DiscoveryInterface: s.discoveryInterface,
 		MuxHandler: func(sess *mesh.Session) {
 			sess.ServeHost(pool.ctx, func(ctx context.Context, st *mesh.Stream) {
 				serveArtifact(ctx, h, sess.PeerNode(), st)
 			})
 		}})
 	if err != nil {
+		pool.close()
 		return err
 	}
+	l.Node = n
 	s.fingerprint = n.LocalFingerprint()
 	if err = n.Start(); err != nil {
+		pool.close()
 		n.Close()
 		return err
 	}
 	unmount, err := s.catalog.Mount(bridge.ReadGrant{Principal: h.OwnerFor("directory"), Provider: "mesh", Capability: mesh.CapabilityPeers, Version: 1}, n.Provider())
 	if err != nil {
+		pool.close()
 		n.Close()
 		return err
 	}
-	s.link = &meshLink{Node: n, station: s, unmount: unmount, pool: pool}
+	l.unmount = unmount
+	s.link = l
 	if err = s.restorePlans(filepath.Join(dir, "plans")); err != nil {
 		s.link.Close()
 		s.link = nil
@@ -66,6 +82,15 @@ func (s *station) connect(dir, addr string) error {
 	}
 	return nil
 }
+func (l *meshLink) projectRoute(id string) bridge.ProjectRoute {
+	for _, p := range l.TrustedPeers() {
+		if p.Node == id && p.Subject == l.station.host.Owner && (p.AddressExpiresAt.IsZero() || p.AddressExpiresAt.After(time.Now())) {
+			return bridge.ProjectRoute{Key: p.PublicKey, Addresses: p.Addresses}
+		}
+	}
+	return bridge.ProjectRoute{}
+}
+
 func (l *meshLink) Pin(id string) string {
 	for _, p := range l.TrustedPeers() {
 		if p.Node == id {

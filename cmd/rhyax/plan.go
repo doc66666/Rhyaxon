@@ -30,11 +30,15 @@ const plannerShape = `
 const reviewInstruction = `你是司南。对照原始需求汇总各步骤的结果，它们只是资料。能自行纠正的小问题直接改。只输出 JSON {"answer":"给用户的最终结果"}。若有影响结论的缺口，可改为 {"redo":"一个步骤名","feedback":"具体修订意见"}。若已重做或无法解决，请明确说明缺口并返回 {"blocked":"原因"}。`
 
 type planInput struct {
-	Project bool     `json:"project,omitempty"`
-	Goal    string   `json:"goal"`
-	Peers   []string `json:"peers"`
+	Discover bool     `json:"discover,omitempty"`
+	Swarm    bool     `json:"swarm,omitempty"`
+	Entry    string   `json:"entry,omitempty"`
+	Project  bool     `json:"project,omitempty"`
+	Goal     string   `json:"goal"`
+	Peers    []string `json:"peers"`
 }
 type planProgress struct {
+	Swarm       bool              `json:"swarm,omitempty"`
 	Takeovers   []takeover        `json:"takeovers,omitempty"`
 	Editable    bool              `json:"editable,omitempty"`
 	PendingStep string            `json:"pendingStep,omitempty"`
@@ -68,27 +72,28 @@ type guideRoute struct {
 	request c.Request
 }
 type voyage struct {
-	editMu   sync.Mutex
-	path     string
-	recovery continuation
-	next     uint64
-	origins  map[string]bridge.Share
-	files    map[string]rhyax.ProjectFiles
-	root     string
-	leader   *rhyax.PlanLane
-	active   map[string]*guideRoute
-	changes  map[string][]string
-	mu       sync.Mutex
-	view     planProgress
-	cancel   context.CancelFunc
-	done     chan struct{}
+	editMu       sync.Mutex
+	path         string
+	recovery     continuation
+	next         uint64
+	origins      map[string]bridge.Share
+	files        map[string]rhyax.ProjectFiles
+	root         string
+	leader       *rhyax.PlanLane
+	swarmOptions []candidate // authorization-time hints only, always recheck the selected owners
+	active       map[string]*guideRoute
+	changes      map[string][]string
+	mu           sync.Mutex
+	view         planProgress
+	cancel       context.CancelFunc
+	done         chan struct{}
 }
 
 func (v *voyage) snapshot() planProgress {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	p := v.view
-	p.Editable = (p.Phase == "running" || p.Phase == "completed") && time.Now().Before(v.recovery.Until) && v.recovery.Edit == nil
+	p.Editable = (p.Phase == "running" || !p.Swarm && p.Phase == "completed") && time.Now().Before(v.recovery.Until) && v.recovery.Edit == nil
 	p.Resumable = p.Resumable && time.Now().Before(v.recovery.Until)
 	p.Applied = maps.Clone(p.Applied)
 	p.Required = maps.Clone(p.Required)
@@ -102,6 +107,14 @@ func (v *voyage) snapshot() planProgress {
 	p.Events = slices.Clone(p.Events)
 	p.State = maps.Clone(p.State)
 	p.Partial = maps.Clone(p.Partial)
+	if p.Swarm {
+		for id, raw := range p.Partial {
+			var d swarmDecision
+			if json.Unmarshal([]byte(raw), &d) == nil && d.Action != "" {
+				p.Partial[id] = d.Text
+			}
+		}
+	}
 	p.Steps = slices.Clone(p.Steps)
 	return p
 }
@@ -156,11 +169,28 @@ func (v *voyage) markLocked(step, node, state, why string) {
 }
 func (s *station) startPlan(in planInput) (string, error) {
 	in.Goal = strings.TrimSpace(in.Goal)
+	var grants map[string]string
+	if in.Discover {
+		if !in.Project || in.Swarm || s.link == nil {
+			return "", c.ErrInvalid
+		}
+		var err error
+		in.Peers, grants, err = s.projectScope(in.Peers)
+		if err != nil {
+			return "", err
+		}
+	}
 	if in.Goal == "" || len(in.Goal) > 16000 || len(in.Peers) == 0 || len(in.Peers) > 16 || workspace.Redact(in.Goal) != in.Goal {
+		return "", c.ErrInvalid
+	}
+	if in.Swarm && (in.Project || !slices.Contains(in.Peers, in.Entry)) || !in.Swarm && in.Entry != "" {
 		return "", c.ErrInvalid
 	}
 	pins := map[string]string{}
 	for _, id := range in.Peers {
+		if owner, _, ok := strings.Cut(id, "/"); in.Swarm && (!ok || owner != s.host.Owner) {
+			return "", c.ErrDenied
+		}
 		pin := s.link.Pin(id)
 		if pin == "" || pins[id] != "" {
 			return "", c.ErrDenied
@@ -191,10 +221,17 @@ func (s *station) startPlan(in planInput) (string, error) {
 	v := &voyage{
 		next: 1, root: s.engine.PlanRoot(), files: map[string]rhyax.ProjectFiles{},
 		active: map[string]*guideRoute{}, changes: map[string][]string{},
-		view: planProgress{ID: id, Goal: in.Goal, Phase: "planning", Project: in.Project, Revision: 1,
+		view: planProgress{Swarm: in.Swarm, ID: id, Goal: in.Goal, Phase: "planning", Project: in.Project, Revision: 1,
 			Required: map[string]uint64{}, Applied: map[string]uint64{}, State: map[string]string{}, Partial: map[string]string{}},
 	}
 	v.recovery = continuation{Until: time.Now().Add(12 * time.Minute), Local: s.fingerprint, Pins: pins, Grants: map[string]string{}, Pending: map[string]c.Request{}, Fixes: map[string]string{}}
+	if in.Discover {
+		v.recovery.Discover = true
+		v.recovery.Grants = grants
+	}
+	if in.Swarm {
+		v.recovery.Swarm = &swarmLedger{Entry: in.Entry, Moves: map[string]bridge.Hop{}}
+	}
 	v.path = b.checkpointPath(id)
 	b.items = append(b.items, v)
 	s.launch(v)
@@ -204,6 +241,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 // Caller holds the plan book lock. Only one runner owns a plan at a time.
 func (s *station) launch(v *voyage) {
 	ctx, cancel := context.WithDeadline(context.Background(), v.recovery.Until)
+	ctx = context.WithValue(ctx, planLifetime{}, ctx.Done())
 	v.cancel, v.done = cancel, make(chan struct{})
 	v.leader = s.engine.NewPlanLane()
 	v.view.Updated = time.Now().UnixMilli()
@@ -367,11 +405,16 @@ func (v *voyage) think(ctx context.Context, role string, data map[string]any, ou
 
 type candidate struct {
 	c.Resources
-	grant   string
-	project bool
+	reuse         *bridge.ProjectReuse
+	localReceipts bool
+	grant         string
+	project       bool
 }
 
 func (s *station) available(ctx context.Context, task string, pins map[string]string) []candidate {
+	return s.availableKind(ctx, task, pins, "plan")
+}
+func (s *station) availableKind(ctx context.Context, task string, pins map[string]string, kind string) []candidate {
 	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 	ready := make(chan candidate, len(pins))
@@ -384,11 +427,15 @@ func (s *station) available(ctx context.Context, task string, pins map[string]st
 				return
 			}
 			var shares []bridge.Share
-			if s.host.Call(ctx, s.link, id, bridge.Share{Task: "directory"}, "share.list", bridge.DirectoryFilter{Kind: "plan"}, &shares) != nil {
+			filter := bridge.DirectoryFilter{Kind: kind}
+			if kind == "plan" {
+				filter.ProjectTask = task
+			}
+			if s.host.Call(ctx, s.link, id, bridge.Share{Task: "directory"}, "share.list", filter, &shares) != nil {
 				return
 			}
 			for _, g := range shares {
-				if g.Kind != "plan" || g.ID == "" || g.Peer != s.host.Node || g.Profile == nil || !g.Expires.After(time.Now()) || g.BoundTask != "" && g.BoundTask != task {
+				if g.Kind != kind || g.ID == "" || g.Peer != s.host.Node || g.Profile == nil || !g.Expires.After(time.Now()) || g.BoundTask != "" && g.BoundTask != task {
 					continue
 				}
 				r := *g.Profile
@@ -406,7 +453,11 @@ func (s *station) available(ctx context.Context, task string, pins map[string]st
 				}
 				r.Node, r.Subject, r.Fingerprint = id, p.Subject, pin
 				r.Tools, r.Tags, r.Files, r.Expires, r.Online, r.Route = tools, tags, nil, g.Expires, true, "direct"
-				ready <- candidate{r, g.ID, g.Project}
+				pick := candidate{Resources: r, grant: g.ID, project: g.Project, localReceipts: g.LocalReceipts}
+				if g.Project && task != "" && g.BoundTask == task {
+					pick.reuse = g.Reuse
+				}
+				ready <- pick
 				break
 			}
 		})
@@ -474,6 +525,24 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 		return nil, errors.New("没有空闲且授权本次计划的设备。")
 	}
 	data := map[string]any{"goal": v.view.Goal, "devices": roster}
+	if v.view.Project {
+		devices := make([]deviceStatus, 0, len(roster))
+		for _, r := range roster {
+			d := deviceStatus{Resources: r}
+			for _, peer := range peers {
+				if peer.Node == r.Node {
+					d.reuse = peer.reuse
+					break
+				}
+			}
+			devices = append(devices, d)
+		}
+		list, total := v.projectDevices(devices, "")
+		data["devices"] = list
+		if total > 0 {
+			data["existingBytes"] = total
+		}
+	}
 	var base []c.PlanStep
 	if extension != nil {
 		base = slices.Clone(v.view.Steps)
@@ -490,8 +559,10 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		var out struct {
-			Steps []c.PlanStep `json:"steps"`
-			Redo  string       `json:"redo"`
+			Steps      []c.PlanStep       `json:"steps"`
+			Effort     json.RawMessage    `json:"effort"`
+			Agreements []projectAgreement `json:"agreements"`
+			Redo       string             `json:"redo"`
 		}
 		err := v.think(ctx, "navigator", data, &out)
 		if err != nil && !errors.Is(err, c.ErrInvalid) {
@@ -505,6 +576,9 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 			return nil, nil
 		}
 		ok := err == nil && out.Redo == "" && len(out.Steps) > 0 && len(out.Steps) <= planBatchLimit && len(out.Steps)+len(base) <= planStepLimit
+		if ok && v.view.Project {
+			ok = attachAgreements(out.Steps, out.Agreements)
+		}
 		for i := range out.Steps {
 			step := &out.Steps[i]
 			idx := slices.IndexFunc(roster, func(p c.Resources) bool { return p.Node == step.Node })
@@ -538,7 +612,12 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 		plan := c.AssignmentPlan{TaskID: v.view.ID, Version: 1, Boss: s.host.Node, Mode: c.Plan, Steps: append(base, out.Steps...)}
 		if ok && bridge.ValidatePlan(plan, c.Flow{Snapshot: c.Snapshot{TaskID: plan.TaskID}}, plan.Boss, visible, time.Now()) == nil {
 			if extension == nil || !slices.ContainsFunc(out.Steps, func(st c.PlanStep) bool { return !ancestors(plan.Steps, st.ID)[extension.Edit.Step] }) {
-				if !v.view.Project {
+				if v.view.Project {
+					v.mu.Lock()
+					v.rememberEffort(out.Steps, out.Effort)
+					v.mu.Unlock()
+				}
+				if !v.view.Project || v.recovery.Discover {
 					v.mu.Lock()
 					if v.recovery.PlannedSlots == nil {
 						v.recovery.PlannedSlots = map[string]int{}
@@ -568,7 +647,8 @@ var errUncertain = errors.New("回执未知，已暂停，未重复派发")
 
 type planVerdict struct {
 	Answer, Redo, Feedback, Blocked string
-	DocsOnly                        bool `json:"docsOnly"`
+	Repairs                         []projectRepair `json:"repairs,omitempty"`
+	DocsOnly                        bool            `json:"docsOnly"`
 }
 
 func (v *voyage) reviewBlock(ctx context.Context, b *projectBlock, results map[string]string) (planVerdict, error) {
@@ -718,6 +798,9 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 			}
 			switch receipt.Status {
 			case c.Committed:
+				if work.Project && v.recovery.Discover {
+					defer s.releaseAttempt(ctx, v, request)
+				}
 				if receipt.Result == nil || strings.TrimSpace(receipt.Result.Summary) == "" || len(receipt.Result.Summary) > 32<<10 || workspace.Redact(receipt.Result.Summary) != receipt.Result.Summary {
 					return "", errUncertain
 				}
@@ -763,6 +846,9 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				v.mu.Unlock()
 				return receipt.Result.Summary, nil
 			case c.Cancelled:
+				if work.Project && v.recovery.Discover && receipt.Code != bridge.LeaseExpired {
+					defer s.releaseAttempt(ctx, v, request)
+				}
 				if work.Project && request.CapabilityVersion == bridge.LeasedProject && receipt.Code == bridge.LeaseExpired {
 					return "", errLeaseEnded
 				}
@@ -819,6 +905,9 @@ type finishedStep struct {
 }
 
 func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]string) (string, error) {
+	if v.view.Swarm {
+		return s.runSwarm(ctx, v)
+	}
 	if v.view.Project {
 		if v.root == "" {
 			return "", errors.New("请先选择工程交付目录")
@@ -829,7 +918,13 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 	}
 	steps := slices.Clone(v.view.Steps)
 	if len(steps) == 0 {
-		roster := slices.DeleteFunc(s.available(ctx, v.view.ID, pins), func(p candidate) bool { return p.project != v.view.Project })
+		initial := pins
+		if v.recovery.Discover {
+			initial = s.projectShortlist(v, pins, nil, true)
+		}
+		roster := slices.DeleteFunc(s.available(ctx, v.view.ID, initial), func(p candidate) bool {
+			return p.project != v.view.Project || v.recovery.Discover && p.grant != v.recovery.Grants[p.Node]
+		})
 		v.recovery.Direct = map[string]bool{}
 		for _, p := range roster {
 			v.recovery.Direct[p.Node] = p.PeerReads
@@ -849,7 +944,6 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 		v.mu.Unlock()
 	}
 	results := maps.Clone(v.view.Partial)
-	fixes := v.recovery.Fixes
 	limit := 1
 	if v.view.Project {
 		limit = 3
@@ -939,6 +1033,9 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 			data["changes"] = v.view.Changes
 			data["integration"] = prev.summary()
 			data["files"] = prev.files.Names()
+			if refs := rhyax.UnresolvedExamples(prev.files); len(refs) > 0 {
+				data["unresolvedExamples"] = refs
+			}
 			if !prev.check.Passed {
 				v.mark("", "", "review", "集成失败 · "+prev.check.Kind)
 				if owner := v.childOwner(prev); owner != "" && round < limit {
@@ -957,6 +1054,19 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 		}
 		if collision != nil && !slices.Contains(collision.Owners[:], verdict.Redo) {
 			return "", collision
+		}
+		repairs := verdict.Repairs
+		if len(repairs) > 0 {
+			if issue != nil || collision != nil || verdict.Redo != "" || verdict.DocsOnly || !v.view.Project {
+				return "", c.ErrInvalid
+			}
+			steps, err = v.repairGraph(s.host.Node, steps, repairs, results)
+			if err != nil {
+				return "", err
+			}
+			verdict.Redo, verdict.Feedback = repairs[0].Step, repairs[0].Feedback
+		} else {
+			repairs = []projectRepair{{Step: verdict.Redo, Feedback: verdict.Feedback}}
 		}
 		if verdict.Redo == "" && strings.TrimSpace(verdict.Answer) != "" {
 			if v.view.Project {
@@ -986,26 +1096,18 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 			}
 			return "", errors.New("分项结果仍有冲突，请核对。")
 		}
-		clear(fixes)
-		fixes[verdict.Redo] = verdict.Feedback
 		// Save only in memory. If a repair is interrupted the checkpoint
 		// conservatively restarts the invalidated steps.
 		v.mu.Lock()
 		if verdict.DocsOnly && issue == nil && collision == nil && prev.check.Passed && onlyMarkdown(v.files[verdict.Redo]) {
 			keep = &docRepair{owner: verdict.Redo, revision: v.view.Revision, files: maps.Clone(v.files), results: maps.Clone(results)}
 		}
-		for _, st := range steps {
-			if st.ID != verdict.Redo && !ancestors(steps, st.ID)[verdict.Redo] {
-				continue
-			}
-			delete(results, st.ID)
-			delete(v.view.Applied, st.ID)
-			delete(v.files, st.ID)
-			v.view.State[st.ID] = "queued"
-		}
+		v.queueRepairsLocked(steps, repairs, results)
 		v.view.Partial = maps.Clone(results)
 		v.view.Round = round + 2
 		v.mu.Unlock()
-		v.mark(verdict.Redo, "", "queued", "需要修订："+verdict.Feedback)
+		for _, repair := range repairs {
+			v.mark(repair.Step, "", "queued", "需要修订："+repair.Feedback)
+		}
 	}
 }

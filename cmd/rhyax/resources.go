@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
@@ -42,74 +41,76 @@ func (s *station) Candidates(ctx context.Context, p c.Principal, n c.Needs) ([]c
 	if s.link == nil {
 		return nil, c.ErrDisabled
 	}
-	peers, err := s.link.Directory(ctx)
+	found, err := s.link.lookup(ctx, searchSpec{Kind: "profile", Tags: n.Tags, localOnly: true, Limit: maxHints})
 	if err != nil {
 		return nil, err
 	}
-	return bridge.Match(s.profiles(ctx, peers), n, time.Now())
+	checked := map[string]bool{}
+	for _, hint := range found.Hints {
+		checked[hint.Node] = true
+	}
+	var peers []localPeer
+	for _, peer := range s.link.localPeers().Peers {
+		if checked[peer.Node] {
+			peers = append(peers, peer)
+		}
+	}
+	return bridge.Match(s.profiles(peers), n, time.Now())
 }
-func (s *station) profiles(ctx context.Context, peers []c.VisiblePeer) []c.Resources {
-	var wg sync.WaitGroup
-	out := make(chan c.Resources, len(peers))
+func (s *station) profiles(peers []localPeer) []c.Resources {
+	profiles := []c.Resources{}
 	for _, peer := range peers {
 		if !peer.Online {
 			continue
 		}
-		wg.Go(func() {
-			p, ok := s.link.Identity(peer.Node)
-			if !ok {
-				return
+		p, ok := s.link.Identity(peer.Node)
+		if !ok {
+			continue
+		}
+		var profile *c.Resources
+		var files []c.Artifact
+		for _, item := range peer.Shares {
+			if item.Peer != s.host.Node || time.Now().After(item.Expires) {
+				continue
 			}
-			var shares []bridge.Share
-			if s.host.Call(ctx, s.link, peer.Node, bridge.Share{Task: "directory"}, "share.list", nil, &shares) != nil {
-				return
-			}
-			var profile *c.Resources
-			var files []c.Artifact
-			for _, item := range shares {
-				if item.Peer != s.host.Node || time.Now().After(item.Expires) {
+			if item.Kind == "profile" && item.Profile != nil {
+				r := item.Profile
+				// Never take identity, online status, lease, or file catalog from
+				// self-advertised profile fields.
+				if r.CPU <= 0 || r.CPU > 65536 || r.Slots < 0 || r.Slots > 4096 {
 					continue
 				}
-				if item.Kind == "profile" && item.Profile != nil {
-					r := item.Profile
-					// Never take identity, online status, lease, or file catalog from
-					// self-advertised profile fields.
-					if r.CPU <= 0 || r.CPU > 65536 || r.Slots < 0 || r.Slots > 4096 {
-						continue
-					}
-					if _, err := bridge.Labels([]string{r.Arch, r.OS}); err != nil {
-						continue
-					}
-					tools, err := bridge.Labels(r.Tools)
-					if err != nil {
-						continue
-					}
-					tags, err := bridge.Labels(r.Tags)
-					if err != nil {
-						continue
-					}
-					profile = &c.Resources{Devices: bridge.DeviceView(r.Devices, true), Node: peer.Node, Subject: p.Subject, Fingerprint: s.link.Pin(peer.Node), Online: true, Route: peer.Route, Expires: item.Expires, OS: r.OS, Arch: r.Arch, CPU: r.CPU, Slots: r.Slots, Tags: tags, Tools: tools}
+				if _, err := bridge.Labels([]string{r.Arch, r.OS}); err != nil {
+					continue
 				}
-				if item.Kind == "file" && item.Artifact != nil && item.Artifact.Ref == item.ID {
-					files = append(files, *item.Artifact)
+				tools, err := bridge.Labels(r.Tools)
+				if err != nil {
+					continue
 				}
+				tags, err := bridge.Labels(r.Tags)
+				if err != nil {
+					continue
+				}
+				profile = &c.Resources{Devices: bridge.DeviceView(r.Devices, true), Node: peer.Node, Subject: p.Subject, Fingerprint: s.link.Pin(peer.Node), Online: true, Route: peer.Route, Expires: item.Expires, OS: r.OS, Arch: r.Arch, CPU: r.CPU, Slots: r.Slots, Tags: tags, Tools: tools}
 			}
-			if profile != nil {
-				profile.Files = files
-				out <- *profile
+			if item.Kind == "file" && item.Artifact != nil && item.Artifact.Ref == item.ID {
+				files = append(files, *item.Artifact)
 			}
-		})
-	}
-	wg.Wait()
-	close(out)
-	profiles := []c.Resources{}
-	for r := range out {
-		profiles = append(profiles, r)
+		}
+		if profile != nil {
+			profile.Files = files
+			profiles = append(profiles, *profile)
+		}
 	}
 	return profiles
 }
-func (s *station) promptDirectory(ctx context.Context, peers []c.VisiblePeer) string {
-	profiles := s.profiles(ctx, peers)
+func (s *station) promptDirectory(snapshot localNetwork) string {
+	rows := snapshot.Peers[:min(8, len(snapshot.Peers))]
+	peers := make([]c.VisiblePeer, 0, len(rows))
+	for _, r := range rows {
+		peers = append(peers, r.VisiblePeer)
+	}
+	profiles := s.profiles(rows)
 	for i := range profiles {
 		profiles[i].Files = nil
 	}

@@ -19,6 +19,12 @@ func projectDigest(text string) string {
 	return hex.EncodeToString(h[:])
 }
 
+type dependencyKey struct{}
+type dependencyRoute struct {
+	leader, peer, pin string
+	target            bridge.ProjectRoute
+}
+
 // After a coordinator restart the file grants are deliberately absent from
 // disk. Re-discover only a still-live grant for the exact verified bundle.
 func (s *station) recoverOrigin(ctx context.Context, node string, files rhyax.ProjectFiles) bridge.Share {
@@ -61,7 +67,10 @@ func (s *station) projectIndex(ctx context.Context, v *voyage, step, peer, attem
 		}
 	}
 	v.mu.Unlock()
-	idx := &bridge.ProjectIndex{Task: reader.Task, Attempt: attempt, Parts: map[string]bridge.ProjectPart{}}
+	idx := &bridge.ProjectIndex{Task: reader.Task, Attempt: attempt, Parts: map[string]bridge.ProjectPart{}, ConditionalGoal: true}
+	if v.recovery.Discover && len(sources) > 0 {
+		reader.Key = s.link.projectRoute(peer).Key
+	}
 	for path, text := range files {
 		idx.Parts[path] = bridge.ProjectPart{Bytes: len(text), Digest: projectDigest(text)}
 	}
@@ -81,9 +90,9 @@ func (s *station) projectIndex(ctx context.Context, v *voyage, step, peer, attem
 			v.origins[src.step] = src.share
 			v.mu.Unlock()
 		}
-		var token string
+		var ticket bridge.ProjectTicket
 		t, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
-		err := s.host.Call(t, s.link, src.node, src.share, "project.delegate", reader, &token)
+		err := s.host.Call(t, s.link, src.node, src.share, "project.delegate", reader, &ticket)
 		stop()
 		if unavailable(err) || errors.Is(err, c.ErrUnsupported) {
 			continue
@@ -91,12 +100,20 @@ func (s *station) projectIndex(ctx context.Context, v *voyage, step, peer, attem
 		if err != nil {
 			return nil, err
 		}
-		if token == "" {
+		if ticket.Token == "" || ticket.Introduce && len(reader.Key) == 0 {
 			return nil, c.ErrInvalid
+		}
+		if ticket.Introduce {
+			if route := s.link.projectRoute(src.node); len(route.Addresses) > 0 {
+				if idx.Routes == nil {
+					idx.Routes = map[string]bridge.ProjectRoute{}
+				}
+				idx.Routes[src.node] = route
+			}
 		}
 		for _, path := range src.names {
 			part := idx.Parts[path]
-			part.Token, part.Pin, part.Node = token, v.recovery.Pins[src.node], src.node
+			part.Token, part.Pin, part.Node = ticket.Token, v.recovery.Pins[src.node], src.node
 			idx.Parts[path] = part
 		}
 	}
@@ -105,14 +122,23 @@ func (s *station) projectIndex(ctx context.Context, v *voyage, step, peer, attem
 	return idx, err
 }
 
-func (s *station) projectGoal(ctx context.Context, leader string, idx *bridge.ProjectIndex) (string, error) {
+func (s *station) projectGoal(ctx context.Context, leader string, idx *bridge.ProjectIndex, cache *bridge.ProjectCache) (string, error) {
 	var goal string
+	var query any = idx.Attempt
+	prior := cache.Brief()
+	if idx.ConditionalGoal && prior != "" {
+		query = bridge.GoalCheck{Attempt: idx.Attempt, Have: projectDigest(prior)}
+	}
 	for i := 0; ; i++ {
-		err := s.host.Call(ctx, s.link, leader, bridge.Share{ID: idx.Backup, Task: idx.Task}, "project.goal", idx.Attempt, &goal)
+		err := s.host.Call(ctx, s.link, leader, bridge.Share{ID: idx.Backup, Task: idx.Task}, "project.goal", query, &goal)
 		if err == nil {
+			if goal == "" && idx.ConditionalGoal && prior != "" {
+				return prior, nil
+			}
 			if goal == "" || len(goal) > 16000 || workspace.Redact(goal) != goal {
 				return "", c.ErrInvalid
 			}
+			cache.RememberBrief(goal)
 			return goal, nil
 		}
 		if !unavailable(err) || i == 3 {
@@ -138,12 +164,16 @@ func (s *station) pullProject(ctx context.Context, leader string, idx *bridge.Pr
 		return "", c.ErrDenied
 	}
 	node, token := leader, idx.Backup
+	var route *dependencyRoute
 	if part.Node != "" && part.Token != "" {
 		if pin := s.link.Pin(part.Node); pin != "" {
 			if pin != part.Pin {
 				return "", c.ErrDenied
 			}
 			node, token = part.Node, part.Token
+		} else if target, ok := idx.Routes[part.Node]; ok && part.Node != leader {
+			node, token = part.Node, part.Token
+			route = &dependencyRoute{leader, part.Node, part.Pin, target}
 		}
 	}
 	prior, hit := cache.Cached(path, part.Digest)
@@ -156,6 +186,9 @@ func (s *station) pullProject(ctx context.Context, leader string, idx *bridge.Pr
 		}
 		var chunk []byte
 		t, stop := context.WithTimeout(ctx, 2500*time.Millisecond)
+		if route != nil && node != leader {
+			t = context.WithValue(t, dependencyKey{}, route)
+		}
 		err := s.host.Call(t, s.link, node, bridge.Share{ID: token, Task: idx.Task}, "project.chunk", q, &chunk)
 		stop()
 		if unavailable(err) && ctx.Err() == nil {

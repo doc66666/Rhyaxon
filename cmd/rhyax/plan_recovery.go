@@ -20,6 +20,8 @@ var errCheckpoint = errors.New("无法保存恢复记录，已停止新派发")
 // A saved operation is a query ticket, never an outbox. Do not store the
 // original arguments, temporary transfer grant or the model transcript.
 type continuation struct {
+	Discover            bool         `json:"discover,omitempty"`
+	Swarm               *swarmLedger `json:"swarm,omitempty"`
 	Edit                *recordedEdit
 	Seen                map[string]bridge.PlanEdit
 	Until               time.Time
@@ -27,6 +29,7 @@ type continuation struct {
 	Pins, Grants, Fixes map[string]string
 	Direct              map[string]bool `json:"direct,omitempty"`
 	PlannedSlots        map[string]int  `json:"plannedSlots,omitempty"`
+	Effort              map[string]int  `json:"effort,omitempty"`
 	Pending             map[string]c.Request
 }
 
@@ -148,6 +151,9 @@ func (s *station) restorePlans(dir string) error {
 
 func (v *voyage) validRecord(node string) bool {
 	p, r := v.view, v.recovery
+	if p.Swarm != (r.Swarm != nil) || (p.Swarm && (p.Project || r.Pins[r.Swarm.Entry] == "" || len(r.Swarm.Moves) > 8 || r.Swarm.Moves == nil || r.Edit != nil)) {
+		return false
+	}
 	if len(p.Steps) == 0 || len(p.Steps) > planStepLimit || p.Round < 1 || p.Round > 4 || p.Revision == 0 || p.State == nil || p.Applied == nil || p.Partial == nil || r.Pending == nil || r.Fixes == nil || v.files == nil {
 		return false
 	}
@@ -167,7 +173,11 @@ func (v *voyage) validRecord(node string) bool {
 		}
 		peers = append(peers, c.VisiblePeer{Node: id, Online: true, Capabilities: []c.Capability{{Name: capability(v), Online: true}}})
 	}
-	plan := c.AssignmentPlan{TaskID: p.ID, Boss: node, Mode: c.Plan, Version: 1, Steps: p.Steps}
+	mode := c.Plan
+	if p.Swarm {
+		mode = c.Swarm
+	}
+	plan := c.AssignmentPlan{TaskID: p.ID, Boss: node, Mode: mode, Version: 1, Steps: p.Steps}
 	if bridge.ValidatePlan(plan, c.Flow{Snapshot: c.Snapshot{TaskID: p.ID}}, node, peers, time.Now()) != nil {
 		return false
 	}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -15,117 +16,238 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/mesh"
 )
 
-// One in-flight dial per paired target. Waiters keep their own deadlines.
-// This host owns outbound sessions even on versions where Node.Close only
-// releases inbound connections.
+// One pending dial per identity. Only host operations hold leases. Idle
+// eviction cannot race an RPC, a reader waiting for credit or a task handoff.
 type peerPool struct {
-	ctx   context.Context
-	stop  context.CancelFunc
-	mu    sync.Mutex
-	peers map[string]*peerConn
-	wg    sync.WaitGroup
+	ctx     context.Context
+	stop    context.CancelFunc
+	mu      sync.Mutex
+	peers   map[string]*peerConn
+	wg      sync.WaitGroup
+	history map[string]*peerRecord
+	policy  linkPolicy
+	stats   networkCounters
+	seen    map[string]time.Time
 }
 type peerConn struct {
-	ready   chan struct{}
-	session *mesh.Session
-	err     error
+	ready        chan struct{}
+	session      *mesh.Session
+	err          error
+	users        int
+	tasks        map[<-chan struct{}]struct{}
+	opened, last time.Time
+	pin          string
+	route        *dependencyRoute
+	retire       chan struct{}
 }
 
 func newPeerPool() *peerPool {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &peerPool{ctx: ctx, stop: cancel, peers: map[string]*peerConn{}}
+	p := &peerPool{ctx: ctx, stop: cancel, peers: map[string]*peerConn{}, history: map[string]*peerRecord{}, policy: defaultPolicy(), seen: map[string]time.Time{}}
+	p.wg.Go(func() {
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-tick.C:
+				p.reap(now)
+			}
+		}
+	})
+	return p
 }
-func (p *peerPool) close() {
-	p.mu.Lock()
-	p.stop()
-	p.mu.Unlock()
-	p.wg.Wait()
+func (p *peerPool) close() { p.mu.Lock(); p.stop(); p.mu.Unlock(); p.wg.Wait() }
+
+func (p *peerPool) retireLocked(id string, v *peerConn) {
+	if p.peers[id] == v {
+		delete(p.peers, id)
+		close(v.retire)
+		p.stats.Evictions++
+	}
 }
-func (l *meshLink) session(ctx context.Context, peer string) (*mesh.Session, error) {
+
+func (l *meshLink) dial(id string, v *peerConn) {
 	p := l.pool
+	dial, stop := context.WithTimeout(p.ctx, 5*time.Second)
+	start := time.Now()
+	var session *mesh.Session
+	var err error
+	if v.route != nil {
+		session, err = l.Node.DialProjectMux(dial, id, v.route.target.Key, v.route.target.Addresses)
+	} else {
+		session, err = l.Node.DialMux(dial, id)
+	}
+	stop()
+	if err == nil && !l.validEndpoint(id, v) {
+		_ = session.Close()
+		session = nil
+		err = c.ErrDenied
+	}
+	p.mu.Lock()
+	v.session, v.err = session, err
+	if p.peers[id] == v {
+		p.observeLocked(id, v.pin, err, time.Since(start))
+		if err != nil {
+			delete(p.peers, id)
+		} else {
+			v.opened = time.Now()
+			v.last = v.opened
+			p.stats.ConnectedPeak = max(p.stats.ConnectedPeak, p.connectedLocked())
+		}
+	}
+	close(v.ready)
+	p.mu.Unlock()
+	if session == nil {
+		return
+	}
+	select {
+	case <-session.Done():
+	case <-p.ctx.Done():
+	case <-v.retire:
+	}
+	_ = session.Close()
+	p.mu.Lock()
+	if p.peers[id] == v {
+		delete(p.peers, id)
+		if p.ctx.Err() == nil {
+			p.observeLocked(id, v.pin, c.ErrOffline, 0)
+		}
+	}
+	p.mu.Unlock()
+}
+
+func (l *meshLink) validEndpoint(peer string, v *peerConn) bool {
+	if v.route == nil {
+		return l.Pin(peer) == v.pin
+	}
+	return l.AllowsProjectEdge(peer, v.route.target.Key)
+}
+
+func (l *meshLink) acquire(ctx context.Context, peer string) (*mesh.Session, func(), error) {
+	p := l.pool
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	pin := l.Pin(peer)
+	route, _ := ctx.Value(dependencyKey{}).(*dependencyRoute)
+	if route != nil {
+		issuer, ok := l.Identity(route.leader)
+		if !ok || issuer.Subject != l.station.host.Owner || route.peer != peer || route.pin != mesh.Fingerprint(route.target.Key) || !l.AllowsProjectEdge(peer, route.target.Key) {
+			return nil, nil, c.ErrDenied
+		}
+		pin = route.pin
+	}
+	if pin == "" {
+		return nil, nil, c.ErrDenied
+	}
 	p.mu.Lock()
 	if p.ctx.Err() != nil {
 		p.mu.Unlock()
-		return nil, c.ErrOffline
+		return nil, nil, c.ErrOffline
 	}
 	v := p.peers[peer]
+	if v != nil && (v.pin != pin || (v.route == nil) != (route == nil) || route != nil && !bytes.Equal(v.route.target.Key, route.target.Key)) {
+		p.retireLocked(peer, v)
+		v = nil
+	}
 	if v != nil && v.session != nil {
 		select {
 		case <-v.session.Done():
+			delete(p.peers, peer)
 			v = nil
 		default:
 		}
 	}
 	if v == nil {
-		v = &peerConn{ready: make(chan struct{})}
+		v = &peerConn{ready: make(chan struct{}), pin: pin, route: route, retire: make(chan struct{})}
 		p.peers[peer] = v
-		p.wg.Go(func() {
-			dial, stop := context.WithTimeout(p.ctx, 5*time.Second)
-			session, err := l.Node.DialMux(dial, peer)
-			stop()
-			p.mu.Lock()
-			v.session, v.err = session, err
-			if err != nil {
-				delete(p.peers, peer)
-			}
-			close(v.ready)
-			p.mu.Unlock()
-			if session == nil {
-				return
-			}
-			select {
-			case <-session.Done():
-			case <-p.ctx.Done():
-			}
-			_ = session.Close()
-			p.mu.Lock()
-			if p.peers[peer] == v {
-				delete(p.peers, peer)
-			}
-			p.mu.Unlock()
-		})
+		p.stats.Dials++
+		p.wg.Go(func() { l.dial(peer, v) })
+	} else {
+		p.stats.Reused++
 	}
+	v.users++
 	p.mu.Unlock()
+	release := sync.OnceFunc(func() { p.mu.Lock(); v.users--; p.mu.Unlock() })
+	var err error
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		err = ctx.Err()
 	case <-p.ctx.Done():
-		return nil, c.ErrOffline
+		err = c.ErrOffline
+	case <-v.retire:
+		err = c.ErrDenied
 	case <-v.ready:
+		err = v.err
 		if p.ctx.Err() != nil {
-			return nil, c.ErrOffline
+			err = c.ErrOffline
+		} else if !l.validEndpoint(peer, v) {
+			err = c.ErrDenied
 		}
-		return v.session, v.err
+		if err == nil {
+			return v.session, release, nil
+		}
 	}
+	release()
+	return nil, nil, err
 }
 
-func (l *meshLink) Send(ctx context.Context, p c.Principal, r c.Request) (c.Receipt, error) {
-	sess, err := l.session(ctx, r.To)
-	if errors.Is(err, c.ErrUnsupported) {
-		return l.Node.Send(ctx, p, r)
+// Test and diagnostic access only. Production callers hold a lease.
+func (l *meshLink) session(ctx context.Context, peer string) (*mesh.Session, error) {
+	sess, release, err := l.acquire(ctx, peer)
+	if err == nil {
+		release()
 	}
-	if err != nil {
-		return c.Receipt{}, err
-	}
-	receipt, err := sess.Send(ctx, p, r)
-	if errors.Is(err, mesh.ErrNoMuxHandler) {
-		return l.Node.Send(ctx, p, r)
-	}
-	return receipt, err
+	return sess, err
 }
-func (l *meshLink) Query(ctx context.Context, p c.Principal, op c.Operation) (c.Receipt, error) {
-	sess, err := l.session(ctx, op.To)
+
+func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out c.Receipt, err error) {
+	if route, _ := ctx.Value(dependencyKey{}).(*dependencyRoute); route != nil && r.Capability != "project.chunk" {
+		return out, c.ErrDenied
+	}
+	// Checking candidate load must not allocate a long-lived session to
+	// every standby. Reuse an existing one if this is an active participant.
+	if r.TaskID == "directory" && r.Capability == "share.list" {
+		l.pool.mu.Lock()
+		open := l.pool.peers[r.To] != nil
+		l.pool.mu.Unlock()
+		if !open {
+			return (controlLink{l.Node, l}).Send(ctx, who, r)
+		}
+	}
+	passive := r.TaskID == "directory" || r.Capability == "task.snapshot" || r.Capability == "task.events" || r.Capability == "sinan.snapshot" || r.Capability == "screen.preview"
+	sess, release, err := l.acquire(ctx, r.To)
 	if errors.Is(err, c.ErrUnsupported) {
-		return l.Node.Query(ctx, p, op)
+		return l.Node.Send(ctx, who, r)
+	}
+	if err != nil {
+		return out, err
+	}
+	defer release()
+	out, err = sess.Send(ctx, who, r)
+	if errors.Is(err, mesh.ErrNoMuxHandler) {
+		out, err = l.Node.Send(ctx, who, r)
+	}
+	l.pool.record(ctx, r.To, passive, len(r.Arguments), out, err)
+	return out, err
+}
+func (l *meshLink) Query(ctx context.Context, who c.Principal, op c.Operation) (c.Receipt, error) {
+	sess, release, err := l.acquire(ctx, op.To)
+	if errors.Is(err, c.ErrUnsupported) {
+		return l.Node.Query(ctx, who, op)
 	}
 	if err != nil {
 		return c.Receipt{}, err
 	}
-	receipt, err := sess.Query(ctx, p, op)
+	defer release()
+	out, err := sess.Query(ctx, who, op)
 	if errors.Is(err, mesh.ErrNoMuxHandler) {
-		return l.Node.Query(ctx, p, op)
+		out, err = l.Node.Query(ctx, who, op)
 	}
-	return receipt, err
+	l.pool.record(ctx, op.To, false, 0, out, err)
+	return out, err
 }
 
 func serveArtifact(ctx context.Context, h *bridge.Host, peer string, st *mesh.Stream) {
@@ -174,7 +296,11 @@ type meshReader struct {
 	*mesh.Stream
 	session *mesh.Session
 	id      string
+	release func()
+	pool    *peerPool
 }
+
+func (r *meshReader) Close() error { defer r.release(); return r.Stream.Close() }
 
 func (l *meshLink) OpenArtifact(ctx context.Context, o c.StreamOpen, offset int64) (bridge.ArtifactReader, error) {
 	if o.To != l.station.host.Node || o.Kind != c.StreamArtifact {
@@ -182,10 +308,16 @@ func (l *meshLink) OpenArtifact(ctx context.Context, o c.StreamOpen, offset int6
 	}
 	open, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	sess, err := l.session(open, o.From)
+	sess, release, err := l.acquire(open, o.From)
 	if err != nil {
 		return nil, err
 	}
+	handed := false
+	defer func() {
+		if !handed {
+			release()
+		}
+	}()
 	// The durable cursor is bound to the logical operation. Each attempt has
 	// a unique wire ID so a delayed reset cannot terminate its replacement.
 	id := o.StreamID
@@ -201,7 +333,8 @@ func (l *meshLink) OpenArtifact(ctx context.Context, o c.StreamOpen, offset int6
 		st.Reset("resume")
 		return nil, artifactError(ctx, err)
 	}
-	return &meshReader{st, sess, id}, nil
+	handed = true
+	return &meshReader{st, sess, id, release, l.pool}, nil
 }
 
 func (r *meshReader) Next(ctx context.Context) (c.ArtifactChunk, error) {
@@ -218,6 +351,7 @@ func (r *meshReader) Next(ctx context.Context) (c.ArtifactChunk, error) {
 		}
 		return c.ArtifactChunk{}, artifactError(ctx, err)
 	}
+	r.pool.transfer(r.session.PeerNode(), len(f.Payload))
 	return c.ArtifactChunk{StreamID: r.id, Offset: int64(f.Offset), Data: f.Payload, Final: f.Final}, nil
 }
 func artifactError(ctx context.Context, err error) error {

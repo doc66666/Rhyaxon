@@ -187,13 +187,18 @@
         </details>
         <div id="peers"></div>
         <details id="planBoard" hidden>
-          <summary>司南 · 多节点计划</summary>
-          <p>选择已授权的设备。补充要求会同步到依赖该步骤的后续工作。</p>
+          <summary>司南 · 多节点协作</summary>
+          <p id="planHint">选择已授权的设备。补充要求会同步到依赖该步骤的后续工作。</p>
+          <label><input id="planSwarm" type="checkbox"> 蜂群协作 · 试用</label>
           <label><input id="planProject" type="checkbox"> Node.js 工程协作</label>
-          <small>依赖文件按需读取，设备间优先直传。沙箱验收通过后，成果写入工作区的新目录。</small>
+          <label id="poolOption" hidden><input id="projectPool" type="checkbox"> 让司南从本用户已授权的工程设备中按需选择，允许依赖设备临时直连和失联接管</label>
+          <small id="projectHint" hidden>依赖文件按需读取，设备间优先直传。沙箱验收通过后，成果写入工作区的新目录。</small>
+          <div class="row"><input id="discoverTags" placeholder="能力标签，如 财务" aria-label="查找协作能力"><button id="discover">按需查找</button></div>
+          <small id="discoveryStatus" role="status">先查已配对设备。需要时仅向同一用户下的邻居转询标签，最多两跳。</small>
           <div id="planChoices"></div>
+          <label id="swarmEntryRow" hidden>首位接单设备 <select id="swarmEntry"></select></label>
           <textarea id="planGoal" maxlength="5000" aria-label="计划目标" placeholder="这次想让设备一起完成什么？"></textarea>
-          <div class="row"><button id="runPlan">启动计划</button><small>会调用所选设备和本机的模型</small></div>
+          <div class="row"><button id="runPlan">启动计划</button><small id="planCost">会调用所选设备和本机的模型</small></div>
           <div id="planAdjust" hidden>
             <div class="row"><select id="planTarget" aria-label="补充给哪个步骤"></select><button id="sendPlanGuide">发送补充</button></div>
             <textarea id="planGuide" maxlength="1200" aria-label="给执行中步骤补充要求" placeholder="补充给正在工作的设备，保留之前的进度"></textarea>
@@ -220,10 +225,11 @@
         </section>
         <details id="profileTools"><summary>能力档案与委托候选</summary>
           <p>仅向所选节点展示本机身份、系统、逻辑处理器数、可用执行槽、已检测工具与能力标签。文件另行授权。</p>
-          <label id="probeOpt" hidden><input type="checkbox" id="includeProbe"> 附带模拟探头 · 档案仅展示状态，文本计划可采样并向参与设备与模型传递读数，工程计划不包含外设。</label>
-          <label id="guideOpt" hidden><input type="checkbox" id="includeGuide"> 允许本次文本计划检索 <span id="materialName"></span>，摘录可交给模型处理。</label>
+          <label id="probeOpt" hidden><input type="checkbox" id="includeProbe"> 附带模拟探头 · 档案仅展示状态，文本计划及蜂群可采样并向参与设备与模型传递读数，工程计划不包含外设。</label>
+          <label id="guideOpt" hidden><input type="checkbox" id="includeGuide"> 允许本次文本计划或蜂群检索 <span id="materialName"></span>，摘录可交给模型处理。</label>
           <label><input type="checkbox" id="includeDirect"> 允许已配对的参与设备直接读取本次文本计划的步骤结果，收发双方均需勾选。</label>
-          <div class="row"><input id="profileTags" placeholder="标签，如 开发、编译" aria-label="本机能力标签"/><button id="publishProfile">共享档案 15 分钟</button></div>
+          <div class="row"><input id="profileTags" placeholder="标签，如 开发、编译" aria-label="本机能力标签"/><button id="publishProfile">共享档案 15 分钟</button><button id="allowIntro">允许介绍本机</button></div>
+          <div class="row"><button id="allowSwarm">允许一次蜂群协作</button><small>仅限同一用户，含已配对设备间的结果直取</small></div>
           <div class="row"><button id="allowPlan">允许接收一次计划</button><small>向所选设备共享档案并接受文本工作</small></div>
           <div class="row"><button id="allowProject">允许接收一次工程计划</button><small>接收依赖文件，运行隔离的 Node.js 任务并交回产出</small></div>
           <div class="row"><input id="needTags" placeholder="需要的能力标签" aria-label="需要的能力标签"/><input id="needTools" placeholder="依赖，如 go、git" aria-label="所需工具"/><input type="number" id="needCPU" placeholder="最少 CPU 线程" min="0" aria-label="最少 CPU 线程"/></div>

@@ -1,0 +1,346 @@
+//go:build mesh
+
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/bridge"
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/mesh"
+)
+
+const directoryTTL = 30 * time.Second
+
+// The UI and model read only this local projection. Cached grants are display
+// hints. Admission and each new assignment still go to the pinned issuer.
+func (l *meshLink) localPeers() localNetwork {
+	known := l.TrustedPeers()
+	subjects := make(map[string]string, len(known))
+	pins := make(map[string]string, len(known))
+	ids := make([]string, 0, len(known))
+	for _, peer := range known {
+		subjects[peer.Node] = peer.Subject
+		pins[peer.Node] = mesh.Fingerprint(peer.PublicKey)
+		ids = append(ids, peer.Node)
+	}
+	now, p := time.Now(), l.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id, v := range p.peers {
+		// A task-only endpoint is absent from the paired directory by
+		// design. Leave it to the ordinary pool reaper while its issuer
+		// is trusted. Never include it in discovery or directory output.
+		if v.route != nil && pins[v.route.leader] != "" && l.validEndpoint(id, v) {
+			continue
+		}
+		if v.route != nil || v.pin != pins[id] {
+			p.retireLocked(id, v)
+		}
+	}
+	for id, r := range p.history {
+		if r.pin != pins[id] && p.peers[id] == nil {
+			delete(p.history, id)
+		}
+	}
+	net := localNetwork{Peers: make([]localPeer, 0, len(ids)), Stats: p.stats}
+	ranked := p.rankLocked(ids, now)
+	add := func(id, tier string) {
+		peer := localPeer{VisiblePeer: c.VisiblePeer{Node: id, Route: "unknown"}, Subject: subjects[id], Tier: tier}
+		if v := p.peers[id]; v != nil && v.session != nil {
+			peer.Connected = true
+		}
+		if r := p.history[id]; r != nil {
+			if !r.seen.IsZero() {
+				peer.ObservedAt = r.seen.UnixMilli()
+				switch {
+				case now.Sub(r.seen) > directoryTTL:
+					peer.Route = "stale"
+				case r.connected:
+					peer.Online = true
+					peer.Route = "direct"
+				default:
+					peer.Route = "offline"
+				}
+			}
+			if peer.Online && now.Sub(r.synced) < directoryTTL && r.dirty == 0 {
+				for _, g := range r.shares {
+					if g.Peer == l.station.host.Node && g.Expires.After(now) {
+						peer.Shares = append(peer.Shares, g)
+					}
+				}
+			}
+		}
+		net.Peers = append(net.Peers, peer)
+	}
+	for i, e := range ranked {
+		tier := "standby"
+		if i < p.policy.low {
+			tier = "neighbor"
+		}
+		add(e.id, tier)
+	}
+	for _, id := range ids {
+		if r := p.history[id]; r != nil && now.Before(r.retry) {
+			add(id, "cooldown")
+		}
+	}
+	return net
+}
+
+type syncQuery struct{ Digest string }
+type syncAnswer struct {
+	Digest string
+	Shares []bridge.Share `json:",omitempty"`
+}
+
+func directoryDigest(v any) string {
+	b, _ := json.Marshal(v)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request) (any, error) {
+	pin := l.Pin(p.Node)
+	if pin == "" {
+		return nil, c.ErrDenied
+	}
+	switch r.Capability {
+	case "directory.changed", "directory.pulse":
+		if len(r.Arguments) != 0 {
+			return nil, c.ErrInvalid
+		}
+		l.pool.mu.Lock()
+		record := l.pool.recordFor(p.Node, pin)
+		// A periodic pulse heals a lost notice/restart. Fresh selections
+		// must not disappear while an unchanged grant is being verified.
+		if r.Capability == "directory.changed" || time.Since(record.synced) >= directoryTTL {
+			record.dirty++
+		}
+		record.retry = time.Time{} // an authenticated inbound notice supersedes backoff
+		l.pool.mu.Unlock()
+		return true, nil
+	case "directory.sync":
+		var q syncQuery
+		if decodeLocal(r.Arguments, &q) != nil || len(q.Digest) > 64 {
+			return nil, c.ErrInvalid
+		}
+		grants := userShares(l.station.host.List(p.Node))
+		ans := syncAnswer{Digest: directoryDigest(grants)}
+		if ans.Digest != q.Digest {
+			ans.Shares = grants
+		}
+		return ans, nil
+	case "directory.find":
+		if p.Subject != l.station.host.Owner {
+			return nil, c.ErrDenied
+		}
+		var q relayQuery
+		if decodeLocal(r.Arguments, &q) != nil {
+			return nil, c.ErrInvalid
+		}
+		return l.introduce(ctx, p.Node, q)
+	}
+	return nil, c.ErrUnsupported
+}
+
+// Short authenticated control messages must never create, protect or warm
+// a business session. Count application payloads, not TLS framing.
+type controlLink struct {
+	*mesh.Node
+	link *meshLink
+}
+
+func (t controlLink) Send(ctx context.Context, who c.Principal, r c.Request) (c.Receipt, error) {
+	pin := t.link.Pin(r.To)
+	if pin == "" {
+		return c.Receipt{}, c.ErrDenied
+	}
+	start := time.Now()
+	out, err := t.Node.Send(ctx, who, r)
+	if t.link.Pin(r.To) != pin {
+		return c.Receipt{}, c.ErrDenied
+	}
+	p := t.link.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stats.DirectChecks++
+	p.stats.DirectoryBytes += int64(len(r.Arguments))
+	if out.Result != nil {
+		p.stats.DirectoryBytes += int64(len(out.Result.Data))
+	}
+	if err == nil || errors.Is(err, c.ErrOffline) || errors.Is(err, context.DeadlineExceeded) {
+		p.observeLocked(r.To, pin, err, time.Since(start))
+	}
+	return out, err
+}
+func (l *meshLink) control(ctx context.Context, to, op string, in, out any) error {
+	return l.station.host.Call(ctx, controlLink{l.Node, l}, to, bridge.Share{Task: "directory"}, op, in, out)
+}
+func (l *meshLink) probeOffline(ctx context.Context, id, pin string) bool {
+	probe, stop := context.WithTimeout(ctx, 1100*time.Millisecond)
+	defer stop()
+	var out []bridge.Share
+	err := l.control(probe, id, "share.list", bridge.DirectoryFilter{Kind: "heartbeat"}, &out)
+	return ctx.Err() == nil && l.Pin(id) == pin && (errors.Is(err, c.ErrOffline) || errors.Is(err, context.DeadlineExceeded))
+}
+
+// Collapse concurrent manual, maintenance and search refreshes. A change
+// arriving during a read remains dirty for the next pass.
+func (l *meshLink) refresh(ctx context.Context, id string) error {
+	pin := l.Pin(id)
+	if pin == "" {
+		return c.ErrDenied
+	}
+	p := l.pool
+	p.mu.Lock()
+	r := p.recordFor(id, pin)
+	if done := r.syncing; done != nil {
+		p.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return r.syncErr
+	}
+	r.syncing = make(chan struct{})
+	version, digest := r.dirty, r.digest
+	p.mu.Unlock()
+	var reply syncAnswer
+	probe, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	err := l.control(probe, id, "directory.sync", syncQuery{digest}, &reply)
+	if errors.Is(err, c.ErrUnsupported) || errors.Is(err, c.ErrDenied) {
+		// Existing V1 hosts authorize share.list independently, per caller.
+		err = l.control(probe, id, "share.list", nil, &reply.Shares)
+		reply.Shares = userShares(reply.Shares)
+		reply.Digest = directoryDigest(reply.Shares)
+	}
+	if err == nil && (reply.Digest == "" || len(reply.Digest) > 64 || len(reply.Shares) > 64 || l.Pin(id) != pin) {
+		err = c.ErrDenied
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err == nil {
+		if reply.Digest != digest || reply.Shares != nil {
+			r.shares = reply.Shares
+		}
+		r.digest = reply.Digest
+		r.synced = time.Now()
+		if r.dirty == version {
+			r.dirty = 0
+		}
+	} else {
+		r.digest = ""
+		r.shares = nil
+		if !time.Now().Before(r.retry) {
+			r.retry = time.Now().Add(5 * time.Second)
+		}
+	}
+	r.syncErr = err
+	close(r.syncing)
+	r.syncing = nil
+	return err
+}
+
+// Notify only the recipient of changed grants. Periodic reconciliation is
+// limited to live grants, so a restarted recipient catches up without a scan.
+func (l *meshLink) maintain(ctx context.Context) {
+	p, h := l.pool, l.station.host
+	local := map[string][]string{}
+	for _, g := range userShares(h.List("")) {
+		key := g.ID + "/" + g.BoundTask
+		if g.Profile != nil && g.Project && g.BoundTask == "" && g.Profile.Slots > 0 {
+			key += "/ready"
+		}
+		local[g.Peer] = append(local[g.Peer], key)
+	}
+	now := time.Now()
+	var jobs []func()
+	trusted := l.TrustedPeers()
+	for _, peer := range trusted {
+		id, pin := peer.Node, mesh.Fingerprint(peer.PublicKey)
+		key := ""
+		if len(local[id]) > 0 {
+			key = directoryDigest(local[id])
+		}
+		p.mu.Lock()
+		r := p.history[id]
+		if key != "" {
+			r = p.recordFor(id, pin)
+		}
+		if r != nil && r.pin == pin && !now.Before(r.retry) {
+			if !r.announcing && (r.advertised != key || key != "" && !now.Before(r.announceAfter)) {
+				r.announcing = true
+				op := "directory.changed"
+				if r.advertised == key {
+					op = "directory.pulse"
+				}
+				jobs = append(jobs, func() {
+					send, stop := context.WithTimeout(ctx, time.Second)
+					defer stop()
+					err := l.control(send, id, op, nil, nil)
+					p.mu.Lock()
+					defer p.mu.Unlock()
+					r.announcing = false
+					if err == nil {
+						r.advertised = key
+						r.announceAfter = time.Now().Add(25 * time.Second)
+					} else if !time.Now().Before(r.retry) {
+						r.retry = time.Now().Add(10 * time.Second)
+					}
+				})
+			}
+			if r.syncing == nil && (r.dirty != 0 || len(r.shares) > 0 && now.Sub(r.synced) >= 24*time.Second) {
+				jobs = append(jobs, func() { _ = l.refresh(ctx, id) })
+			}
+		}
+		p.mu.Unlock()
+		if len(jobs) >= 4 {
+			break
+		}
+	}
+	var wg sync.WaitGroup
+	// Replace at most one failed backbone edge per tick. An unused address,
+	// even with an outstanding profile grant, never justifies a warm socket.
+	if id := p.replenish(trusted, now); id != "" {
+		wg.Go(func() {
+			probe, stop := context.WithTimeout(ctx, time.Second)
+			defer stop()
+			if _, release, err := l.acquire(probe, id); err == nil {
+				release()
+			}
+		})
+	}
+	for _, job := range jobs {
+		wg.Go(job)
+	}
+	wg.Wait()
+}
+
+func (p *peerPool) replenish(known []mesh.TrustedPeer, now time.Time) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.peers) >= p.policy.low {
+		return ""
+	}
+	var ids []string
+	for _, peer := range known {
+		if r := p.history[peer.Node]; r != nil && r.pin == mesh.Fingerprint(peer.PublicKey) && p.peers[peer.Node] == nil && r.value(now) > 1.2 && now.Sub(r.lastWork) < p.policy.backbone {
+			ids = append(ids, peer.Node)
+		}
+	}
+	if order := p.rankLocked(ids, now); len(order) > 0 {
+		return order[0].id
+	}
+	return ""
+}

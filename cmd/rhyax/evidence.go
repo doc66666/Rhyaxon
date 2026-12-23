@@ -22,6 +22,13 @@ func (s *station) prepareEvidence(ctx context.Context, v *voyage, p candidate, a
 	var sources []item
 	v.mu.Lock()
 	for _, st := range v.view.Steps {
+		if raw := w.Inputs[st.ID]; raw != "" && st.Node == p.Node && p.localReceipts && w.Swarm == nil && !w.Requires.Evidence() && v.view.Applied[st.ID] > 0 {
+			if w.Local == nil {
+				w.Local = map[string]bridge.LocalEvidence{}
+			}
+			w.Local[st.ID] = bridge.LocalEvidence{Revision: v.view.Applied[st.ID], Digest: projectDigest(raw)}
+			delete(w.Inputs, st.ID)
+		}
 		if w.Inputs[st.ID] != "" && st.Node != p.Node && v.recovery.Direct[st.Node] {
 			sources = append(sources, item{st.ID, st.Node, v.view.Applied[st.ID]})
 		}

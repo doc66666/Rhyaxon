@@ -49,7 +49,7 @@ func (s *station) agentCapability(ctx context.Context, op string, args json.RawM
 		if s.link == nil {
 			return "", c.ErrDisabled
 		}
-		return encode(s.link.Directory(ctx))
+		return s.promptDirectory(s.link.localPeers()), nil
 	case "inspect_device", "invoke_capability":
 		var q struct{ Ref string }
 		if decodeLocal(args, &q) != nil || q.Ref == "" {

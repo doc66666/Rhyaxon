@@ -13,6 +13,8 @@ import {
   revokeShare,
   showStation,
   stationView,
+  peerState,
+  refreshPeer,
   title,
 } from "./station"
 import type { Peer, View } from "./station"
@@ -108,7 +110,7 @@ export function createShell(actions: {
           "nodes",
           n,
           paired +
-            `<span class="caption"><b>${esc(label(localName()))} ${icon("sync")} ${esc(label(n))}</b><small>${live(p.online)}${p.online ? (busy ? busy + " 项共享任务" : "在线") : "离线"}</small></span>`,
+            `<span class="caption"><b>${esc(label(localName()))} ${icon("sync")} ${esc(label(n))}</b><small>${live(p.online)}${p.online ? (busy ? busy + " 项共享任务" : peerState(p)) : peerState(p)}</small></span>`,
           "channel" +
             (room.kind === "nodes" && n === room.peer ? " current" : second === n ? " secondary" : ""),
           localName() + " ↔ " + n,
@@ -466,13 +468,7 @@ export function createShell(actions: {
           avatar(p.node) +
             item(
               (p.subject && !own(p) ? p.subject + " · " : "") + label(p.node),
-              p.online
-                ? p.route === "direct"
-                  ? "直连"
-                  : p.route === "relay"
-                    ? "中继"
-                    : "在线"
-                : "离线",
+              peerState(p) + (p.tier === "neighbor" ? " · 优先邻居" : p.tier === "standby" ? " · 备用" : ""),
             ),
           "hub" + (cur === p ? " chosen" : ""),
         ),
@@ -658,7 +654,7 @@ export function createShell(actions: {
     dock()
   }
   async function offer(peer: string) {
-    if (!available(peer)?.online) throw Error("请先连接这台设备")
+    if (!available(peer)) throw Error("请先配对这台设备")
     const input = document.createElement("input")
     input.type = "file"
     input.onchange = async () => {
@@ -666,6 +662,7 @@ export function createShell(actions: {
       if (!f || !confirm("向 " + peer + " 共享 " + f.name + "（" + bytes(f.size) + "）15 分钟？"))
         return
       try {
+        if (!available(peer)?.online) await refreshPeer(peer)
         await offerFile(peer, f)
         actions.notify("文件已共享，可在文件传输中撤回")
       } catch (e) {
@@ -757,6 +754,7 @@ export function createShell(actions: {
         if (!available(id)) return
         mapScope = own(available(id)!) ? "own" : "people"
         mapNode = id
+        void refreshPeer(id).catch(actions.notify)
         chooseTab("network")
         return
       case "map":

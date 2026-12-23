@@ -21,14 +21,15 @@ var errProjectLost = errors.New("P2P 连续查询失败，独立配对探测确�
 var errLeaseEnded = errors.New("执行设备确认原租约已过期")
 
 type takeover struct {
-	Step     string `json:"step"`
-	From     string `json:"from"`
-	To       string `json:"to"`
-	Revision uint64 `json:"revision"`
-	Slots    int    `json:"slots"`
-	At       int64  `json:"at"`
-	Reason   string `json:"reason,omitempty"`
-	Returned int64  `json:"returned,omitempty"`
+	Step       string `json:"step"`
+	From       string `json:"from"`
+	To         string `json:"to"`
+	Revision   uint64 `json:"revision"`
+	Slots      int    `json:"slots"`
+	At         int64  `json:"at"`
+	Reason     string `json:"reason,omitempty"`
+	Returned   int64  `json:"returned,omitempty"`
+	Rebalanced bool   `json:"rebalanced,omitempty"`
 }
 
 // The issuer never renews on lookup. Even if this RPC loses its reply,
@@ -55,6 +56,7 @@ type assignmentDecision struct {
 
 type deviceStatus struct {
 	c.Resources
+	reuse    *bridge.ProjectReuse
 	Eligible bool `json:"eligible"`
 	Occupied bool `json:"occupied"`
 }
@@ -74,7 +76,7 @@ func replacementOptions(st c.PlanStep, peers []candidate, occupied, rejected map
 		r := p.Resources
 		r.Fingerprint, r.Expires = "", time.Time{}
 		_, ok := valid[p.Node]
-		devices = append(devices, deviceStatus{r, ok, occupied[p.Node]})
+		devices = append(devices, deviceStatus{Resources: r, reuse: p.reuse, Eligible: ok, Occupied: occupied[p.Node]})
 	}
 	return devices, valid
 }
@@ -97,7 +99,27 @@ func (v *voyage) reassign(ctx context.Context, i int, st c.PlanStep, devices []d
 		"goal": p.Goal, "steps": p.Steps, "state": p.State,
 		"changes": p.Changes, "revision": d.revision, "currentDevices": devices,
 	}
-	if !p.Project {
+	if d.available[st.Node] > 0 {
+		data["event"] = "load_changed"
+	}
+	if p.Project {
+		list, total := v.projectDevices(devices, st.ID)
+		data["currentDevices"] = list
+		data["upstreamBytes"] = total
+		data["remainingPath"] = bottomLevels(p.Steps, v.recovery.Effort, p.Partial)
+		// Preserve the graph on a cold restore without repeating every
+		// unrelated work instruction on each load update.
+		edges := map[string][]string{}
+		owners := map[string]string{}
+		for _, step := range p.Steps {
+			if p.State[step.ID] != "completed" {
+				edges[step.ID] = step.Depends
+				owners[step.ID] = step.Node
+			}
+		}
+		delete(data, "steps")
+		data["dependencies"], data["owners"] = edges, owners
+	} else {
 		// The same leader lane already has the plan. Only send a compact
 		// update for peers with the capability in question.
 		var relevant []deviceStatus
@@ -108,11 +130,7 @@ func (v *voyage) reassign(ctx context.Context, i int, st c.PlanStep, devices []d
 			x.Tools = nil
 			relevant = append(relevant, x)
 		}
-		event := "execution_unavailable"
-		if d.available[st.Node] > 0 {
-			event = "load_changed"
-		}
-		data = map[string]any{"event": event, "cause": cause, "affected": st, "revision": d.revision, "currentDevices": relevant, "eligibleCount": len(d.available)}
+		data = map[string]any{"event": data["event"], "cause": cause, "affected": st, "revision": d.revision, "currentDevices": relevant, "eligibleCount": len(d.available)}
 	}
 	d.err = v.think(ctx, "reschedule", data, &d)
 	if !d.Wait && d.err == nil && d.available[d.Node] == 0 {
@@ -173,6 +191,11 @@ func (s *station) confirmOffline(ctx context.Context, v *voyage, node string) bo
 	if ctx.Err() != nil || v.recovery.Pins[node] == "" || s.link.Pin(node) != v.recovery.Pins[node] {
 		return false
 	}
+	if probe, ok := s.link.(interface {
+		probeOffline(context.Context, string, string) bool
+	}); ok {
+		return probe.probeOffline(ctx, node, v.recovery.Pins[node])
+	}
 	list, err := s.link.Directory(ctx)
 	if err != nil || ctx.Err() != nil {
 		return false
@@ -201,10 +224,15 @@ func (v *voyage) candidatePins(waiting map[string]c.Request) map[string]string {
 		return pins
 	}
 	for _, old := range v.view.Takeovers {
-		delete(pins, old.From)
+		if !old.Rebalanced {
+			delete(pins, old.From)
+		}
 	}
 	for _, req := range waiting {
-		delete(pins, req.To)
+		// A pre-admission load review has no lost ticket.
+		if req.Capability != bridge.PlanCapability {
+			delete(pins, req.To)
+		}
 	}
 	return pins
 }

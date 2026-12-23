@@ -122,6 +122,9 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 	// A load review precedes admission. Unlike an interrupted operation,
 	// it permits keeping the originally planned worker.
 	loadReview := map[string]bool{}
+	// Only ask about an optional split once per queued step. A wait, a
+	// failed suggestion or no free specialist keeps the original order.
+	considered, splitting := map[string]bool{}, map[string]bool{}
 	planned := maps.Clone(v.recovery.PlannedSlots)
 	var admissionErr error
 	pending := maps.Clone(v.recovery.Pending)
@@ -151,10 +154,12 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				delete(missing, st.ID)
 				delete(causes, st.ID)
 				delete(approved, st.ID)
+				rebalanced := loadReview[st.ID]
+				delete(splitting, st.ID)
 				delete(loadReview, st.ID)
 				steps[i].Node = p.Node
 				if old.To != p.Node {
-					v.view.Takeovers = append(v.view.Takeovers, takeover{Step: st.ID, From: old.To, To: p.Node, Revision: v.view.Required[st.ID], Slots: p.Slots, At: time.Now().UnixMilli(), Reason: d.Reason})
+					v.view.Takeovers = append(v.view.Takeovers, takeover{Step: st.ID, From: old.To, To: p.Node, Revision: v.view.Required[st.ID], Slots: p.Slots, At: time.Now().UnixMilli(), Reason: d.Reason, Rebalanced: rebalanced})
 					note = fmt.Sprintf("司南决定接管 %s 的分工，空闲槽位 %d，需求 v%d", old.To, p.Slots, v.view.Required[st.ID])
 				} else {
 					note = "司南核对负载后保留原分工 " + d.Reason
@@ -238,42 +243,60 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			if _, lost := missing[st.ID]; lost && deciding {
 				continue
 			}
+			if v.view.Project && occupied[st.Node] && !splitting[st.ID] && (len(missing) > 0 || considered[st.ID] || v.recovery.Effort[st.ID] < 2) {
+				continue
+			}
 			if !slices.ContainsFunc(st.Depends, func(dep string) bool { return results[dep] == "" }) {
 				ready = append(ready, i)
 			}
 		}
 		if len(ready) > 0 {
+			if v.view.Project && len(ready) > 1 {
+				prioritize(ready, steps, bottomLevels(steps, v.recovery.Effort, results))
+			}
 			pins := v.candidatePins(missing)
+			// A fallback must not issue another query to an owner already
+			// checked in this dispatch pass. Never carry load across passes.
+			checked := map[string]bool{}
+			var observed []candidate
 			fetch := func(nodes map[string]string) []candidate {
-				return slices.DeleteFunc(s.available(ctx, v.view.ID, nodes), func(p candidate) bool {
-					return v.recovery.Grants[p.Node] != p.grant || p.project != v.view.Project
-				})
+				pending := map[string]string{}
+				for id, pin := range nodes {
+					if !checked[id] {
+						pending[id] = pin
+						checked[id] = true
+					}
+				}
+				for _, p := range s.available(ctx, v.view.ID, pending) {
+					if v.recovery.Grants[p.Node] == p.grant && p.project == v.view.Project {
+						observed = append(observed, p)
+					}
+				}
+				return observed
 			}
 			// Refresh just the selected owners when they can all accept work.
 			// Ask for alternatives only on contention, loss or a pending takeover.
 			var peers []candidate
 			owners := map[string]string{}
 			preferred := steps
-			if !v.view.Project {
-				// After a decision, verify the selected peer against the live
-				// grant. A second full-directory sweep adds no information
-				// unless this choice has become stale or contested.
-				if len(approved) > 0 {
-					preferred = slices.Clone(steps)
+			// After a decision, verify the selected peer against the live
+			// grant. A second full-directory sweep adds no information
+			// unless this choice has become stale or contested.
+			if len(approved) > 0 {
+				preferred = slices.Clone(steps)
+			}
+			for _, i := range ready {
+				id := steps[i].ID
+				if _, lost := missing[id]; lost {
+					d, ok := approved[id]
+					if !ok {
+						break
+					}
+					preferred[i].Node = d.Node
 				}
-				for _, i := range ready {
-					id := steps[i].ID
-					if _, lost := missing[id]; lost {
-						d, ok := approved[id]
-						if !ok {
-							break
-						}
-						preferred[i].Node = d.Node
-					}
-					node := preferred[i].Node
-					if pin := pins[node]; pin != "" {
-						owners[node] = pin
-					}
+				node := preferred[i].Node
+				if pin := pins[node]; pin != "" {
+					owners[node] = pin
 				}
 			}
 			if len(owners) == len(ready) && len(owners) < len(pins) {
@@ -291,7 +314,21 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				}
 			}
 			if peers == nil {
-				peers = fetch(pins)
+				scope := pins
+				if v.recovery.Discover {
+					var needs []c.PlanStep
+					for _, i := range ready {
+						needs = append(needs, preferred[i])
+					}
+					scope = s.projectShortlist(v, pins, needs, false)
+					for _, i := range ready {
+						id := preferred[i].Node
+						if pins[id] != "" {
+							scope[id] = pins[id]
+						}
+					}
+				}
+				peers = fetch(scope)
 			}
 			v.mu.Lock()
 			editing = v.holdForEdit()
@@ -351,6 +388,24 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 					launch(i, p, c.Request{})
 				}
 			}
+			// Launch the critical branch first. Only the planner can trade
+			// warm state for parallelism, and actual losses take precedence.
+			if v.view.Project && !deciding && len(missing) == 0 {
+				for _, i := range ordinary {
+					st := steps[i]
+					if running[st.ID] || !occupied[st.Node] || considered[st.ID] || v.recovery.Effort[st.ID] < 2 {
+						continue
+					}
+					considered[st.ID] = true
+					if _, free := replacementOptions(st, peers, occupied, rejected[st.ID], busy); len(free) == 0 {
+						continue
+					}
+					splitting[st.ID], loadReview[st.ID] = true, true
+					missing[st.ID] = c.Request{To: st.Node, StepID: st.ID, TaskID: v.view.ID, Capability: bridge.PlanCapability}
+					causes[st.ID] = "原设备正在执行另一分支，当前步骤尚未派发。"
+					break
+				}
+			}
 			// Never match an interrupted step through the generic scheduler.
 			// The same planning lane serializes decisions while peers keep running.
 			for _, i := range ready {
@@ -365,7 +420,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				devices, valid := replacementOptions(match, peers, occupied, rejected[st.ID], busy)
 				if d, ok := approved[st.ID]; ok {
 					p, ok := valid[d.Node]
-					stale := !v.view.Project && p.Slots < d.available[d.Node] && slices.ContainsFunc(devices, func(x deviceStatus) bool { return x.Eligible && x.Slots > p.Slots })
+					stale := (!v.view.Project || v.recovery.Discover) && p.Slots < d.available[d.Node] && slices.ContainsFunc(devices, func(x deviceStatus) bool { return x.Eligible && x.Slots > p.Slots })
 					if ok && !stale {
 						launch(i, p, c.Request{})
 						assigned[i] = p
@@ -429,6 +484,13 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			deciding = false
 			id := steps[decision.index].ID
 			idle = time.Now()
+			if splitting[id] && (decision.err != nil || decision.Wait || decision.Node == "") {
+				delete(splitting, id)
+				delete(loadReview, id)
+				delete(missing, id)
+				delete(causes, id)
+				continue
+			}
 			if decision.err != nil || decision.Wait || decision.Node == "" || decision.Node == missing[id].To && !loadReview[id] {
 				if decision.Wait && decision.err == nil {
 					waiting[id] = decision.available

@@ -103,6 +103,10 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 		unlock()
 		return c.ErrConflict
 	}
+	if v.view.Swarm && e.Kind != "guide" {
+		unlock()
+		return c.ErrUnsupported
+	}
 	if e.Kind == "guide" {
 		route := v.active[e.Step]
 		unlock()
@@ -167,7 +171,11 @@ func (s *station) applyEdit(ctx context.Context, v *voyage, change *recordedEdit
 	e := change.Edit
 	var extra []c.PlanStep
 	if e.Kind == "continue" {
-		peers := slices.DeleteFunc(s.available(ctx, v.view.ID, v.recovery.Pins), func(p candidate) bool {
+		pins := v.recovery.Pins
+		if v.recovery.Discover {
+			pins = s.projectShortlist(v, v.candidatePins(nil), []c.PlanStep{{Check: e.Text}}, true)
+		}
+		peers := slices.DeleteFunc(s.available(ctx, v.view.ID, pins), func(p candidate) bool {
 			return p.project != v.view.Project || v.recovery.Grants[p.Node] != p.grant
 		})
 		if len(peers) == 0 {

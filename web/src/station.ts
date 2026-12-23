@@ -58,12 +58,12 @@ type Profile = {
   os: string
   files?: unknown[]
 }
-type Peer = { subject?: string; node: string; online: boolean; route: string }
+type Peer = { subject?: string; node: string; online: boolean; route: string; observedAt?: number; connected?: boolean; tier?: string; shares?: Share[] }
 type Share = {
   project?: boolean
   boundTask?: string
   id: string
-  kind: "task" | "screen" | "file" | "profile" | "plan" | "sinan"
+  kind: "task" | "screen" | "file" | "profile" | "plan" | "swarm" | "sinan" | "intro"
   task: string
   peer: string
   guide?: boolean
@@ -72,6 +72,7 @@ type Share = {
   artifact?: { bytes: number; sha256: string }
 }
 type Plan = {
+  swarm?: boolean
   editable?: boolean
   pendingStep?: string
   takeovers?: { step: string; from: string; to: string; revision: number; at: number; reason?: string; returned?: number }[]
@@ -110,6 +111,7 @@ const box = (id: string) => el(id) as HTMLTextAreaElement
 const sel = (id: string) => el(id) as HTMLSelectElement
 const dlg = () => el("station") as HTMLDialogElement
 const label: Record<string, string> = {
+  intro: "允许介绍",
   planning: "正在分工",
   blocked: "遇到阻碍",
   recovering: "查询回执",
@@ -365,11 +367,12 @@ function draw() {
   const plan = v.plan
   const canEdit = !!plan?.editable && (!v.peer || !!v.share?.guide)
   const live = !!s.attemptId && s.state === "running"
-  const canRedo = s.state === "queued" || s.state === "completed"
+  const canRedo = !plan?.swarm && (s.state === "queued" || s.state === "completed")
   el("handoff").hidden = !plan
   el("pin").hidden = el("saveNote").hidden = !!plan
   const canExtend =
     canEdit &&
+    !plan?.swarm &&
     (f.phase === "completed" ||
       (!plan?.project &&
         f.phase === "running" &&
@@ -378,7 +381,7 @@ function draw() {
   el("guide").hidden = !!plan && !(canEdit && (live || canRedo))
   box("note").hidden = el("guide").hidden && !canExtend
   el("guide").textContent = !plan ? "发送引导" : live ? "补充给当前步骤" : s.state === "queued" ? "修改待执行要求" : "从这里重做"
-  box("note").placeholder = plan ? "写下本环节的新要求，司南会同步相关下游" : "记录判断，或把补充要求交给当前任务"
+  box("note").placeholder = plan?.swarm ? "补充给正在工作的设备" : plan ? "写下本环节的新要求，司南会同步相关下游" : "记录判断，或把补充要求交给当前任务"
   if (plan) {
     const step = plan.steps?.find((x) => x.id === selected)
     const deps = step?.depends || []
@@ -760,6 +763,29 @@ function planView(plan: Plan, peer: string, share?: Share): View {
   }
 }
 const projectMode = () => (el("planProject") as HTMLInputElement).checked
+const autoProject = () => projectMode() && (el("projectPool") as HTMLInputElement).checked
+function projectEligible(peer: string, grant: Share) {
+  return !!grant.profile?.tools?.includes("node") && peers.some(p => p.node === peer && p.subject === device.resources.subject)
+}
+const swarmMode = () => (el("planSwarm") as HTMLInputElement).checked
+function chosenPeers() {
+  return Array.from(
+    el("planChoices").querySelectorAll<HTMLInputElement>("input:checked"),
+    (i) => i.value,
+  )
+}
+function syncSwarmEntry() {
+  const peers = swarmMode() ? chosenPeers() : []
+  const entry = sel("swarmEntry")
+  const previous = entry.value
+  replace(
+    "swarmEntry",
+    peers.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join("") ||
+      '<option value="">请先勾选设备</option>',
+  )
+  if (peers.includes(previous)) entry.value = previous
+  entry.disabled = !peers.length
+}
 function planSteps(p: Plan) {
   return (p.steps ?? [])
     .map((s) => {
@@ -780,13 +806,20 @@ function planSteps(p: Plan) {
 function drawPlans() {
   el("planBoard").hidden = !device.enabled
   if (!device.enabled) return
+  const swarm = swarmMode()
+  el("swarmEntryRow").hidden = !swarm
+  el("projectHint").hidden = !projectMode()
+  el("poolOption").hidden = !projectMode()
+  el("planHint").textContent = swarm
+    ? "请勾选同一用户下彼此配对、已单独授权的设备。首位设备按需咨询、委托或交接。仅支持文本、获准资料和模拟测点。"
+    : "选择已授权的设备。补充要求会同步到依赖该步骤的后续工作。"
+  el("runPlan").textContent = swarm ? "启动蜂群" : "启动计划"
+  el("planCost").textContent = swarm ? "由参与设备按需调用模型" : "会调用所选设备和本机的模型"
   const choices = el("planChoices")
-  const checked = new Set(
-    Array.from(choices.querySelectorAll<HTMLInputElement>("input:checked"), (i) => i.value),
-  )
+  const checked = new Set(chosenPeers())
   const list = offers.filter(
     (o) =>
-      o.share.kind === "plan" &&
+      o.share.kind === (swarm ? "swarm" : "plan") &&
       !!o.share.project === projectMode() &&
       !o.share.boundTask &&
       Date.parse(o.share.expires) > Date.now(),
@@ -801,7 +834,13 @@ function drawPlans() {
       .join("") ||
       "<small>暂无可选设备。请在协作设备的「能力档案与委托候选」中选择本机并授权相应类型的计划。</small>",
   )
-  choices.querySelectorAll("input").forEach((i) => (i.checked = checked.has(i.value)))
+  choices.querySelectorAll("input").forEach((i) => {
+    i.disabled = autoProject()
+    i.checked = autoProject()
+      ? list.some(o => o.peer === i.value && projectEligible(o.peer, o.share))
+      : checked.has(i.value)
+  })
+  syncSwarmEntry()
   const target = sel("planTarget")
   const prev = target.value
   const tasks = (device.plans ?? []).flatMap((p) =>
@@ -821,7 +860,7 @@ function drawPlans() {
       .reverse()
       .map((p) => {
         const active = ["planning", "running", "review"].includes(p.phase)
-        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${esc(title(p.phase))} · ${p.project ? "工程" : "文本"} v${Number(p.revision || 1)}</strong>${active ? `<button data-stop="${esc(p.id)}">停止派发</button>` : p.resumable ? `<button data-resume="${esc(p.id)}">核对并继续</button>` : ""}</div>
+        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${esc(title(p.phase))} · ${p.swarm ? "蜂群" : p.project ? "工程" : "文本"} v${Number(p.revision || 1)}</strong>${active ? `<button data-stop="${esc(p.id)}">停止派发</button>` : p.resumable ? `<button data-resume="${esc(p.id)}">核对并继续</button>` : ""}</div>
       <p>${esc(p.goal)}</p>${(p.changes ?? []).map((c) => `<p>v${Number(c.revision)} · ${esc(c.text)}<br><small>同步范围　${esc(c.affected.join("、"))}</small></p>`).join("")}${planSteps(p)}
       ${(p.checks ?? []).map((log, i) => `<details><summary>第 ${i + 1} 轮集成 · ${esc(log.split("\n")[0])}</summary><pre>${esc(log)}</pre></details>`).join("")}
       <small>${(p.events ?? []).map(esc).join("　/　")}</small><p>${esc(p.answer)}</p></article>`
@@ -844,7 +883,7 @@ function devices() {
     peers
       .map(
         (p) =>
-          `<span class="peer" data-online="${p.online}">${esc(p.node)} · ${p.online ? esc(p.route) : "离线"}</span>`,
+          `<button class="peer" data-peer="${esc(p.node)}" data-online="${p.online}" title="仅刷新这台设备">${esc(p.node)} · ${peerState(p)}${p.observedAt ? " · " + stamp(p.observedAt) : ""}</button>`,
       )
       .join(""),
   )
@@ -870,7 +909,7 @@ function devices() {
     device.shares
       .map(
         (v) =>
-          `<div class="row">${v.kind === "task" ? "任务 " + esc(v.task) : v.kind === "plan" ? (v.project ? "工程授权" : "计划授权") + (v.boundTask ? " · 已使用" : "") : title(v.kind)} → ${esc(v.peer)}${v.profile?.devices?.length ? (v.kind === "plan" ? " · 可读取模拟探头" : " · 仅查看探头状态") : ""}${v.profile?.material ? " · " + esc(v.profile.material) : ""}${v.profile?.peerReads ? " · 可直取" : ""} · 至 ${stamp(Date.parse(v.expires))}<button class="revokeGrant">撤回</button>${(v.profile?.devices ?? []).map((d) => `<button data-withdraw="${esc(v.id)}" data-ref="${esc(d.ref)}">撤回测点 ${esc(d.sample)}</button>`).join("")}</div>`,
+          `<div class="row">${v.kind === "task" ? "任务 " + esc(v.task) : v.kind === "plan" || v.kind === "swarm" ? (v.kind === "swarm" ? "蜂群授权" : v.project ? "工程授权" : "计划授权") + (v.boundTask ? " · 已使用" : "") : title(v.kind)} → ${esc(v.peer)}${v.profile?.devices?.length ? (v.kind === "plan" || v.kind === "swarm" ? " · 可读取模拟探头" : " · 仅查看探头状态") : ""}${v.profile?.material ? " · " + esc(v.profile.material) : ""}${v.profile?.peerReads ? " · 可直取" : ""} · 至 ${stamp(Date.parse(v.expires))}<button class="revokeGrant">撤回</button>${(v.profile?.devices ?? []).map((d) => `<button data-withdraw="${esc(v.id)}" data-ref="${esc(d.ref)}">撤回测点 ${esc(d.sample)}</button>`).join("")}</div>`,
       )
       .join(""),
   )
@@ -927,13 +966,25 @@ function devices() {
         }),
     )
 }
+export const peerState = (p: Peer) =>
+  p.connected ? "已连接" : p.route === "unknown" ? "待探测" : p.route === "stale" ? "观测已过期" : p.online ? "可连接" : "暂不可达"
+
+export async function refreshPeer(peer: string) {
+  if (!peer) return
+  try {
+    await call("refreshPeer", { peer })
+  } finally {
+    await poll()
+  }
+}
+
 async function poll() {
   if (!device?.enabled || polling || document.hidden) return
   polling = true
   lastPoll = Date.now()
   const gen = epoch
   try {
-    const list = await call<Peer[]>("peers")
+    const { peers: list } = await call<{ peers: Peer[] }>("network")
     const views: View[] = [],
       items: typeof offers = []
     const screens: { peer: string; data: string }[] = []
@@ -942,7 +993,7 @@ async function poll() {
         .filter((p) => p.online)
         .map(async (p) => {
           const peer = p.node
-          const shares = (await call<Share[]>("list", { peer })) ?? []
+          const shares = p.shares ?? []
           await Promise.all(
             shares
               .slice(0, 64)
@@ -1101,6 +1152,35 @@ export function setupStation() {
     ;(el("allowGuide") as HTMLInputElement).checked = false
     refreshStation()
   })
+  el("peers").addEventListener("click", (event) => {
+    const peer = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-peer]")?.dataset.peer
+    if (peer) void refreshPeer(peer).catch((e) => note(e.message))
+  })
+  let discoveryTimer = 0
+  on("discover", async () => {
+    const tags = tagsOf("discoverTags")
+    if (!tags.length || tags.length > 8) throw Error("请输入 1 至 8 个能力标签")
+    const kind = swarmMode() ? "swarm" : projectMode() ? "project" : "plan"
+    const result = await call<{status: string; hints: {node: string; status: string; expires: number}[]}>("discover", {payload: {tags, kind, limit: 3}})
+    const status: Record<string,string> = {
+      ready: "已授权", needs_pairing: "需独立配对", needs_grant: "需单独授权",
+      expired: "查询已过期", denied: "未获介绍许可", unreachable: "暂不可达", not_found: "当前范围未找到",
+    }
+    clearTimeout(discoveryTimer)
+    const output = el("discoveryStatus")
+    output.textContent = result.hints.map(h => h.node + " · " + status[h.status]).join("　") || status[result.status]
+    if (result.hints.length) discoveryTimer = window.setTimeout(() => {
+      output.textContent = "本次观测已过期，可重新查找"
+    }, Math.min(30000, ...result.hints.map(h => h.expires - Date.now())))
+    await poll()
+  })
+  on("allowIntro", async () => {
+    const peer = sel("recipient").value, tags = tagsOf("profileTags")
+    if (!peer || !tags.length || tags.length > 8) throw Error("请选择设备并填写 1 至 8 个标签")
+    if (!confirm("允许 " + peer + " 在同一用户子网内按以下标签介绍本机 15 分钟？仅披露设备名和匹配结果，不授予执行权限。\\n" + tags.join(" · "))) return
+    await call("allowIntro", {peer, tags})
+    refreshStation()
+  })
   on("publishProfile", async () => {
     const peer = sel("recipient").value,
       tags = tagsOf("profileTags")
@@ -1139,7 +1219,37 @@ export function setupStation() {
     refreshStation()
     note("已允许这台设备发起一次计划")
   })
-  el("planProject").addEventListener("change", drawPlans)
+  on("allowSwarm", async () => {
+    const peer = sel("recipient").value
+    if (!peer) throw Error("请先选择发起设备")
+    const tags = tagsOf("profileTags")
+    const devices = probeScope(peer)
+    const material = shareGuide().checked ? device.resources.material : undefined
+    const scope = [
+      devices.length ? "允许读取所选模拟测点。" : "",
+      material ? `允许检索 ${material} 并传递摘录。` : "",
+    ].join("")
+    if (!confirm(
+      `允许 ${peer} 在 15 分钟内发起一次蜂群协作？将替换此前对该设备的蜂群授权。\n${scope}参与设备及其模型可看到本机身份、能力标签与已授权资源信息。已配对设备可按需直接获取本次任务的结果。最多 16 步，可能产生模型费用。\n${describe({ ...device.resources, devices: undefined, material, tags })}`,
+    )) return
+    await call("allowSwarm", { peer, tags, devices, material })
+    shareGuide().checked = shareDirect().checked = optIn().checked = false
+    refreshStation()
+    note("已允许一次蜂群协作")
+  })
+  el("planChoices").addEventListener("change", syncSwarmEntry)
+  el("projectPool").addEventListener("change", () => {
+    replace("planChoices", "")
+    drawPlans()
+  })
+  for (const [id, other] of [["planProject", "planSwarm"], ["planSwarm", "planProject"]]) {
+    el(id).addEventListener("change", () => {
+      if ((el(id) as HTMLInputElement).checked) (el(other) as HTMLInputElement).checked = false
+      ;(el("projectPool") as HTMLInputElement).checked = false
+      replace("planChoices", "")
+      drawPlans()
+    })
+  }
   on("allowProject", async () => {
     const peer = sel("recipient").value,
       tags = tagsOf("profileTags")
@@ -1155,16 +1265,21 @@ export function setupStation() {
     note("已授权一次工程协作")
   })
   on("runPlan", async () => {
-    const checked = Array.from(
-      el("planChoices").querySelectorAll<HTMLInputElement>("input:checked"),
-      (i) => i.value,
-    )
+    const checked = chosenPeers()
     const goal = box("planGoal").value.trim()
+    const discover = autoProject()
+    if (discover && !checked.length) throw Error("当前没有可用的本用户工程授权")
+    if (discover && checked.length > 16) throw Error("超过单次计划的 16 台设备范围，请手动勾选")
     if (!goal || !checked.length) throw Error("请填写目标并勾选参与设备")
     const project = projectMode()
+    const swarm = swarmMode()
+    const entry = swarm ? sel("swarmEntry").value : undefined
+    if (swarm && (!entry || !checked.includes(entry))) throw Error("请选择首位接单设备")
     if (
       !confirm(
-        (project
+        (swarm
+          ? `交给 ${entry} 先处理？以下设备可按需咨询、委托和交接。相关任务内容、结果和授权资源摘要可传给参与设备及其模型。发起端保留回执，可能产生模型费用。\n`
+          : project
           ? "允许在沙箱运行交付代码，并让以下设备及其模型读取本项目原始需求、相关补充和依赖文件？已配对设备优先直传，司南保留交付副本。\n"
           : "允许向以下设备分发任务内容和相关结果？\n") + checked.join("、"),
       )
@@ -1173,9 +1288,9 @@ export function setupStation() {
     const button = el("runPlan") as HTMLButtonElement
     button.disabled = true
     try {
-      await call("plan", { payload: { goal, peers: checked, project } })
+      await call("plan", { payload: { goal, peers: checked, project, discover, swarm, entry } })
       if (box("planGoal").value.trim() === goal) box("planGoal").value = ""
-      note("计划已启动，可以继续对话")
+      note(swarm ? "蜂群已启动，可以继续对话" : "计划已启动，可以继续对话")
       refreshStation()
     } finally {
       button.disabled = false

@@ -151,14 +151,18 @@ func (s *station) openText() bridge.TextWorker {
 				return s.receiveSource(ctx, peer, source)
 			}}
 			if idx != nil {
-				project.ReadTask = func(ctx context.Context) (string, error) { return s.projectGoal(ctx, peer, idx) }
+				project.ReadTask = func(ctx context.Context) (string, error) { return s.projectGoal(ctx, peer, idx, work.Cache) }
 				project.Fetch = func(ctx context.Context, name string) (string, error) {
 					return s.pullProject(ctx, peer, idx, name, work.Cache)
 				}
 			}
 			ch, err = lane.StartProject(ctx, developerPolicy, string(raw), project)
 		} else {
-			ch, err = lane.Start(ctx, "delegate", workerInstruction, string(raw))
+			policy := workerInstruction
+			if work.Swarm != nil && work.Swarm.Kind == "worker" {
+				policy = swarmInstruction
+			}
+			ch, err = lane.Start(ctx, "delegate", policy, string(raw))
 		}
 		if err != nil {
 			return err
@@ -413,7 +417,7 @@ func (i integration) summary() string {
 		return "文件与失败版本相同，前次修订未解决问题。请重新归因，勿重复同一修订。\n" + i.check.Brief
 	}
 	if i.check.Passed {
-		return "node --test 已通过。" + i.check.Brief
+		return "本轮合并后已实际运行 node --test，exit 0。" + i.check.Brief
 	}
 	return "node --test 未通过。" + i.check.Brief
 }
