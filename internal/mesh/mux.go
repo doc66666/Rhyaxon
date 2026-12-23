@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"sync"
 	"time"
 
@@ -40,15 +39,17 @@ type Session struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 
-	mu       sync.Mutex
-	streams  map[string]*Stream
-	incoming chan *Stream
-	queues   [priorityCount][]queuedFrame
-	closed   bool
-	closeErr error
-	done     chan struct{}
-	wake     chan struct{}
-	wg       sync.WaitGroup
+	mu        sync.Mutex
+	streams   map[string]*Stream
+	incoming  chan *Stream
+	queues    [priorityCount][]queuedFrame
+	closed    bool
+	closeErr  error
+	done      chan struct{}
+	wake      chan struct{}
+	wg        sync.WaitGroup
+	activeOps int
+	startedAt time.Time
 }
 
 type queuedFrame struct {
@@ -63,6 +64,7 @@ func newSession(node *Node, conn *tls.Conn, peer TrustedPeer, server bool) *Sess
 		server: server, ctx: ctx, cancel: cancel,
 		streams: map[string]*Stream{}, incoming: make(chan *Stream, maxStreamsPerSess),
 		done: make(chan struct{}), wake: make(chan struct{}, 1),
+		startedAt: node.now().UTC(),
 	}
 }
 
@@ -92,6 +94,12 @@ func (s *Session) signal() {
 }
 
 func (s *Session) enqueue(priority int, kind c.StreamKind, f muxFrame) error {
+	return s.enqueueContext(context.Background(), priority, kind, f)
+}
+
+// Check cancellation under the queue lock. Once queued, a frame belongs to
+// the session and may already be on the wire when the caller cancels.
+func (s *Session) enqueueContext(ctx context.Context, priority int, kind c.StreamKind, f muxFrame) error {
 	if priority < 0 || priority >= priorityCount {
 		return fmt.Errorf("%w: invalid priority", ErrProtocol)
 	}
@@ -101,6 +109,10 @@ func (s *Session) enqueue(priority int, kind c.StreamKind, f muxFrame) error {
 		if err == nil {
 			err = errSessionClosed
 		}
+		s.mu.Unlock()
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		s.mu.Unlock()
 		return err
 	}
@@ -620,6 +632,9 @@ func (st *Stream) ReceiveResume(ctx context.Context) (int64, error) {
 }
 
 func (st *Stream) acquireCredit(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case <-st.credit:
 		return nil
@@ -632,27 +647,36 @@ func (st *Stream) acquireCredit(ctx context.Context) error {
 	}
 }
 
+// Called with sendMu held. Close can precede publication of the terminal error.
+func (st *Stream) sendErrorLocked() error {
+	if !st.localClosed {
+		return nil
+	}
+	if err := st.Err(); err != nil {
+		return err
+	}
+	return errStreamClosed
+}
+
 func (st *Stream) sendLocked(ctx context.Context, f muxFrame) error {
 	if err := st.acquireCredit(ctx); err != nil {
 		return err
 	}
 	st.sendMu.Lock()
-	if st.localClosed {
-		st.sendMu.Unlock()
-		return st.Err()
-	}
-	st.nextSeq++
-	seq := st.nextSeq
-	f.StreamID = st.open.StreamID
-	f.Seq = seq
-	st.outstanding[seq] = struct{}{}
-	err := st.session.enqueue(streamPriority(st.kind), st.kind, f)
-	if err != nil {
-		delete(st.outstanding, seq)
-		st.sendMu.Unlock()
+	defer st.sendMu.Unlock()
+	if err := st.sendErrorLocked(); err != nil {
+		st.credit <- struct{}{}
 		return err
 	}
-	st.sendMu.Unlock()
+	f.StreamID = st.open.StreamID
+	f.Seq = st.nextSeq + 1
+	if err := st.session.enqueueContext(ctx, streamPriority(st.kind), st.kind, f); err != nil {
+		st.credit <- struct{}{}
+		return err
+	}
+	// onAck takes sendMu, so it cannot observe a partially committed send.
+	st.nextSeq = f.Seq
+	st.outstanding[f.Seq] = struct{}{}
 	return nil
 }
 
@@ -682,20 +706,22 @@ func (st *Stream) SendResume(ctx context.Context, nextOffset int64) error {
 		return fmt.Errorf("%w: invalid artifact resume offset", c.ErrInvalid)
 	}
 	st.sendMu.Lock()
-	if st.localClosed {
-		st.sendMu.Unlock()
-		return st.Err()
+	defer st.sendMu.Unlock()
+	if err := st.sendErrorLocked(); err != nil {
+		return err
 	}
-	st.sendMu.Unlock()
 	st.recvMu.Lock()
+	defer st.recvMu.Unlock()
 	if st.resumeSent {
-		st.recvMu.Unlock()
 		return fmt.Errorf("%w: resume already sent", c.ErrConflict)
+	}
+	f := muxFrame{Type: frameResume, StreamID: st.open.StreamID, Offset: uint64(nextOffset)}
+	if err := st.session.enqueueContext(ctx, priorityControl, st.kind, f); err != nil {
+		return err
 	}
 	st.resumeSent = true
 	st.expectedOffset = nextOffset
-	st.recvMu.Unlock()
-	return st.session.enqueue(priorityControl, st.kind, muxFrame{Type: frameResume, StreamID: st.open.StreamID, Offset: uint64(nextOffset)})
+	return nil
 }
 
 // SendArtifactChunk writes a contiguous artifact chunk. offset must equal the
@@ -858,16 +884,12 @@ func (n *Node) dialPeerMux(ctx context.Context, target TrustedPeer) (*tls.Conn, 
 		return nil, fmt.Errorf("%w: %v", c.ErrOffline, err)
 	}
 	var last error
-	for _, address := range target.Addresses {
-		var dialer net.Dialer
-		raw, err := dialer.DialContext(ctx, "tcp", address)
-		if err != nil {
-			last = err
-			continue
+	for i, address := range target.Addresses {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		tlsConn := tls.Client(raw, muxClientTLSConfig(cert))
-		if err := tlsConn.HandshakeContext(ctx); err != nil {
-			_ = raw.Close()
+		tlsConn, err := n.dialCandidate(ctx, address, len(target.Addresses)-i, muxClientTLSConfig(cert))
+		if err != nil {
 			last = err
 			continue
 		}

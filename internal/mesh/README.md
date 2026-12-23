@@ -20,6 +20,7 @@
 | 局域网发现信标 | 可选 IPv4 UDP 组播（`Config.DiscoveryAddr`），周期发送签名 `AddressRecord`；只刷新本地已配对设备地址，陌生身份直接忽略；默认关闭，不创建 UDP socket | 真实 UDP 组播，已在本机回环两独立身份/两连接测试；不是 mDNS，不宣称跨网或真实双机验证 |
 | 可撤销配对 | `Node.RevokePeer(node)` 移除本地信任、写入撤销墓碑并关闭相关活跃 mux 会话；陈旧邀请/acceptance/地址记录不能静默重新入网；`ClearRevocation` 仅清墓碑，仍需全新配对 | 真实本地撤销与持久化；撤销不召回已交付数据，不自动通知其他设备 |
 | 断线重连首片 | 已配对设备重启换监听端口后，从持久化 `address-seq` 递增签发地址记录，经组播或宿主转交更新对端缓存；对端用固定公钥在新地址重新完成认证 `DialMux` | 真实回环 TLS 重连与地址切换；不含跨网寻址/NAT/中继/多路径自动切换 |
+| 会话生命周期与状态通知 | `Node.Snapshot` 本地只读快照（不拨号）；`Node.Subscribe` 通知换址/配对/撤销/会话开关；`Session.State`、`Session.Reserve`、`Session.CloseIfIdle` 在同一会话锁下判断并关闭空闲会话，保护在途流与刚开始的调用 | 真实实现，供 P4 连接池接入；事件为 best-effort，满缓冲丢弃时以 `Snapshot` 为准；未强制修改宿主策略 |
 
 ## 明确仍是模拟、后续或未实现
 
@@ -47,6 +48,8 @@
 | `discovery.go` | 可选 IPv4 组播发现监听/发送循环、候选地址展开与 Config 校验 |
 | `mcast_windows.go` / `mcast_unix.go` | 标准库 syscall 设置组播出口接口与回环选项（不引入 x/net 依赖） |
 | `revoke.go` | `Node.RevokePeer`/`ClearRevocation`/`RevokedPeers`、活跃 mux 会话登记与按对端关闭 |
+| `lifecycle.go` | `Node.Snapshot`、`Node.Subscribe`/`NodeEvent`、`Session.State`/`Reserve`/`CloseIfIdle`/`CloseIdle`、事件发射 |
+| `session_rpc.go` / `project_edge.go` | P4 合入的认证会话 RPC、`ServeHost`、临时项目读端点数（本分支已同步并适配生命周期 API） |
 
 ## 配对与发送流程
 
@@ -108,7 +111,7 @@ st.SendResume(ctx, nextOffset)                   // host 已核验/恢复的 cur
 ```
 
 - `Node.Config.MuxHandler` 可为任意已配对连接提供 mux 会话；nil 时 mux 连接被拒绝（`ErrDisabled`）。客户端 `Session` 也可自行并发调用 `Accept` 接收对端反向打开的流。
-- 当前宿主（`character4` 55dc7f0）仍通过 v1 RPC 的 `artifact.chunk` 拉块；本包没有改 `cmd/rhyax`、`bridge` 或公共契约。请角色 4 确认主机的 `StageStream` fetch/生产者适配层接线后再把 RPC 拉块替换为本 mux 流；在生产接线前默认不会启动任何 mux 监听行为（旧 RPC 路径保持默认）。
+- 当前宿主（`character4` e7bb1ff 起）已通过 `Session.Send/Query/ServeHost` 接入 mux 与项目读端点，并保留 v1 RPC 兼容路径；宿主连接池仍用自己的 users/tasks 计数与原始 `Session.Close`。本包没有修改 `cmd/rhyax`、`bridge` 或公共契约；下面的生命周期接口供 P4 逐步接入，未使用前宿主现有行为保持兼容。
 - mux 连接握手在 TLS 内部只使用固定证书认证；每次开流/续传仍须由宿主重新核验授权、`grantRef`、过期与撤销，不能只看流已打开。
 
 ## N2 首片：签名地址更新、局域网发现、可撤销配对与断线重连
@@ -147,6 +150,35 @@ node, err := mesh.NewNode(mesh.Config{
 2. B 关闭并重启，同一状态目录保留长期密钥与 `address-seq.json`；新监听端口 P2，签发 `Seq=2` 的签名记录。A 通过组播收到并校验后把 B 的地址更新为 P2（持久化），随后 `a.DialMux(ctx, B)` 在 P2 上完成新的双向 TLS 固定公钥握手。
 3. 测试还验证陌生节点 C 同组播组但未被任何节点配对：不会出现在 `TrustedPeers`。真实双机需局域网允许 IPv4 组播并配置正确 `DiscoveryInterface/AdvertiseAddresses`；当前仅在本机回环用两套独立身份目录/两个 TCP 端口验证，物理双机与跨网/断网路径未实测。
 
+## 面向宿主连接池的会话生命周期与状态接口
+
+按 #23/#6 的接口约定，P4 决定保留/释放哪些出站连接与邻居选择；P2 在 `internal/mesh` 提供以下不拨号、可通知且能避免“检查后误关活跃流”的底层入口（均向后兼容，不改 `contracts.Version`）：
+
+```go
+snap := node.Snapshot() // NodeSnapshot{Node, TrustedPeers, RevokedPeers, Sessions, At}
+for _, s := range snap.Sessions {
+    // SessionSnapshot{Peer, Inbound, ReadOnly, OpenStreams, ActiveOps, Idle, Closed, StartedAt}
+}
+events, unsubscribe := node.Subscribe(128) // 本地缓冲事件；defer unsubscribe()
+defer unsubscribe()
+
+release, err := sess.Reserve() // 在实际发起调用/开流前占位，防 CloseIfIdle 抢跑
+if err == nil {
+    // ... OpenStream / 业务调用 ...
+    release()
+}
+state := sess.State()
+closed, err := sess.CloseIfIdle() // 同一把会话锁下原子检查并关闭
+```
+
+- **`Node.Snapshot()`**：只读本地内存（信任、撤销墓碑、活动会话的 `Session.State()`），不拨号、不调用 `mesh.peers`、不发网络包；`At` 为本地时钟。`TrustedPeers` 是缓存地址提示，过期记录不会被主动清除，仍以固定公钥授权为准。
+- **`Node.Subscribe(buffer)`**：返回 `<-chan NodeEvent` 与幂等 `unsubscribe()`。事件类型：`peer.trusted`、`peer.address.updated`（含 `AddressSeq/Addresses`）、`peer.revoked`、`peer.revocation.cleared`、`session.opened`、`session.closed`（含 `SessionSnapshot`）。事件发送不执行 I/O、不阻塞连接/信任操作；缓冲满时该订阅者后续事件会丢弃，不关闭通道，宿主应以 `Snapshot()`/`TrustedPeers` 对账为准。`unsubscribe` 会移除并关闭通道。
+- **`Session.State()`**：返回本地 `OpenStreams`（含尚未 Accept 的入站流）、`ActiveOps`、`Idle`、`Closed`、`Inbound/ReadOnly/StartedAt`。`Idle` 仅在会话已打开、注册流为 0 且 `ActiveOps==0` 时为真。
+- **`Session.Reserve()`**：在无需立即开流但即将发起调用的窗口占位（`ActiveOps++`），返回幂等的 release；已关闭会话返回关闭错误。`Session.Send/Query` 的 `exchange` 已自动 `Reserve`，`ServeHost`/`OpenStream`/`Accept` 的实际流均登记在会话 `streams` 表，因此都能被 `CloseIfIdle` 看到。
+- **`Session.CloseIfIdle()`（别名 `CloseIdle()`）**：在与会话 `OpenStream`/`handleFrame`/`Reserve` 相同的 `mu` 下检查 `streams==0 && activeOps==0`，满足才标记关闭并断开连接；不满足返回 `(false,nil)` 且绝不关闭。检查与关闭之间不存在新流先注册后被误断的窗口：若先注册，关闭返回 false；若先关闭，后续 `OpenStream/Reserve` 收到关闭错误，宿主重拨即可。已关闭会话返回 `(true,nil)`。原始 `Session.Close()` 仍是强制关闭，**宿主空闲回收应改用 `CloseIfIdle`**；`Node.Close`/`RevokePeer` 仍按原有语义强制断开。
+- **核心 P4 可选补丁已合入**：`5ca59c5` 在入队/发送前检查取消，取消的 Send 保留 credit/序号，取消的 `SendResume` 不消耗唯一重试机会（`TestCanceledSendPreservesCreditAndSequence`、`TestCanceledResumeCanRetryOnce`）；`619f66f` 为多候选拨号预留剩余时间，包括 TCP 成功但 TLS 握手卡住的地址（`TestStalledAddressLeavesTimeForPairedPeer`）。`04a1cf6` 的关闭/撤销并发握手拒绝、`7a85f6d` 的项目读边界均随最新 `character4` 保留。
+- **边界**：这是底层传输生命周期 API，不决定邻居、不选择路由、不保存任务许可或回执；宿主仍需在自己的租约/任务保护下调用，并处理事件丢失与重连重拨。`Node.Subscribe` 当前为进程内订阅，不跨重启持久化事件。
+
 ## 公共接口接线点（交给角色 4）
 
 ```go
@@ -178,15 +210,17 @@ go test -count=1 ./internal/contracts/... ./internal/bridge/...
 
 其余安全用例覆盖：邀请/acceptance 篡改、过期、重放、防同名换钥；未配对节点和直接 TLS 连接无法触达 Executor；伪造 `From` 被拒绝；固定公钥与恶意监听端证书不匹配返回 `ErrDenied`；Offer 策略只收到认证主体且不生成许可；Executor 缺失返回 `ErrDisabled`；F1–F5 的 `committed/uncertain/denied/expired` 均原样传递。
 
-### 本次运行记录（2026-12-22，Windows x64，Go 1.27.5）
+### 本次运行记录（2026-12-23，Windows x64，Go 1.27.5）
 
 工作目录为角色 2 的 `character2` 分支，使用本地下载的 Go 1.27.5、便携 WinLibs MinGW-w64 GCC 16.2.0（UCRT）与模块代理；没有设置或调用任何真实模型密钥。GCC 压缩包经官方发布 SHA-256 校验后解压到被忽略的 `.local/tools/mingw64`，仅通过本次进程环境设置 `CGO_ENABLED=1` 与 `CC`，未修改系统 PATH。
 
-- `go test -count=1 ./internal/mesh/... ./internal/contracts/... ./internal/bridge/... ./internal/bridge/synapse ./internal/learning/...`：通过。`internal/mesh` 共 36 个 `Test` 入口，其中 35 个实际执行通过，`TestMeshHelperProcess` 只在父测试启动的子进程中运行、普通列表中被跳过；`contracts/contracttest`、`bridge`、`bridge/synapse`、`learning` 基线通过。
-- `go test -count=1 -cover ./internal/mesh/...`：语句覆盖率 76.3%（`internal/mesh/memorysync` 80.4%）。
+- `go test -count=1 ./internal/mesh/... ./internal/contracts/... ./internal/bridge/... ./internal/bridge/synapse ./internal/learning/... ./internal/extensions/...`：通过。`internal/mesh` 共 44 个 `Test` 入口，其中 43 个实际执行通过，`TestMeshHelperProcess` 只在父测试启动的子进程中运行、普通列表中被跳过；`contracts/contracttest`、`bridge`、`bridge/synapse`、`learning`、`extensions/devices` 基线通过。
+- `go test -count=1 -cover ./internal/mesh/...`：语句覆盖率 76.7%（`internal/mesh/memorysync` 80.4%）。
 - `go test -race -count=3 ./internal/mesh/...`：通过（CGO_ENABLED=1，MinGW-w64 GCC 16.2.0），包含并发证书续期、并发重发、双进程、mux 优先级/流控/续传与 StageStream 集成测试。
 - 已并入 P4 的回归 `TestMuxCancelledPendingOpenDoesNotCloseOtherStreams`；`go test -count=10 -p 1 -tags=mesh -run '^TestMuxCancelledPendingOpenDoesNotCloseOtherStreams$' ./internal/mesh` 通过。
 - N2 新增测试：`TestSignedAddressRecordMonotonicPersistenceAndReconnect`、`TestAddressRecordRejectsTamperExpiryFutureAndStrangers`、`TestRevokePeerClosesMuxSessionsAndBlocksStaleRepair`、`TestLANDiscoveryUpdatesOnlyPairedPeersAndReconnectAfterRestart`；覆盖地址持久化/重启/重连、篡改/过期/未来/陌生设备、撤销墓碑/活跃会话关闭/禁止静默重配/显式清除后重配、回环组播发现与陌生设备忽略。`GOOS=linux` 与 `GOOS=darwin` 交叉编译 `internal/mesh` 测试通过。
+- 生命周期新增测试：`TestNodeSnapshotEventsAndCloseIdleGuard`（快照、会话开关/换址/撤销/清除事件、Reserve/活动流阻止误关闭、CloseIfIdle 与事件通道关闭）、`TestCloseIdleRacesStartingOpenWithoutClosingAcceptedStream`（并发起流与空闲关闭二选一，不出现已接受流被误断）；合入 P4 的 `TestMuxLifecycleDuringHandshake`、`TestCanceledSendPreservesCreditAndSequence`、`TestCanceledResumeCanRetryOnce`、`TestStalledAddressLeavesTimeForPairedPeer`；完整 mesh 套件 `-race -count=3` 通过。
+- 宿主定向联测（`-tags mesh ./cmd/rhyax`）：`TestStationDiscoveryAfterPortChange`、`TestHostMuxResumeAndGuide`、`TestHostMuxRevokeWhileStalled`、`TestHostMuxPoolClose`、`TestPlanRestartAfterLostReceipt`、`TestSparseIntroduction`、`TestSparseBusyStreamThenColdRedial`、`TestSparsePressureAndProtection`、`TestSparseBackboneReplacement`、`TestSparseRetention`、`TestSparseRefillDeadline`、`TestSparseTopologyShift` 全部通过。**整仓 `-tags mesh ./cmd/rhyax` 中依赖 AppContainer 的 12 个工程沙箱用例因本机环境 `AppContainer SID: 0x80070005` 失败**（非 mesh 断言失败），其余通过；未声称全量宿主回归通过。
 - `go test -race -count=1 ./internal/contracts/... ./internal/bridge/...`：通过。
 - `go vet ./internal/mesh/... ./internal/contracts/... ./internal/bridge/...`：通过。
 
@@ -196,6 +230,7 @@ go test -count=1 ./internal/contracts/... ./internal/bridge/...
 
 - 每次 v1 RPC 仍新建一次 TLS 连接；多路复用走独立持久 `Session`。本切片的 mux 层未做应用层定时重传（TLS/TCP 保序可靠，断线走新会话 + `nextOffset` 续传），没有拥塞窗口/BBR、跨进程 outbox、流持久化或宿主 UI；没有接入真实物理网络/Android/媒体采集。
 - 发现仅实现可选的局域网签名组播首片：没有 mDNS 兼容、可信设备介绍、多接口/多播路径选择、跨网会合/灯塔/中继；地址过期后不主动清除旧缓存，由宿主重新配对或后续发现更新处理。撤销是本机墓碑，不跨设备传播。
+- 生命周期事件是进程内 best-effort 通知（满缓冲丢弃）；`CloseIfIdle` 仅在宿主实际替换回收路径时生效，当前宿主仍以自身 users/tasks 与原始 `Session.Close` 管理连接池，P4 接线后仍需联合验收。未执行真实双机换址/断流/撤权重启和真实 25h 长稳；上述仅为回环模拟与回环多进程证据。
 - TLS 只使用 TLS 1.3 + Ed25519 临时证书；没有 OCSP/CRL/PKI。证书续期不等于信任撤销/轮换：后者属于后续角色 4 权限版本与角色 2 的邀请撤销流程。续期依赖节点时钟；严重时钟异常会按证书有效期拒绝并表现为离线，需要校时后由下一次握手恢复。
 - 回环地址之外的暴露、NAT 可达性、防火墙、真实网络延迟和丢包未实测。
 - `mesh.peers` 的在线探测是读取时短期探测，不是持续心跳；高延迟下可能短暂显示离线。
