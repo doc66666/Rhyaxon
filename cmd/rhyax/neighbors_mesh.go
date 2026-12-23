@@ -32,6 +32,7 @@ func defaultPolicy() linkPolicy {
 type peerRecord struct {
 	pin                              string
 	seen, retry, lastWork, lastTouch time.Time
+	previousTouch                    time.Time
 	failures                         int
 	latency                          time.Duration
 	heat                             float64
@@ -94,12 +95,18 @@ func (p *peerPool) observeLocked(id, pin string, err error, latency time.Duratio
 func (r *peerRecord) value(now time.Time) float64 {
 	return r.heat * math.Exp2(-now.Sub(r.lastTouch).Minutes()/10)
 }
+
+// Retain just the last two independent observations. A large transfer
+// or a receipt poll must not look like repeated demand.
+func (r *peerRecord) countUse(now time.Time) {
+	r.heat = min(12, r.value(now)+1)
+	r.previousTouch, r.lastTouch = r.lastTouch, now
+}
 func (p *peerPool) touchLocked(peer string, v *peerConn, now time.Time) {
 	r := p.recordFor(peer, v.pin)
 	// A burst of receipt checks or chunks counts as one use.
 	if now.Sub(r.lastTouch) >= 15*time.Second {
-		r.heat = min(12, r.value(now)+1)
-		r.lastTouch = now
+		r.countUse(now)
 	}
 	r.lastWork = now
 	v.last = now
@@ -131,8 +138,7 @@ func (p *peerPool) record(ctx context.Context, peer string, passive bool, size i
 		// Count a plan once, irrespective of duration or receipt polling rate.
 		r := p.recordFor(peer, v.pin)
 		if _, seen := v.tasks[done]; !seen && r.lastPlan != done {
-			r.heat = min(12, r.value(now)+1)
-			r.lastTouch = now
+			r.countUse(now)
 			r.lastPlan = done
 		}
 		r.lastWork, v.last = now, now
@@ -210,16 +216,17 @@ func (p *peerPool) reap(now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var ids []string
-	young := 0
+	// A new dial gets a grace period. Counting it as pressure before
+	// it becomes eligible would evict established neighbours instead.
+	n := 0
 	for id, v := range p.peers {
-		if v.session == nil || v.active() {
+		if v.session == nil || now.Sub(v.opened) < p.policy.grace {
 			continue
 		}
-		if now.Sub(v.opened) < p.policy.grace {
-			young++
-			continue
+		n++
+		if !v.active() {
+			ids = append(ids, id)
 		}
-		ids = append(ids, id)
 	}
 	order := p.rankLocked(ids, now)
 	keep := map[string]bool{}
@@ -238,36 +245,52 @@ func (p *peerPool) reap(now time.Time) {
 			keep[e.id] = true
 		}
 	}
-	// Grace protects a new connection from eviction. Counting the same
-	// idle socket as pressure would evict busy neighbours in its place.
-	n := p.connectedLocked() - young
-	pressure := n > p.policy.high
 	for _, id := range ids {
 		if !keep[id] {
 			p.retireLocked(id, p.peers[id])
 			n--
 		}
 	}
-	if !pressure || n <= p.policy.low {
+	if n <= p.policy.high {
 		return
 	}
-	// A new working set needs time to build heat. Prefer recent work when
-	// choosing which idle sessions to keep, preserving the original
-	// ranking inside each group and leaving discovery order untouched.
-	recent := func(id string) int {
-		if r := p.history[id]; r != nil && now.Sub(r.lastWork) < p.policy.grace {
-			return 1
-		}
-		return 0
+	// Under pressure allow the working set to span low..high. Give
+	// recurring peers spare capacity below high, leaving room for a
+	// new dial. A scan of one-off peers still drains to low.
+	type candidate struct {
+		id       string
+		limit    int
+		previous time.Time
+		score    float64
 	}
-	slices.SortStableFunc(order, func(a, b rankedPeer) int {
-		return cmp.Compare(recent(b.id), recent(a.id))
-	})
-	for i := len(order) - 1; i >= 0 && n > p.policy.low; i-- {
-		id := order[i].id
-		if keep[id] {
-			p.retireLocked(id, p.peers[id])
-			n--
+	var idle []candidate
+	for _, e := range order {
+		if !keep[e.id] {
+			continue
 		}
+		c := candidate{id: e.id, limit: p.policy.low, score: e.score}
+		if r := p.history[e.id]; r != nil {
+			age := now.Sub(r.lastWork)
+			switch {
+			case age < p.policy.grace:
+				c.limit = p.policy.high
+			case age < p.policy.warm && r.value(now) > 1.2:
+				c.limit = max(c.limit, p.policy.high-1)
+				c.previous = r.previousTouch
+			}
+		}
+		idle = append(idle, c)
+	}
+	// Within the spare capacity use LRU-2 so a scan cannot promote
+	// every peer equally or let a former hotspot keep its place forever.
+	slices.SortFunc(idle, func(a, b candidate) int {
+		return cmp.Or(cmp.Compare(a.limit, b.limit), a.previous.Compare(b.previous), cmp.Compare(a.score, b.score))
+	})
+	for _, c := range idle {
+		if n <= c.limit {
+			break
+		}
+		p.retireLocked(c.id, p.peers[c.id])
+		n--
 	}
 }

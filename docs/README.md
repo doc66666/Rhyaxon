@@ -8,6 +8,8 @@
 
 | 需要核对的现象 | 报告 | 原始记录 |
 | --- | --- | --- |
+| 热点迁移、偶发重拨与掉线恢复 | [稀疏连接策略](sparse-network.md) · [连接老化与压力测试](sparse-dynamics.md) | [48 节点](sparse-scale.csv) · [12 节点](sparse-dynamics.csv) |
+| 依赖直取、工程调度与提示词简化 | [首次稀疏工程](sparse-project-trial.md) · [动态直连](dependency-routing-trial.md) · [未收敛原因](critical-path-trial.md) · [简化后复测](sparse-lean-replay.md) | [复测请求](sparse-lean-usage.csv) · [复测直传](sparse-lean-transfers.csv) |
 | 蜂群自主咨询、委托、交接与反复查资料 | [展馆交班 · 试用与离线复现](sinan-swarm.md) | [首次 GPT 请求](sinan-swarm-usage.csv) |
 | 同测点撤权、同版资料接管与追加物流需求 | [模拟冷库签收 · 首轮受阻与修订后冷启动](sinan-dock.md) | [请求](sinan-dock-usage.csv) · [直传](sinan-dock-traffic.csv)（`initial`、`revised`） |
 | 多候选负载变化、重连与旧回执核对 | [16 个候选节点的选择与接管](sinan-dock-competition.md) | [请求](sinan-dock-usage.csv) · [直传](sinan-dock-traffic.csv)（`competition`） |

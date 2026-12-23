@@ -1,0 +1,76 @@
+//go:build mesh
+
+package main
+
+import (
+	"testing"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/mesh"
+)
+
+// Inert sessions isolate policy boundaries from transport jitter. Paired
+// loopback tests exercise the corresponding live sessions.
+func TestSparseRetention(t *testing.T) {
+	now := time.Now()
+	p := &peerPool{peers: map[string]*peerConn{}, history: map[string]*peerRecord{}, policy: defaultPolicy()}
+	p.policy.low, p.policy.high = 3, 6
+	add := func(id string, age int, touches ...int) {
+		p.peers[id] = &peerConn{session: &mesh.Session{}, retire: make(chan struct{}), opened: now.Add(-time.Duration(age) * time.Second)}
+		for _, sec := range touches {
+			p.touchLocked(id, p.peers[id], now.Add(-time.Duration(sec)*time.Second))
+		}
+	}
+	for _, id := range []string{"a", "b", "c", "d"} {
+		add(id, 60, 5)
+	}
+	// All new dials (including one in use) are still in grace.
+	for _, id := range []string{"x", "y", "z", "w"} {
+		add(id, 5, 5)
+	}
+	p.peers["w"].users = 1
+	p.reap(now)
+	if len(p.peers) != 8 {
+		t.Fatal("grace displaced established peers")
+	}
+	p.peers["w"].users = 0
+	for _, id := range []string{"x", "y", "z", "w"} {
+		p.peers[id].opened = now.Add(-10 * time.Second)
+		p.history[id].lastWork = now.Add(-10 * time.Second)
+	}
+	add("old", 200, 190, 135, 105, 75, 15)
+	add("periodic", 55, 50, 15, 14, 13)
+	p.reap(now)
+	// The four hot peers survive despite low=3. LRU-2 picks periodic
+	// over the higher-scoring old hotspot and a scan gets no spare slot.
+	for _, id := range []string{"a", "b", "c", "d", "periodic"} {
+		if p.peers[id] == nil {
+			t.Fatal("evicted", id)
+		}
+	}
+	if len(p.peers) != 5 || !p.history["periodic"].previousTouch.Equal(now.Add(-50*time.Second)) {
+		t.Fatal("wrong retention or duplicate heat")
+	}
+	p.reap(now.Add(10 * time.Minute))
+	if len(p.peers) != 0 {
+		t.Fatal("did not drain")
+	}
+}
+
+func TestSparseRefillDeadline(t *testing.T) {
+	now := time.Now()
+	p := &peerPool{peers: map[string]*peerConn{}, history: map[string]*peerRecord{}, policy: defaultPolicy()}
+	peer := mesh.TrustedPeer{Node: "lab/build", PublicKey: make([]byte, 32)}
+	known := []mesh.TrustedPeer{peer}
+	r := p.recordFor(peer.Node, mesh.Fingerprint(peer.PublicKey))
+	r.heat, r.lastWork, r.lastTouch = 12, now, now
+	cutoff := now.Add(p.policy.backbone - p.policy.grace)
+	if p.replenish(known, cutoff.Add(-time.Second)) != peer.Node || p.replenish(known, cutoff) != "" {
+		t.Fatal("late refill")
+	}
+	p.peers[peer.Node] = &peerConn{session: &mesh.Session{}, retire: make(chan struct{}), opened: cutoff, last: cutoff}
+	p.reap(now.Add(p.policy.backbone))
+	if len(p.peers) != 0 {
+		t.Fatal("refill bought another lifetime")
+	}
+}

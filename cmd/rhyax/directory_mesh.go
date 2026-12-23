@@ -333,9 +333,13 @@ func (p *peerPool) replenish(known []mesh.TrustedPeer, now time.Time) string {
 	if len(p.peers) >= p.policy.low {
 		return ""
 	}
+	// Do not buy another grace period just as the last work ages out.
+	latest := p.policy.backbone - p.policy.grace
 	var ids []string
 	for _, peer := range known {
-		if r := p.history[peer.Node]; r != nil && r.pin == mesh.Fingerprint(peer.PublicKey) && p.peers[peer.Node] == nil && r.value(now) > 1.2 && now.Sub(r.lastWork) < p.policy.backbone {
+		r := p.history[peer.Node]
+		if r != nil && p.peers[peer.Node] == nil && now.Sub(r.lastWork) < latest &&
+			r.value(now) > 1.2 && r.pin == mesh.Fingerprint(peer.PublicKey) {
 			ids = append(ids, peer.Node)
 		}
 	}

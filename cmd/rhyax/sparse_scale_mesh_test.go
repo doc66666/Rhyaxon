@@ -178,7 +178,7 @@ func TestSparseScale(t *testing.T) {
 				if count > 0 {
 					drained = sec - end + 10
 				}
-				if sec == end+600 && count != 0 {
+				if sec >= end+595 && count != 0 {
 					t.Fatal("idle pool not drained", count)
 				}
 				continue
@@ -220,6 +220,9 @@ func TestSparseScale(t *testing.T) {
 	hot.log(t, "hot")
 	aux.log(t, "occasional")
 	t.Logf("scale nodes=48 hot=%d reset2=%d reset3=%d reset4=%d bursts=%d cuts=%d recovered=%d first=%d repeat=%d redials=%d refills=%d dials=%d peak=%d avg=%.3f drained=%d", len(hot.reused)+len(hot.cold), resets[0], resets[1], resets[2], bursts, cuts, returns, auxFirst, auxRepeat, auxRedial, refills, dials, peak, float64(live)/float64(samples), drained)
+	if resets != [3]int{} {
+		t.Fatal("interrupted continuous hot sessions", resets)
+	}
 	if returns != 18 || cuts != returns || auxFirst != 27 || len(hot.cold)+len(hot.reused) != end/5*9-cuts || len(aux.cold) != auxRedial+auxFirst || dials != len(hot.cold)+len(aux.cold)+refills {
 		t.Fatal("missed traffic or unaccounted dials")
 	}

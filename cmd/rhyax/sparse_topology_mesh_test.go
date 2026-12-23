@@ -24,7 +24,7 @@ func advanceSparseIdle(l *meshLink, delta time.Duration) {
 		v.last = v.last.Add(-delta)
 	}
 	for _, r := range p.history {
-		for _, ts := range []*time.Time{&r.lastTouch, &r.lastWork, &r.seen} {
+		for _, ts := range []*time.Time{&r.previousTouch, &r.lastTouch, &r.lastWork, &r.seen} {
 			if !ts.IsZero() {
 				*ts = ts.Add(-delta)
 			}
@@ -246,6 +246,9 @@ func TestSparseTopologyShift(t *testing.T) {
 		evictions += snap.Stats.Evictions
 	}
 	t.Logf("nodes=12 pairs=13 hot=%d hot_cold=%d aux=%d bursts=%d peak_desk=%d dials=%d reused=%d evictions=%d old_idle_s=%d", len(normal.reused)+len(normal.cold)+len(burst.reused)+len(burst.cold)+len(postBurst.cold)+len(postBurst.reused), len(normal.cold)+len(burst.cold)+len(postBurst.cold), len(rare.cold)+len(rare.reused), burstCount, peak, dials, reused, evictions, retired-895)
+	if len(redials) != 0 || overTen != 0 {
+		t.Fatal("hot sessions interrupted or stale sessions retained")
+	}
 	if retired < 900 || retired > 1495 || peak < 9 || len(rare.cold)+len(rare.reused) != 52 || dials != evictions || dials+reused != 1440+52+refills {
 		t.Fatal("unexpected churn or unreclaimed connections")
 	}
@@ -293,7 +296,7 @@ func TestSparseWallBurst(t *testing.T) {
 	}
 	hot.log(t, "real_hot")
 	rare.log(t, "real_aux")
-	if len(rare.cold) != 7 || len(hot.cold)+len(hot.reused) != 66 {
+	if len(hot.cold) != 2 || len(rare.cold) != 7 || len(hot.cold)+len(hot.reused) != 66 {
 		t.Fatal("missing reads")
 	}
 }
