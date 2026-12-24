@@ -100,7 +100,8 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 	if kind == "swarm" && !r.PeerReads {
 		return Share{}, c.ErrDisabled
 	}
-	r.Tags = tags
+	r.Tags = slices.Clone(tags)
+	r.Tools = slices.Clone(r.Tools)
 	r.Files = nil
 	available := r.Devices
 	r.Devices = nil
@@ -116,6 +117,7 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 		d.ViewOnly = !execution
 		r.Devices = append(r.Devices, d)
 	}
+	r.CapabilityIDs = CapabilityIDs(r)
 	s := Share{ID: nonce(), Kind: kind, Peer: peer, Expires: time.Now().Add(15 * time.Minute), Profile: &r, Project: project}
 	s.LocalReceipts = kind == "plan" && r.PeerReads
 	if kind == "intro" {
@@ -132,6 +134,11 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 	}
 	for id, v := range h.live {
 		if v.Kind == kind && v.Peer == peer {
+			// A new card can authorize the next task without cancelling
+			// work already using a previous, explicitly approved edition.
+			if execution && v.bound != "" && r.ProfileVersion != 0 {
+				continue
+			}
 			h.drop(id)
 		}
 	}
@@ -139,7 +146,41 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 		return Share{}, c.ErrConflict
 	}
 	h.live[s.ID] = &live{Share: s}
+	// Do not let a caller editing the returned draft mutate the grant.
+	if s.Profile != nil {
+		draft := *s.Profile
+		draft.CapabilityIDs = slices.Clone(draft.CapabilityIDs)
+		draft.Tags = slices.Clone(draft.Tags)
+		draft.Tools = slices.Clone(draft.Tools)
+		draft.Devices = slices.Clone(draft.Devices)
+		s.Profile = &draft
+	}
 	return s, nil
+}
+
+// Match turns against the approved edition, retaining live availability
+// and actual dependencies. Editing a label cannot withdraw an accepted job.
+func (h *Host) admissionProfile(v *live, current c.Resources) c.Resources {
+	approved := v.Profile
+	current.Expires = v.Expires
+	current.Tags = approved.Tags
+	if approved.ProfileVersion != 0 && h.Inventory != nil {
+		current.Tools = h.approvedTools(approved)
+	}
+	current.Devices = refreshedDevices(approved.Devices, current.Devices)
+	if current.Material != approved.Material {
+		current.Material = ""
+	}
+	return current
+}
+
+func (h *Host) approvedTools(approved *c.Resources) []string {
+	tools := slices.Clone(approved.Tools)
+	if approved.ProfileVersion == 0 || h.Inventory == nil {
+		return tools
+	}
+	installed := h.Inventory()
+	return slices.DeleteFunc(tools, func(tool string) bool { return !slices.Contains(installed, tool) })
 }
 func covers(have, need []string) bool {
 	for _, tag := range need {
@@ -174,7 +215,7 @@ func Match(profiles []c.Resources, n c.Needs, now time.Time) ([]c.Resources, err
 	}
 	out := []c.Resources{}
 	for _, r := range profiles {
-		if r.Node == "" || r.Subject == "" || r.Fingerprint == "" || !r.Online || !r.Expires.After(now) || r.Slots < 1 || r.CPU < n.CPU || n.OS != "" && n.OS != r.OS || n.Arch != "" && n.Arch != r.Arch || !covers(r.Tags, tags) || !covers(r.Tools, tools) {
+		if r.Node == "" || r.Subject == "" || r.Fingerprint == "" || !r.Online || !r.Expires.After(now) || r.Slots < 1 || r.CPU < n.CPU || n.OS != "" && n.OS != r.OS || n.Arch != "" && n.Arch != r.Arch || !HasCapabilities(r, tags) || !covers(r.Tools, tools) {
 			continue
 		}
 		var ids []string

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	emb "github.com/doc66666/Rhyaxon/internal/embedding"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
@@ -33,25 +34,51 @@ func main() {
 }
 
 func run() error {
+	embedding := flag.String("embedding", "", "local NVIDIA encoder: devices, setup or check (no chat or network service)")
 	port := flag.Int("port", 47831, "loopback port")
 	db := flag.String("state", ".local/state.json", "single-node state path")
 	dir := flag.String("workspace", ".", "local tool root")
 	llama := flag.String("llama", "", "llama-server executable")
 	gguf := flag.String("gguf", "", "local GGUF file")
-	node := flag.String("node", "", "optional P2 identity e.g. lab/pc")
+	node := flag.String("node", "", "auto for subnet setup, or an existing alias such as lab/pc")
 	guides := flag.String("guides", "", "optional local guide manifest (JSON, owner read only)")
 	listen := flag.String("mesh-listen", "127.0.0.1:0", "paired mesh TCP endpoint (loopback by default)")
 	discovery := flag.String("mesh-discovery", "", "optional IPv4 multicast group:port for paired address changes")
 	discoveryInterface := flag.String("mesh-interface", "", "multicast interface name or local IPv4 address")
 	flag.Parse()
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	if *embedding != "" {
+		switch *embedding {
+		case "devices":
+			devices, err := emb.Devices(ctx)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(devices)
+		case "setup":
+			if err := emb.Setup(ctx, func(s string) { fmt.Fprintln(os.Stderr, s) }); err != nil {
+				return err
+			}
+			fmt.Println("编码环境已准备，可用 -embedding check 验证本机 GPU。")
+			return nil
+		case "check":
+			g, err := emb.OpenCUDA(ctx, emb.DefaultGPU())
+			if err != nil {
+				return err
+			}
+			defer g.Close()
+			return json.NewEncoder(os.Stdout).Encode(g.Info())
+		default:
+			return errors.New("-embedding 仅支持 devices、setup 或 check")
+		}
+	}
 	addr := "127.0.0.1:" + strconv.Itoa(*port)
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	defer l.Close()
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	base, name, key := os.Getenv("RHYAX_BASE_URL"), os.Getenv("RHYAX_MODEL"), os.Getenv("RHYAX_API_KEY")
 	if ds := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")); base == "" && ds != "" {
 		base = "https://api.deepseek.com"
@@ -107,29 +134,55 @@ func run() error {
 		return err
 	}
 	defer stopNotices()
-	station := localStation(e, *node)
-	if err = station.lesson.open(*db + ".lab07.json"); err != nil {
+	boot := &stationBoot{dir: *db + ".network"}
+	boot.open = func(id string, invitation json.RawMessage) (http.Handler, any, func(), error) {
+		station := localStation(e, id)
+		if err := station.lesson.open(*db + ".lab07.json"); err != nil {
+			return nil, nil, nil, err
+		}
+		station.discoveryAddr, station.discoveryInterface = *discovery, *discoveryInterface
+		unmount := func() {}
+		if *guides != "" {
+			stop, err := station.mountGuides(ctx, *guides)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("load approved guides: %w", err)
+			}
+			unmount = stop
+		}
+		var reply any
+		if id != "" {
+			if err := station.connect(boot.dir, *listen); err != nil {
+				unmount()
+				return nil, nil, nil, err
+			}
+			if len(invitation) > 0 {
+				acc, err := station.action(ctx, request{Op: "accept", Payload: invitation})
+				if err != nil {
+					station.link.Close()
+					unmount()
+					return nil, nil, nil, err
+				}
+				reply = acc
+			}
+		}
+		watchCtx, done := context.WithCancel(ctx)
+		go station.peripherals.watch(watchCtx)
+		if id != "" {
+			go station.watch(watchCtx)
+		}
+		return station.handler(e, addr), reply, func() {
+			done()
+			if station.link != nil {
+				station.link.Close()
+			}
+			unmount()
+		}, nil
+	}
+	if err := boot.start(*node); err != nil {
 		return err
 	}
-	go station.peripherals.watch(ctx)
-	station.discoveryAddr, station.discoveryInterface = *discovery, *discoveryInterface
-	if *guides != "" {
-		unmount, err := station.mountGuides(ctx, *guides)
-		if err != nil {
-			return fmt.Errorf("load approved guides: %w", err)
-		}
-		defer unmount()
-	}
-	if *node != "" {
-		if err = station.connect(*db+".network", *listen); err != nil {
-			return err
-		}
-		defer station.link.Close()
-		watchCtx, done := context.WithCancel(ctx)
-		defer done()
-		go station.watch(watchCtx)
-	}
-	srv := http.Server{Handler: station.handler(e, addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	defer boot.close()
+	srv := http.Server{Handler: localOnly(addr, boot), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	log.Printf("Rhyaxon · 潮生  http://%s  ·  %s", addr, name)
 	err = srv.Serve(l)
@@ -265,6 +318,10 @@ func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 			}
 		}
 	})
+	return localOnly(addr, mux)
+}
+
+func localOnly(addr string, mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if r.Host != addr || origin != "" && origin != "http://"+addr || r.Header.Get("Sec-Fetch-Site") == "cross-site" {

@@ -207,6 +207,9 @@ func runDock(t *testing.T, model func(string) rhyax.Model, dynamic *dockCompetit
 			}
 			sensor, err := b.registerPoint(ctx, spec.point)
 			mustPlan(t, err)
+			// Pairing the entire competition graph can exceed the probe's
+			// freshness window. Start the normal watcher as each host joins.
+			go b.peripherals.watch(ctx)
 			args.Devices = []string{sensor.Ref}
 		}
 		_, err := b.action(ctx, args)
@@ -219,9 +222,6 @@ func runDock(t *testing.T, model func(string) rhyax.Model, dynamic *dockCompetit
 	}
 	for _, b := range d.nodes {
 		b.link = &dockWire{b.link, d}
-		if dynamic != nil && len(b.peripherals.snapshot()) > 0 {
-			go b.peripherals.watch(ctx)
-		}
 	}
 	a.link = &dockWire{a.link, d}
 	d.start = time.Now()

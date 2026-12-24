@@ -37,13 +37,13 @@ func evidenceStep(st c.PlanStep) bool { return st.Requires != nil && st.Requires
 
 // Match the whole ready set. A general task can move to a second choice
 // when the first device is the only one able to run another ready task.
-func assignReady(steps []c.PlanStep, ready []int, peers []candidate, occupied map[string]bool, rejected map[string]map[string]bool, busy map[string]time.Time) map[int]candidate {
+func assignReady(steps []c.PlanStep, ready []int, peers []candidate, occupied map[string]bool, rejected map[string]map[string]bool, busy map[string]time.Time, profiles map[string]planningProfile) map[int]candidate {
 	now := time.Now()
 	options := map[int][]candidate{}
 	for _, i := range ready {
 		st := steps[i]
 		for _, p := range eligible(peers, st, now) {
-			if (st.Capability == bridge.ProjectCapability || evidenceStep(st)) && st.Node != p.Node {
+			if (profiles[st.Node].Version > 0 || st.Capability == bridge.ProjectCapability || evidenceStep(st)) && st.Node != p.Node {
 				continue // A pinned step needs an explicit reassignment.
 			}
 			if !occupied[p.Node] && !rejected[st.ID][p.Node] && !now.Before(busy[p.Node]) {
@@ -269,7 +269,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				}
 				for _, p := range s.available(ctx, v.view.ID, pending) {
 					if v.recovery.Grants[p.Node] == p.grant && p.project == v.view.Project {
-						observed = append(observed, p)
+						observed = append(observed, v.assignedProfile(p))
 					}
 				}
 				return observed
@@ -301,7 +301,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			}
 			if len(owners) == len(ready) && len(owners) < len(pins) {
 				peers = fetch(owners)
-				matches := assignReady(preferred, ready, peers, occupied, rejected, busy)
+				matches := assignReady(preferred, ready, peers, occupied, rejected, busy, v.recovery.Profiles)
 				if slices.ContainsFunc(ready, func(i int) bool {
 					id, node := preferred[i].ID, preferred[i].Node
 					minSlots := planned[id]
@@ -382,7 +382,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				}
 				ordinary = append(ordinary, i)
 			}
-			assigned := assignReady(steps, ordinary, peers, occupied, rejected, busy)
+			assigned := assignReady(steps, ordinary, peers, occupied, rejected, busy, v.recovery.Profiles)
 			for _, i := range ordinary {
 				if p, ok := assigned[i]; ok {
 					launch(i, p, c.Request{})

@@ -2,7 +2,7 @@ import { createShell, studio } from "./shell"
 import { setupStation, refreshStation } from "./station"
 import { beacons, icon } from "./art"
 import { threads } from "./threads"
-import MarkdownIt from "markdown-it"
+import { md } from "./markup"
 type Card = {
   targets?: string[]
   kind: string
@@ -169,12 +169,6 @@ export type State = {
   }
 }
 type Draft = { text: string; images: string[] }
-const md = new MarkdownIt({ html: false, breaks: true }).disable("image")
-md.renderer.rules.link_open = (tokens, i, options, _env, renderer) => {
-  tokens[i].attrSet("rel", "noreferrer noopener")
-  tokens[i].attrSet("target", "_blank")
-  return renderer.renderToken(tokens, i, options)
-}
 const $ = (id: string) => document.getElementById(id)!
 const input = $("input") as HTMLTextAreaElement,
   picker = $("picker") as HTMLInputElement,
@@ -1311,6 +1305,11 @@ $("compose").onsubmit = async (ev) => {
   try {
     const request = target
     const root = state.workspace
+    if(await shell.special(text,!request&&!pendingFiles.length&&!d.images.length&&!strictWork.checked&&!parallelWork.checked)){
+      if(input.value===text){d.text="";input.value=""}
+      await refresh()
+      return
+    }
     const paths = await uploadDocuments(root)
     await command(request ? "steer" : "chat", {
       text: paths.length

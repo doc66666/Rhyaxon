@@ -10,6 +10,9 @@ type planLifetime struct{}
 const maxHints = 6
 
 type networkCounters struct {
+	Introductions  int   `json:"introductions"`
+	FindQueries    int   `json:"findQueries"`
+	RelayedQueries int   `json:"relayedQueries"`
 	Dials          int   `json:"dials"`
 	Reused         int   `json:"reused"`
 	Evictions      int   `json:"evictions"`
@@ -36,6 +39,7 @@ type searchSpec struct {
 	Kind      string   `json:"kind"`
 	Limit     int      `json:"limit,omitempty"`
 	localOnly bool
+	automatic bool
 }
 type discoveryHint struct {
 	Node    string `json:"node"`

@@ -15,6 +15,42 @@ type rankedMemory struct {
 	ids          []string
 }
 
+// Explicitly opted-in encoder. MemoryRetriever.Rank remains a local-only API.
+type VectorQuery func(context.Context, string) (c.MemoryRetriever, error)
+
+func (e *Engine) SetVectorQuery(f VectorQuery) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.vectorQuery = f
+}
+
+type MemoryGeneration struct {
+	Scope, Recall, Today string
+	Revision             uint64
+}
+
+func (e *Engine) MemoryGeneration() MemoryGeneration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return MemoryGeneration{e.owner().ID, e.recallDay, time.Now().Format(dayLayout), e.pool.Generation()}
+}
+
+func (e *Engine) IndexableMemory() (string, []c.MemoryCandidate) {
+	e.mu.Lock()
+	scope, day := e.owner().ID, e.recallDay
+	e.mu.Unlock()
+	return scope, e.memoryCandidates(scope, day)
+}
+func (e *Engine) memoryCandidates(scope, day string) []c.MemoryCandidate {
+	var items []c.MemoryCandidate
+	for _, v := range e.pool.Recent(scope, 2048) {
+		if v.Stage == "end" && currentDay(v, day) {
+			items = append(items, c.MemoryCandidate{Revision: v.ID, Title: workspace.Redact(v.Title), Tags: append([]string(nil), v.Tags...), UpdatedUnixNano: v.Time})
+		}
+	}
+	return items
+}
+
 func (e *Engine) SetRetriever(r c.MemoryRetriever) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -32,8 +68,8 @@ func (e *Engine) rank(cmd Command) *rankedMemory {
 		return nil
 	}
 	e.mu.Lock()
-	r, scope, day := e.retriever, e.owner().ID, e.recallDay
-	if r == nil || e.ranking || e.stopped || cmd.Session != "" && cmd.Session != scope {
+	r, scope, day, prepare := e.retriever, e.owner().ID, e.recallDay, e.vectorQuery
+	if (r == nil && prepare == nil) || e.ranking || e.stopped || cmd.Session != "" && cmd.Session != scope {
 		e.mu.Unlock()
 		return nil
 	}
@@ -50,12 +86,17 @@ func (e *Engine) rank(cmd Command) *rankedMemory {
 			req.Limit = 4
 		}
 		eligible := map[string]bool{}
-		for _, v := range e.pool.Recent(scope, 2048) {
-			if v.Stage != "end" || !currentDay(v, day) {
-				continue
+		req.Allowed = e.memoryCandidates(scope, day)
+		for _, v := range req.Allowed {
+			eligible[v.Revision] = true
+		}
+		if prepare != nil && len(req.Allowed) > 0 {
+			if local, err := prepare(ctx, req.Text); err == nil && local != nil {
+				r = local
 			}
-			eligible[v.ID] = true
-			req.Allowed = append(req.Allowed, c.MemoryCandidate{Revision: v.ID, Title: v.Title, Tags: append([]string(nil), v.Tags...), UpdatedUnixNano: v.Time})
+		}
+		if r == nil {
+			return
 		}
 		ids, err := r.Rank(ctx, req)
 		if err != nil || len(ids) > req.Limit {

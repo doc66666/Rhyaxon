@@ -19,8 +19,7 @@ const (
 type discoveryRuntime struct {
 	conn  *net.UDPConn
 	send  *net.UDPConn
-	group *net.UDPAddr
-	iface *net.Interface
+	local *LoopbackGroup
 	stop  chan struct{}
 	wg    sync.WaitGroup
 }
@@ -156,14 +155,18 @@ func (n *Node) startDiscovery() error {
 		return fmt.Errorf("mesh discovery multicast options: %w", err)
 	}
 	_ = conn.SetReadBuffer(64 << 10)
-	d := &discoveryRuntime{conn: conn, send: send, group: group, iface: iface, stop: make(chan struct{})}
+	n.runDiscovery(&discoveryRuntime{conn: conn, send: send})
+	return nil
+}
+
+func (n *Node) runDiscovery(d *discoveryRuntime) {
+	d.stop = make(chan struct{})
+	d.wg.Add(2)
 	n.discMu.Lock()
 	n.disc = d
 	n.discMu.Unlock()
-	d.wg.Add(2)
 	go n.discoveryReadLoop(d)
 	go n.discoverySendLoop(d)
-	return nil
 }
 
 func interfaceIPv4(iface *net.Interface) net.IP {
@@ -195,8 +198,12 @@ func (n *Node) stopDiscovery() {
 		return
 	}
 	close(d.stop)
+	if d.local != nil {
+		d.local.members.Delete(d.conn)
+	} else {
+		_ = d.send.Close()
+	}
 	_ = d.conn.Close()
-	_ = d.send.Close()
 	d.wg.Wait()
 }
 
@@ -241,6 +248,10 @@ func (n *Node) discoverySendLoop(d *discoveryRuntime) {
 			return
 		}
 		_ = d.send.SetWriteDeadline(time.Now().Add(time.Second))
+		if d.local != nil {
+			d.local.broadcast(d.send, data)
+			return
+		}
 		_, _ = d.send.Write(data)
 	}
 	send()

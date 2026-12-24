@@ -23,22 +23,27 @@ type Peripheral struct {
 // Identity comes from the authenticated peer pin. Resources are hints for
 // planning, never evidence of a grant. Tools describe presence, not versions.
 type Resources struct {
-	Material    string       `json:"material,omitempty"`
-	PeerReads   bool         `json:"peerReads,omitempty"`
-	Devices     []Peripheral `json:"devices,omitempty"`
-	Node        string       `json:"node"`
-	Subject     string       `json:"subject"`
-	Fingerprint string       `json:"fingerprint"`
-	OS          string       `json:"os"`
-	Arch        string       `json:"arch"`
-	CPU         int          `json:"cpu"`
-	Slots       int          `json:"slots"`
-	Tools       []string     `json:"tools"`
-	Tags        []string     `json:"tags"`
-	Files       []Artifact   `json:"files,omitempty"`
-	Online      bool         `json:"online"`
-	Route       string       `json:"route"`
-	Expires     time.Time    `json:"expires"`
+	CapabilityIDs  []string     `json:"capabilityIds,omitempty"`
+	ProfileVersion uint64       `json:"profileVersion,omitempty"`
+	DisplayName    string       `json:"displayName,omitempty"`
+	Role           string       `json:"role,omitempty"`
+	Description    string       `json:"description,omitempty"`
+	Material       string       `json:"material,omitempty"`
+	PeerReads      bool         `json:"peerReads,omitempty"`
+	Devices        []Peripheral `json:"devices,omitempty"`
+	Node           string       `json:"node"`
+	Subject        string       `json:"subject"`
+	Fingerprint    string       `json:"fingerprint"`
+	OS             string       `json:"os"`
+	Arch           string       `json:"arch"`
+	CPU            int          `json:"cpu"`
+	Slots          int          `json:"slots"`
+	Tools          []string     `json:"tools"`
+	Tags           []string     `json:"tags"`
+	Files          []Artifact   `json:"files,omitempty"`
+	Online         bool         `json:"online"`
+	Route          string       `json:"route"`
+	Expires        time.Time    `json:"expires"`
 }
 type Needs struct {
 	Material string   `json:"material,omitempty"`

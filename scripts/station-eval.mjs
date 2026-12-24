@@ -28,6 +28,14 @@ const fake = createServer(async (req, res) => {
   let data = ""
   for await (const chunk of req) data += chunk
   const answer = (content) => res.end(JSON.stringify({ choices: [{ message: { content } }] }))
+  if (data.includes("你尚未看到设备")) {
+    if (data.includes("备份机") || data.includes("u-")) errors.push("candidates provided before discovery")
+    return answer(JSON.stringify({ needs:["document.archive"] }))
+  }
+  if (data.includes("为协作分工拟一份")) {
+    if (data.includes("备份机") || data.includes("fingerprint")) errors.push("unnecessary identity in profile prompt")
+    return answer(JSON.stringify({role:"归档", description:"整理需要留存的文件。", tags:["文件归档"]}))
+  }
   if (data.includes("你在同一用户的蜂群中负责"))
     return answer(JSON.stringify({ action: "complete", text: "展馆已交班" }))
   if (data.includes("本次是离线 Node.js 工程")) {
@@ -82,6 +90,12 @@ const fake = createServer(async (req, res) => {
     const msgs = JSON.parse(data).messages
     const latest = msgs.at(-1).content
     const last = JSON.parse(latest.slice(latest.indexOf("{")))
+    if (data.includes("整理存档清单")) {
+      if (last.stage === "reconcile") return answer(JSON.stringify({answer:"清单已整理"}))
+      const assigned = last.devices?.find(d => d.capabilityIds?.includes("document.archive"))
+      if (!assigned) return answer(JSON.stringify({blocked:"未找到归档能力"}))
+      return answer(JSON.stringify({steps:[{id:"整理",node:assigned.node,check:"ARCHIVE-SAMPLE"}]}))
+    }
     if (last.goal === "RESTART-ONLY") {
       if (last.stage === "reconcile") {
         return answer(JSON.stringify(last.results?.probe === "remote-once"
@@ -108,6 +122,7 @@ const fake = createServer(async (req, res) => {
       }),
     )
   }
+  if (data.includes("ARCHIVE-SAMPLE")) return answer("整理完毕")
   if (data.includes("WAIT-RESTART")) {
     restartCalls++
     finishRemote = () => answer("remote-once")
@@ -153,7 +168,7 @@ async function node(id, owner = "lab") {
       "-port",
       String(port),
       "-node",
-      owner + "/" + id,
+      owner === "auto" ? "auto" : owner + "/" + id,
       "-workspace",
       dir,
       ...(id === "pc" ? ["-guides", resolve("docs/plan/lab/guides.json")] : []),
@@ -167,7 +182,7 @@ async function node(id, owner = "lab") {
   children.push(proc)
   const url = "http://127.0.0.1:" + port
   await wait(() =>
-    fetch(url + "/api/state")
+    fetch(url + (owner === "auto" ? "/" : "/api/state"))
       .then((r) => r.ok)
       .catch(() => false),
   )
@@ -181,6 +196,213 @@ async function node(id, owner = "lab") {
     return data.op === "receive" ? Buffer.from(await r.arrayBuffer()) : r.json()
   }
   return { url, post, proc, flows: async () => await (await fetch(url + "/api/flows")).json() }
+}
+async function checkEnrollment(browser) {
+  // Two first-start stations use the same loopback model fixture. No model
+  // calls, device aliases or preconfigured membership are needed for enrollment.
+  const primary = await node("primary","auto")
+  const joiner = await node("joiner","auto")
+  const first = await browser.newPage({viewport:{width:1060,height:820}})
+  const other = await browser.newPage({viewport:{width:412,height:850}})
+  for (const page of [first, other]) {
+    page.setDefaultTimeout(12000)
+    page.on("pageerror", e => errors.push(e.message))
+  }
+  // A slow initial scan must not overwrite input made on a fast browser.
+  let releaseReview
+  const pending = new Promise(resolve => { releaseReview = resolve })
+  await first.route("**/api/station", async route => {
+    if (route.request().postDataJSON()?.op === "profile.review") await pending
+    await route.continue()
+  })
+  await first.goto(primary.url)
+  await first.click("#create")
+  await first.waitForSelector("#cardName")
+  assert.equal(await first.isDisabled("#cardName"),true)
+  releaseReview()
+  await first.fill("#cardName","制作台")
+  await first.fill("#cardRole","音频制作")
+  await first.fill("#cardTags","剪辑 混音")
+  await first.click("#scanCard")
+  await first.locator("#cardStatus").filter({hasText:"已重新扫描"}).waitFor()
+  assert.equal(await first.inputValue("#cardName"),"制作台")
+  await first.click("#saveCard")
+  await first.locator("#cardStatus").filter({hasText:"v1"}).waitFor()
+  await first.click("#pair summary")
+  await first.click("#inviteOwn")
+  await wait(async()=> (await first.inputValue("#pairData")).length > 0)
+  await other.goto(joiner.url)
+  await other.fill("#invitation", await first.inputValue("#pairData"))
+  other.once("dialog",d=>d.accept())
+  await other.click("#join")
+  await other.waitForSelector("#receipt")
+  await first.fill("#pairData",await other.inputValue("#receipt"))
+  first.once("dialog",d=>d.accept())
+  await first.click("#complete")
+  await wait(async()=> (await primary.post({op:"network"})).peers.length === 1)
+  await other.click("#enter")
+  await other.fill("#cardName","备份机")
+  await other.fill("#cardDescription","帮忙整理要留存的文件")
+  await other.fill("#cardTags","历史备份")
+  other.once("dialog",d=>d.accept())
+  await other.click("#suggestCard")
+  await other.waitForSelector("#cardProposal")
+  assert.equal(await other.inputValue("#cardRole"),"")
+  assert.equal((await joiner.flows()).resources.profileVersion ?? 0,0)
+  await other.click("#applyProposal")
+  assert.equal(await other.inputValue("#cardName"),"备份机")
+  assert.equal(await other.inputValue("#cardRole"),"归档")
+  assert.equal(await other.inputValue("#cardTags"),"历史备份 文件归档")
+  assert.equal((await joiner.flows()).resources.profileVersion ?? 0,0)
+  await other.click("#saveCard")
+  await other.locator("#cardStatus").filter({hasText:"v1"}).waitFor()
+  const l=await primary.flows(), r=await joiner.flows()
+  assert.equal(l.resources.subject,r.resources.subject)
+  assert.notEqual(l.node,r.node)
+  assert.notEqual(l.resources.fingerprint,r.resources.fingerprint)
+  assert.deepEqual(l.resources.tags,["剪辑","混音"])
+  assert.equal(r.resources.role,"归档")
+  assert.deepEqual(r.resources.tags,["历史备份","文件归档"])
+  assert.deepEqual(r.shares,[])
+  // A separate coordinator only knows the primary. A referral must not
+  // silently pair it to the archive or spend the archive's next grant.
+  const desk = await node("referral","auto")
+  const own = await primary.post({op:"inviteOwn"})
+  const enrolled = await desk.post({mode:"join",invitation:own},"/api/enroll")
+  await primary.post({op:"complete",payload:enrolled.acceptance})
+  const review=await desk.post({op:"profile.review"})
+  await desk.post({op:"profile.save",payload:{scan:review.scan,draft:review.draft}})
+  await joiner.post({op:"allowIntro",peer:l.node})
+  const initialDesk=(await desk.flows()).desk
+  assert.equal(initialDesk.choice.node,l.node)
+  await desk.post({op:"desk.choose",peer:enrolled.node,afterSeq:initialDesk.choice.version})
+  const pendingId=await desk.post({op:"plan",payload:{goal:"整理存档清单",discover:true}})
+  const referralPlan=async()=> (await desk.flows()).plans.find(p=>p.id===pendingId)
+  await wait(async()=> (await referralPlan())?.awaitingAccess)
+  assert.equal((await desk.post({op:"network"})).peers.length,1)
+  const approval=await browser.newPage()
+  approval.setDefaultTimeout(12000)
+  approval.on("pageerror",e=>errors.push(e.message))
+  await approval.goto(desk.url)
+  await approval.locator('[data-ui="plans"]').first().click()
+  const row=approval.locator('#planHistory [data-plan="'+pendingId+'"]')
+  await row.locator("[data-open-pair]").click()
+  assert.equal(await approval.locator("#pair").evaluate(e=>e.open),true)
+  const invite=await desk.post({op:"inviteOwn"})
+  const accepted=await joiner.post({op:"accept",payload:invite})
+  await desk.post({op:"complete",payload:accepted})
+  await joiner.post({op:"allowPlan",peer:enrolled.node})
+  await approval.locator("#planBoard").evaluate(el=>{el.open=true})
+  await row.locator("[data-resume]").click()
+  await wait(async()=> (await referralPlan())?.phase==="completed")
+  assert.equal((await referralPlan()).steps[0].node,r.node)
+  assert.equal((await primary.post({op:"network"})).stats.workBytes,0)
+  await approval.close()
+  console.log("OK introduced device requires separate pairing and grant, resumes original task")
+  await joiner.post({op:"allowPlan",peer:l.node})
+  await first.locator("#planBoard").evaluate(el=>{el.open=true})
+  await first.check("#findByGoal")
+  assert.equal(await first.isVisible("#planChoices"),false)
+  await first.fill("#planGoal","整理存档清单")
+  first.once("dialog",d=>d.accept())
+  const submitted=first.waitForRequest(req=>req.url().endsWith("/api/station") && req.postDataJSON()?.op==="plan")
+  await first.click("#runPlan")
+  assert.deepEqual((await submitted).postDataJSON().payload,{goal:"整理存档清单",discover:true})
+  await wait(async()=> ((await primary.flows()).plans ?? []).some(p=>p.phase==="completed" && p.steps[0].node===r.node))
+  console.log("OK goal-only discovery, scoped grant and completed assignment")
+  await other.fill("#cardName","冷备")
+  await other.click("#saveCard")
+  await other.locator("#cardStatus").filter({hasText:"v2"}).waitFor()
+  for(const page of [first,other]){
+    await page.locator("#vectorSettings").evaluate(e=>e.open=true)
+    await page.locator("#embeddingInfo").filter({hasText:"基础检索"}).waitFor()
+    if(await page.isVisible("#gpuLocal")){
+      assert.equal(await page.inputValue("#gpuDevice"),"auto")
+      page.once("dialog",d=>d.dismiss())
+      await page.click("#gpuSetup")
+      const settings=(await (page===first?primary:joiner).flows()).desk.vectors
+      assert(!settings.gpu&&!settings.installing)
+    }
+    const vectorPeer=page.locator('[data-vector-peer="'+(page===first?r.node:l.node)+'"]')
+    page.once("dialog",d=>d.accept())
+    await vectorPeer.click()
+    await page.waitForSelector('[data-vector-peer][data-enable="false"]')
+    assert.equal(await page.locator('[data-desk-grant][data-enable="false"]').count(),0)
+    await vectorPeer.click()
+    await page.waitForSelector('[data-vector-peer][data-enable="true"]')
+    await page.locator("#vectorSettings").evaluate(e=>e.open=false)
+    await page.locator("#deskSettings").evaluate(e=>e.open=true)
+    page.once("dialog",d=>d.accept())
+    await page.locator('[data-desk-grant="'+(page===first?r.node:l.node)+'"]').click()
+    await page.waitForSelector('[data-desk-grant][data-enable="false"]')
+    await page.keyboard.press("Escape")
+  }
+  await first.click('[data-ui="desk"][data-value="'+r.node+'"]')
+  await first.waitForSelector("#deskText")
+  assert.equal(await first.isVisible("#input"),false)
+  await first.locator("#deskStatus").filter({hasText:"仅在"}).waitFor()
+  await first.fill("#deskText","5秒后提醒我核对库位 Q-17")
+  await first.click("#deskSubmit")
+  await first.click('[data-ui="deskConfirm"]')
+  await wait(async()=> (await primary.flows()).desk.notices?.some(n=>n.source===r.node))
+  await first.click('[data-ui="local"]')
+  await first.click("#alerts")
+  await first.locator('#dockBody [data-ui="deskResult"]').first().click()
+  await first.locator("#runBody").filter({hasText:"Q-17"}).waitFor()
+  await first.click('[data-ui="deskQuote"]')
+  await first.locator("#deskQuote").filter({hasText:"Q-17"}).waitFor()
+  assert.equal(await first.isDisabled("#deskMode"),true)
+  await first.locator("#deskStatus").filter({hasText:"仅在"}).waitFor()
+  await first.fill("#deskText","请记录这次核对结果")
+  const quoted=first.waitForRequest(req=>req.url().endsWith("/api/station")&&req.postDataJSON()?.op==="desk.send")
+  await first.click("#deskSubmit")
+  const sent=(await quoted).postDataJSON()
+  assert.equal(sent.peer,r.node)
+  assert.equal(sent.payload.run,(await primary.flows()).desk.notices.find(n=>n.source===r.node).id)
+  await first.waitForSelector("#deskQuote",{state:"hidden"})
+  assert.equal(await first.isDisabled("#deskMode"),false)
+  await first.click('[data-ui="nodes"][data-value="'+r.node+'"]')
+  assert.equal(await first.isVisible("#deskText"),false)
+  assert.equal(await first.isVisible("#input"),false)
+  await first.click('[data-ui="deskManage"]')
+  await first.selectOption("#leader",r.node)
+  await first.click("#saveLeader")
+  await wait(async()=> (await primary.flows()).desk.choice.node===r.node)
+  await wait(async()=> (await joiner.flows()).desk.choice.node===r.node)
+  assert.equal((await primary.flows()).plans.find(p=>p.goal==="整理存档清单").coordinator,l.node)
+  await first.keyboard.press("Escape")
+  await first.click('[data-ui="local"]')
+  await first.selectOption("#execScope","plan")
+  await first.fill("#input","按库位汇总余量")
+  await first.click("#send")
+  await first.waitForSelector("#planGoal")
+  assert.equal(await first.inputValue("#planGoal"),"按库位汇总余量")
+  assert.equal(await first.isChecked("#findByGoal"),true)
+  await first.check("#planProject")
+  await first.locator("#backupHint").filter({hasText:"本机保留工程进度"}).waitFor()
+  assert.equal(await first.isVisible("#projectBackup"),false)
+  await primary.post({op:"desk.choose",peer:l.node,afterSeq:(await primary.flows()).desk.choice.version})
+  await first.waitForSelector("#projectBackup")
+  assert.equal(await first.inputValue("#projectBackup"),"")
+  await first.selectOption("#projectBackup",r.node)
+  assert.equal(await first.inputValue("#projectBackup"),r.node)
+  assert.equal(await first.locator("#projectBackup option").count(),2)
+  console.log("OK project recovery uses the initiating desk or an explicitly approved backup")
+  await first.keyboard.press("Escape")
+  console.log("OK owner workspace, remote reminder, cross-device notice, quote and read-only observation")
+  await other.close()
+  await first.close()
+  const stopped = once(joiner.proc,"exit")
+  joiner.proc.kill()
+  await stopped
+  const restart = await node("joiner","auto")
+  const saved=await restart.flows()
+  assert.equal(saved.node,r.node)
+  assert.equal(saved.resources.displayName,"冷备")
+  assert.equal(saved.resources.profileVersion,2)
+  assert.equal((await restart.post({op:"network"})).peers.length,2)
+  console.log("OK new subnet, own-device invitation, draft rescan, profile suggestion, versioned confirmation and restart")
+
 }
 let browser
 try {
@@ -611,6 +833,7 @@ try {
   assert.equal(restartPlans, 1)
   assert.equal(restartCalls, 1)
   console.log("OK coordinator process restart, browser resume and no duplicate work")
+  await checkEnrollment(browser)
   assert.deepEqual(errors, [])
   console.log("OK read-only preview, stop and revocation", root)
 } finally {

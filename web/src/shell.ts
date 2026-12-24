@@ -1,3 +1,4 @@
+import { createDesk } from "./desk"
 import type { State } from "./app"
 import { icon, windowStack } from "./art"
 import {
@@ -23,7 +24,7 @@ import type { Entry } from "./partners"
 import { avatar, baseName, button as btn, bytes, el, empty, nickname, patch, when } from "./ui"
 import { Studio, saveFile } from "./studio"
 
-type Room = { kind: "local" } | { kind: "nodes" | "direct"; peer: string }
+type Room = { kind: "local" } | { kind: "nodes" | "direct" | "device"; peer: string }
 const tabs = [
   ["tasks", "graph", "任务流程"],
   ["network", "nodes", "网络拓扑"],
@@ -68,7 +69,13 @@ export function createShell(actions: {
   const screenDialog = el("bigScreen") as HTMLDialogElement
   const showPeer = () => (room.kind === "local" ? "" : room.peer)
   const localName = () => stationView().device?.node || "local"
-  const label = (node: string) => (node === "local" ? "本机" : nickname(node))
+  const label = (node: string) => {
+    if (node === "local") return "本机"
+    const name = node === localName() ? stationView().device?.resources.displayName :
+      offers().find(o => o.peer === node && o.share.profile?.displayName && !o.share.boundTask)?.share.profile?.displayName
+    return name || (/^u-[a-f0-9]{32}\/d-[a-f0-9]{32}$/.test(node) ? "设备 " + node.slice(-6) : nickname(node))
+  }
+  const desk = createDesk(label,peer=>select(peer?{kind:"device",peer}:{kind:"local"}),render,actions.notify)
   const own = (p: Peer) => !!p.subject && p.subject === stationView().device?.resources.subject
   const available = (x: string) => stationView().peers.find((p) => p.node === x)
   const allowedPeers = (group: string) =>
@@ -130,7 +137,7 @@ export function createShell(actions: {
       .join("")
     patch(
       "channelsList",
-      (ownGroup ? self : `<div class="railLabel">联系人</div>` + people) +
+      (ownGroup ? self+desk.channels(room.kind==="device"?room.peer:"") : `<div class="railLabel">联系人</div>` + people) +
         `<div class="railLabel">${ownGroup ? "节点对话" : "跨网节点"}${line}<small>${peers.length}</small></div>` +
         (list ||
           note(!device ? "正在获取设备…" : device.enabled ? "暂无已配对设备" : "当前为本机独立运行")) +
@@ -223,12 +230,13 @@ export function createShell(actions: {
       person = room.kind === "direct"
     const changed = lastRoom !== JSON.stringify([room, second])
     lastRoom = JSON.stringify([room, second])
-    if (id && !available(id)) {
+    if (id && (!available(id)||room.kind==="device"&&!desk.canUse(id))) {
       room = { kind: "local" }
       second = ""
       lastRoom = ""
       return conversationsLocal()
     }
+    desk.show(room.kind==="device"?id:"")
     el("local").hidden = !ownRoom
     el("channelsView").hidden = !pair
     el("privateRoom").hidden = !person
@@ -238,6 +246,7 @@ export function createShell(actions: {
         : ""
     const caption = ownRoom
       ? "本机对话"
+      : room.kind==="device" ? label(id)
       : pair && !second
         ? label(localName()) + "   ↔   " + label(id)
         : pair
@@ -245,7 +254,7 @@ export function createShell(actions: {
           : available(id)?.subject || id
     patch(
       "roomHead",
-      `<strong>${esc(caption)}</strong>${ownRoom ? "" : `<small>${pair ? icon("eye") + "只读" : "私聊 · " + esc(id)}</small>`}${line}${split}${btn("preview", "", icon("windows") + "预览", "", "打开本地文件预览")}`,
+      `<strong>${esc(caption)}</strong>${ownRoom ? "" : `<small>${pair ? icon("eye") + "只读" : room.kind==="device"?"设备工作台":"私聊 · " + esc(id)}</small>`}${line}${split}${btn("preview", "", icon("windows") + "预览", "", "打开本地文件预览")}`,
     )
     if (pair) {
       const target = el("channelsView")
@@ -333,7 +342,7 @@ export function createShell(actions: {
   function inspector() {
     const n = showPeer(),
       localRoom = !n,
-      ids = localRoom ? [localName()] : [localName(), n]
+      ids = localRoom ? [localName()] : room.kind==="device"?[n]:[localName(), n]
     const grantsHere = offers().filter((o) => o.peer === n)
     const direct = room.kind === "direct"
     patch(
@@ -391,6 +400,7 @@ export function createShell(actions: {
                 ),
               )
               .join("") || btn("timer", "", icon("plus") + "新建提醒", "createTimer"))
+        : room.kind==="device"?desk.sidebar()
         : (direct ? "" : sharedSchedule(n)) +
             `<div class="railLabel">${icon("lock")}授权范围</div>` +
             (grantsHere
@@ -438,12 +448,12 @@ export function createShell(actions: {
           "task",
           flowKey(v),
           phaseIcon(v.flow.phase) +
-            item(nameFor(v), title(v.flow.phase) + " · " + label(v.peer || localName()) + (v.plan ? " · " + v.plan.id.slice(-5) : "")),
+            item(nameFor(v), title(v.flow.phase) + " · " + label(v.peer || v.plan?.coordinator || localName()) + (v.plan ? " · " + v.plan.id.slice(-5) : "")),
           "listing" + (flowKey(v) === selected ? " chosen" : ""),
         ),
       )
       .join("")
-    return `<div class="boards"><div class="taskRail">${rows}</div><div class="mapBody"><div class="mapLabel"><b>${esc(nameFor(chosen))}</b><small>${chosen.plan ? "司南 · " + esc(title(f.phase)) : "第 " + f.round + " 轮"}</small>${line}${btn("details", selected, (chosen.plan ? "查看交接与修改" : "详情与批注") + icon("right"))}</div><div id="miniGraph"></div></div></div>`
+    return `<div class="boards"><div class="taskRail">${rows}</div><div class="mapBody"><div class="mapLabel"><b>${esc(nameFor(chosen))}</b><small>${chosen.plan ? (chosen.plan.swarm ? "蜂群 · " : "司南 · ")+esc(label(chosen.plan.coordinator || chosen.peer || localName()))+" · "+ esc(title(f.phase)) : "第 " + f.round + " 轮"}</small>${line}${btn("details", selected, (chosen.plan ? "查看交接与修改" : "详情与批注") + icon("right"))}</div><div id="miniGraph"></div></div></div>`
   }
   function network() {
     const { device } = stationView(),
@@ -486,7 +496,7 @@ export function createShell(actions: {
     const jobs = state?.tasks?.filter((x) => x.approval) ?? []
     const failed = views().filter((v) => ["paused", "failed", "conflict"].includes(v.flow.phase))
     return (
-      jobs
+      desk.notices(true) + jobs
         .map((x) => row("approval", x.approval!.id, x.goal, "待确认 · " + x.approval!.tool, "shield"))
         .join("") +
       items.map((x) => row("message", x.id, x.text, "需要回复 · " + when(x.at), "bell")).join("") +
@@ -607,7 +617,7 @@ export function createShell(actions: {
             : tab === "inbox"
               ? `<div class="sheet">${waiting || empty("暂无待处理事项", "check")}</div>`
               : tab === "results"
-                ? results()
+                ? desk.notices(false)+results()
                 : transfers()
     if (patch("dockBody", html)) graphSig = ""
     if (tab === "memory" && state)
@@ -685,6 +695,7 @@ export function createShell(actions: {
   }
 
   async function act(op: string, id: string) {
+    if(op.startsWith("desk")||op==="unquote")return desk.act(op,id)
     switch (op) {
       case "aside":
       case "nav":
@@ -951,7 +962,7 @@ export function createShell(actions: {
   })
   connectWorkspace(
     render,
-    (n) => n === enlarged || (room.kind === "nodes" && n === room.peer && !studio.visible),
+    (n) => n === enlarged || ((room.kind === "nodes" || room.kind==="device") && n === room.peer && !studio.visible),
   )
   void call<{ name: string }[]>("capabilities")
     .then((list) => {
@@ -966,6 +977,7 @@ export function createShell(actions: {
       render()
     },
     local: () => room.kind === "local" && !studio.visible && !document.querySelector("dialog[open]"),
+    special: desk.special,
     goHome: () => select({ kind: "local" }),
   }
 }

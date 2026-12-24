@@ -39,6 +39,7 @@ type peerConn struct {
 	pin          string
 	route        *dependencyRoute
 	retire       chan struct{}
+	reaping      chan struct{} // only this peer waits while CloseIfIdle does I/O
 }
 
 func newPeerPool() *peerPool {
@@ -109,7 +110,7 @@ func (l *meshLink) dial(id string, v *peerConn) {
 	}
 	_ = session.Close()
 	p.mu.Lock()
-	if p.peers[id] == v {
+	if p.peers[id] == v && v.reaping == nil {
 		delete(p.peers, id)
 		if p.ctx.Err() == nil {
 			p.observeLocked(id, v.pin, c.ErrOffline, 0)
@@ -127,6 +128,7 @@ func (l *meshLink) validEndpoint(peer string, v *peerConn) bool {
 
 func (l *meshLink) acquire(ctx context.Context, peer string) (*mesh.Session, func(), error) {
 	p := l.pool
+retry:
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -148,6 +150,18 @@ func (l *meshLink) acquire(ctx context.Context, peer string) (*mesh.Session, fun
 		return nil, nil, c.ErrOffline
 	}
 	v := p.peers[peer]
+	if v != nil && v.reaping != nil {
+		done := v.reaping
+		p.mu.Unlock()
+		select {
+		case <-done:
+			goto retry
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-p.ctx.Done():
+			return nil, nil, c.ErrOffline
+		}
+	}
 	if v != nil && (v.pin != pin || (v.route == nil) != (route == nil) || route != nil && !bytes.Equal(v.route.target.Key, route.target.Key)) {
 		p.retireLocked(peer, v)
 		v = nil
@@ -187,7 +201,11 @@ func (l *meshLink) acquire(ctx context.Context, peer string) (*mesh.Session, fun
 			err = c.ErrDenied
 		}
 		if err == nil {
-			return v.session, release, nil
+			var unpin func()
+			unpin, err = v.session.Reserve()
+			if err == nil {
+				return v.session, func() { unpin(); release() }, nil
+			}
 		}
 	}
 	release()
@@ -204,12 +222,15 @@ func (l *meshLink) session(ctx context.Context, peer string) (*mesh.Session, err
 }
 
 func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out c.Receipt, err error) {
+	if l.pool.ctx.Err() != nil {
+		return out, c.ErrOffline
+	}
 	if route, _ := ctx.Value(dependencyKey{}).(*dependencyRoute); route != nil && r.Capability != "project.chunk" {
 		return out, c.ErrDenied
 	}
 	// Checking candidate load must not allocate a long-lived session to
 	// every standby. Reuse an existing one if this is an active participant.
-	if r.TaskID == "directory" && r.Capability == "share.list" {
+	if r.TaskID == "directory" && (r.Capability == "share.list" || r.Capability == "directory.desk") || r.Capability == "embedding.describe" {
 		l.pool.mu.Lock()
 		open := l.pool.peers[r.To] != nil
 		l.pool.mu.Unlock()
@@ -217,7 +238,7 @@ func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out 
 			return (controlLink{l.Node, l}).Send(ctx, who, r)
 		}
 	}
-	passive := r.TaskID == "directory" || r.Capability == "task.snapshot" || r.Capability == "task.events" || r.Capability == "sinan.snapshot" || r.Capability == "screen.preview"
+	passive := r.TaskID == "directory" || r.Capability == "embedding.describe" || r.Capability == "task.snapshot" || r.Capability == "task.events" || r.Capability == "sinan.snapshot" || r.Capability == "screen.preview"
 	sess, release, err := l.acquire(ctx, r.To)
 	if errors.Is(err, c.ErrUnsupported) {
 		return l.Node.Send(ctx, who, r)
@@ -234,6 +255,9 @@ func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out 
 	return out, err
 }
 func (l *meshLink) Query(ctx context.Context, who c.Principal, op c.Operation) (c.Receipt, error) {
+	if l.pool.ctx.Err() != nil {
+		return c.Receipt{}, c.ErrOffline
+	}
 	sess, release, err := l.acquire(ctx, op.To)
 	if errors.Is(err, c.ErrUnsupported) {
 		return l.Node.Query(ctx, who, op)

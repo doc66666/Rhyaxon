@@ -69,6 +69,9 @@ func (s *station) runSwarm(ctx context.Context, v *voyage) (string, error) {
 			v.recovery.Direct[p.Node] = p.PeerReads
 		}
 		v.mu.Unlock()
+		for i, p := range peers {
+			v.swarmOptions[i] = v.assignedProfile(p)
+		}
 	}
 	v.mu.Lock()
 	v.view.Round = 1
@@ -123,11 +126,12 @@ func (s *station) swarmRoster(ctx context.Context, v *voyage, job swarmJob) (can
 		if p.grant != v.recovery.Grants[p.Node] || !p.PeerReads || p.project {
 			continue
 		}
+		p = v.assignedProfile(p)
 		if p.Node == job.node {
 			target = p
 			continue
 		}
-		info := bridge.SwarmPeer{Node: p.Node, CPU: p.CPU, Slots: p.Slots, Tags: p.Tags, Material: p.Material}
+		info := bridge.SwarmPeer{Role: p.Role, Node: p.Node, CPU: p.CPU, Slots: p.Slots, Tags: p.Tags, Material: p.Material}
 		for _, d := range p.Devices {
 			if d.Sample != "" && d.Online && !d.Busy && !d.ViewOnly {
 				info.Samples = append(info.Samples, d.Sample)

@@ -37,7 +37,9 @@ func (s *station) planGraph(id string) (json.RawMessage, error) {
 		return nil, c.ErrNotFound
 	}
 	p := v.snapshot()
+	p.planBinding = planBinding{}
 	p.Folder, p.Answer, p.Resumable = "", "", false
+	p.Assignments = nil
 	p.Checks, p.Events = nil, nil
 	for i := range p.Steps {
 		p.Steps[i].Requires = nil
@@ -81,6 +83,9 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 	}
 	v.editMu.Lock()
 	defer v.editMu.Unlock()
+	if err := s.checkProjectOwner(ctx, v.snapshot()); err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

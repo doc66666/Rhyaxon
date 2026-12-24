@@ -23,11 +23,15 @@ func TestPlanMatchReadyTogether(t *testing.T) {
 	}
 	peers := []candidate{p("gpu", "compute", "gpu"), p("cpu", "compute")}
 	steps := []c.PlanStep{{ID: "flex", Node: "gpu", Requires: &c.Needs{Tags: []string{"compute"}}}, {ID: "specialist", Node: "gpu", Requires: &c.Needs{Tags: []string{"gpu"}}}}
-	got := assignReady(steps, []int{0, 1}, peers, map[string]bool{}, nil, nil)
+	got := assignReady(steps, []int{0, 1}, peers, map[string]bool{}, nil, nil, nil)
 	if got[0].Node != "cpu" || got[1].Node != "gpu" {
 		t.Fatal("stranded specialist", got)
 	}
-	got = assignReady(steps, []int{0, 1}, peers, map[string]bool{"cpu": true}, map[string]map[string]bool{"flex": {"gpu": true}}, nil)
+	locked := assignReady(steps, []int{0, 1}, peers, nil, nil, nil, map[string]planningProfile{"gpu": {Version: 1}})
+	if len(locked) != 1 || locked[0].Node != "gpu" {
+		t.Fatal("silently reassigned a snapshot", locked)
+	}
+	got = assignReady(steps, []int{0, 1}, peers, map[string]bool{"cpu": true}, map[string]map[string]bool{"flex": {"gpu": true}}, nil, nil)
 	if len(got) != 1 || got[1].Node != "gpu" {
 		t.Fatal(got)
 	}

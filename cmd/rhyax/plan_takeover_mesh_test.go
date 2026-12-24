@@ -201,7 +201,7 @@ func TestProjectTakeoverAfterParallelLoss(t *testing.T) {
 func TestProjectOwnerCannotChangeByRanking(t *testing.T) {
 	st := c.PlanStep{ID: "work", Node: "lab/origin", Capability: bridge.ProjectCapability, Requires: &c.Needs{Tools: []string{"node"}}}
 	p := candidate{Resources: c.Resources{Node: "lab/fast", Subject: "owner", Fingerprint: "private", Slots: 8, Tools: []string{"node"}, Online: true, Expires: time.Now().Add(time.Minute)}, grant: "private", project: true}
-	if len(assignReady([]c.PlanStep{st}, []int{0}, []candidate{p}, nil, nil, nil)) != 0 {
+	if len(assignReady([]c.PlanStep{st}, []int{0}, []candidate{p}, nil, nil, nil, nil)) != 0 {
 		t.Fatal("scheduler replaced planner")
 	}
 	for _, reply := range []string{`{"wait":true,"reason":"wait"}`, `{"node":"lab/unknown"}`, `{"node":"lab/origin"}`, `{"node":"lab/fast"}`} {

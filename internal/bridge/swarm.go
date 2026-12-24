@@ -23,6 +23,7 @@ func (h *Host) AllowSwarm(ctx context.Context, peer string, tags []string, mater
 }
 
 type SwarmPeer struct {
+	Role     string   `json:"role,omitempty"`
 	Node     string   `json:"node"`
 	Tags     []string `json:"tags,omitempty"`
 	Slots    int      `json:"slots"`
@@ -69,12 +70,7 @@ func (h *Host) offerSwarm(v *live, q SwarmOffer) (string, error) {
 	if len(v.offers) >= 16 {
 		return "", c.ErrConflict
 	}
-	profile.Expires = v.Expires
-	profile.Tags = v.Profile.Tags
-	profile.Devices = refreshedDevices(v.Profile.Devices, profile.Devices)
-	if profile.Material != v.Profile.Material {
-		profile.Material = ""
-	}
+	profile = h.admissionProfile(v, profile)
 	matches, err := Match([]c.Resources{profile}, q.Requires, time.Now())
 	if err != nil || len(matches) == 0 {
 		return "", c.ErrConflict

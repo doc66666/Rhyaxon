@@ -126,6 +126,7 @@ type Engine struct {
 	patrol          time.Time
 	lastFallback    int
 	retriever       c.MemoryRetriever
+	vectorQuery     VectorQuery
 	capabilities    CapabilityPort
 	ranking         bool
 	prepared        *rankedMemory
@@ -643,6 +644,9 @@ func (e *Engine) schedule() error {
 			launch = append(launch, &job{key: a.ID, epoch: a.Epoch, session: x.ID, parents: parents, reworkMerge: merge, tags: a.Tags, images: a.Images, timer: a.Timer != "", goDir: goDir, modules: modules, initialProject: initialProject, scope: scope, ownedModules: owned,
 				input: Input{Role: role, Home: home, Space: scope.describe(), TaskID: a.Relay, Lead: lead, Goal: a.Goal, Step: step, Workspace: e.state.Workspace, Quote: x.exchange(a.Quote), Preference: pref, Output: a.ID, Context: excerpt, MultiProject: len(modules) > 0}})
 			project := e.project(a.Relay)
+			if a.RunQuote != nil {
+				launch[len(launch)-1].input.Quote = a.RunQuote
+			}
 			launch[len(launch)-1].input.Simple = a.Timer == "" && (project == nil || project.Relay.Simple)
 			launch[len(launch)-1].input.Unsandboxed = a.Unsandboxed || scope != nil && scope.Unsandboxed
 			if len(owned) == 1 && !scope.Unsandboxed {
@@ -1088,6 +1092,7 @@ func (e *Engine) run(j *job) {
 		if a.Epoch == j.epoch {
 			a.Approval = nil
 			a.Quote = ""
+			a.RunQuote = nil
 			if err != nil {
 				a.Status = "failed"
 				a.Error = err.Error()
@@ -1130,6 +1135,9 @@ func (e *Engine) run(j *job) {
 				m.Version = a.Revision
 				_, direct := directTool(a.Goal)
 				m.Local = direct && len(j.images) == 0
+				if j.timer {
+					e.recordRun(m, a.Timer, a.Goal, a.Request)
+				}
 			}
 			if j.suggestion != "" && x == e.owner() {
 				e.proposePreference(j.suggestion, a.ID)
