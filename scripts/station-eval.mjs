@@ -86,13 +86,26 @@ const fake = createServer(async (req, res) => {
       }),
     )
   }
-  if (data.includes("本次只做文本任务")) {
-    const msgs = JSON.parse(data).messages
-    const latest = msgs.at(-1).content
+  // Drive the fixture by the current decision envelope. Delivery receives
+  // the latest results and ordered amendments without the planning transcript.
+  const { messages: msgs, tools } = JSON.parse(data)
+  const latest = msgs?.findLast(m => m.role === "user")?.content
+  if (typeof latest === "string" && latest.includes('"replyFormat"') && latest.includes('"stage"')) {
     const last = JSON.parse(latest.slice(latest.indexOf("{")))
-    if (data.includes("整理存档清单")) {
+    if (last.goal === "整理存档清单") {
       if (last.stage === "reconcile") return answer(JSON.stringify({answer:"清单已整理"}))
-      const assigned = last.devices?.find(d => d.capabilityIds?.includes("document.archive"))
+      let devices = last.devices
+      if (msgs.at(-1).role === "tool") {
+        // A referral still needs pairing and a grant. It cannot be assigned yet.
+        try { devices = JSON.parse(msgs.at(-1).content).devices } catch { devices = [] }
+      } else if (!devices?.length && tools?.some(t => t.function?.name === "find_nodes")) {
+        if (latest.includes("备份机") || latest.includes("u-")) errors.push("candidates provided before discovery")
+        return res.end(JSON.stringify({ choices: [{ finish_reason: "tool_calls", message: {
+          role: "assistant", tool_calls: [{ id: "archive_lookup", type: "function",
+            function: { name: "find_nodes", arguments: JSON.stringify({ needs: ["document.archive"] }) } }],
+        } }] }))
+      }
+      const assigned = devices?.find(d => d.capabilityIds?.includes("document.archive"))
       if (!assigned) return answer(JSON.stringify({blocked:"未找到归档能力"}))
       return answer(JSON.stringify({steps:[{id:"整理",node:assigned.node,check:"ARCHIVE-SAMPLE"}]}))
     }
@@ -106,9 +119,12 @@ const fake = createServer(async (req, res) => {
     }
     if (last.stage === "reconcile") {
       reviewed =
-        msgs.some((m) => m.role === "assistant" && m.content.includes("TRIAL-CHECK")) &&
+        last.goal === "东店核算，交财务复核" &&
+        last.results?.核算 === "east = 44" &&
         last.results?.复核 === "verified 44" &&
-        last.changes?.核算?.includes("加上 2")
+        last.revision === 2 &&
+        last.changes?.some(c => c.revision === 2 && c.origin === "核算" &&
+          c.text === "加上 2" && c.affected.includes("复核"))
       return answer(
         JSON.stringify(reviewed ? { answer: "已核对 44" } : { blocked: "未收到复核结果或补充" }),
       )
@@ -331,12 +347,24 @@ async function checkEnrollment(browser) {
     await vectorPeer.click()
     await page.waitForSelector('[data-vector-peer][data-enable="true"]')
     await page.locator("#vectorSettings").evaluate(e=>e.open=false)
+    await page.locator("#routeSettings").evaluate(e=>e.open=true)
+    const route='[data-route-peer="'+(page===first?r.node:l.node)+'"]'
+    await page.waitForSelector(route+'[data-enable="true"]')
+    page.once("dialog",d=>d.accept())
+    await page.locator(route).click()
+    await page.waitForSelector(route+'[data-enable="false"]')
+    assert.equal(await page.locator('[data-desk-grant][data-enable="false"]').count(),0)
+    assert.equal(await page.locator('[data-vector-peer][data-enable="false"]').count(),0)
+    await page.locator(route).click()
+    await page.waitForSelector(route+'[data-enable="true"]')
+    await page.locator("#routeSettings").evaluate(e=>e.open=false)
     await page.locator("#deskSettings").evaluate(e=>e.open=true)
     page.once("dialog",d=>d.accept())
     await page.locator('[data-desk-grant="'+(page===first?r.node:l.node)+'"]').click()
     await page.waitForSelector('[data-desk-grant][data-enable="false"]')
     await page.keyboard.press("Escape")
   }
+  console.log("OK capability memory sharing can be enabled and revoked independently on both devices")
   await first.click('[data-ui="desk"][data-value="'+r.node+'"]')
   await first.waitForSelector("#deskText")
   assert.equal(await first.isVisible("#input"),false)
@@ -626,6 +654,8 @@ try {
   assert.ok(!(await right.isChecked("#planProject")))
   await right.check(`#planChoices input[value="${peer}"]`)
   assert.equal(await right.inputValue("#swarmEntry"), peer)
+  await right.check("#swarmFind")
+  assert.ok((await right.textContent("#planHint")).includes("独立完成"))
   await right.fill("#planGoal", "为科技展写一句交班语")
   right.once("dialog", (d) => d.accept())
   await right.click("#runPlan")
