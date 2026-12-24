@@ -125,6 +125,14 @@ func runFlood(t *testing.T, root string, active func(string) bool, factory func(
 			pair(n, nodes["lab/hub"])
 		}
 		_, err := n.action(ctx, request{Op: "allowProject", Peer: leader.host.Node, Tags: r.tags})
+		// A git-only peer stays paired but cannot accept a project grant.
+		// Verify admission here, before discovering candidates for the task.
+		if r.name == "bare" {
+			if !errors.Is(err, c.ErrUnsupported) {
+				t.Fatalf("git-only project grant: got %v, want unsupported", err)
+			}
+			continue
+		}
 		mustPlan(t, err)
 	}
 	for _, name := range []string{"archive1", "archive2", "archive3"} {
