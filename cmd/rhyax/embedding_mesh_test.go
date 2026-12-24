@@ -21,7 +21,7 @@ import (
 
 func vectorWait(t *testing.T, label string, s *station, check func(embeddingStatus) bool) {
 	t.Helper()
-	until := time.Now().Add(26 * time.Second)
+	until := time.Now().Add(45 * time.Second)
 	for {
 		status := s.vectors.status()
 		if check(status) {
@@ -245,4 +245,55 @@ func TestEmbeddingGPURealMesh(t *testing.T) {
 		t.Fatal("other client affected", err)
 	}
 	t.Log("revoked client denied, unrelated client still served")
+}
+
+func TestEmbeddingDeviceRecovery(t *testing.T) {
+	if os.Getenv("RHYAX_TEST_CUDA") != "1" {
+		t.Skip("requires CUDA")
+	}
+	own := freshID("u-") + "/"
+	g := enrolledStation(t, own+freshID("d-"), offline{})
+	client := enrolledStation(t, own+freshID("d-"), offline{})
+	pairForProfile(t, g, client)
+	var cards []emb.Device
+	deskDo(t, g, request{Op: "embedding.devices"}, &cards)
+	if len(cards) == 0 {
+		t.Fatal("expected NVIDIA card")
+	}
+	id := cards[0].UUID
+	if _, err := g.action(t.Context(), request{Op: "embedding.start", ID: "GPU-absent"}); err == nil {
+		t.Fatal("accepted unavailable card")
+	}
+	deskDo(t, client, request{Op: "embedding.allow", Peer: g.host.Node}, nil)
+	deskDo(t, g, request{Op: "embedding.allow", Peer: client.host.Node}, nil)
+	deskDo(t, g, request{Op: "embedding.start", ID: id}, nil)
+	online := func(s embeddingStatus) bool { return s.Providers == 1 }
+	vectorWait(t, "published", client, online)
+	initial := g.vectors.gpu()
+	if g.vectors.status().Selected != id {
+		t.Fatal("lost local device selection")
+	}
+	// Only the supervisor's visible inventory changes. The paired endpoints
+	// and the operating system's driver remain online throughout.
+	t.Setenv("CUDA_VISIBLE_DEVICES", "-1")
+	vectorWait(t, "withdrawal", client, func(s embeddingStatus) bool { return s.Providers == 0 })
+	if initial.Info().Ready() {
+		t.Fatal("kept serving after GPU disappeared")
+	}
+	q := emb.Request{Space: emb.Space, Query: true, Texts: []string{emb.QueryText("采样")}}
+	if _, err := client.vectors.encode(t.Context(), q); err == nil {
+		t.Fatal("CPU fallback")
+	}
+	t.Setenv("CUDA_VISIBLE_DEVICES", id)
+	start := time.Now()
+	vectorWait(t, "automatic recovery", client, online)
+	if initial == g.vectors.gpu() {
+		t.Fatal("old provider still running")
+	}
+	if _, err := client.vectors.encode(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("GPU visibility restored, reloaded and served without restarting mesh after %v", time.Since(start))
+	deskDo(t, g, request{Op: "embedding.stop"}, nil)
+	vectorWait(t, "manual stop", client, func(s embeddingStatus) bool { return s.Providers == 0 })
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -25,14 +24,19 @@ type vectorPeer struct {
 }
 type embeddingStatus struct {
 	emb.Counts
-	Enabled   bool   `json:"enabled"`
-	GPU       bool   `json:"gpu"`
-	Device    string `json:"device,omitempty"`
-	Providers int    `json:"providers"`
-	Info      string `json:"info,omitempty"`
-	Queries   uint64 `json:"queries"`
-	Fallbacks uint64 `json:"fallbacks"`
-	Repairs   uint64 `json:"repairs"`
+	Supported  bool   `json:"supported"`
+	Installing bool   `json:"installing,omitempty"`
+	Selected   string `json:"selected,omitempty"`
+	Free       int    `json:"free,omitempty"`
+	Batch      int    `json:"batch,omitempty"`
+	Enabled    bool   `json:"enabled"`
+	GPU        bool   `json:"gpu"`
+	Device     string `json:"device,omitempty"`
+	Providers  int    `json:"providers"`
+	Info       string `json:"info,omitempty"`
+	Queries    uint64 `json:"queries"`
+	Fallbacks  uint64 `json:"fallbacks"`
+	Repairs    uint64 `json:"repairs"`
 }
 
 type vectorService struct {
@@ -46,6 +50,9 @@ type vectorService struct {
 	peers                       map[string]vectorPeer
 	index                       *emb.Index
 	note                        string
+	control                     sync.Mutex
+	setup                       context.Context
+	cancelSetup, cancelGPU      context.CancelFunc
 	indexWarning                bool
 	wakeGPU, wakeIndex          chan struct{}
 	queries, fallbacks, repairs atomic.Uint64
@@ -104,9 +111,55 @@ func (v *vectorService) configure() {
 	default:
 	}
 }
-func (v *vectorService) action(a request) (any, error) {
+func (v *vectorService) action(ctx context.Context, a request) (any, error) {
+	if a.Op != "embedding.allow" && a.Op != "embedding.revoke" && a.Peer != "" {
+		return nil, c.ErrDenied
+	}
 	if a.Op == "embedding.status" {
 		return v.status(), nil
+	}
+	if a.Op == "embedding.devices" {
+		return emb.Devices(ctx)
+	}
+	v.control.Lock()
+	defer v.control.Unlock()
+	if v.ctx.Err() != nil {
+		return nil, c.ErrDisabled
+	}
+	if a.Op == "embedding.setup" || a.Op == "embedding.cancel" {
+		on, _ := v.settings()
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		if a.Op == "embedding.cancel" {
+			if v.cancelSetup != nil {
+				v.cancelSetup()
+			}
+			return true, nil
+		}
+		if on || v.setup != nil || !emb.Supported() {
+			return nil, c.ErrConflict
+		}
+		v.setup, v.cancelSetup = context.WithCancel(v.ctx)
+		v.note = "正在准备本机编码环境"
+		v.configure()
+		return true, nil
+	}
+	if a.Op == "embedding.start" {
+		v.mu.RLock()
+		installing := v.setup != nil
+		v.mu.RUnlock()
+		if installing || !emb.Supported() {
+			return nil, c.ErrDisabled
+		}
+		if a.ID != "" && a.ID != "auto" {
+			ds, err := emb.Devices(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.ContainsFunc(ds, func(d emb.Device) bool { return d.UUID == a.ID }) {
+				return nil, c.ErrInvalid
+			}
+		}
 	}
 	d := &v.s.desk
 	epoch := v.s.ownerEpochs()[a.Peer]
@@ -117,6 +170,10 @@ func (v *vectorService) action(a request) (any, error) {
 		return nil, c.ErrInvalid
 	}
 	d.mu.Lock()
+	if a.Op == "embedding.start" && d.state.GPU {
+		d.mu.Unlock()
+		return nil, c.ErrConflict
+	}
 	err := d.update(func(st *deskState) {
 		switch a.Op {
 		case "embedding.allow":
@@ -128,6 +185,9 @@ func (v *vectorService) action(a request) (any, error) {
 			delete(st.Embedding, a.Peer)
 		case "embedding.start", "embedding.stop":
 			st.GPU = a.Op == "embedding.start"
+			if st.GPU && a.ID != "" {
+				st.GPUDevice = a.ID
+			}
 		}
 	})
 	d.mu.Unlock()
@@ -135,6 +195,12 @@ func (v *vectorService) action(a request) (any, error) {
 		return nil, err
 	}
 	v.mu.Lock()
+	if a.Op == "embedding.stop" {
+		v.note = ""
+		if v.cancelGPU != nil {
+			v.cancelGPU()
+		}
+	}
 	delete(v.peers, a.Peer)
 	v.mu.Unlock()
 	v.configure()
@@ -143,8 +209,13 @@ func (v *vectorService) action(a request) (any, error) {
 func (v *vectorService) status() embeddingStatus {
 	gpu, peers := v.settings()
 	s := embeddingStatus{Counts: v.index.Counts(), Enabled: gpu || len(peers) > 0, GPU: gpu, Queries: v.queries.Load(), Fallbacks: v.fallbacks.Load(), Repairs: v.repairs.Load()}
+	s.Supported = emb.Supported()
+	v.s.desk.mu.Lock()
+	s.Selected = v.s.desk.state.GPUDevice
+	v.s.desk.mu.Unlock()
 	v.mu.RLock()
 	defer v.mu.RUnlock()
+	s.Installing = v.setup != nil
 	s.Info = v.note
 	if s.Info == "" && v.indexWarning {
 		s.Info = "向量索引更新失败，稍后重试"
@@ -152,6 +223,7 @@ func (v *vectorService) status() embeddingStatus {
 	if gpu && v.local != nil {
 		if info := v.local.Info(); info.Ready() {
 			s.Device = info.GPU
+			s.Free, s.Batch = info.FreeMiB, info.Batch
 			s.Providers++
 		}
 	}
@@ -175,6 +247,23 @@ func (v *vectorService) gpu() *emb.Server {
 	return v.local
 }
 
+// Serialized with the GPU lifecycle, independent of request and UI timeouts.
+func (v *vectorService) prepareGPU(ctx context.Context) {
+	err := emb.Setup(ctx, func(note string) { v.mu.Lock(); v.note = note; v.mu.Unlock() })
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	switch {
+	case ctx.Err() != nil:
+		v.note = "已取消准备"
+	case err != nil:
+		v.note = err.Error()
+	default:
+		v.note = "环境已准备，可以启用本机 GPU"
+	}
+	v.cancelSetup()
+	v.setup, v.cancelSetup = nil, nil
+}
+
 // The encoder is a supervised child of the node. A missing device, low
 // VRAM, unverified placement or process failure never launches a CPU build.
 func (v *vectorService) manageGPU() {
@@ -185,6 +274,7 @@ func (v *vectorService) manageGPU() {
 		}
 	}()
 	var retry time.Time
+	delay := 2 * time.Second
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -197,8 +287,14 @@ func (v *vectorService) manageGPU() {
 		on, _ := v.settings()
 		if server != nil && (!on || !server.Info().Ready()) {
 			v.mu.Lock()
+			if v.cancelGPU != nil {
+				v.cancelGPU()
+				v.cancelGPU = nil
+			}
 			v.local = nil
-			v.note = ""
+			if v.setup == nil {
+				v.note = ""
+			}
 			v.mu.Unlock()
 			server.Close()
 			server = nil
@@ -206,36 +302,57 @@ func (v *vectorService) manageGPU() {
 		}
 		if !on {
 			retry = time.Time{}
-			v.mu.Lock()
-			v.note = ""
-			v.mu.Unlock()
+			delay = 2 * time.Second
+			v.mu.RLock()
+			setup := v.setup
+			v.mu.RUnlock()
+			if setup != nil {
+				v.prepareGPU(setup)
+			}
 			continue
 		}
 		if server != nil || time.Now().Before(retry) {
 			continue
 		}
+		v.control.Lock()
+		if on, _ := v.settings(); !on {
+			v.control.Unlock()
+			continue
+		}
+		v.s.desk.mu.Lock()
+		selected := v.s.desk.state.GPUDevice
+		v.s.desk.mu.Unlock()
+		run, cancel := context.WithCancel(v.ctx)
 		v.mu.Lock()
+		v.cancelGPU = cancel
 		v.note = "正在核验本机 GPU"
 		v.mu.Unlock()
+		v.control.Unlock()
 		cfg := emb.DefaultGPU()
-		if path := os.Getenv("RHYAX_EMBED_SERVER"); path != "" {
-			cfg.Server = path
+		if selected != "" && selected != "auto" {
+			cfg.Device = selected
 		}
-		if path := os.Getenv("RHYAX_EMBED_MODEL"); path != "" {
-			cfg.Model = path
-		}
-		gpu, err := emb.OpenCUDA(v.ctx, cfg)
+		gpu, err := emb.OpenCUDA(run, cfg)
 		if err != nil {
-			retry = time.Now().Add(20 * time.Second)
 			v.mu.Lock()
-			v.note = err.Error()
+			v.cancelGPU = nil
+			if run.Err() == nil {
+				retry = time.Now().Add(delay)
+				delay = min(delay*2, 20*time.Second)
+				v.note = err.Error()
+			} else {
+				v.note = ""
+			}
+			cancel()
 			v.mu.Unlock()
 			continue
 		}
-		if on, _ := v.settings(); !on || v.ctx.Err() != nil {
+		if on, _ := v.settings(); !on || run.Err() != nil {
+			cancel()
 			gpu.Close()
 			continue
 		}
+		delay = 2 * time.Second
 		server = emb.NewServer(gpu)
 		v.mu.Lock()
 		v.local = server

@@ -204,7 +204,7 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		return nil, c.ErrDisabled
 	}
 	if s.vectors != nil && strings.HasPrefix(a.Op, "embedding.") {
-		return s.vectors.action(a)
+		return s.vectors.action(ctx, a)
 	}
 	if a.Op == "editPlan" && a.Peer == "" || a.Op == "stopPlan" || a.Op == "resumePlan" || a.Op == "guidePlan" {
 		if peer := s.planOwner(a.ID); peer != "" && peer != h.Node {

@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,14 +20,6 @@ import (
 	"sync"
 	"time"
 )
-
-type GPUConfig struct{ Server, Model string }
-
-func DefaultGPU() GPUConfig {
-	root, _ := os.UserCacheDir()
-	root = filepath.Join(root, "Rhyaxon")
-	return GPUConfig{filepath.Join(root, "toolchains", "llama-b13364-cuda12", "llama-server.exe"), filepath.Join(root, "models", "Qwen3-Embedding-0.6B-Q8_0.gguf")}
-}
 
 // Accept only this pinned model and a single CUDA graph. CUDA_Host denotes
 // pinned staging buffers. CPU model, KV or compute buffers disqualify a run.
@@ -97,43 +87,24 @@ type CUDA struct {
 	mu        sync.Mutex
 	info      Description
 	checked   time.Time
-}
-
-func telemetry(ctx context.Context) (Description, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "nvidia-smi", "-i", "0", "--query-gpu=name,memory.free,utilization.gpu", "--format=csv,noheader,nounits")
-	hide(cmd)
-	out, err := cmd.Output()
-	fields := strings.Split(strings.TrimSpace(string(out)), ",")
-	if err != nil || len(fields) != 3 {
-		return Description{}, ErrUnavailable
-	}
-	free, e := strconv.Atoi(strings.TrimSpace(fields[1]))
-	busy, e2 := strconv.Atoi(strings.TrimSpace(fields[2]))
-	if e != nil || e2 != nil {
-		return Description{}, ErrUnavailable
-	}
-	return Description{Space: Space, GPU: strings.TrimSpace(fields[0]), FreeMiB: free, BusyPercent: busy}, nil
+	uuid      string
+	batch     int
 }
 
 func OpenCUDA(parent context.Context, cfg GPUConfig) (*CUDA, error) {
 	if !filepath.IsAbs(cfg.Server) || !filepath.IsAbs(cfg.Model) {
 		return nil, ErrInvalid
 	}
-	d, err := telemetry(parent)
-	if err != nil || !d.Ready() || d.FreeMiB < 2048 {
-		return nil, ErrUnavailable
-	}
-	f, err := os.Open(cfg.Model)
+	ds, err := Devices(parent)
 	if err != nil {
-		return nil, errors.New("找不到本地向量模型")
+		return nil, err
 	}
-	h := sha256.New()
-	_, err = io.Copy(h, f)
-	f.Close()
-	if err != nil || hex.EncodeToString(h.Sum(nil)) != ModelSHA {
-		return nil, ErrInvalid
+	device, batch, err := choose(ds, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err = checkFiles(parent, cfg); err != nil {
+		return nil, err
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -143,16 +114,38 @@ func OpenCUDA(parent context.Context, cfg GPUConfig) (*CUDA, error) {
 	_, port, _ := net.SplitHostPort(addr)
 	l.Close()
 	ctx, cancel := context.WithCancel(parent)
-	g := &CUDA{url: "http://" + addr, key: rand.Text(), cancel: cancel, done: make(chan struct{}), http: &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 9 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	cmd := exec.CommandContext(ctx, cfg.Server, "--host", "127.0.0.1", "--port", port, "-m", cfg.Model, "--alias", "embed", "-lv", "4", "--no-warmup", "-t", "2", "-tb", "2", "--device", "CUDA0", "-ngl", "all", "--fit", "off", "-sm", "none", "--no-host", "-ot", "token_embd.weight=CUDA0", "-fa", "on", "--embeddings", "--pooling", "last", "-np", "1", "-c", "4096", "-b", "4096", "-ub", "4096", "--offline", "--no-webui", "--no-slots")
+	g := &CUDA{uuid: device.UUID, batch: batch, url: "http://" + addr, key: rand.Text(), cancel: cancel, done: make(chan struct{}), http: &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 9 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	window := strconv.Itoa(batch * 512)
+	cmd := exec.CommandContext(ctx, cfg.Server, "--host", "127.0.0.1", "--port", port, "-m", cfg.Model, "--alias", "embed", "-lv", "4", "--no-warmup", "-t", "2", "-tb", "2", "--device", "CUDA0", "-ngl", "all", "--fit", "off", "-sm", "none", "--no-host", "-ot", "token_embd.weight=CUDA0", "-fa", "on", "--embeddings", "--pooling", "last", "-np", "1", "-c", window, "-b", window, "-ub", window, "--offline", "--no-webui", "--no-slots")
 	hide(cmd)
 	cmd.Dir = filepath.Dir(cfg.Server)
-	for _, k := range []string{"PATH", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "LD_LIBRARY_PATH", "WINDIR"} {
+	for _, k := range []string{"SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "WINDIR"} {
 		if v, ok := os.LookupEnv(k); ok {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 	}
-	cmd.Env = append(cmd.Env, "LLAMA_API_KEY="+g.key, "CUDA_VISIBLE_DEVICES=0")
+	search := os.Getenv("PATH")
+	libDir := ""
+	if os.Getenv("RHYAX_EMBED_SERVER") == "" {
+		if st, err := os.Stat(cmd.Dir + "-libs"); err == nil && st.IsDir() {
+			libDir = cmd.Dir + "-libs"
+		}
+	}
+	if sep := os.PathListSeparator; sep == ':' {
+		paths := cmd.Dir
+		if libDir != "" {
+			paths += string(sep) + libDir
+		}
+		if extra := os.Getenv("LD_LIBRARY_PATH"); extra != "" {
+			paths += string(sep) + extra
+		}
+		cmd.Env = append(cmd.Env, "LD_LIBRARY_PATH="+paths)
+	} else if libDir != "" {
+		search = libDir + string(sep) + search
+	}
+	cmd.Env = append(cmd.Env, "PATH="+search)
+	// Restrict the child to the physical UUID. Its one visible device is CUDA0.
+	cmd.Env = append(cmd.Env, "LLAMA_API_KEY="+g.key, "CUDA_VISIBLE_DEVICES="+device.UUID)
 	cmd.Stdout = &g.placement
 	cmd.Stderr = &g.placement
 	if err = cmd.Start(); err != nil {
@@ -172,10 +165,13 @@ func OpenCUDA(parent context.Context, cfg GPUConfig) (*CUDA, error) {
 		select {
 		case <-ctx.Done():
 			g.Close()
-			return nil, ErrUnavailable
+			if parent.Err() != nil {
+				return nil, parent.Err()
+			}
+			return nil, errors.New("CUDA 进程退出，请检查显卡驱动、CUDA 12 依赖和显存余量")
 		case <-timeout.C:
 			g.Close()
-			return nil, ErrUnavailable
+			return nil, errors.New("CUDA 服务启动超时")
 		case <-time.After(120 * time.Millisecond):
 		}
 		if g.health(ctx) {
@@ -186,6 +182,12 @@ func OpenCUDA(parent context.Context, cfg GPUConfig) (*CUDA, error) {
 			if !g.refresh(ctx) {
 				g.Close()
 				return nil, ErrUnavailable
+			}
+			// Do not advertise a device before the selected model has actually
+			// produced a normalized vector. No user input is used for this check.
+			if _, err := g.Infer(ctx, []string{"Rhyaxon GPU check"}); err != nil {
+				g.Close()
+				return nil, errors.New("GPU 编码自检未通过，请检查驱动与显存")
 			}
 			go g.watch(ctx)
 			return g, nil
@@ -205,8 +207,25 @@ func (g *CUDA) health(ctx context.Context) bool {
 	return resp.StatusCode == http.StatusOK
 }
 func (g *CUDA) refresh(ctx context.Context) bool {
-	d, err := telemetry(ctx)
-	if err != nil || !d.Ready() || !g.placement.valid() {
+	devices, err := Devices(ctx)
+	if err != nil {
+		return false
+	}
+	return g.observe(devices)
+}
+
+func (g *CUDA) observe(devices []Device) bool {
+	var d Description
+	for _, dev := range devices {
+		if dev.UUID == g.uuid {
+			d = Description{GPU: dev.Name, Space: Space, FreeMiB: dev.Free, BusyPercent: dev.Busy, Batch: g.batch}
+			break
+		}
+	}
+	if !d.Ready() || !g.placement.valid() {
+		g.mu.Lock()
+		g.info = Description{}
+		g.mu.Unlock()
 		return false
 	}
 	g.mu.Lock()
@@ -251,9 +270,28 @@ func (g *CUDA) Infer(ctx context.Context, texts []string) ([]Vector, error) {
 	if !(Request{Space: Space, Texts: texts}).Valid() {
 		return nil, ErrInvalid
 	}
-	if !g.Info().Ready() {
-		return nil, ErrUnavailable
+	// The P2P envelope is always up to eight items. A low-memory card
+	// splits a large batch locally without changing order or truncating text.
+	var out []Vector
+	for len(texts) > 0 {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !g.Info().Ready() || g.batch <= 0 {
+			return nil, ErrUnavailable
+		}
+		n := min(g.batch, len(texts))
+		vs, err := g.infer(ctx, texts[:n])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, vs...)
+		texts = texts[n:]
 	}
+	return out, nil
+}
+
+func (g *CUDA) infer(ctx context.Context, texts []string) ([]Vector, error) {
 	body, _ := json.Marshal(map[string]any{"model": "embed", "input": texts, "encoding_format": "float"})
 	req, _ := http.NewRequestWithContext(ctx, "POST", g.url+"/v1/embeddings", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")

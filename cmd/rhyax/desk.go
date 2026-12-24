@@ -33,6 +33,7 @@ type deskNotice struct {
 }
 type deskState struct {
 	GPU       bool                      `json:",omitempty"`
+	GPUDevice string                    `json:",omitempty"`
 	Embedding map[string]string         `json:",omitempty"`
 	Projects  map[string]projectJournal `json:",omitempty"`
 	Local     string

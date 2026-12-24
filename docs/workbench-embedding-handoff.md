@@ -48,8 +48,8 @@ try {
 }
 ```
 
-## 下一轮分工
+## 当前分工
 
-- **P1 负责模型部署与检索接入。** 基于 [GPUConfig 和 OpenCUDA](../internal/embedding/cuda.go) 整理可复现的模型准备、依赖检查、版本校验和诊断。设计适配 [emb.Encoder](../internal/embedding/index.go) 的调用方式，先在 `internal/learning` 验证授权元数据和讲义的可检索片段。分开不同集合、版本和模型空间。明确条目变更、撤销、重导和模型升级如何失效与增量重建。原词频和别名路径保留供无法编码时使用。
-- **P4 负责宿主授权、路由与恢复。** [vectorService](../cmd/rhyax/embedding.go) 管理提供端进程、发现、并发与断线。由宿主注入受控的编码函数，学习模块无需依赖 `cmd/rhyax` 或自行拨号。现有 `embedding.describe`、`embedding.encode`、`embedding.batch` 沿用 [Mesh 接口](../internal/bridge/sharing.go)。扩展到讲义时须单独判定片段能否离开本机，当前工作台或 GPU 共享授权不会自动开放讲义正文。
+- **P1 负责检索、讲义映射与实验 07 证据。** 在 `internal/learning` 用本地样例验证授权候选、章节、修订与重导，保留词频和别名路径。无需准备 GPU 环境。
+- **P4 负责模型部署、调用适配和真机联测。** [部署说明](embedding.md)覆盖 Windows 和 Linux x86-64 的 CUDA 后端。[vectorService](../cmd/rhyax/embedding.go) 管理提供端进程、发现、并发与断线。对接时由宿主注入受控的 [emb.Encoder](../internal/embedding/index.go)，学习模块无需依赖 `cmd/rhyax` 或自行拨号。现有 `embedding.describe`、`embedding.encode`、`embedding.batch` 沿用 [Mesh 接口](../internal/bridge/sharing.go)。扩展到讲义时须单独判定片段能否离开本机，当前工作台或 GPU 共享授权不会自动开放讲义正文。
 - **共同验收。** [MemoryRetriever.Rank](../internal/contracts/memory.go) 保持本地纯排序，成功空结果仍是空结果。先在授权范围内准备向量，加载之前由宿主复核。检索用于定位证据。G1/G2 生效版本、原文引用、修订和实验 07 数值判定继续使用原有规则。覆盖同义改写、无关查询、旧版引用、删除重导、服务中断和恢复。

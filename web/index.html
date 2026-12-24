@@ -201,7 +201,18 @@
         </details>
         <details id="vectorSettings" hidden>
           <summary>语义检索与 GPU 共享</summary>
-          <div class="row"><span id="embeddingInfo" role="status"></span><button id="gpuToggle">启用本机 GPU</button></div>
+          <p id="embeddingInfo" role="status"></p>
+          <div id="gpuLocal" hidden>
+            <div class="row">
+              <select id="gpuDevice" aria-label="本机推理显卡"><option value="auto">自动选择显卡</option></select>
+              <button id="gpuScan">检测显卡</button>
+            </div>
+            <div class="row">
+              <button id="gpuSetup">准备编码环境</button>
+              <button id="gpuToggle">启用本机 GPU</button>
+            </div>
+            <p>本机提供编码需要 NVIDIA 显卡和可用驱动。只使用其他设备时，无需安装。</p>
+          </div>
           <p>仅用 GPU 编码。没有可用设备时使用基础检索，恢复后自动补齐索引。</p>
           <p>双方开启共享后，可通过配对连接发送经脱敏、截短的查询、历史标题和标签。正文和向量索引保留在本机。工作台权限单独管理。</p>
           <div id="vectorPermissions"></div>

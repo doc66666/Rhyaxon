@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	emb "github.com/doc66666/Rhyaxon/internal/embedding"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
@@ -33,6 +34,7 @@ func main() {
 }
 
 func run() error {
+	embedding := flag.String("embedding", "", "local NVIDIA encoder: devices, setup or check (no chat or network service)")
 	port := flag.Int("port", 47831, "loopback port")
 	db := flag.String("state", ".local/state.json", "single-node state path")
 	dir := flag.String("workspace", ".", "local tool root")
@@ -44,14 +46,39 @@ func run() error {
 	discovery := flag.String("mesh-discovery", "", "optional IPv4 multicast group:port for paired address changes")
 	discoveryInterface := flag.String("mesh-interface", "", "multicast interface name or local IPv4 address")
 	flag.Parse()
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	if *embedding != "" {
+		switch *embedding {
+		case "devices":
+			devices, err := emb.Devices(ctx)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(devices)
+		case "setup":
+			if err := emb.Setup(ctx, func(s string) { fmt.Fprintln(os.Stderr, s) }); err != nil {
+				return err
+			}
+			fmt.Println("编码环境已准备，可用 -embedding check 验证本机 GPU。")
+			return nil
+		case "check":
+			g, err := emb.OpenCUDA(ctx, emb.DefaultGPU())
+			if err != nil {
+				return err
+			}
+			defer g.Close()
+			return json.NewEncoder(os.Stdout).Encode(g.Info())
+		default:
+			return errors.New("-embedding 仅支持 devices、setup 或 check")
+		}
+	}
 	addr := "127.0.0.1:" + strconv.Itoa(*port)
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	defer l.Close()
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	base, name, key := os.Getenv("RHYAX_BASE_URL"), os.Getenv("RHYAX_MODEL"), os.Getenv("RHYAX_API_KEY")
 	if ds := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")); base == "" && ds != "" {
 		base = "https://api.deepseek.com"

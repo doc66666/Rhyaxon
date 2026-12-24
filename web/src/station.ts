@@ -77,7 +77,8 @@ type Share = {
   artifact?: { bytes: number; sha256: string }
 }
 export type DeskNotice = { source: string; id: string; timer: string; title: string; at: number; read?: boolean; failed?: boolean }
-type VectorStatus = { enabled:boolean; gpu:boolean; device?:string; providers:number; indexed:number; pending:number; total:number; info?:string }
+type GPUDevice = { uuid:string; index:number; name:string; total:number; free:number; busy:number }
+type VectorStatus = { enabled:boolean; gpu:boolean; supported:boolean; selected?:string; installing?:boolean; free?:number; batch?:number; device?:string; providers:number; indexed:number; pending:number; total:number; info?:string }
 type DeskIndex = { vectors?:VectorStatus; node: string; peers: { node: string; name?: string; online: boolean; allowed: boolean; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
 type Plan = {
   home?: string
@@ -936,9 +937,23 @@ function deskSettings(){
   const list = d.peers ?? []
   const v = d.vectors
   if(v) {
-    const summary = v.providers ? `语义检索 · ${v.providers} 台可用` : "基础检索"
+    const summary = v.providers ? `${v.indexed && !v.pending ? "语义检索" : "基础检索"} · ${v.providers} 台 GPU 可用` : "基础检索"
     const progress = v.enabled ? `已索引 ${v.indexed}/${v.total}` + (v.pending ? ` · 待补 ${v.pending}` : "") : ""
-    el("embeddingInfo").textContent = [summary,v.device,progress,v.info].filter(Boolean).join(" · ")
+    const card=v.device ? `${v.device} · 空闲 ${v.free} MiB · 每批最多 ${v.batch} 条` : ""
+    el("embeddingInfo").textContent = [summary,card,progress,v.info].filter(Boolean).join(" · ")
+    el("gpuLocal").hidden=!v.supported
+    const gpu=sel("gpuDevice")
+    if(gpu.dataset.saved!==(v.selected||"auto")){
+      gpu.dataset.saved=v.selected||"auto"
+      if(v.selected&&v.selected!=="auto"&&!Array.from(gpu.options).some(o=>o.value===v.selected))
+        gpu.add(new Option("已指定显卡 · "+v.selected.slice(-6),v.selected))
+      gpu.value=gpu.dataset.saved
+    }
+    gpu.disabled=v.gpu||!!v.installing
+    el("gpuScan").toggleAttribute("disabled",!!v.installing)
+    el("gpuSetup").toggleAttribute("disabled",v.gpu)
+    el("gpuSetup").textContent=v.installing?"取消准备":"准备编码环境"
+    el("gpuToggle").toggleAttribute("disabled",!!v.installing)
     el("gpuToggle").textContent = v.gpu ? "停用本机 GPU" : "启用本机 GPU"
     replace("vectorPermissions",list.map(p=>`<div class="row"><span>${esc(deskName(p.node))}</span><button data-vector-peer="${esc(p.node)}" data-enable="${!p.embedding}">${p.embedding ? "撤回共享" : "开启共享"}</button></div>`).join(""))
   }
@@ -1355,10 +1370,28 @@ export function refreshStation() {
 }
 export function setupStation() {
   bindCard()
+  el("gpuScan").onclick=async()=>{
+    try {
+      const cards=await call<GPUDevice[]>("embedding.devices")
+      const gpu=sel("gpuDevice"),prev=gpu.value
+      gpu.replaceChildren(new Option("自动选择显卡","auto"),...cards.map(c=>
+        new Option(`#${c.index} ${c.name} · 空闲 ${c.free}/${c.total} MiB · 负载 ${c.busy}%`,c.uuid)))
+      if(prev!=="auto"&&!cards.some(c=>c.uuid===prev))gpu.add(new Option("已指定显卡暂不可用",prev))
+      gpu.value=prev
+      note(`检测到 ${cards.length} 张 NVIDIA 显卡`)
+    }catch(err){note(String(err))}
+  }
+  el("gpuSetup").onclick=async()=>{
+    const v=device.desk?.vectors
+    if(!v||v.gpu)return
+    if(!v.installing&&!confirm("检查并从 GitHub 和 Hugging Face 下载缺少的 CUDA 运行库、编码器和模型，最多约 1.5 GB。不会更改系统驱动或开启共享。"))return
+    try{await call(v.installing?"embedding.cancel":"embedding.setup");refreshStation()}
+    catch(err){note(String(err))}
+  }
   el("gpuToggle").onclick=async()=>{
     const v=device.desk?.vectors
     if(!v)return
-    try{await call(v.gpu?"embedding.stop":"embedding.start",{});refreshStation()}
+    try{await call(v.gpu?"embedding.stop":"embedding.start",v.gpu?{}:{id:sel("gpuDevice").value});refreshStation()}
     catch(err){note(String(err))}
   }
   el("vectorPermissions").onclick=async e=>{

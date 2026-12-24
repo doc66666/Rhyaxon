@@ -39,10 +39,11 @@ type Description struct {
 	GPU                         string
 	FreeMiB, BusyPercent, Queue int
 	Batches, Inputs             uint64
+	Batch                       int `json:",omitempty"`
 }
 
 func (d Description) Ready() bool {
-	return d.Space == Space && d.GPU != "" && d.FreeMiB >= 256 && d.BusyPercent >= 0 && d.BusyPercent <= 100 && d.Queue >= 0
+	return d.Space == Space && d.GPU != "" && d.FreeMiB >= minHeadroom && d.BusyPercent >= 0 && d.BusyPercent <= 100 && d.Queue >= 0 && d.Queue <= 24 && d.Batch >= 0 && d.Batch <= MaxBatch
 }
 
 type Request struct {
@@ -224,9 +225,13 @@ func (s *Server) run() {
 		// Only coalesce one-text interactive requests. Index batches are already
 		// bounded and never hold a query waiting for the rest of the backlog.
 		if first.req.Query {
+			capacity := s.gpu.Info().Batch
+			if capacity <= 0 {
+				capacity = MaxBatch
+			}
 			timer := time.NewTimer(3 * time.Millisecond)
 		gather:
-			for len(group) < MaxBatch {
+			for len(group) < capacity {
 				select {
 				case j := <-s.urgent:
 					if j.ctx.Err() == nil {

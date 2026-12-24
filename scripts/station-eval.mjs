@@ -316,6 +316,13 @@ async function checkEnrollment(browser) {
   for(const page of [first,other]){
     await page.locator("#vectorSettings").evaluate(e=>e.open=true)
     await page.locator("#embeddingInfo").filter({hasText:"基础检索"}).waitFor()
+    if(await page.isVisible("#gpuLocal")){
+      assert.equal(await page.inputValue("#gpuDevice"),"auto")
+      page.once("dialog",d=>d.dismiss())
+      await page.click("#gpuSetup")
+      const settings=(await (page===first?primary:joiner).flows()).desk.vectors
+      assert(!settings.gpu&&!settings.installing)
+    }
     const vectorPeer=page.locator('[data-vector-peer="'+(page===first?r.node:l.node)+'"]')
     page.once("dialog",d=>d.accept())
     await vectorPeer.click()
