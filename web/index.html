@@ -199,6 +199,12 @@
           <div class="row"><select id="leader" aria-label="默认司南"></select><button id="saveLeader">设为司南</button></div>
           <p id="leaderHint"></p>
         </details>
+        <details id="routeSettings" hidden>
+          <summary>群体记忆 · 能力发现</summary>
+          <p>双方开启后，共享最近七天找到的能力名称和时间，帮助设备决定先向谁查询。不会共享对话、文件或任务结果，也不会授予执行权限。</p>
+          <div class="row"><span id="routeSummary"></span><button id="clearRoutes">清除本机经验</button></div>
+          <div id="routePermissions"></div>
+        </details>
         <details id="vectorSettings" hidden>
           <summary>语义检索与 GPU 共享</summary>
           <p id="embeddingInfo" role="status"></p>
@@ -249,7 +255,8 @@
           <summary>司南 · 多节点协作</summary>
           <p id="planHint">选择已授权的设备。补充要求会同步到依赖该步骤的后续工作。</p>
           <label><input id="planSwarm" type="checkbox"> 蜂群协作 · 试用</label>
-          <label><input id="planProject" type="checkbox"> Node.js 工程协作</label>
+          <label id="swarmFindOption" hidden><input id="swarmFind" type="checkbox"> 只选首台设备，按需查找已授权的协作者</label>
+          <label><input id="planProject" type="checkbox"> 工程协作 · 在需求里注明 Python、Go 或 Node.js</label>
           <label id="findOption"><input id="findByGoal" type="checkbox"> 让司南根据需求查找我的设备</label>
           <label id="poolOption" hidden><input id="projectPool" type="checkbox"> 让司南从本用户已授权的工程设备中按需选择，允许依赖设备临时直连和失联接管</label>
           <small id="projectHint" hidden>依赖文件按需读取，设备间优先直传。沙箱验收通过后，成果写入工作区的新目录。</small>
@@ -294,7 +301,7 @@
           <div class="row"><input id="profileTags" placeholder="标签，如 开发、编译" aria-label="本机能力标签"/><button id="publishProfile">共享档案 15 分钟</button><button id="allowIntro">允许介绍本机</button></div>
           <div class="row"><button id="allowSwarm">允许一次蜂群协作</button><small>仅限同一用户，含已配对设备间的结果直取</small></div>
           <div class="row"><button id="allowPlan">允许接收一次计划</button><small>向所选设备共享档案并接受文本工作</small></div>
-          <div class="row"><button id="allowProject">允许接收一次工程计划</button><small>接收依赖文件，运行隔离的 Node.js 任务并交回产出</small></div>
+          <div class="row"><button id="allowProject">允许接收一次工程计划</button><small>在沙箱运行已授权的 Python、Go 或 Node.js 工程并交回产出</small></div>
           <div class="row"><input id="needTags" placeholder="需要的能力标签" aria-label="需要的能力标签"/><input id="needTools" placeholder="依赖，如 go、git" aria-label="所需工具"/><input type="number" id="needCPU" placeholder="最少 CPU 线程" min="0" aria-label="最少 CPU 线程"/></div>
           <div class="row"><input id="needFile" placeholder="已共享文件的 SHA256（选填）" aria-label="所需文件摘要"/><button id="matchNodes">筛选可用节点</button></div>
           <div id="matches"></div>

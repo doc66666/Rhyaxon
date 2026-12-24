@@ -13,6 +13,7 @@ type networkCounters struct {
 	Introductions  int   `json:"introductions"`
 	FindQueries    int   `json:"findQueries"`
 	RelayedQueries int   `json:"relayedQueries"`
+	JoinedQueries  int   `json:"joinedQueries"`
 	Dials          int   `json:"dials"`
 	Reused         int   `json:"reused"`
 	Evictions      int   `json:"evictions"`

@@ -86,7 +86,11 @@ func (s *Store) Search(ctx context.Context, p contracts.Principal, q contracts.S
 			if len(out) == maxResults {
 				break
 			}
-			out = append(out, citationFor(hit.rev, hit.sec, query))
+			cite := citationFor(hit.rev, hit.sec, query)
+			if q.Passage {
+				cite.Excerpt = matchedPassage(hit.sec.Text, cite.Excerpt)
+			}
+			out = append(out, cite)
 		}
 		return out, nil
 	}
@@ -167,6 +171,21 @@ func sectionAt(sections []Section, location string) (Section, bool) {
 		}
 	}
 	return Section{}, false
+}
+
+// A short clause may put the condition and the numerical consequence in
+// separate sentences. Preserve the exact matching line, never the next
+// line or an unrelated section. Ambiguous and long matches stay narrow.
+func matchedPassage(text, excerpt string) string {
+	if excerpt == "" || strings.Contains(excerpt, "\n") || strings.Count(text, excerpt) != 1 {
+		return excerpt
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.Contains(line, excerpt) && len([]rune(line)) <= maxExcerptRunes {
+			return strings.TrimSpace(line)
+		}
+	}
+	return excerpt
 }
 
 // citationFor anchors a citation at the best-scoring sentence of

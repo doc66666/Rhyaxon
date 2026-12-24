@@ -55,6 +55,11 @@ func (w *swarmLink) Send(ctx context.Context, p c.Principal, r c.Request) (c.Rec
 	}
 	rec, err := w.link.Send(ctx, p, r)
 	if err != nil {
+		if r.Capability == "swarm.offer" {
+			var q bridge.SwarmOffer
+			_ = json.Unmarshal(r.Arguments, &q)
+			fmt.Printf("offer rejected node=%s sample=%s material=%s err=%v\n", r.To, q.Requires.Sample, q.Requires.Material, err)
+		}
 		return rec, err
 	}
 	d.mu.Lock()

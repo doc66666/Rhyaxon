@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	mc "github.com/doc66666/Rhyaxon/internal/extensions/mcp"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
 
@@ -33,6 +35,13 @@ type link interface {
 	Close() error
 }
 type station struct {
+	mcp                *mc.Hub
+	resumeCommitted    bool
+	skills             skillSet
+	skillMu            sync.RWMutex
+	reloadMu           sync.Mutex
+	skillManifest      string
+	skillVersions      map[string][32]byte
 	vectors            *vectorService
 	desk               deskBook
 	card               nodeCard
@@ -57,9 +66,12 @@ func localStation(e *rhyax.Engine, node string) *station {
 	owner, _, _ := strings.Cut(node, "/")
 	s := &station{engine: e, tools: discoverTools(), host: &bridge.Host{Node: node, Owner: owner, Store: e.TaskStore(node)}}
 	e.SetCapabilities(s.agentCapability)
+	e.SetExternalTools(func() []rhyax.ExternalTool { handles, _ := s.mcp.Bind(nil, true); return externalTools(handles) })
+	e.SetTaskDesk(s.taskDesk)
 	s.host.Profile = s.localResources
 	s.host.Inventory = s.card.inventory
 	s.host.OpenText = s.openText
+	s.host.BindText = s.bindText
 	s.host.ProjectPin = func(id string) string {
 		if s.link == nil {
 			return ""
@@ -96,6 +108,7 @@ func (s *station) watch(ctx context.Context) {
 		case <-ticker.C:
 			s.link.maintain(ctx)
 			s.wakeDesk(ctx)
+			s.wakeReceipts(ctx, time.Now())
 		}
 	}
 }
@@ -145,6 +158,23 @@ type request struct {
 
 func (s *station) action(ctx context.Context, a request) (any, error) {
 	h := s.host
+	if op, ok := strings.CutPrefix(a.Op, "mcp."); ok {
+		if a.Peer != "" || a.Task != "" || len(a.Payload) > 0 {
+			return nil, c.ErrDenied
+		}
+		if op != "status" {
+			if err := s.mcp.Action(ctx, a.ID, op); err != nil {
+				return nil, err
+			}
+		}
+		return s.mcp.Status(), nil
+	}
+	if a.Op == "skills.reload" {
+		if a.Peer != "" || a.ID != "" || a.Task != "" || len(a.Payload) > 0 {
+			return nil, c.ErrDenied
+		}
+		return s.reloadSkills()
+	}
 	if strings.HasPrefix(a.Op, "desk.") {
 		return s.deskAction(ctx, a)
 	}
@@ -212,6 +242,8 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		}
 	}
 	switch a.Op {
+	case "routes.allow", "routes.revoke", "routes.clear":
+		return true, s.routeAction(a)
 	case "network":
 		return s.link.localPeers(), nil
 	case "refreshPeer":

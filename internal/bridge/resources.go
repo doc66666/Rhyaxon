@@ -79,6 +79,24 @@ func (h *Host) AllowResources(ctx context.Context, peer string, tags []string, m
 	}
 	return h.publish(ctx, peer, tags, "plan", false, direct, material, refs...)
 }
+
+type TextBinding struct {
+	Open   func() TextWorker
+	Skills []c.SkillHint
+	MCP    func() []c.ToolHint
+}
+
+func scopeTools(v *live, r *c.Resources) {
+	r.MCP = nil
+	if v.mcp != nil {
+		r.MCP = v.mcp()
+	}
+	// Offline or changed definitions can no longer match a required alias.
+	r.Tags = slices.DeleteFunc(slices.Clone(r.Tags), func(tag string) bool {
+		return strings.HasPrefix(tag, "mcp.") && !slices.ContainsFunc(r.MCP, func(t c.ToolHint) bool { return t.Tag == tag })
+	})
+}
+
 func (h *Host) publish(ctx context.Context, peer string, tags []string, kind string, project, direct bool, material string, refs ...string) (Share, error) {
 	if h.Profile == nil || peer == "" || peer == h.Node {
 		return Share{}, c.ErrInvalid
@@ -117,6 +135,19 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 		d.ViewOnly = !execution
 		r.Devices = append(r.Devices, d)
 	}
+	binding := TextBinding{Open: h.OpenText}
+	r.Skills = nil
+	r.MCP = nil
+	if execution && h.BindText != nil {
+		binding, err = h.BindText(r.Tags)
+		if err != nil {
+			return Share{}, err
+		}
+		r.Skills = binding.Skills
+		if binding.MCP != nil {
+			r.MCP = binding.MCP()
+		}
+	}
 	r.CapabilityIDs = CapabilityIDs(r)
 	s := Share{ID: nonce(), Kind: kind, Peer: peer, Expires: time.Now().Add(15 * time.Minute), Profile: &r, Project: project}
 	s.LocalReceipts = kind == "plan" && r.PeerReads
@@ -136,7 +167,7 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 		if v.Kind == kind && v.Peer == peer {
 			// A new card can authorize the next task without cancelling
 			// work already using a previous, explicitly approved edition.
-			if execution && v.bound != "" && r.ProfileVersion != 0 {
+			if execution && v.bound != "" && (r.ProfileVersion != 0 || v.mcp != nil || v.Profile != nil && slices.ContainsFunc(v.Profile.Tags, func(tag string) bool { return strings.HasPrefix(tag, "skill.") })) {
 				continue
 			}
 			h.drop(id)
@@ -145,12 +176,14 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 	if len(h.live) >= 64 {
 		return Share{}, c.ErrConflict
 	}
-	h.live[s.ID] = &live{Share: s}
+	h.live[s.ID] = &live{Share: s, openText: binding.Open, mcp: binding.MCP}
 	// Do not let a caller editing the returned draft mutate the grant.
 	if s.Profile != nil {
 		draft := *s.Profile
 		draft.CapabilityIDs = slices.Clone(draft.CapabilityIDs)
 		draft.Tags = slices.Clone(draft.Tags)
+		draft.Skills = slices.Clone(draft.Skills)
+		draft.MCP = slices.Clone(draft.MCP)
 		draft.Tools = slices.Clone(draft.Tools)
 		draft.Devices = slices.Clone(draft.Devices)
 		s.Profile = &draft
@@ -164,6 +197,7 @@ func (h *Host) admissionProfile(v *live, current c.Resources) c.Resources {
 	approved := v.Profile
 	current.Expires = v.Expires
 	current.Tags = approved.Tags
+	scopeTools(v, &current)
 	if approved.ProfileVersion != 0 && h.Inventory != nil {
 		current.Tools = h.approvedTools(approved)
 	}

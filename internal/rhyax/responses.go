@@ -27,6 +27,10 @@ type responseUsage struct {
 	InputDetails struct {
 		Cached  *int `json:"cached_tokens"`
 		Written *int `json:"cache_write_tokens"`
+		Writes  *struct {
+			Short int `json:"ttl_30m_tokens"`
+			Long  int `json:"ttl_12h_tokens"`
+		} `json:"cache_write_tokens_details,omitempty"`
 	} `json:"input_tokens_details"`
 	OutputDetails struct {
 		Reasoning int `json:"reasoning_tokens"`
@@ -105,31 +109,39 @@ func responseReplayItem(raw json.RawMessage) (json.RawMessage, error) {
 func responseInput(messages []wireMessage) []any {
 	items := make([]any, 0, len(messages))
 	for _, original := range messages {
-		msg := redactWireMessage(original)
-		if msg.Role == "assistant" && len(msg.responseItems) > 0 {
-			for _, item := range msg.responseItems {
-				items = append(items, item)
-			}
-			continue
+		items = appendResponseMessage(items, original)
+		if len(original.additionalTools) > 0 {
+			items = append(items, original.additionalTools)
 		}
-		if msg.Role == "tool" {
-			items = append(items, countObject{"type": "function_call_output", "call_id": msg.ToolID, "output": msg.Content})
-			continue
-		}
-		if msg.Content != "" || len(msg.Images) > 0 {
-			item := countObject{"role": msg.Role, "content": msg.Content}
-			if len(msg.Images) > 0 {
-				parts := []countObject{{"type": "input_text", "text": msg.Content}}
-				for _, src := range msg.Images {
-					parts = append(parts, countObject{"type": "input_image", "image_url": src, "detail": "auto"})
-				}
-				item["content"] = parts
-			}
+	}
+	return items
+}
+
+func appendResponseMessage(items []any, original wireMessage) []any {
+	msg := redactWireMessage(original)
+	if msg.Role == "assistant" && len(msg.responseItems) > 0 {
+		for _, item := range msg.responseItems {
 			items = append(items, item)
 		}
-		for _, call := range msg.Calls {
-			items = append(items, countObject{"type": "function_call", "call_id": call.ID, "name": call.Function.Name, "arguments": call.Function.Arguments})
+		return items
+	}
+	if msg.Role == "tool" {
+		items = append(items, countObject{"type": "function_call_output", "call_id": msg.ToolID, "output": msg.Content})
+		return items
+	}
+	if msg.Content != "" || len(msg.Images) > 0 {
+		item := countObject{"role": msg.Role, "content": msg.Content}
+		if len(msg.Images) > 0 {
+			parts := []countObject{{"type": "input_text", "text": msg.Content}}
+			for _, src := range msg.Images {
+				parts = append(parts, countObject{"type": "input_image", "image_url": src, "detail": "auto"})
+			}
+			item["content"] = parts
 		}
+		items = append(items, item)
+	}
+	for _, call := range msg.Calls {
+		items = append(items, countObject{"type": "function_call", "call_id": call.ID, "name": call.Function.Name, "arguments": call.Function.Arguments})
 	}
 	return items
 }

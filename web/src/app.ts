@@ -654,6 +654,7 @@ const roleNames: Record<string, string> = {
   front: "对话",
   timer: "定时执行",
   worker: "所有任务",
+  coordination: "本机协作规划",
 }
 function preferenceName(key: string) {
   const task = state.tasks?.find((a) => a.id === key)

@@ -369,6 +369,9 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool, req
 			m.Work = &options
 		}
 		m.Candidates = e.targets(x)
+		if e.taskDesk != nil && networkReference(q) {
+			m.Candidates = nil
+		}
 		if len(m.Candidates) > 0 && correction(q) {
 			return e.forward(x, m, "")
 		}
@@ -398,6 +401,9 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool, req
 			if anyText(q, "执行", "文件", "工作目录", "写代码") {
 				scope = "worker"
 			}
+			if networkReference(q) {
+				scope = "coordination"
+			}
 			e.proposePreference(q, scope)
 			if !obviousWork(q) {
 				return nil
@@ -410,7 +416,7 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool, req
 			reply("当前工作目录是 `" + e.space.Path() + "`。")
 			return nil
 		}
-		if plain == "进度" || anyText(plain, "进度怎么样", "在做什么", "查看进度", "任务进度", "还在做吗", "有哪些任务", "哪些任务在", "目前的任务") {
+		if (e.taskDesk == nil || !networkReference(q)) && (plain == "进度" || anyText(plain, "进度怎么样", "在做什么", "查看进度", "任务进度", "还在做吗", "有哪些任务", "哪些任务在", "目前的任务")) {
 			reply(e.roster(x, nil))
 			return nil
 		}
@@ -446,7 +452,7 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool, req
 			return nil
 		}
 	}
-	if peer || autonomousProject(q) || obviousWork(q) || verbatimPath(q) != "" {
+	if peer || (!(e.taskDesk != nil && networkReference(q)) && (autonomousProject(q) || obviousWork(q) || verbatimPath(q) != "")) {
 		return e.dispatch(x, m, q)
 	}
 	count := 0

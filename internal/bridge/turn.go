@@ -27,28 +27,34 @@ type PlanGuide struct {
 }
 
 type TextWork struct {
-	Local       map[string]LocalEvidence `json:"local,omitempty"`
-	Swarm       *SwarmTurn               `json:"swarm,omitempty"`
-	Reads       map[string]EvidenceRead  `json:"reads,omitempty"`
-	LeaseUntil  int64                    `json:"leaseUntil,omitempty"`
-	Consumers   map[string]string        `json:"consumers,omitempty"`
-	Cache       *ProjectCache            `json:"-"`
-	Index       *ProjectIndex            `json:"index,omitempty"`
-	Files       []string                 `json:"files,omitempty"`
-	Revision    uint64                   `json:"revision"`
-	Project     bool                     `json:"project,omitempty"`
-	Source      *Share                   `json:"source,omitempty"`
-	Changes     []string                 `json:"changes,omitempty"`
-	Instruction string                   `json:"instruction"`
-	Inputs      map[string]string        `json:"inputs,omitempty"`
-	Requires    c.Needs                  `json:"requires,omitempty"`
-	Feedback    string                   `json:"feedback,omitempty"`
+	Downstream []string `json:"downstreamSteps,omitempty"`
+	// Supplied only by the receiver, never from the wire.
+	GrantedTags    []string                 `json:"-"`
+	GrantedDevices []c.Peripheral           `json:"-"`
+	DeviceAllowed  func(string, bool) bool  `json:"-"`
+	Local          map[string]LocalEvidence `json:"local,omitempty"`
+	Swarm          *SwarmTurn               `json:"swarm,omitempty"`
+	Reads          map[string]EvidenceRead  `json:"reads,omitempty"`
+	LeaseUntil     int64                    `json:"leaseUntil,omitempty"`
+	Consumers      map[string]string        `json:"consumers,omitempty"`
+	Cache          *ProjectCache            `json:"-"`
+	Index          *ProjectIndex            `json:"index,omitempty"`
+	Files          []string                 `json:"files,omitempty"`
+	Revision       uint64                   `json:"revision"`
+	Project        bool                     `json:"project,omitempty"`
+	Source         *Share                   `json:"source,omitempty"`
+	Changes        []string                 `json:"changes,omitempty"`
+	Instruction    string                   `json:"instruction"`
+	Inputs         map[string]string        `json:"inputs,omitempty"`
+	Requires       c.Needs                  `json:"requires,omitempty"`
+	Feedback       string                   `json:"feedback,omitempty"`
 }
 type WorkResult struct {
 	Revision uint64 `json:"revision"`
 	Output   *Share `json:"output,omitempty"`
 }
 type turn struct {
+	usedDevices map[string]bool
 	swarmWorker bool
 	device      string
 	evidence    bool
@@ -185,6 +191,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		}
 	}
 	profile = h.admissionProfile(v, profile)
+	work.GrantedTags = append([]string(nil), profile.Tags...)
 	if work.Swarm != nil {
 		work.Swarm.Material = ""
 		work.Swarm.Samples = nil
@@ -227,9 +234,42 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		work.Requires.Sample = ""
 	}
 	lane := v.laneKey(r.StepID)
+	if !work.Project && !work.Requires.Evidence() && len(profile.Devices) != 0 {
+		for _, d := range profile.Devices {
+			if !d.ViewOnly {
+				work.GrantedDevices = append(work.GrantedDevices, d)
+			}
+		}
+		// The worker calls this after admission, before each access. Withdrawal
+		// races either deny the call here or cancel its turn and discard the result.
+		work.DeviceAllowed = func(ref string, markUsed bool) bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if run.Err() != nil || h.live[v.ID] != v || t.receipt.Status != c.Accepted {
+				return false
+			}
+			for _, d := range v.Profile.Devices {
+				if d.Ref == ref && !d.ViewOnly {
+					if !markUsed {
+						return true
+					}
+					if t.usedDevices == nil {
+						t.usedDevices = map[string]bool{}
+					}
+					t.usedDevices[ref] = true
+					return true
+				}
+			}
+			return false
+		}
+	}
 	worker, existing := v.workers[lane]
 	if !existing {
-		worker = h.OpenText()
+		open := v.openText
+		if open == nil {
+			open = h.OpenText
+		}
+		worker = open()
 	}
 	if work.Project {
 		if v.cache == nil {

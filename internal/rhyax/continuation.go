@@ -22,6 +22,11 @@ type continuation struct {
 // A steer keeps the current transcript. Only compaction resets the start
 // of the live tool budget and the history preceding those tools.
 type transcriptBase struct {
+	mcpNames               []string
+	mcpPending             []string
+	mcpScope               [32]byte
+	mcpRoot                int
+	mcpBound               bool
 	meter                  inputMeter
 	size                   int
 	history                string
@@ -155,6 +160,9 @@ func (c *continuation) resume(in Input, initial []wireMessage) ([]wireMessage, t
 		return initial, base
 	}
 	note := "接着已完成的工作继续，最新用户要求优先。"
+	if in.Role == "delegate" && in.projectTurn == nil {
+		note = "本步分工不变，按最新补充更新相关部分。"
+	}
 	if c.rework {
 		if in.Usage != nil {
 			in.Usage.Reuse.Reworks++

@@ -28,6 +28,7 @@ type peerPool struct {
 	policy  linkPolicy
 	stats   networkCounters
 	seen    map[string]time.Time
+	queries map[string]*routeFlight
 }
 type peerConn struct {
 	ready        chan struct{}

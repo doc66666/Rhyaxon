@@ -18,6 +18,7 @@ func (s *station) prepareEvidence(ctx context.Context, v *voyage, p candidate, a
 	type item struct {
 		step, node string
 		rev        uint64
+		pin, grant string
 	}
 	var sources []item
 	v.mu.Lock()
@@ -30,18 +31,18 @@ func (s *station) prepareEvidence(ctx context.Context, v *voyage, p candidate, a
 			delete(w.Inputs, st.ID)
 		}
 		if w.Inputs[st.ID] != "" && st.Node != p.Node && v.recovery.Direct[st.Node] {
-			sources = append(sources, item{st.ID, st.Node, v.view.Applied[st.ID]})
+			sources = append(sources, item{st.ID, st.Node, v.view.Applied[st.ID], v.recovery.Pins[st.Node], v.recovery.Grants[st.Node]})
 		}
 	}
 	v.mu.Unlock()
 	for _, src := range sources {
-		pin := v.recovery.Pins[src.node]
+		pin := src.pin
 		if pin == "" || s.link.Pin(src.node) != pin {
 			return c.ErrDenied
 		}
 		raw := w.Inputs[src.step]
 		d := bridge.EvidenceDelegation{Reader: bridge.ProjectReader{Task: v.view.ID, Attempt: attempt, Peer: p.Node, Pin: p.Fingerprint}, Step: src.step, Revision: src.rev, Digest: projectDigest(raw)}
-		g := v.recovery.Grants[src.node]
+		g := src.grant
 		var token string
 		call, cancel := context.WithTimeout(ctx, 3*time.Second)
 		err := s.host.Call(call, s.link, src.node, bridge.Share{ID: g, Task: g}, "plan.delegate", d, &token)
@@ -85,17 +86,18 @@ func (s *station) readMaterial(ctx context.Context, w bridge.TextWork) (string, 
 	if w.Requires.Material == "" || s.localResources().Material != w.Requires.Material {
 		return "", c.ErrDenied
 	}
-	args, _ := json.Marshal(map[string]string{"text": strings.TrimSpace(w.Instruction + " " + w.Feedback + " " + strings.Join(w.Changes, " "))})
-	text, err := s.agentCapability(ctx, "search_guides", args)
+	text := strings.TrimSpace(w.Instruction + " " + w.Feedback + " " + strings.Join(w.Changes, " "))
+	sources, err := s.guideMatches(ctx, text, true)
 	if err != nil {
 		return "", err
 	}
-	var hits []struct {
+	type hit struct {
 		Source  string `json:"source"`
 		Excerpt string `json:"excerpt"`
 	}
-	if json.Unmarshal([]byte(text), &hits) != nil {
-		return "", c.ErrInvalid
+	var hits []hit
+	for _, src := range sources {
+		hits = append(hits, hit{src.Source, src.Excerpt})
 	}
 	if len(hits) == 0 {
 		return "BLOCKED: 获准资料中未找到匹配的引用，请核对检索主题和版本。", nil

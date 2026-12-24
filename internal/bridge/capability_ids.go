@@ -16,6 +16,11 @@ type capabilityTerm struct {
 }
 
 var vocabulary = []capabilityTerm{
+	{"data.spreadsheet", "电子表格与工作簿", []string{"电子表格", "工作簿", "excel", "xlsx", "表格读取"}},
+	{"data.sql", "数据库与台账查询", []string{"数据库查询", "台账查询", "sql", "sqlite"}},
+	{"directory.contacts", "通讯录与联系人查询", []string{"通讯录", "联系人查询", "机构通讯录", "联系人目录"}},
+	{"time.convert", "世界时钟与时区换算", []string{"时区换算", "时差换算", "时区转换", "世界时间"}},
+	{"version.history", "版本历史", []string{"提交记录", "版本记录", "变更历史"}},
 	{"sensor.temperature", "温度测量", []string{"温度补测", "测温", "温度读数", "温度采集", "测温探头", "模拟测温", "温度数据模拟测试", "模拟温度读数支持", "温度传感器"}},
 	{"warehouse.intake.rules", "入库规程", []string{"仓储验收手册", "入库验收规范", "到货验收标准", "入库规程资料检索", "收货规程", "验收手册", "入仓规则"}},
 	{"quality.incoming", "来料检验", []string{"值班质检", "来料检验与验收判定", "到货质检", "进货检验", "进料检验", "收货质检", "来料质检", "入库质检", "到货质量把关", "验收判定", "iqc"}},
@@ -80,6 +85,9 @@ func CapabilityIDs(r c.Resources) []string {
 	}
 	for _, tag := range r.Tags {
 		add(tag)
+	}
+	for _, tool := range r.MCP {
+		add(tool.Capability)
 	}
 	if r.Material != "" {
 		add("document.lookup")

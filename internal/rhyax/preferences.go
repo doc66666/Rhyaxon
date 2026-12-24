@@ -81,7 +81,7 @@ func (preferenceAxon) review(e *Engine, now time.Time) {
 	}
 }
 func (preferenceAxon) store(e *Engine, scope, value string) error {
-	if scope != "worker" && scope != "timer" && scope != "front" && e.owner().axon(scope) == nil {
+	if scope != "worker" && scope != "timer" && scope != "front" && scope != "coordination" && e.owner().axon(scope) == nil {
 		return errors.New("请选择有效的偏好对象")
 	}
 	if value == "" || len([]rune(value)) > 500 || workspace.Redact(value) != value {

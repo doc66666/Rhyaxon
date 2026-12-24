@@ -313,7 +313,9 @@ func (e *Engine) executeTurn(j *job, in Input) (string, error) {
 			}
 			recorded++
 		}
-		in.Context = j.turn.History() + history
+		if !j.delivery {
+			in.Context = j.turn.History() + history
+		}
 		j.suggestion = ""
 		if !slices.Equal(j.images, images) {
 			// The attachment list normally grows by a suffix. Reuse the same

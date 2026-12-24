@@ -8,6 +8,7 @@ import (
 // SearchQuery is learning.search v1 input. Sources in Result must be filtered
 // before ranking. An authorized search with no visible hits returns no sources.
 type SearchQuery struct {
+	Passage    bool     `json:"passage,omitempty"`
 	Collection string   `json:"collection"`
 	Current    string   `json:"current"`
 	Compare    []string `json:"compare,omitempty"`

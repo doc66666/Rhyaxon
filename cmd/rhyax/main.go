@@ -42,8 +42,10 @@ func run() error {
 	gguf := flag.String("gguf", "", "local GGUF file")
 	node := flag.String("node", "", "auto for subnet setup, or an existing alias such as lab/pc")
 	guides := flag.String("guides", "", "optional local guide manifest (JSON, owner read only)")
+	extensions := flag.String("extensions", "", "trusted Skill, MCP server and hardware probe manifest (may start approved programs)")
 	listen := flag.String("mesh-listen", "127.0.0.1:0", "paired mesh TCP endpoint (loopback by default)")
 	discovery := flag.String("mesh-discovery", "", "optional IPv4 multicast group:port for paired address changes")
+	resumeCommitted := flag.Bool("resume-committed", false, "continue interrupted work after restart when all outstanding receipts are confirmed (may call the model)")
 	discoveryInterface := flag.String("mesh-interface", "", "multicast interface name or local IPv4 address")
 	flag.Parse()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -137,6 +139,7 @@ func run() error {
 	boot := &stationBoot{dir: *db + ".network"}
 	boot.open = func(id string, invitation json.RawMessage) (http.Handler, any, func(), error) {
 		station := localStation(e, id)
+		station.resumeCommitted = *resumeCommitted
 		if err := station.lesson.open(*db + ".lab07.json"); err != nil {
 			return nil, nil, nil, err
 		}
@@ -148,6 +151,15 @@ func run() error {
 				return nil, nil, nil, fmt.Errorf("load approved guides: %w", err)
 			}
 			unmount = stop
+		}
+		if *extensions != "" {
+			stop, err := station.mountExtensions(ctx, *extensions)
+			if err != nil {
+				unmount()
+				return nil, nil, nil, fmt.Errorf("load approved extensions: %w", err)
+			}
+			previous := unmount
+			unmount = func() { stop(); previous() }
 		}
 		var reply any
 		if id != "" {

@@ -41,6 +41,12 @@ func TestPlanMatchReadyTogether(t *testing.T) {
 // receipt polling gives up. Restart only the coordinator, with the same
 // identity and directory, then verify Query unblocks the final join.
 func TestPlanRestartAfterLostReceipt(t *testing.T) {
+	restartAfterLostReceipt(t, false)
+}
+func TestReceiptAutoRestart(t *testing.T) {
+	restartAfterLostReceipt(t, true)
+}
+func restartAfterLostReceipt(t *testing.T, auto bool) {
 	var plans, primary, independent, follow, join, reviews atomic.Int32
 	model := modelFunc(func(_ context.Context, in rhyax.Input) (string, error) {
 		if in.Role == "navigator" {
@@ -130,8 +136,18 @@ func TestPlanRestartAfterLostReceipt(t *testing.T) {
 		t.Fatal("resumed under wrong identity", err)
 	}
 	restored.recovery.Pins["lab/primary"] = pin
-	_, err = b.action(t.Context(), request{Op: "resumePlan", ID: id})
-	mustPlan(t, err)
+	if auto {
+		if b.probeReceipts(t.Context(), restored) {
+			t.Fatal("restart without opt-in")
+		}
+		b.resumeCommitted = true
+		if !b.probeReceipts(t.Context(), restored) {
+			t.Fatal("committed receipt did not wake original task")
+		}
+	} else {
+		_, err = b.action(t.Context(), request{Op: "resumePlan", ID: id})
+		mustPlan(t, err)
+	}
 	defer restored.cancel()
 	if err = b.resumePlan(id); !errors.Is(err, c.ErrConflict) {
 		t.Fatal("double resume", err)

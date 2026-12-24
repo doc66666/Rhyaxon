@@ -72,7 +72,7 @@ func retryHarvest(t *testing.T, s *station, peers []string, archive string) stri
 		p.Required[st.ID] = 1
 		p.State[st.ID] = "queued"
 	}
-	v := &voyage{view: p, next: 1, root: s.engine.PlanRoot(), files: map[string]rhyax.ProjectFiles{}, path: s.plans.checkpointPath(id), changes: map[string][]string{}, active: map[string]*guideRoute{}, done: make(chan struct{}), cancel: func() {}, leader: s.engine.NewPlanLane()}
+	v := &voyage{view: p, next: 1, root: s.engine.PlanRoot(), files: map[string]rhyax.ProjectFiles{}, path: s.plans.checkpointPath(id), active: map[string]*guideRoute{}, done: make(chan struct{}), cancel: func() {}, leader: s.engine.NewPlanLane()}
 	v.recovery = continuation{Until: time.Now().Add(12 * time.Minute), Local: s.fingerprint, Pins: pins, Grants: grants, Pending: map[string]c.Request{}, Fixes: map[string]string{}}
 	verdict, err := v.reviewBlock(t.Context(), block, old.Partial)
 	v.leader.Close()

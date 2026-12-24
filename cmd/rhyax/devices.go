@@ -22,6 +22,7 @@ type deviceRegistry struct {
 	entries map[string]*registeredDevice
 }
 type registeredDevice struct {
+	checking chan struct{}
 	info     c.Peripheral
 	provider string
 	probe    *devices.Probe
@@ -77,6 +78,7 @@ func (d *deviceRegistry) remove(ref string) error {
 	p := d.entries[ref]
 	if p != nil {
 		delete(d.entries, ref)
+		p.finishCheck()
 	}
 	d.mu.Unlock()
 	if p == nil {
@@ -89,18 +91,59 @@ func (d *deviceRegistry) remove(ref string) error {
 func (d *deviceRegistry) acquire(ref string, check bool) (*registeredDevice, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.acquireLocked(ref, check)
+}
+func (d *deviceRegistry) acquireLocked(ref string, check bool) (*registeredDevice, error) {
 	p := d.entries[ref]
 	if p == nil || p.info.ViewOnly {
 		return nil, c.ErrDenied
 	}
-	if p.info.Busy {
+	if p.info.Busy || p.checking != nil {
 		return nil, c.ErrConflict
 	}
 	if !check && (!p.info.Online || time.Since(time.UnixMilli(p.info.CheckedAt)) > 45*time.Second) {
 		return nil, c.ErrOffline
 	}
-	p.info.Busy = true
+	if check {
+		p.checking = make(chan struct{})
+	} else {
+		p.info.Busy = true
+	}
 	return p, nil
+}
+
+// Health probes serialize access to the driver, but do not reserve a work
+// slot. A real sample waits for the check and rechecks freshness and access.
+func (p *registeredDevice) finishCheck() {
+	if p.checking != nil {
+		close(p.checking)
+		p.checking = nil
+	}
+}
+func (d *deviceRegistry) acquireRead(ctx context.Context, ref string) (*registeredDevice, error) {
+	for {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		d.mu.Lock()
+		p := d.entries[ref]
+		if p == nil {
+			d.mu.Unlock()
+			return nil, c.ErrDenied
+		}
+		check := p.checking
+		if check == nil {
+			p, err := d.acquireLocked(ref, false)
+			d.mu.Unlock()
+			return p, err
+		}
+		d.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-check:
+		}
+	}
 }
 func (d *deviceRegistry) release(p *registeredDevice, err error, valid bool) error {
 	d.mu.Lock()
@@ -109,6 +152,7 @@ func (d *deviceRegistry) release(p *registeredDevice, err error, valid bool) err
 		return c.ErrDenied
 	}
 	p.info.Busy = false
+	p.finishCheck()
 	if !errors.Is(err, context.Canceled) {
 		p.info.CheckedAt = time.Now().UnixMilli()
 		p.info.Online = err == nil
@@ -142,7 +186,7 @@ func (d *deviceRegistry) watch(ctx context.Context) {
 	}
 }
 func (s *station) sampleDevice(ctx context.Context, ref string) (c.Reading, error) {
-	p, err := s.peripherals.acquire(ref, false)
+	p, err := s.peripherals.acquireRead(ctx, ref)
 	if err != nil {
 		return c.Reading{}, err
 	}

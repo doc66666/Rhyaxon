@@ -30,6 +30,7 @@ func defaultPolicy() linkPolicy {
 }
 
 type peerRecord struct {
+	routes                           map[string]routeExperience // standard capability -> recently successful direction
 	pin                              string
 	seen, retry, lastWork, lastTouch time.Time
 	previousTouch                    time.Time

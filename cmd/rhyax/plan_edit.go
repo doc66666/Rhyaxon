@@ -74,7 +74,7 @@ func (v *voyage) rememberEdit(actor string, e bridge.PlanEdit) {
 // supply a plan, extend a grant or address a different project.
 func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.PlanEdit, authorized func() bool) error {
 	e.Text = strings.TrimSpace(e.Text)
-	if e.ID == "" || len(e.ID) > 128 || e.Step == "" || len(e.Step) > 128 || e.Text == "" || len(e.Text) > 4096 || workspace.Redact(e.Text) != e.Text || e.Revision == 0 {
+	if e.ID == "" || len(e.ID) > 128 || (e.Step == "") != (e.Kind == "delivery") || len(e.Step) > 128 || e.Text == "" || len(e.Text) > 4096 || workspace.Redact(e.Text) != e.Text || e.Revision == 0 {
 		return c.ErrInvalid
 	}
 	v := s.plans.get(id)
@@ -124,6 +124,25 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 	completed := v.view.Phase == "completed"
 	if !completed && v.view.Phase != "running" {
 		return c.ErrConflict
+	}
+	// An explicit note to the coordinator can change the final answer without
+	// cancelling a read, altering step revisions or sending it to every peer.
+	if e.Kind == "delivery" {
+		if completed || v.view.Project || e.Attempt != "" || len(v.active) == 0 {
+			return c.ErrConflict
+		}
+		old, next := v.view, v.next
+		v.next++
+		v.view.Revision = v.next
+		v.view.Changes = append(v.view.Changes, amendment{Revision: v.next, Text: e.Text, Author: actor, Action: e.Kind})
+		v.markLocked("", "", "running", "司南已收到交付补充")
+		v.rememberEdit(actor, e)
+		if err := v.saveLocked(); err != nil {
+			v.view, v.next = old, next
+			delete(v.recovery.Seen, actor+"\x00"+e.ID)
+			return err
+		}
+		return nil
 	}
 	if e.Attempt != "" || (e.Kind != "redo" && e.Kind != "continue") || (e.Kind == "continue" && !completed && v.view.Project) {
 		return c.ErrInvalid
@@ -187,7 +206,7 @@ func (s *station) applyEdit(ctx context.Context, v *voyage, change *recordedEdit
 			return errAwaitPeer
 		}
 		var err error
-		extra, err = s.design(ctx, v, peers, change)
+		extra, err = s.design(ctx, v, peers, change, false)
 		if err != nil {
 			return err
 		}
@@ -226,7 +245,6 @@ func (s *station) applyEdit(ctx context.Context, v *voyage, change *recordedEdit
 		}
 		v.view.Revision = rev
 		v.view.Changes = append(v.view.Changes, a)
-		v.changes[e.Step] = append(v.changes[e.Step], e.Text)
 		v.view.Events = append(v.view.Events, e.Step+" 继续分工："+strings.Join(a.Affected, "、"))
 	}
 	v.attribute(rev, change.Actor, e.Kind)

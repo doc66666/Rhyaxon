@@ -34,6 +34,8 @@ type Share struct {
 	Expires       time.Time     `json:"expires"`
 }
 type live struct {
+	mcp         func() []c.ToolHint
+	openText    func() TextWorker
 	predecessor string
 	readerKey   []byte
 	issuerPin   string
@@ -74,7 +76,9 @@ type Host struct {
 	PlanGraph    func(string) (json.RawMessage, error)
 	ChangePlan   func(context.Context, string, string, PlanEdit, func() bool) error
 	OpenText     func() TextWorker
-	Profile      func() c.Resources
+	// BindText pins the receiver's local catalog for the grant, never on the wire.
+	BindText func([]string) (TextBinding, error)
+	Profile  func() c.Resources
 	// The actual host inventory is independent of the editable public card.
 	Inventory func() []string
 	Node      string
@@ -217,6 +221,8 @@ func (h *Host) listShares(peer, projectTask string) []Share {
 			if s.Profile != nil {
 				r := *s.Profile
 				r.Tags = slices.Clone(r.Tags)
+				r.Skills = slices.Clone(r.Skills)
+				scopeTools(v, &r)
 				r.Tools = h.approvedTools(s.Profile)
 				r.Slots = current.Slots
 				if r.Material != current.Material {

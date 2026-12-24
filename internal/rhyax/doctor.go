@@ -146,6 +146,9 @@ func (doctorAxon) checkOperations(requests, distinct, failures int, warned bool)
 func (doctorAxon) inspect(e *Engine, now time.Time, explicit bool) bool {
 	var findings []string
 	changed := false
+	if q := e.delegates.queue; len(q) > 0 && now.Sub(q[0].submitted) >= time.Minute {
+		findings = append(findings, fmt.Sprintf("有 %d 个协作请求排队，最早的已等待超过一分钟。正在处理的任务会继续，无需重复提交。", len(q)))
+	}
 	if len(e.state.ArchiveRetry) > 0 {
 		findings = append(findings, fmt.Sprintf("%d 天的上下文归档待重试，保留原件。", len(e.state.ArchiveRetry)))
 		if explicit {

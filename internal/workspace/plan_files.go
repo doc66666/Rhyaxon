@@ -23,7 +23,7 @@ import (
 // archives, package installs or executable bits cross the network.
 type ProjectFiles map[string]string
 
-var ErrProjectTimeout = errors.New("沙箱运行超时，请在同一进程内测试，示例请单独用 node 文件名 运行")
+var ErrProjectTimeout = errors.New("沙箱运行超时，请检查命令是否在等待输入或未能退出")
 
 const MaxBundle = 2 << 20
 
@@ -40,8 +40,8 @@ func (f ProjectFiles) Validate() error {
 		if total > 1<<20 || len(text) > 256<<10 || !utf8.ValidString(text) || strings.ContainsRune(text, 0) || Redact(text) != text {
 			return errors.New("工程文件大小或内容不符合传输要求")
 		}
-		if !fs.ValidPath(name) || !filepath.IsLocal(name) || len(name) > 180 || !slices.Contains([]string{".js", ".cjs", ".mjs", ".json", ".md", ".txt", ".csv"}, path.Ext(name)) {
-			return errors.New("仅支持项目内的 Node.js 源码、测试和文本资料")
+		if !fs.ValidPath(name) || !filepath.IsLocal(name) || len(name) > 180 || name != "go.mod" && !slices.Contains([]string{".go", ".py", ".js", ".cjs", ".mjs", ".json", ".md", ".txt", ".csv"}, path.Ext(name)) {
+			return errors.New("仅支持项目内的 Go、Python、Node.js 源码、测试和文本资料")
 		}
 		prefix := ""
 		for _, p := range strings.Split(name, "/") {
@@ -81,10 +81,23 @@ func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, err
 		return "", -1, err
 	}
 	args := strings.Fields(command)
-	if len(args) < 2 || len(args) > 3 || args[0] != "node" {
-		return "", -1, errors.New("请使用 node --test、node --check 文件名 或 node 文件名")
+	if len(args) < 2 || len(args) > 4 {
+		return "", -1, errors.New("无效的工程命令")
 	}
-	if !(len(args) == 2 && args[1] == "--test") {
+	switch args[0] {
+	case "go", "python", "python3":
+		var err error
+		args, err = f.nativeCommand(args)
+		if err != nil {
+			return "", -1, err
+		}
+	case "node":
+		if len(args) > 3 {
+			return "", -1, errors.New("不支持此参数")
+		}
+		if len(args) == 2 && args[1] == "--test" {
+			break
+		}
 		if len(args) == 3 && args[1] != "--test" && args[1] != "--check" {
 			return "", -1, errors.New("不支持此参数")
 		}
@@ -93,8 +106,10 @@ func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, err
 			return "", -1, errors.New("只能运行已交付的 JavaScript 文件")
 		}
 		args[len(args)-1] = name
+	default:
+		return "", -1, errors.New("仅支持已获准的工程命令")
 	}
-	dir, err := os.MkdirTemp("", "rhyax-node-")
+	dir, err := os.MkdirTemp("", "rhyax-project-")
 	if err != nil {
 		return "", -1, err
 	}
@@ -108,15 +123,21 @@ func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, err
 		return "", -1, errors.New("工程尚无文件")
 	}
 	view := sandbox.View{Root: dir, Home: "work", Review: true}
-	if args[1] == "--test" {
+	if args[0] == "node" && args[1] == "--test" {
 		args = append([]string{"node", "--test", "--test-isolation=none", "--test-reporter=tap"}, args[2:]...)
 	}
 	// AppContainer can stall inside synchronous child_process even if a JS
 	// timeout is specified. Keep one runtime per isolated command and return
 	// an immediate permission error for subprocesses. The OS sandbox remains
 	// mandatory for every invocation, including the coordinator's final test.
-	args = append([]string{"node", "--permission", "--allow-fs-read=."}, args[1:]...)
-	run, cancel := context.WithTimeout(ctx, 30*time.Second)
+	timeout := 30 * time.Second
+	if args[0] == "node" {
+		args = append([]string{"node", "--permission", "--allow-fs-read=."}, args[1:]...)
+	}
+	if args[0] == "go" {
+		timeout = 85 * time.Second
+	}
+	run, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, code, err := view.Run(run, strings.Join(args, " "))
 	if run.Err() != nil && ctx.Err() == nil {
@@ -126,6 +147,12 @@ func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, err
 		return "", -1, err
 	}
 	out = strings.NewReplacer(dir, "<project>", filepath.ToSlash(dir), "<project>", strings.ReplaceAll(dir, `\`, `\\`), "<project>").Replace(out)
+	if (args[0] == "python" || args[0] == "python3") && strings.HasPrefix(out, "Failed to find real location of ") {
+		// The Windows launcher may report its private staging path at startup.
+		if line, tail, ok := strings.Cut(out, "\n"); ok && strings.Contains(line, "sandbox-sdk") {
+			out = tail
+		}
+	}
 	if len(out) > 16000 {
 		out = strings.ToValidUTF8(out[:8000]+"\n…\n"+out[len(out)-8000:], "�")
 	}

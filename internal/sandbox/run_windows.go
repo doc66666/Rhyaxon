@@ -132,6 +132,13 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 	if !v.probe {
 		// An unavailable compiler is a toolchain problem, not an isolation failure.
 		bootstrapping = false
+		if strings.HasPrefix(command, "python ") {
+			py, e := sdk(ctx, "python.exe", []string{"python.exe", "Lib", "DLLs", "LICENSE.txt"})
+			if e != nil {
+				return "", -1, e
+			}
+			env[3] += ";" + py
+		}
 		if goDir, e := sdk(ctx, "go.exe", []string{"bin", "src", "lib", "pkg/tool", "pkg/include", "go.env", "VERSION", "LICENSE"}); e == nil {
 			env[3] += ";" + filepath.Join(goDir, "bin")
 			env = append(env, "GOROOT="+goDir, "GOCACHE="+filepath.Join(v.temp(), "gocache"))

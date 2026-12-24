@@ -19,7 +19,7 @@ func (s *station) projectScope(selected []string) ([]string, map[string]string, 
 			continue
 		}
 		for _, g := range peer.Shares {
-			if g.Kind != "plan" || !g.Project || g.Profile == nil || g.ID == "" || g.Peer != s.host.Node || g.BoundTask != "" || !g.Expires.After(time.Now()) || !slices.Contains(g.Profile.Tools, "node") {
+			if g.Kind != "plan" || !g.Project || g.Profile == nil || g.ID == "" || g.Peer != s.host.Node || g.BoundTask != "" || !g.Expires.After(time.Now()) || !supportsProjects(g.Profile.Tools) {
 				continue
 			}
 			ids = append(ids, peer.Node)
@@ -59,6 +59,9 @@ nextPeer:
 				continue
 			}
 			r := *g.Profile
+			if !slices.Contains(r.Tools, projectLanguage(v.view.Goal)) {
+				continue
+			}
 			if initial && r.Slots <= 0 {
 				continue nextPeer
 			}

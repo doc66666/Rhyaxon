@@ -54,6 +54,33 @@ type toolObservation struct {
 	original string // only when a shorter representation was sent
 }
 
+// Never memoize execution. Two calls with identical arguments may observe a
+// change or have side effects. Only collapse a byte-identical long reply after
+// it has been received, and only while the original remains in the transcript.
+func (msg *wireMessage) reuseMCPResult(history []wireMessage, op functionCall, usage *Usage) {
+	if len(msg.Content) < 512 {
+		return
+	}
+	key := sha256.Sum256([]byte(op.Name + "\x00" + op.Arguments))
+	msg.observation.digest = key
+	for i := len(history) - 1; i >= 0; i-- {
+		old := &history[i]
+		if old.Role != "tool" || old.observation.digest != key || old.observation.original != "" {
+			continue
+		}
+		if old.Content != msg.Content {
+			return
+		}
+		msg.observation.original = msg.Content
+		msg.Content = "本次调用已执行，返回内容与前面同一工具、相同参数的最近完整结果一致。"
+		if usage != nil {
+			usage.Reuse.ReadReferences++
+			usage.Reuse.TrimmedBytes += len(old.Content) - len(msg.Content)
+		}
+		return
+	}
+}
+
 func (msg *wireMessage) reuseRead(history []wireMessage, usage *Usage) {
 	o := &msg.observation
 	if o.id == "" || o.path == "" || len(msg.Content) < 384 {
@@ -126,7 +153,7 @@ func wireBytes(messages []wireMessage) int {
 	n := 0
 	for i := range messages {
 		m := &messages[i]
-		n += len(m.Content) + len(m.Reasoning) + len(m.ToolID)
+		n += len(m.Content) + len(m.Reasoning) + len(m.ToolID) + len(m.additionalTools)
 		for _, item := range m.responseItems {
 			n += len(item)
 		}

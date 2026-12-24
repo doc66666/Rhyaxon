@@ -9,11 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
 	"golang.org/x/sys/windows"
 )
+
+var pythonDLL = regexp.MustCompile(`^(python3[0-9]*t?|vcruntime140(_1)?)\.dll$`)
 
 // Only SDK distribution files are copied. Giving an AppContainer access to
 // PATH or granting permissions on a user's tool installation would expose
@@ -32,6 +35,30 @@ func sdk(ctx context.Context, exe string, items []string) (string, error) {
 		return "", err
 	}
 	src := filepath.Dir(bin)
+	if exe == "python.exe" {
+		// Resolve launchers (including uv) outside the task in an isolated
+		// interpreter, without loading site packages or any task code.
+		cmd := exec.CommandContext(ctx, bin, "-I", "-S", "-c", "import sys;print(sys.base_prefix)")
+		cmd.Env = []string{"SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "PATH=" + os.Getenv("PATH"), "USERPROFILE=" + os.Getenv("USERPROFILE"), "LOCALAPPDATA=" + os.Getenv("LOCALAPPDATA")}
+		b, err := cmd.Output()
+		if err != nil {
+			return "", err
+		}
+		src = strings.TrimSpace(string(b))
+		if !filepath.IsAbs(src) {
+			return "", fmt.Errorf("invalid Python installation")
+		}
+		bin = filepath.Join(src, "python.exe")
+		ds, err := os.ReadDir(src)
+		if err != nil {
+			return "", err
+		}
+		for _, entry := range ds {
+			if pythonDLL.MatchString(entry.Name()) {
+				items = append(items, entry.Name())
+			}
+		}
+	}
 	if exe == "go.exe" {
 		src = filepath.Dir(src)
 	}
@@ -74,7 +101,7 @@ func sdk(ctx context.Context, exe string, items []string) (string, error) {
 			if err != nil {
 				return err
 			}
-			if strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata" || d.Name() == "docs" || d.Name() == "man" {
+			if strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata" || d.Name() == "docs" || d.Name() == "man" || exe == "python.exe" && (strings.EqualFold(d.Name(), "site-packages") || d.Name() == "__pycache__" || d.Name() == "test" || d.Name() == "ensurepip") {
 				if d.IsDir() {
 					return filepath.SkipDir
 				}

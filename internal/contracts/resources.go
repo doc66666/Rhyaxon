@@ -20,9 +20,25 @@ type Peripheral struct {
 	LastValidAt int64  `json:"lastValidAt,omitempty"`
 }
 
+// SkillHint is an opt-in summary. Only an exact grant authorizes loading.
+type SkillHint struct {
+	Tag         string `json:"tag"`
+	Description string `json:"description"`
+}
+
+// ToolHint is host-written display data. Parameters, credentials, executable
+// paths and MCP handles stay with the granting node.
+type ToolHint struct {
+	Capability  string `json:"capability,omitempty"`
+	Tag         string `json:"tag"`
+	Description string `json:"description"`
+}
+
 // Identity comes from the authenticated peer pin. Resources are hints for
 // planning, never evidence of a grant. Tools describe presence, not versions.
 type Resources struct {
+	MCP            []ToolHint   `json:"mcp,omitempty"`
+	Skills         []SkillHint  `json:"skills,omitempty"`
 	CapabilityIDs  []string     `json:"capabilityIds,omitempty"`
 	ProfileVersion uint64       `json:"profileVersion,omitempty"`
 	DisplayName    string       `json:"displayName,omitempty"`

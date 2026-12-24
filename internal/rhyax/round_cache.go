@@ -26,13 +26,16 @@ const (
 )
 
 func (j *job) roundKey() roundKey {
+	if j.plan != nil {
+		return roundKey{j.session, j.input.TaskID, ""}
+	}
 	return roundKey{j.session, j.input.TaskID, j.key}
 }
 
 func (j *job) reusable() bool {
 	in := j.input
 	if j.plan != nil {
-		return !j.plan.closed && in.planPrompt != "" && in.Tool == nil && in.Coordinate == nil
+		return !j.delivery && !j.plan.closed && in.planPrompt != "" && in.Tool == nil && in.Coordinate == nil
 	}
 	return in.TaskID != "" && (in.Role == "execute" || in.Role == "member") && (in.Simple || in.MultiProject) &&
 		!j.timer && !in.Unsandboxed && in.Context == "" && in.Quote == nil && len(j.images) == 0 && j.scope != nil

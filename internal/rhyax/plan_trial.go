@@ -12,6 +12,9 @@ import (
 // adapter without substituting a Model or changing its request body.
 type PlanTrialReceipt = responseReceipt
 
+// Use the previous eager tool surface only in isolated comparison trials.
+func (m *ChatModel) EagerMCPTrial() { m.eagerMCP = true }
+
 func (m *ChatModel) ObservePlanTrial(begin func([]byte) func(PlanTrialReceipt), written func()) {
 	m.beginResponses = func(_ context.Context, b []byte) (func(responseReceipt), error) {
 		return begin(b), nil

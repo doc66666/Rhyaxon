@@ -32,6 +32,7 @@ type deskNotice struct {
 	Source string `json:"source"`
 }
 type deskState struct {
+	Routes    routeState
 	GPU       bool                      `json:",omitempty"`
 	GPUDevice string                    `json:",omitempty"`
 	Embedding map[string]string         `json:",omitempty"`
@@ -47,6 +48,7 @@ type deskState struct {
 	Issued    map[string]deskSubmission
 }
 type deskBook struct {
+	hints   map[string]routeHints
 	issue   sync.Mutex
 	mu      sync.Mutex
 	file    string
@@ -183,19 +185,22 @@ func (s *station) chooseLeader(id string, version uint64) error {
 }
 
 type deskPeer struct {
-	Embedding bool   `json:"embedding,omitempty"`
-	Node      string `json:"node"`
-	Allowed   bool   `json:"allowed"`
-	Online    bool   `json:"online"`
-	Name      string `json:"name,omitempty"`
-	Slots     int    `json:"slots"`
+	Routes    bool     `json:"routes,omitempty"`
+	Hints     []string `json:"hints,omitempty"`
+	Embedding bool     `json:"embedding,omitempty"`
+	Node      string   `json:"node"`
+	Allowed   bool     `json:"allowed"`
+	Online    bool     `json:"online"`
+	Name      string   `json:"name,omitempty"`
+	Slots     int      `json:"slots"`
 }
 type deskIndex struct {
-	Vectors *embeddingStatus `json:"vectors,omitempty"`
-	Node    string           `json:"node"`
-	Peers   []deskPeer       `json:"peers"`
-	Choice  deskChoice       `json:"choice"`
-	Notices []deskNotice     `json:"notices"`
+	Experience []string         `json:"experience,omitempty"`
+	Vectors    *embeddingStatus `json:"vectors,omitempty"`
+	Node       string           `json:"node"`
+	Peers      []deskPeer       `json:"peers"`
+	Choice     deskChoice       `json:"choice"`
+	Notices    []deskNotice     `json:"notices"`
 }
 
 func (s *station) deskIndex() deskIndex {
@@ -215,6 +220,8 @@ func (s *station) deskIndex() deskIndex {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	index := deskIndex{Node: own, Choice: d.state.Choice, Vectors: status}
+	now := time.Now()
+	index.Experience = routeTitles(d.state.Routes.Seen, now)
 	if index.Choice.Node == "" {
 		index.Choice.Node = own
 	}
@@ -227,6 +234,10 @@ func (s *station) deskIndex() deskIndex {
 		}
 		item := deskPeer{Node: p.Node, Online: p.Online || p.Connected, Allowed: epochs[p.Node] == d.state.Allow[p.Node]}
 		item.Embedding = epochs[p.Node] == d.state.Embedding[p.Node]
+		item.Routes = epochs[p.Node] == d.state.Routes.Share[p.Node]
+		if hint := d.hints[p.Node]; item.Routes && hint.epoch == epochs[p.Node] && now.Before(hint.until) {
+			item.Hints = routeTitles(hint.seen, now)
+		}
 		for _, grant := range p.Shares {
 			if grant.Profile != nil {
 				item.Name = grant.Profile.DisplayName

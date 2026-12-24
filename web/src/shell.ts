@@ -565,8 +565,10 @@ export function createShell(actions: {
     const list = port.memory?.() ?? []
     const guide = capabilities.includes("learning.search")
     const source = stationView().device?.guides
+    const desk = stationView().device?.managed && stationView().device?.desk
     return `<div class="sheet"><div class="railLabel">群体记忆${line}${btn("settings", "", icon("settings") + "管理本机偏好与历史")}</div>
-    ${list.map((k) => `<div class="lineItem">${item(k.summary, "来源 " + k.source + " · 采用 " + k.adoptedBy.join("、") + " · 上次使用 " + when(k.lastUsed) + (k.expiresAt ? " · 到期 " + when(k.expiresAt) : ""))}${port.forget ? btn("forgetMemory", k.id, "移除") : ""}</div>`).join("") || note(port.memory ? "暂无已共享的记忆。" : "共享记忆服务尚未接入。本机偏好和历史记录不会自动公开。")}
+    ${desk ? `<div class="lineItem">${item("能力发现 · 最近七天", "本机 · " + (desk.experience?.join("、") || "尚无记录"))}${btn("routes", "", "管理共享")}</div>${(desk.peers ?? []).filter(p=>p.hints?.length).map(p=>`<div class="lineItem">${item(p.name || "设备 " + p.node.slice(-6),p.hints!.join("、"))}</div>`).join("")}` : ""}
+    ${list.map((k) => `<div class="lineItem">${item(k.summary, "来源 " + k.source + " · 采用 " + k.adoptedBy.join("、") + " · 上次使用 " + when(k.lastUsed) + (k.expiresAt ? " · 到期 " + when(k.expiresAt) : ""))}${port.forget ? btn("forgetMemory", k.id, "移除") : ""}</div>`).join("") || note("本机偏好和历史记录不会自动公开。")}
     ${state ? `<div class="memoryLocal"><span>仅本机</span><small id="memoryUsage"></small>${btn("review", "", "查看清理建议")}</div>` : ""}
     ${guide ? `<div class="row guideQuery"><input id="guideCollection" value="${esc(source?.collection)}" aria-label="资料集" placeholder="资料集"><input id="guideVersion" value="${esc(source?.current)}" aria-label="版本" placeholder="版本"><input id="guideText" aria-label="检索内容" placeholder="查找本机资料">${btn("search", "", "检索资料")}</div><div id="citations"></div>` : ""}</div>`
   }
@@ -798,6 +800,9 @@ export function createShell(actions: {
       case "timers":
         dismiss()
         return actions.run("settings", "")
+      case "routes":
+        dismiss()
+        return showStation("routes")
       case "settings":
       case "relay":
       case "approval":
