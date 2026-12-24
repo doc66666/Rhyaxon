@@ -50,7 +50,21 @@ defer unmount() // 演示作用域，长期挂载请保存到授权结束
 
 预期 `result.sources` 依次引用 `G2/2.1` 和 `G1/2.1`。另一台已配对但未导入讲义的设备查不到资料。双进程复验见 [station-eval.mjs](../../scripts/station-eval.mjs)，Windows 下先执行 `npm run build` 和 `go build -tags mesh -o .local/rhyax-mesh.exe ./cmd/rhyax`，再执行 `node scripts/station-eval.mjs`。浏览器使用本机替身模型与合成画面。
 
-### P3 真实模拟进程联调
+### P3 外设接入
+
+P4 已接入[通用 MCP 工具](../mcp-client.md)和[按需加载的 Skill](../skill-mcp.md)。P3 下一步可以集中在一个真实测点，从设备读取到断连、恢复和撤权，沿用现有的 `device.read` 入口。
+
+| 边界 | 对接方式 |
+| --- | --- |
+| P3 驱动 | 在 [devices](../../internal/extensions/devices) 内处理真实设备的稳定标识、驱动通信、状态与采样校验。保留原 S3 / S5 模拟器作为回归基线。 |
+| P4 宿主 | [注册与采样](../../cmd/rhyax/devices.go)、[授权与资源撤回](../../internal/bridge/peripherals.go)和任务委托由 P4 接线。设备状态通过 [Peripheral](../../internal/contracts/resources.go) 展示，授权读取后交付 `Reading`。 |
+| 可选传输 | 硬件使用 MCP 时，可以让 P4 在本机绑定受限的 `Handle` 供驱动调用。驱动仍校验身份、单位和来源。同一测点不再单独开放普通 `mcp.*` 委托。 |
+
+目前宿主清单的 `probes` 只接受 S3 / S5，驱动校验和注册信息都限定了模拟来源。真机接入前，请在 [#6](https://github.com/doc66666/Rhyaxon/issues/6) 给出一份脱敏的正常读数和离线返回，注明设备标识、来源、单位、时间语义和质量。P4 据此适配注册和校验，避免把真机标成模拟或把模拟数据当成实测。
+
+联调时先取一次有效读数，再断开、重连，最后在读取中撤权。核对离线不返回旧值、重连不重复注册、撤权后迟到读数不进入交付。仅可见的设备始终不能采样。
+
+### P3 模拟探头进程联调
 
 #17 已合入。设备包常规测试会运行[联合用例](../../internal/extensions/devices/joint_handoff_test.go)，也可单独执行。
 
