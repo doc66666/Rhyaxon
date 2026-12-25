@@ -12,6 +12,7 @@ import (
 	"slices"
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
+	"github.com/doc66666/Rhyaxon/internal/checkpoint"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
@@ -20,6 +21,9 @@ import (
 // before accepting a checkpoint; no credentials or file contents enter the plan.
 type codeTree map[string]string
 type coopCode struct {
+	Revision           uint64   `json:",omitempty"`
+	Used               codeTree `json:",omitempty"`
+	Names              string   `json:",omitempty"`
 	Request, InputHash string
 	Tree               codeTree
 	Pass               int
@@ -37,10 +41,14 @@ type codeTransfer struct {
 	Bytes              int
 }
 type coopBuild struct {
-	Moves     []codeMove   `json:",omitempty"`
-	Starts    []codeStart  `json:",omitempty"`
-	Refresh   map[int]bool `json:",omitempty"`
-	Root      string       `json:",omitempty"`
+	Pending   map[int]*codeWork `json:",omitempty"`
+	Active    *codeWork         `json:",omitempty"`
+	Missing   map[int]int64     `json:",omitempty"`
+	Resumes   int               `json:",omitempty"`
+	Moves     []codeMove        `json:",omitempty"`
+	Starts    []codeStart       `json:",omitempty"`
+	Refresh   map[int]bool      `json:",omitempty"`
+	Root      string            `json:",omitempty"`
 	Seeds     []codeTree
 	Allowed   []codeTree     `json:",omitempty"`
 	Transfers []codeTransfer `json:",omitempty"`
@@ -113,11 +121,14 @@ func (s *station) storeCode(id string, f rhyax.ProjectFiles) (codeTree, error) {
 			return nil, err
 		}
 		_, err = tmp.WriteString(body)
+		if err == nil {
+			err = tmp.Sync()
+		}
 		if e := tmp.Close(); err == nil {
 			err = e
 		}
 		if err == nil {
-			err = os.Rename(tmp.Name(), name)
+			err = checkpoint.Replace(tmp.Name(), name)
 		}
 		if err != nil {
 			os.Remove(tmp.Name())

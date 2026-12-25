@@ -42,31 +42,41 @@ func (s *station) driveCoop(id string, run *coopRun) {
 	j := b.state.Jobs[id]
 	initial := coopCopy(j)
 	b.Unlock()
-	if err := s.coopPropose(ctx, initial); err != nil {
-		b.Lock()
-		if !j.terminal() {
-			s.hangLocked(j, err.Error())
+	if !initial.Bound {
+		if err := s.coopPropose(ctx, initial); err != nil {
+			b.Lock()
+			if !j.terminal() {
+				s.hangLocked(j, err.Error())
+			}
+			b.Unlock()
+			return
 		}
+		b.Lock()
+		if j.terminal() || ctx.Err() != nil {
+			b.Unlock()
+			return
+		}
+		j.Spec = initial.Spec
+		j.Phase = "asking"
+		if j.Index >= 0 && !j.Reports[j.Index].Reused {
+			j.Reports[j.Index].State = "accepted"
+		}
+		_ = b.change(j)
 		b.Unlock()
-		return
 	}
-	b.Lock()
-	if j.terminal() || ctx.Err() != nil {
-		b.Unlock()
-		return
-	}
-	j.Spec = initial.Spec
-	j.Phase = "asking"
-	if j.Index >= 0 && !j.Reports[j.Index].Reused {
-		j.Reports[j.Index].State = "accepted"
-	}
-	_ = b.change(j)
-	b.Unlock()
-	offered := make([]string, len(j.Spec.Parties))
+	offered := make([]string, len(initial.Spec.Parties))
 	pending := make([]*codeWork, len(offered))
 	invites := make([]*coopSpec, len(offered))
 	knownMoves := make([]int, len(offered))
 	knownNotes := make([]int, len(offered))
+	if initial.Bound {
+		for i, p := range initial.Spec.Parties {
+			if initial.Reports[i].State != "" {
+				offered[i] = p.Peer
+			}
+			pending[i] = initial.Build.Pending[i]
+		}
+	}
 	for ctx.Err() == nil {
 		b.Lock()
 		if j.terminal() {
@@ -152,6 +162,16 @@ func (s *station) driveCoop(id string, run *coopRun) {
 							m.Work = work
 							pending[i] = work
 							j.Build.Allowed[i] = work.allowed()
+							if j.Build.Pending == nil {
+								j.Build.Pending = map[int]*codeWork{}
+							}
+							j.Build.Pending[i] = work
+							// Journal before sending. A restarted origin polls for this exact
+							// receipt before ever issuing a second turn.
+							if b.change(j) != nil {
+								b.Unlock()
+								return
+							}
 						}
 						b.Unlock()
 					} else if input, ok := snap.depends(i); ok && rp.State == "bound" {
@@ -182,18 +202,32 @@ func (s *station) driveCoop(id string, run *coopRun) {
 				b.Unlock()
 				continue
 			}
+			if j.Bound && j.Spec.Project && s.coopEpoch(part.Peer) != snap.Pins[i] {
+				// Revocation can race an otherwise successful response. Retire
+				// this writer before adopting even a cached checkpoint.
+				s.departLocked(j, i)
+				b.Unlock()
+				continue
+			}
 			if err != nil {
 				if errors.Is(err, c.ErrDenied) || errors.Is(err, c.ErrInvalid) || errors.Is(err, c.ErrConflict) {
 					s.hangLocked(j, fmt.Sprintf("%s 拒绝协作更新 %s · %v", part.Peer, m.Action, err))
 					b.Unlock()
 					return
 				}
-				if reason := "等待连接恢复 · " + part.Peer; reason != j.Reason {
+				if j.Bound && j.Spec.Project {
+					if j.noteLink(i, false, time.Now()) {
+						_ = b.change(j)
+					}
+				} else if reason := "等待连接恢复 · " + part.Peer; reason != j.Reason {
 					j.Reason = reason
 					_ = b.change(j)
 				}
 				b.Unlock()
 				continue
+			}
+			if j.noteLink(i, true, time.Now()) {
+				_ = b.change(j)
 			}
 			if !m.SameNotes {
 				knownNotes[i] = len(snap.Notes)
@@ -222,6 +256,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 					j.Build.Repair = ""
 				}
 				pending[i] = nil
+				delete(j.Build.Pending, i)
 			}
 			if j.Bound && j.Spec.Project && len(next.Graph) == 0 {
 				next.Graph = rp.Graph
@@ -288,6 +323,11 @@ func (s *station) driveCoop(id string, run *coopRun) {
 				}
 			case "running":
 				if j.Spec.Project {
+					if err := s.wakeProjectLocked(j, run); err != nil {
+						s.hangLocked(j, err.Error())
+						b.Unlock()
+						return
+					}
 					j.settleInputs()
 					work, err := j.codeWork(j.Index)
 					if err == nil && work != nil {
@@ -315,7 +355,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 						b.spawn(func() { s.coopAmend(ctx, id, prev, v) })
 					}
 				}
-				done := j.every("done") && (j.Build == nil || j.Build.Target < 0 && len(j.Build.Refresh) == 0 && j.Reason == "")
+				done := j.every("done") && (j.Build == nil || j.Build.Target < 0 && len(j.Build.Refresh) == 0 && len(j.Build.Missing) == 0 && len(j.Build.Pending) == 0 && j.Reason == "")
 				for _, r := range j.Reports {
 					done = done && r.Version == len(j.Notes)
 				}

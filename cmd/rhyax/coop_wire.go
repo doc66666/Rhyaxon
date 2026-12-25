@@ -255,6 +255,11 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 	if run == nil {
 		run = b.run(j)
 	}
+	if j.Spec.Project && j.Bound && (m.Action == "poll" || m.Action == "code") {
+		if err := s.wakeProjectLocked(j, run); err != nil {
+			return coopReport{}, err
+		}
+	}
 	if !j.Paused {
 		switch m.Action {
 		case "code":
@@ -425,6 +430,9 @@ func (s *station) coopSend(ctx context.Context, j *coopJob, i int, m coopWire) (
 	if err == nil && r.Code != nil && m.Action != "stop" && m.Action != "finish" && r.State != "left" {
 		if !j.Spec.Project || r.Code.Pass < 1 {
 			return coopReport{}, c.ErrInvalid
+		}
+		if prior := j.Reports[i].Code; prior != nil && j.Bound && (r.Code.Pass < prior.Pass || r.Code.Pass == prior.Pass && r.Code.Revision < prior.Revision) {
+			return coopReport{}, c.ErrBusy
 		}
 		if _, err = s.pullCode(ctx, j.Spec.ID, j.Spec.Parties[i].Peer, j.Pins[i], r.Code.Tree); err != nil {
 			if errors.Is(err, c.ErrConflict) || errors.Is(err, c.ErrDenied) && s.coopEpoch(j.Spec.Parties[i].Peer) == j.Pins[i] {

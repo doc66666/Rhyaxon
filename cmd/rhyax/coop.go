@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
+	"github.com/doc66666/Rhyaxon/internal/checkpoint"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
@@ -84,10 +85,12 @@ type coopBook struct {
 	wg        sync.WaitGroup
 }
 type coopRun struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	gate   *coopGate
-	grants map[string]string
+	contact time.Time
+	parked  bool
+	ctx     context.Context
+	cancel  context.CancelFunc
+	gate    *coopGate
+	grants  map[string]string
 }
 type coopGate struct {
 	parent string
@@ -143,6 +146,14 @@ func (s *station) openCoop(dir string) error {
 			return c.ErrInvalid
 		}
 		for _, j := range b.state.Jobs {
+			if s.canRecoverProject(j) && (j.Spec.Origin == s.host.Node || s.resumeCommitted) {
+				if j.Spec.Origin == s.host.Node && !s.resumeCommitted {
+					j.Phase = "recovering"
+					j.Reason = "已保存工程进度。确认恢复后可能产生模型费用。"
+					j.Paused = true
+				}
+				continue
+			}
 			if !j.terminal() && (j.Phase != "invited" || j.Spec.Until <= time.Now().UnixMilli()) {
 				j.Paused = false
 				j.Updated = max(j.Updated+1, time.Now().UnixMilli())
@@ -161,6 +172,10 @@ func (s *station) openCoop(dir string) error {
 	for _, j := range b.state.Jobs {
 		if j.Phase == "invited" {
 			b.run(j)
+		} else if s.resumeCommitted && s.canRecoverProject(j) {
+			if err := s.recoverProjectLocked(j); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -192,7 +207,7 @@ func (b *coopBook) save() error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(b.dir, "collaboration.json"))
+	return checkpoint.Replace(f.Name(), filepath.Join(b.dir, "collaboration.json"))
 }
 func (b *coopBook) change(j *coopJob) error {
 	j.Updated = max(j.Updated+1, time.Now().UnixMilli())
@@ -308,6 +323,8 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 			if j.Build != nil {
 				j.Build.Root = ""
 				j.Build.Allowed = nil
+				j.Build.Active = nil
+				j.Build.Pending = nil
 			}
 		}
 		return struct {
@@ -394,6 +411,16 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 	case "coop.pause", "coop.resume":
 		if !local || j.terminal() {
 			return nil, c.ErrDenied
+		}
+		if j.Phase == "recovering" {
+			if a.Op != "coop.resume" {
+				return nil, c.ErrDenied
+			}
+			if !s.canRecoverProject(j) {
+				return nil, c.ErrDenied
+			}
+			j.Paused = false
+			return true, s.recoverProjectLocked(j)
 		}
 		j.Paused = a.Op == "coop.pause"
 		s.pauseChild(j)

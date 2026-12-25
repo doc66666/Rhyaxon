@@ -54,6 +54,8 @@ func (s *station) departLocked(j *coopJob, i int) {
 		j.Reason = ""
 	}
 	j.Build.Allowed[i] = nil
+	delete(j.Build.Pending, i)
+	delete(j.Build.Missing, i)
 	if run := s.coop.runs[j.Spec.ID]; run != nil {
 		for grant, pin := range run.grants {
 			if j.Pins[i] == pin {
@@ -98,7 +100,7 @@ func (s *station) replaceLocked(j *coopJob, old, next string) error {
 		return c.ErrDenied
 	}
 	i := slices.IndexFunc(j.Spec.Parties, func(p coopParty) bool { return p.Peer == old })
-	if i < 0 || i == j.Index || j.Reports[i].State != "left" {
+	if i < 0 || i == j.Index || !j.replaceable(i, time.Now()) {
 		return c.ErrConflict
 	}
 	pin := s.coopEpoch(next)
@@ -114,6 +116,12 @@ func (s *station) replaceLocked(j *coopJob, old, next string) error {
 	for _, m := range j.Build.Moves {
 		if strings.HasPrefix(m.From, owner+"/") {
 			return c.ErrDenied
+		}
+	}
+	if j.Reports[i].State != "left" {
+		s.departLocked(j, i)
+		if j.terminal() {
+			return c.ErrConflict
 		}
 	}
 	r := &j.Reports[i]
@@ -140,7 +148,7 @@ func (j *coopJob) settleInputs() {
 			if r.State != "done" || r.Code == nil {
 				continue
 			}
-			if w, err := j.codeWork(i); err == nil && w != nil && r.Code.InputHash == coopSum(w.Read) {
+			if w, err := j.codeWork(i); err == nil && w != nil && r.Code.sameInputs(w.Read) {
 				delete(j.Build.Refresh, i)
 			}
 		}
@@ -158,6 +166,9 @@ func validCodeReply(prev, next coopReport, w *codeWork) bool {
 	}
 	if prev.Code == nil || next.Code == nil {
 		return prev.Code == next.Code
+	}
+	if next.Code.Revision < prev.Code.Revision || (next.Code.Revision == prev.Code.Revision && !maps.Equal(next.Code.Tree, prev.Code.Tree)) {
+		return false
 	}
 	if prev.State == "done" {
 		return next.State == "done" && coopSum(prev.Code) == coopSum(next.Code) && prev.Version == next.Version

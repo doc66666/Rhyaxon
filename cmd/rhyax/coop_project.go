@@ -65,14 +65,14 @@ func (s *station) startCodeLocked(j *coopJob, run *coopRun, w *codeWork) error {
 	r.State = "running"
 	r.Version = w.Version
 	r.Reused = false
-	r.Code = &coopCode{Pass: w.Pass, Seed: w.Own, Tree: w.Own, Request: coopSum(w), InputHash: coopSum(w.Read)}
+	r.Code = &coopCode{Pass: w.Pass, Seed: w.Own, Tree: w.Own, Request: coopSum(w), InputHash: coopSum(w.Read), Names: inputNames(w.Read)}
+	j.Build.Active = coopCopy(w)
 	j.Build.Starts = append(j.Build.Starts, codeStart{Slot: j.Index, Pass: w.Pass, Version: w.Version, Request: r.Code.Request, At: time.Now().UnixMilli()})
 	j.Phase = "running"
-	snap := coopCopy(j)
 	if err := s.coop.change(j); err != nil {
 		return err
 	}
-	s.coop.spawn(func() { s.codeTurn(run.ctx, snap, w) })
+	s.launchProjectLocked(j, run, false)
 	return nil
 }
 
@@ -90,8 +90,14 @@ func (s *station) codeTurn(ctx context.Context, j *coopJob, w *codeWork) {
 		b.Lock()
 		defer b.Unlock()
 		live := b.state.Jobs[id]
-		if live.terminal() {
+		if live.terminal() || ctx.Err() != nil {
 			return
+		}
+		if errors.Is(failure, c.ErrOffline) || errors.Is(failure, c.ErrBusy) {
+			if run := b.runs[id]; run != nil && live.OriginPin != "" {
+				run.parked = true
+				return
+			}
 		}
 		r := &live.Reports[i]
 		r.State = "failed"
@@ -99,7 +105,18 @@ func (s *station) codeTurn(ctx context.Context, j *coopJob, w *codeWork) {
 		live.Reason = workspace.Redact(failure.Error())
 		_ = b.change(live)
 	}()
-	own, err := s.pullCode(ctx, id, peer, pin, w.Own)
+	var own rhyax.ProjectFiles
+	var err error
+	if w.Pass > 1 || !maps.Equal(w.Own, j.Reports[i].Code.Seed) {
+		// Existing own output was authored under the preceding turn. A private
+		// checkpoint may not have reached the origin at all. Always rehash it.
+		own, err = s.codeObjects(id, w.Own)
+		if err != nil && maps.Equal(w.Own, j.Reports[i].Code.Seed) && peer != s.host.Node {
+			own, err = s.pullCode(ctx, id, peer, pin, w.Own)
+		}
+	} else {
+		own, err = s.pullCode(ctx, id, peer, pin, w.Own)
+	}
 	if err != nil {
 		failure = err
 		return
@@ -108,6 +125,10 @@ func (s *station) codeTurn(ctx context.Context, j *coopJob, w *codeWork) {
 	if err != nil {
 		failure = err
 		return
+	}
+	used := maps.Clone(j.Reports[i].Code.Used)
+	if used == nil {
+		used = codeTree{}
 	}
 	part := spec.Parties[i]
 	p := &rhyax.ProjectTurn{Tool: projectLanguage(spec.Goal), Own: own,
@@ -119,6 +140,9 @@ func (s *station) codeTurn(ctx context.Context, j *coopJob, w *codeWork) {
 				return "", c.ErrDenied
 			}
 			f, err := s.pullCode(ctx, id, peer, pin, codeTree{name: digest})
+			if err == nil {
+				used[name] = digest
+			}
 			return f[name], err
 		},
 		Checkpoint: func(ctx context.Context, files rhyax.ProjectFiles) error {
@@ -138,6 +162,8 @@ func (s *station) codeTurn(ctx context.Context, j *coopJob, w *codeWork) {
 			}
 			updated := *r.Code
 			updated.Tree = tree
+			updated.Revision++
+			updated.Used = maps.Clone(used)
 			r.Code = &updated
 			return b.change(live)
 		},
@@ -205,6 +231,8 @@ complete:
 	}
 	code := *r.Code
 	code.Commands = p.Commands
+	code.Used = used
+	live.Build.Active = nil
 	r.Code = &code
 	r.State = "done"
 	r.Version = version
@@ -259,6 +287,19 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 		return
 	}
 	if err == nil && !check.Passed {
+		// An amendment while integration ran invalidates its repair prompt too.
+		b.Lock()
+		live := b.state.Jobs[id]
+		stale := live.Phase != "review" || len(live.Build.Moves) != len(snap.Build.Moves)
+		if !stale && len(live.Notes) != len(snap.Notes) {
+			live.Phase = "running"
+			_ = b.change(live)
+			stale = true
+		}
+		b.Unlock()
+		if stale {
+			return
+		}
 		reports := make([]any, len(snap.Reports))
 		for i, r := range snap.Reports {
 			var paths []string

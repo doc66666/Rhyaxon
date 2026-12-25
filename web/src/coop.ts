@@ -25,6 +25,7 @@ type Job = {
     Frozen: boolean
     Moves?: { Slot: number; From: string; To: string; Files: number }[]
     Refresh?: Record<number, boolean>
+    Missing?: Record<number, number>
   }
   Spec: {
     Project: boolean
@@ -74,6 +75,7 @@ const labels: Record<string, string> = {
 }
 const mode = (j: Job) => (j.Spec.Mode === "simple" ? "直接委托" : j.Spec.Project ? "联合工程" : "联合计划")
 const state = (j: Job) => {
+  if (j.Phase === "recovering") return "待恢复"
   if (j.Paused && !terminal(j)) return "已暂停"
   if (j.Spec.Project && j.Phase === "running" && j.Reports.some((r) => r.State === "left"))
     return "待选接手方"
@@ -114,17 +116,20 @@ function showJob(j: Job) {
   const owner = j.Spec.Origin === data?.Self
   const vacancies =
     owner && j.Spec.Project && j.Phase === "running"
-      ? j.Spec.Parties.filter((_, i) => j.Reports[i].State === "left")
+      ? j.Spec.Parties.filter(
+          (_, i) => j.Reports[i].State === "left" || (j.Build?.Missing?.[i] ?? Infinity) <= Date.now(),
+        )
       : []
-  const main = JSON.stringify([j, vacancies.length ? data?.Peers : null])
+  const main = JSON.stringify([j, vacancies, vacancies.length ? data?.Peers : null])
   if (main === signature) return
   signature = main
   const meta = `<small>${mode(j)}　/　第 ${j.Spec.Round} 轮　/　${state(j)}</small><h2>${esc(j.Spec.Goal)}</h2><small>发起方　${esc(who(j.Spec.Origin))} · ${when(j.Updated)}</small>`
   const rows = j.Spec.Parties.map((p, i) => {
     const r = j.Reports[i]
     const moves = j.Build?.Moves?.filter((m) => m.Slot === i) ?? []
+    const missing = j.Build?.Missing?.[i]
     const deps = p.Depends?.map((d) => who(j.Spec.Parties[d].Peer)).join("、")
-    return `<div class="co-step"><header><strong>${i + 1}　${esc(who(p.Peer))}</strong><small>${r.Reused ? "已继承 · " : ""}${labels[r.State] || "待确认"}</small></header>
+    return `<div class="co-step"><header><strong>${i + 1}　${esc(who(p.Peer))}</strong><small>${r.Reused ? "已继承 · " : ""}${missing ? "连接中断" : labels[r.State] || "待确认"}</small></header>
    <p>${esc(p.Role || "等待分工")}</p>
   ${moves.map((m) => `<small>${esc(who(m.From))} → ${esc(who(m.To))} · 保留 ${m.Files} 个文件</small><br>`).join("")}
   ${j.Build?.Refresh?.[i] ? `<small class="co-warn">等待上游确认最新文件</small><br>` : ""}${deps ? `<small>上游　${esc(deps)}</small>` : ""}
@@ -174,7 +179,7 @@ function showJob(j: Job) {
       ? terminal(j)
         ? btn("reselect", j.Phase === "hung" ? "重新选择协作者" : "引用并继续") +
           (j.Phase === "hung" ? btn("stop", "完全终止") : "")
-        : `<div id="coSlots"></div><textarea id="coNote" rows="2" placeholder="补充需求，发送给本轮参与者"></textarea>${btn("add", "追加需求")}${j.Paused ? btn("resume", "继续") : btn("pause", "暂停")}${btn("stop", "终止")}`
+        : `<div id="coSlots"></div><textarea id="coNote" rows="2" placeholder="补充需求，发送给本轮参与者"></textarea>${btn("add", "追加需求")}${j.Paused ? btn("resume", j.Phase === "recovering" ? "恢复工程" : "继续") : btn("pause", "暂停")}${btn("stop", "终止")}`
       : terminal(j)
         ? ""
         : j.Phase === "invited"
@@ -191,7 +196,9 @@ function showJob(j: Job) {
   const choices = (data?.Peers || []).filter((p) => !used.has(p.Owner))
   const fragment = vacancies
     .map(
-      (p) => `<div class="co-person"><label>${esc(who(p.Peer))} 已退出 · 独立分支可继续
+      (
+        p,
+      ) => `<div class="co-person"><label>${esc(who(p.Peer))} ${j.Reports[j.Spec.Parties.indexOf(p)].State === "left" ? "已退出" : "持续失联，换人将收回原权限"} · 独立分支可继续
   <select aria-label="选择接手方"><option value="">${choices.length ? "选择接手方…" : "暂无其他联系人"}</option>${choices.map((c) => `<option value="${esc(c.Peer)}">${esc(c.Peer)}</option>`).join("")}</select></label>${btn("replace", "邀请接手", p.Peer)}</div>`,
     )
     .join("")

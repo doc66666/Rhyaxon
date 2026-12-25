@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1016,13 +1017,44 @@ func (m *ChatModel) submitModel(ctx context.Context, payload map[string]any, str
 		if !recoverNetwork || !errors.Is(err, errModelOffline) || attempt >= len(delays) {
 			return out, err
 		}
-		if err = wait(ctx, delays[attempt]); err != nil {
+		delay := delays[attempt]
+		var limited *modelRetry
+		if errors.As(err, &limited) {
+			// Do not shorten the service's requested wait or exceed the
+			// existing longest reconnect interval.
+			if limited.after > delays[len(delays)-1] {
+				return out, err
+			}
+			delay = max(delay, limited.after)
+		}
+		if err = wait(ctx, delay); err != nil {
 			return zero, err
 		}
 		if usage != nil {
 			usage.Retries++
 		}
 	}
+}
+
+type modelRetry struct {
+	status int
+	after  time.Duration
+}
+
+func (e *modelRetry) Error() string {
+	return fmt.Sprintf("模型服务暂时不可用 HTTP %d，请稍后重试", e.status)
+}
+func (e *modelRetry) Unwrap() error { return errModelOffline }
+func providerWait(h string, now time.Time) (time.Duration, bool) {
+	h = strings.TrimSpace(h)
+	if n, err := strconv.ParseUint(h, 10, 32); err == nil {
+		return time.Duration(n) * time.Second, true
+	}
+	when, err := http.ParseTime(h)
+	if err != nil {
+		return 0, false
+	}
+	return max(0, when.Sub(now)), true
 }
 
 func (m *ChatModel) sendModel(ctx context.Context, name string, b []byte, stream func(string), usage *Usage) (wireMessage, error) {
@@ -1095,7 +1127,16 @@ func (m *ChatModel) sendModel(ctx context.Context, name string, b []byte, stream
 			if (res.StatusCode == 400 || res.StatusCode == 422) && m.contextLimitResponse(bytes.NewReader(raw), name) {
 				return zero, errContextLimit
 			}
-		case 408, 502, 503, 504:
+			if res.StatusCode == http.StatusTooManyRequests {
+				// A quota failure is not a short-lived rate limit.
+				if delay, ok := providerWait(res.Header.Get("Retry-After"), time.Now()); ok && !bytes.Contains(bytes.ToLower(raw), []byte("insufficient_quota")) {
+					return zero, &modelRetry{res.StatusCode, delay}
+				}
+			}
+		case 408, 500, 502, 503, 504:
+			if delay, ok := providerWait(res.Header.Get("Retry-After"), time.Now()); ok {
+				return zero, &modelRetry{res.StatusCode, delay}
+			}
 			if res.Header.Get("Retry-After") == "" {
 				return zero, errModelOffline
 			}

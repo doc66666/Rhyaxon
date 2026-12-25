@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/checkpoint"
 )
 
 const (
@@ -289,18 +289,5 @@ func save(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	// On Windows even a short-lived reader without FILE_SHARE_DELETE can
-	// prevent replacing the checkpoint. Retry the same synced file only.
-	// Never unlink the last good checkpoint or replay the worker operation.
-	err = os.Rename(f.Name(), path)
-	if runtime.GOOS == "windows" {
-		for _, delay := range []time.Duration{5, 10, 20, 40, 80, 120} {
-			if !errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.Errno(32)) && !errors.Is(err, syscall.Errno(33)) {
-				break
-			}
-			time.Sleep(delay * time.Millisecond)
-			err = os.Rename(f.Name(), path)
-		}
-	}
-	return err
+	return checkpoint.Replace(f.Name(), path)
 }
