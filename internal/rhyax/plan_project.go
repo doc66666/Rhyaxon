@@ -19,11 +19,14 @@ import (
 type ProjectFiles = workspace.ProjectFiles
 
 type ProjectTurn struct {
-	Tool     string
-	ReadTask func(context.Context) (string, error)
-	goal     string
-	Own      ProjectFiles
-	Load     func(context.Context) (ProjectFiles, error)
+	// Checkpoint is called after validation, before acknowledging a tool write.
+	// The receiver borrows a snapshot and must not retain the mutable map.
+	Checkpoint func(context.Context, ProjectFiles) error
+	Tool       string
+	ReadTask   func(context.Context) (string, error)
+	goal       string
+	Own        ProjectFiles
+	Load       func(context.Context) (ProjectFiles, error)
 	// Upstream entries without loaded content reserve the path for its owner.
 	Fetch      func(context.Context, string) (string, error)
 	loaded     map[string]bool
@@ -192,12 +195,26 @@ func (p *ProjectTurn) invoke(ctx context.Context, call functionCall) (string, er
 		if err := all.Validate(); err != nil {
 			return "", err
 		}
+		if p.Checkpoint != nil {
+			next := maps.Clone(p.Own)
+			next[name] = text
+			if err := p.Checkpoint(ctx, next); err != nil {
+				return "", err
+			}
+		}
 		p.changed()
 		p.Own[name] = text
 		return fmt.Sprintf("已保存 %s，%d 字节", name, len(text)), nil
 	case "remove_file":
 		if _, ok := p.Own[name]; !ok {
 			return "", errors.New("只能移除当前步骤自己生成的文件")
+		}
+		if p.Checkpoint != nil {
+			next := maps.Clone(p.Own)
+			delete(next, name)
+			if err := p.Checkpoint(ctx, next); err != nil {
+				return "", err
+			}
 		}
 		p.changed()
 		delete(p.Own, name)

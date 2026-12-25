@@ -103,7 +103,21 @@ func (s *station) driveCoop(id string, run *coopRun) {
 						}
 					}
 				case "running":
-					if input, ok := snap.depends(i); ok && rp.State == "bound" {
+					if snap.Spec.Project {
+						work, err := snap.codeWork(i)
+						b.Lock()
+						if err != nil {
+							s.hangLocked(j, err.Error())
+							b.Unlock()
+							return
+						}
+						if work != nil && !j.terminal() && !j.Paused {
+							m.Action = "code"
+							m.Work = work
+							j.Build.Allowed[i] = work.allowed()
+						}
+						b.Unlock()
+					} else if input, ok := snap.depends(i); ok && rp.State == "bound" {
 						m.Action = "run"
 						m.Inputs = input
 					}
@@ -111,7 +125,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			}
 			// Keep the old revision valid until refreshed upstream inputs are
 			// ready. Never let a dependent certify an edit against stale data.
-			if !m.SameNotes && len(part.Depends) > 0 && (rp.State == "running" || rp.State == "done") {
+			if !snap.Spec.Project && !m.SameNotes && len(part.Depends) > 0 && (rp.State == "running" || rp.State == "done") {
 				if updated, ready := snap.depends(i); ready && !snap.Paused {
 					m.Action = "revise"
 					m.Inputs = updated
@@ -144,7 +158,16 @@ func (s *station) driveCoop(id string, run *coopRun) {
 				knownNotes[i] = len(snap.Notes)
 			}
 			offered[i] = true
+			if m.Work != nil && next.Code != nil && next.Code.Pass >= m.Work.Pass && j.Build.Target == i {
+				j.Build.Target = -1
+				j.Build.Repair = ""
+			}
 			if next.State == "left" || next.State == "failed" {
+				// An exit can overtake the last transfer. Only the previously
+				// verified tree is safe to hand off to the replacement.
+				if next.State == "left" && j.Spec.Project {
+					next.Code = j.Reports[i].Code
+				}
 				j.Reports[i] = next
 				s.hangLocked(j, part.Peer+" 已退出或受阻 "+next.Reason)
 				b.Unlock()
@@ -156,7 +179,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 					j.Reports[i].State = next.State
 					_ = b.change(j)
 				}
-			} else if !rp.Reused || next.State == "done" {
+			} else if !rp.Reused || next.State == "done" || snap.Phase == "running" {
 				if coopSum(j.Reports[i]) != coopSum(next) {
 					j.Reports[i] = next
 					_ = b.change(j)
@@ -205,7 +228,21 @@ func (s *station) driveCoop(id string, run *coopRun) {
 					j.Bound = true
 				}
 			case "running":
-				if j.Index >= 0 {
+				if j.Spec.Project {
+					work, err := j.codeWork(j.Index)
+					if err == nil && work != nil {
+						err = s.startCodeLocked(j, run, work)
+						if j.Build.Target == j.Index {
+							j.Build.Target = -1
+							j.Build.Repair = ""
+						}
+					}
+					if err != nil {
+						s.hangLocked(j, err.Error())
+						b.Unlock()
+						return
+					}
+				} else if j.Index >= 0 {
 					r := &j.Reports[j.Index]
 					if input, ok := j.depends(j.Index); ok && r.State == "bound" {
 						r.Version = len(j.Notes)
@@ -218,7 +255,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 						b.spawn(func() { s.coopAmend(ctx, id, prev, v) })
 					}
 				}
-				done := j.every("done")
+				done := j.every("done") && (j.Build == nil || j.Build.Target < 0)
 				for _, r := range j.Reports {
 					done = done && r.Version == len(j.Notes)
 				}
@@ -268,6 +305,10 @@ func (j *coopJob) every(states ...string) bool {
 	return true
 }
 func (s *station) coopFinish(ctx context.Context, snap *coopJob) {
+	if snap.Spec.Project {
+		s.checkCode(ctx, snap)
+		return
+	}
 	answer := snap.Reports[0].Text
 	var err error
 	if snap.Spec.Mode == "joint" {

@@ -265,6 +265,19 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 			_ = b.change(j)
 		}
 	}()
+	if spec.Project {
+		if failure = probeLanguage(ctx, projectLanguage(spec.Goal)); failure != nil {
+			return
+		}
+		b.Lock()
+		defer b.Unlock()
+		if ctx.Err() == nil && !j.terminal() {
+			j.Reports[idx].Graph = []coopStep{{Name: "工程开发与自测"}}
+			j.Reports[idx].State = "ready"
+			_ = b.change(j)
+		}
+		return
+	}
 	ids := s.internalPeers(ctx, simple)
 	var child string
 	launch := func(goal string, g *coopGate) error {

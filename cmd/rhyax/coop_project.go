@@ -1,0 +1,369 @@
+package main
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
+	"github.com/doc66666/Rhyaxon/internal/workspace"
+)
+
+func (w *codeWork) allowed() codeTree {
+	out := codeTree{}
+	maps.Copy(out, w.Read)
+	maps.Copy(out, w.Own)
+	return out
+}
+
+// One numbered turn per branch. Lost responses retry the same turn, never
+// start a second writer. Only a manager-owned project lane can run code.
+func (s *station) startCodeLocked(j *coopJob, run *coopRun, w *codeWork) error {
+	if !j.Spec.Project || !j.Bound || w == nil || w.Pass < 1 || w.Version != len(j.Notes) || !cleanCoop(w.Feedback, 8192) {
+		return c.ErrInvalid
+	}
+	r := &j.Reports[j.Index]
+	last := 0
+	if r.Code != nil {
+		last = r.Code.Pass
+	}
+	if w.Pass == last {
+		return nil
+	}
+	if w.Pass != last+1 || (r.State != "bound" && r.State != "done") {
+		return c.ErrConflict
+	}
+	if last > 0 && !maps.Equal(w.Own, r.Code.Tree) {
+		return c.ErrDenied
+	}
+	for d, input := range w.Inputs {
+		if !slices.Contains(j.Spec.Parties[j.Index].Depends, d) || !cleanCoop(input, 4096) {
+			return c.ErrInvalid
+		}
+	}
+	files := w.allowed()
+	if len(files) != len(w.Own)+len(w.Read) {
+		return c.ErrConflict
+	}
+	if _, err := files.directory(); err != nil {
+		return c.ErrInvalid
+	}
+	r.State = "running"
+	r.Version = w.Version
+	r.Reused = false
+	r.Code = &coopCode{Pass: w.Pass, Seed: w.Own, Tree: w.Own}
+	j.Phase = "running"
+	snap := coopCopy(j)
+	if err := s.coop.change(j); err != nil {
+		return err
+	}
+	s.coop.spawn(func() { s.codeTurn(run.ctx, snap, w) })
+	return nil
+}
+
+func (s *station) codeTurn(ctx context.Context, j *coopJob, w *codeWork) {
+	b := &s.coop
+	id, i := j.Spec.ID, j.Index
+	spec := j.Spec
+	peer := spec.Origin
+	pin := j.OriginPin
+	var failure error
+	defer func() {
+		if failure == nil || ctx.Err() != nil {
+			return
+		}
+		b.Lock()
+		defer b.Unlock()
+		live := b.state.Jobs[id]
+		if live.terminal() {
+			return
+		}
+		r := &live.Reports[i]
+		r.State = "failed"
+		r.Reason = "工程分支未完成"
+		live.Reason = workspace.Redact(failure.Error())
+		_ = b.change(live)
+	}()
+	own, err := s.pullCode(ctx, id, peer, pin, w.Own)
+	if err != nil {
+		failure = err
+		return
+	}
+	directory, err := w.Read.directory()
+	if err != nil {
+		failure = err
+		return
+	}
+	part := spec.Parties[i]
+	p := &rhyax.ProjectTurn{Tool: projectLanguage(spec.Goal), Own: own,
+		Load:     func(context.Context) (rhyax.ProjectFiles, error) { return directory, nil },
+		ReadTask: func(context.Context) (string, error) { return spec.Goal, nil },
+		Fetch: func(ctx context.Context, name string) (string, error) {
+			digest, ok := w.Read[name]
+			if !ok {
+				return "", c.ErrDenied
+			}
+			f, err := s.pullCode(ctx, id, peer, pin, codeTree{name: digest})
+			return f[name], err
+		},
+		Checkpoint: func(ctx context.Context, files rhyax.ProjectFiles) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			tree, err := s.storeCode(id, files)
+			if err != nil {
+				return err
+			}
+			b.Lock()
+			defer b.Unlock()
+			live := b.state.Jobs[id]
+			r := &live.Reports[i]
+			if ctx.Err() != nil || live.terminal() || r.State != "running" || r.Code.Pass != w.Pass {
+				return c.ErrConflict
+			}
+			updated := *r.Code
+			updated.Tree = tree
+			r.Code = &updated
+			return b.change(live)
+		},
+	}
+	body := map[string]any{"instruction": part.Role, "goal": spec.Goal, "contract": spec.Contract, "files": directory.Names(), "writable": own.Names(), "changes": j.Notes}
+	if len(w.Inputs) > 0 {
+		body["inputs"] = w.Inputs
+	}
+	if w.Feedback != "" {
+		body["feedback"] = w.Feedback
+	}
+	if len(own) > 0 {
+		body["previous"] = "writable 是已有成果，从当前文件继续。"
+	}
+	raw, _ := json.Marshal(body)
+	lane := s.engine.NewPlanLane()
+	defer lane.Close()
+	ch, err := lane.StartProject(ctx, projectPrompt(developerPolicy, p.Tool), string(raw), p)
+	if err != nil {
+		failure = err
+		return
+	}
+	version := w.Version
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	var result rhyax.PlanReply
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case result = <-ch:
+			goto complete
+		case <-tick.C:
+			// A dependent must wait for revised file digests, whereas a source
+			// can absorb the amendment in the current transcript immediately.
+			if len(part.Depends) > 0 {
+				continue
+			}
+			b.Lock()
+			live := b.state.Jobs[id]
+			var note string
+			if !live.Paused && len(live.Notes) > version {
+				note = live.Notes[version]
+			}
+			b.Unlock()
+			if note != "" && lane.Guide(note) == nil {
+				version++
+			}
+		}
+	}
+complete:
+	if result.Err != nil {
+		failure = result.Err
+		return
+	}
+	b.Lock()
+	defer b.Unlock()
+	live := b.state.Jobs[id]
+	if ctx.Err() != nil || live.terminal() {
+		return
+	}
+	r := &live.Reports[i]
+	if r.Code.Pass != w.Pass {
+		return
+	}
+	code := *r.Code
+	code.Commands = p.Commands
+	r.Code = &code
+	r.State = "done"
+	r.Version = version
+	r.Text = clipReport(workspace.Redact(result.Text))
+	if r.Text == "" {
+		r.Text = fmt.Sprintf("提交 %d 个文件", len(code.Tree))
+	}
+	_ = b.change(live)
+}
+
+func (s *station) assembleCode(j *coopJob) (rhyax.ProjectFiles, error) {
+	all := rhyax.ProjectFiles{}
+	for i, r := range j.Reports {
+		if r.Code == nil || len(r.Code.Tree) == 0 {
+			return nil, fmt.Errorf("分支 %d 尚无文件。%s", i, r.Text)
+		}
+		f, err := s.codeObjects(j.Spec.ID, r.Code.Tree)
+		if err != nil {
+			return nil, err
+		}
+		if err = all.Merge(f); err != nil {
+			return nil, fmt.Errorf("分支 %d 合并失败 %w", i, err)
+		}
+	}
+	return all, nil
+}
+
+func (s *station) checkCode(ctx context.Context, snap *coopJob) {
+	id := snap.Spec.ID
+	b := &s.coop
+	files, err := s.assembleCode(snap)
+	cmd := workspace.ProjectTest(projectLanguage(snap.Spec.Goal))
+	check := workspace.ProjectCheck{}
+	var log string
+	if err == nil {
+		out, exit, e := files.Run(ctx, cmd)
+		check = workspace.AssessProject(cmd, out, exit, e)
+		log = fmt.Sprintf("%s · exit %d · %s", cmd, exit, check.Brief)
+		if e != nil && !errors.Is(e, workspace.ErrProjectTimeout) {
+			err = e
+		}
+	} else {
+		log = workspace.Redact(err.Error())
+		check.Brief = log
+		err = nil
+	}
+	var fix struct {
+		Index    *int
+		Feedback string
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if err == nil && !check.Passed {
+		reports := make([]any, len(snap.Reports))
+		for i, r := range snap.Reports {
+			var paths []string
+			if r.Code != nil {
+				for name := range r.Code.Tree {
+					paths = append(paths, name)
+				}
+			}
+			slices.Sort(paths)
+			reports[i] = map[string]any{"index": i, "role": snap.Spec.Parties[i].Role, "files": paths, "report": r.Text}
+		}
+		raw, e := s.coopAsk(ctx, "navigator", `据集成结果选一个负责修正的分支。返回 JSON {"index":从0开始的分支号,"feedback":"具体差异和修正方向"}。`, map[string]any{
+			"goal": snap.Spec.Goal, "changes": snap.Notes, "contract": snap.Spec.Contract, "results": reports, "failure": check.Brief, "history": snap.Build.Checks,
+		})
+		if e != nil {
+			err = e
+		} else if json.Unmarshal([]byte(raw), &fix) != nil || fix.Index == nil || *fix.Index < 0 || *fix.Index >= len(reports) || fix.Feedback == "" || !cleanCoop(fix.Feedback, 4096) {
+			err = errors.New("无法确定工程返工分支")
+		}
+	}
+	for {
+		b.Lock()
+		j := b.state.Jobs[id]
+		if ctx.Err() != nil || j.terminal() {
+			b.Unlock()
+			return
+		}
+		if !j.Paused {
+			break
+		}
+		b.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	defer b.Unlock()
+	j := b.state.Jobs[id]
+	if len(j.Notes) != len(snap.Notes) {
+		j.Phase = "running"
+		_ = b.change(j)
+		return
+	}
+	j.Build.Checks = append(j.Build.Checks, log)
+	if err != nil {
+		s.hangLocked(j, workspace.Redact(err.Error()))
+		return
+	}
+	if !check.Passed {
+		target := *fix.Index
+		prev := j.Reports[target].Code
+		if prev != nil && prev.Pass > 1 && maps.Equal(prev.Seed, prev.Tree) && len(j.Build.Checks) > 1 && j.Build.Checks[len(j.Build.Checks)-2] == log {
+			s.hangLocked(j, "返工后文件和失败结果均未变化，已保留工程进度")
+			return
+		}
+		j.Build.Target = target
+		j.Build.Repair = fix.Feedback + "\n" + check.Brief
+		j.Phase = "running"
+		_ = b.change(j)
+		return
+	}
+	// Accept the exact tree that was tested. No file from a child can choose
+	// an absolute target or replace an existing workspace directory.
+	folder, e := s.engine.DeliverProject(id, j.Build.Root, files)
+	if e != nil {
+		s.hangLocked(j, e.Error())
+		return
+	}
+	j.Build.Folder = folder
+	j.Answer = fmt.Sprintf("已交付 %d 个文件至工作区 %s。\n%s", len(files), folder, log)
+	for i, r := range j.Reports {
+		j.Answer += "\n\n" + strings.Split(j.Spec.Parties[i].Peer, "/")[0] + " · " + r.Text
+	}
+	j.Phase = "done"
+	s.coopDeliverLocked(j)
+	if err := s.codeArchive(j, files); err != nil {
+		j.Reason = "工程已保存，压缩包生成失败"
+	}
+	_ = b.change(j)
+}
+func (s *station) codeArchive(j *coopJob, f rhyax.ProjectFiles) error {
+	name := "project.zip"
+	file, err := os.OpenFile(filepath.Join(s.coop.dir, "deliveries", j.Spec.ID, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	h := sha256.New()
+	zw := zip.NewWriter(io.MultiWriter(file, h))
+	for _, name := range f.Names() {
+		w, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		if _, err = io.WriteString(w, f[name]); err != nil {
+			return err
+		}
+	}
+	if err = zw.Close(); err != nil {
+		return err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if err = file.Close(); err != nil {
+		return err
+	}
+	j.Files = append(j.Files, coopFile{name, fmt.Sprintf("%x", h.Sum(nil)), int(info.Size())})
+	return nil
+}

@@ -23,14 +23,16 @@ import (
 // names, approvals and work handles never appear in an invitation.
 type coopProfile struct{ Name, Manual, Summary string }
 type coopRule struct {
-	Peer, Epoch   string
-	Simple, Joint bool
+	Peer, Epoch            string
+	Simple, Joint, Project bool
 }
 type coopParty struct {
 	Peer, Role, Preference string
 	Depends                []int
 }
 type coopSpec struct {
+	Project                bool
+	Contract               string `json:",omitempty"`
 	ID, Origin, Mode, Goal string
 	Round                  int
 	Parties                []coopParty
@@ -41,12 +43,14 @@ type coopStep struct {
 	Needs []int
 }
 type coopReport struct {
+	Code                *coopCode `json:",omitempty"`
 	State, Text, Reason string
 	Graph               []coopStep
 	Version             int
 	Reused              bool
 }
 type coopJob struct {
+	Build                           *coopBuild `json:",omitempty"`
 	Spec                            coopSpec
 	Phase, Reason, Answer, Previous string
 	Notes                           []string
@@ -83,6 +87,7 @@ type coopRun struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	gate   *coopGate
+	grants map[string]string
 }
 type coopGate struct {
 	parent string
@@ -90,6 +95,7 @@ type coopGate struct {
 	start  chan string
 }
 type coopCommand struct {
+	Project                    bool
 	Mode, Goal, Text, Previous string
 	Parties                    []coopParty
 	Auto                       []coopRule
@@ -97,6 +103,8 @@ type coopCommand struct {
 	Inherit                    bool
 }
 type coopWire struct {
+	Want          codeTree  `json:",omitempty"`
+	Work          *codeWork `json:",omitempty"`
 	ID, Action    string
 	Previous      string       `json:",omitempty"`
 	Known         string       `json:",omitempty"`
@@ -296,6 +304,10 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 			j.Pins = nil
 			j.OriginPin = ""
 			j.Inputs = nil
+			if j.Build != nil {
+				j.Build.Root = ""
+				j.Build.Allowed = nil
+			}
 		}
 		return struct {
 			Key, Self string
@@ -402,7 +414,7 @@ func (s *station) pauseChild(j *coopJob) {
 	}
 }
 func (s *station) startCoop(q coopCommand) (string, error) {
-	if q.Mode != "joint" && q.Mode != "simple" || len(q.Parties) < 1 || len(q.Parties) > 12 || strings.TrimSpace(q.Goal) == "" || !cleanCoop(q.Goal, 8000) {
+	if q.Project && q.Mode != "joint" || q.Mode != "joint" && q.Mode != "simple" || len(q.Parties) < 1 || len(q.Parties) > 12 || strings.TrimSpace(q.Goal) == "" || !cleanCoop(q.Goal, 8000) {
 		return "", c.ErrInvalid
 	}
 	self := s.host.Node
@@ -415,8 +427,15 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 	if q.Mode == "joint" && len(q.Parties) < 2 {
 		return "", c.ErrInvalid
 	}
-	spec := coopSpec{ID: "C-" + rand.Text(), Origin: self, Mode: q.Mode, Goal: q.Goal, Round: 1, Parties: q.Parties, Until: time.Now().Add(24 * time.Hour).UnixMilli()}
+	spec := coopSpec{Project: q.Project, ID: "C-" + rand.Text(), Origin: self, Mode: q.Mode, Goal: q.Goal, Round: 1, Parties: q.Parties, Until: time.Now().Add(24 * time.Hour).UnixMilli()}
 	j := &coopJob{Spec: spec, Index: -1, Phase: "draft", Reports: make([]coopReport, len(q.Parties))}
+	if q.Project {
+		j.Build = newCoopBuild(len(q.Parties))
+		j.Build.Root = s.engine.PlanRoot()
+		if j.Build.Root == "" {
+			return "", errors.New("请先设置工程工作区")
+		}
+	}
 	owners := map[string]bool{}
 	for i, p := range q.Parties {
 		owner, _, _ := strings.Cut(p.Peer, "/")
@@ -436,14 +455,18 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 	defer b.Unlock()
 	if q.Previous != "" {
 		prev := b.state.Jobs[q.Previous]
-		if prev == nil || prev.Spec.Origin != self || !prev.terminal() || prev.Spec.Mode != q.Mode {
+		if prev == nil || prev.Spec.Origin != self || !prev.terminal() || prev.Spec.Mode != q.Mode || prev.Spec.Project != q.Project {
 			return "", c.ErrDenied
 		}
 		j.Previous = prev.Spec.ID
 		j.Spec.Round = prev.Spec.Round + 1
 		if q.Inherit {
 			j.Notes = slices.Clone(prev.Notes)
-			if q.Mode == "joint" && prev.Spec.Goal == q.Goal {
+			if q.Project {
+				if err := s.inheritCode(j, prev); err != nil {
+					return "", err
+				}
+			} else if q.Mode == "joint" && prev.Spec.Goal == q.Goal {
 				for i, p := range q.Parties {
 					for k, old := range prev.Spec.Parties {
 						rp := prev.Reports[k]
@@ -455,7 +478,7 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 					}
 				}
 			}
-			if prev.Answer != "" {
+			if !q.Project && prev.Answer != "" {
 				j.Inputs = []string{prev.Answer}
 			}
 		}

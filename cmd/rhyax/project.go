@@ -50,14 +50,21 @@ func (s *station) allowProject(ctx context.Context, peer string, tags []string) 
 }
 
 func (s *station) shareSource(ctx context.Context, peer string, files rhyax.ProjectFiles) (bridge.Share, error) {
-	if err := files.Validate(); err != nil {
+	raw, err := encodeProjectSource(files)
+	if err != nil {
 		return bridge.Share{}, err
+	}
+	return s.host.ShareProject(ctx, peer, raw)
+}
+func encodeProjectSource(files rhyax.ProjectFiles) ([]byte, error) {
+	if err := files.Validate(); err != nil {
+		return nil, err
 	}
 	raw, err := json.Marshal(files)
 	if err != nil || len(raw) > workspace.MaxBundle || len(files) == 0 {
-		return bridge.Share{}, errSource
+		return nil, errSource
 	}
-	return s.host.ShareProject(ctx, peer, raw)
+	return raw, nil
 }
 
 func (s *station) receiveSource(ctx context.Context, node string, share *bridge.Share) (rhyax.ProjectFiles, error) {

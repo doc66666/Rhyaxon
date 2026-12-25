@@ -33,6 +33,21 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 	if decodeLocal(r.Arguments, &m) != nil || !validCoopID.MatchString(m.ID) {
 		return nil, c.ErrInvalid
 	}
+	if r.Capability == "collab.bundle" {
+		return s.codeOffer(ctx, p.Node, pin, m)
+	}
+	if r.Capability == "collab.received" {
+		b.Lock()
+		run := b.runs[m.ID]
+		if run == nil || run.grants[m.Action] != pin {
+			b.Unlock()
+			return nil, c.ErrDenied
+		}
+		delete(run.grants, m.Action)
+		b.Unlock()
+		s.host.Revoke(m.Action)
+		return true, nil
+	}
 	b.Lock()
 	defer b.Unlock()
 	j := b.state.Jobs[m.ID]
@@ -86,11 +101,14 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 		}
 		state := "invited"
 		if slices.ContainsFunc(b.state.Auto, func(a coopRule) bool {
-			return a.Peer == p.Node && a.Epoch == pin && (spec.Mode == "simple" && a.Simple || spec.Mode == "joint" && a.Joint)
+			return a.Peer == p.Node && a.Epoch == pin && (spec.Mode == "simple" && a.Simple || spec.Mode == "joint" && (!spec.Project && a.Joint || spec.Project && a.Project))
 		}) {
 			state = "accepted"
 		}
 		j = &coopJob{Spec: *spec, Notes: m.Notes, Index: i, Phase: state, OriginPin: pin, Reports: make([]coopReport, len(spec.Parties))}
+		if spec.Project {
+			j.Build = newCoopBuild(len(spec.Parties))
+		}
 		j.Reports[i].State = state
 		b.state.Jobs[m.ID] = j
 		if err := b.change(j); err != nil {
@@ -117,7 +135,7 @@ func validSpec(t coopSpec) bool {
 	if t.Round < 1 || t.Until <= now.UnixMilli() || t.Until > now.Add(25*time.Hour).UnixMilli() || t.Goal == "" || !cleanCoop(t.Goal, 8000) || len(t.Parties) < 1 || len(t.Parties) > 13 {
 		return false
 	}
-	if t.Mode != "simple" && t.Mode != "joint" || t.Mode == "simple" && len(t.Parties) != 1 {
+	if t.Project && t.Mode != "joint" || !cleanCoop(t.Contract, 8192) || t.Mode != "simple" && t.Mode != "joint" || t.Mode == "simple" && len(t.Parties) != 1 {
 		return false
 	}
 	owners := map[string]bool{}
@@ -200,6 +218,9 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 			return coopReport{}, c.ErrInvalid
 		}
 	}
+	if j.Spec.Project && (m.Action == "run" || m.Action == "revise") || !j.Spec.Project && m.Action == "code" {
+		return coopReport{}, c.ErrDenied
+	}
 	if m.Action == "run" || m.Action == "revise" {
 		n := len(j.Spec.Parties[j.Index].Depends)
 		if len(m.Inputs) < n || len(m.Inputs) > n+1 {
@@ -233,13 +254,18 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 	}
 	if !j.Paused {
 		switch m.Action {
+		case "code":
+			if err := s.startCodeLocked(j, run, m.Work); err != nil {
+				return coopReport{}, err
+			}
+			changed = true
 		case "reuse":
 			if r.State == "accepted" {
 				// Never let the requesting peer author a result in our name.
 				// Recover only our own already delivered, versioned source.
 				prev := b.state.Jobs[m.Previous]
 				if prev == nil || prev.Index < 0 || prev.OriginPin != j.OriginPin || prev.Spec.Origin != j.Spec.Origin ||
-					j.Spec.Mode != "joint" || prev.Spec.Mode != "joint" || prev.Spec.Round+1 != j.Spec.Round || prev.Spec.Goal != j.Spec.Goal ||
+					j.Spec.Mode != "joint" || prev.Spec.Mode != "joint" || prev.Spec.Round+1 != j.Spec.Round || prev.Spec.Goal != j.Spec.Goal || prev.Spec.Project != j.Spec.Project || j.Spec.Contract != prev.Spec.Contract ||
 					len(prev.Notes) > len(j.Notes) || !slices.Equal(prev.Notes, j.Notes[:len(prev.Notes)]) {
 					return coopReport{}, c.ErrDenied
 				}
@@ -311,7 +337,7 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 		default:
 			return coopReport{}, c.ErrInvalid
 		}
-		if r.State == "done" && r.Version < len(j.Notes) {
+		if !j.Spec.Project && r.State == "done" && r.Version < len(j.Notes) {
 			changed = true
 			r.State = "running"
 			old, version := r.Text, r.Version
@@ -388,6 +414,22 @@ func (s *station) coopSend(ctx context.Context, j *coopJob, i int, m coopWire) (
 		r.State == "done" && (r.Text == "" || len(r.Graph) == 0) || !cleanCoop(r.Text, 32<<10) || len(r.Reason) > 256 || len(r.Graph) > 0 && !validCoopGraph(r.Graph)) {
 		err = c.ErrInvalid
 	}
+	if err == nil && j.Spec.Project && (r.State == "done" || r.State == "running") && r.Code == nil {
+		return coopReport{}, c.ErrInvalid
+	}
+	if err == nil && r.Code != nil && m.Action != "stop" && m.Action != "finish" && r.State != "left" {
+		if !j.Spec.Project || r.Code.Pass < 1 {
+			return coopReport{}, c.ErrInvalid
+		}
+		if _, err = s.pullCode(ctx, j.Spec.ID, j.Spec.Parties[i].Peer, j.Pins[i], r.Code.Tree); err != nil {
+			if errors.Is(err, c.ErrConflict) {
+				err = c.ErrBusy
+			} // a newer write won the race
+			if errors.Is(err, errSource) {
+				err = c.ErrInvalid
+			}
+		}
+	}
 	return r, err
 }
 func (s *station) coopPropose(ctx context.Context, j *coopJob) error {
@@ -411,19 +453,33 @@ func (s *station) coopPropose(ctx context.Context, j *coopJob) error {
 		}
 		profiles[i] = card
 	}
+	if t.Project && j.Build.Frozen {
+		if !validSpec(*t) {
+			return c.ErrInvalid
+		}
+		return nil
+	}
 	data := map[string]any{"goal": t.Goal, "changes": j.Notes, "members": t.Parties, "profiles": profiles}
-	raw, err := s.coopAsk(ctx, "navigator", `为各子网分工。按 members 原顺序返回 JSON {"parts":[{"role":"交付内容","depends":[0]}]}，依赖填上游下标（从0开始），无依赖填 []。保留指定职责，优先满足偏好，避免环路。`, data)
+	prompt := `为各子网分工。按 members 原顺序返回 JSON {"parts":[{"role":"交付内容","depends":[0]}]}，依赖填上游下标（从0开始），无依赖填 []。保留指定职责，优先满足偏好，避免环路。`
+	if t.Project {
+		prompt += "这是共享工程，隔离环境仅支持 " + projectLanguage(t.Goal) + " 标准库。给独立模块分配互不重名的文件，安排集成测试。顶层 contract 字段用简短字符串约定路径和调用方式。depends 只列需要读取其文件的分支。"
+	}
+	raw, err := s.coopAsk(ctx, "navigator", prompt, data)
 	if err != nil {
 		return err
 	}
 	var result struct {
-		Parts []struct {
+		Contract string
+		Parts    []struct {
 			Role    string
 			Depends []int
 		}
 	}
 	if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "```json"), "```"))), &result) != nil || len(result.Parts) != len(t.Parties) {
 		return errors.New("分工格式无效")
+	}
+	if t.Project {
+		t.Contract = result.Contract
 	}
 	for i, part := range result.Parts {
 		if t.Parties[i].Role == "" {

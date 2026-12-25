@@ -3,9 +3,15 @@ import { when, el } from "./ui"
 import type { Studio } from "./studio"
 
 type Party = { Peer: string; Role: string; Preference: string; Depends: number[] | null }
-type Rule = { Peer: string; Simple: boolean; Joint: boolean }
+type Rule = { Peer: string; Simple: boolean; Joint: boolean; Project?: boolean }
 type Profile = { Name: string; Manual: string; Summary: string }
 type Report = {
+  Code?: {
+    Tree: Record<string, string> | null
+    Seed?: Record<string, string>
+    Pass: number
+    Commands?: string[]
+  }
   State: string
   Text: string
   Reason: string
@@ -13,7 +19,17 @@ type Report = {
   Graph: { Name: string; Needs: number[] | null }[] | null
 }
 type Job = {
-  Spec: { ID: string; Mode: string; Round: number; Origin: string; Parties: Party[]; Goal: string }
+  Build?: { Checks?: string[]; Folder?: string; Frozen: boolean }
+  Spec: {
+    Project: boolean
+    Contract?: string
+    ID: string
+    Mode: string
+    Round: number
+    Origin: string
+    Parties: Party[]
+    Goal: string
+  }
   Phase: string
   Reason: string
   Answer: string
@@ -50,7 +66,7 @@ const labels: Record<string, string> = {
   hung: "已挂起",
   failed: "受阻",
 }
-const mode = (j: Job) => (j.Spec.Mode === "simple" ? "直接委托" : "联合计划")
+const mode = (j: Job) => (j.Spec.Mode === "simple" ? "直接委托" : j.Spec.Project ? "联合工程" : "联合计划")
 const state = (j: Job) => (j.Paused && !terminal(j) ? "已暂停" : labels[j.Phase] || "等待")
 let data: Snapshot | undefined,
   selected = "",
@@ -94,6 +110,15 @@ function showJob(j: Job) {
     const deps = p.Depends?.map((d) => who(j.Spec.Parties[d].Peer)).join("、")
     return `<div class="co-step"><header><strong>${i + 1}　${esc(who(p.Peer))}</strong><small>${r.Reused ? "已继承 · " : ""}${labels[r.State] || "待确认"}</small></header>
    <p>${esc(p.Role || "等待分工")}</p>${deps ? `<small>上游　${esc(deps)}</small>` : ""}
+   ${
+     r.Code
+       ? `<p><small>第 ${r.Code.Pass} 次开发 · ${Object.keys(r.Code.Tree ?? {}).length} 个文件${r.Code.Seed && Object.keys(r.Code.Seed).length ? " · 接续 " + Object.keys(r.Code.Seed).length + " 个文件" : ""}</small></p><small>${Object.keys(
+           r.Code.Tree ?? {},
+         )
+           .map(esc)
+           .join(" · ")}</small>`
+       : ""
+   }
    ${r.Graph?.length ? `<ol>${r.Graph.map((g) => `<li>${esc(g.Name)}${g.Needs?.length ? "　← " + g.Needs.map((k) => esc(r.Graph?.[k]?.Name)).join("、") : ""}</li>`).join("")}</ol>` : ""}
    ${r.Text && j.Spec.Mode === "joint" ? `<details><summary>分项成果</summary><pre>${esc(r.Text)}</pre></details>` : ""}</div>`
   }).join("")
@@ -105,7 +130,7 @@ function showJob(j: Job) {
         const image = /\.(png|jpe?g|gif|webp)$/i.test(f.Name)
           ? `<img src="${href}" width="82" loading="lazy" alt="预览">`
           : ""
-        return `<div class="co-file">${image}<span>${esc(title)}　${f.Size} B</span>${btn("preview", "预览", f.Name)}<a href="${href}" download>保存</a>${btn("folder", "所在文件夹", f.Name)}</div>`
+        return `<div class="co-file">${image}<span>${esc(title)}　${f.Size} B</span>${f.Name.endsWith(".zip") ? "" : btn("preview", "预览", f.Name)}<a href="${href}" download>保存</a>${btn("folder", "所在文件夹", f.Name)}</div>`
       })
       .join("") +
     (j.Attachments || [])
@@ -118,6 +143,10 @@ function showJob(j: Job) {
     (!owner && j.Phase === "done" ? btn("attach", "向发起方补交文件或图片") : "")
   el("coMain").innerHTML =
     meta +
+    (j.Spec.Contract
+      ? `<details><summary>模块衔接</summary><pre>${esc(j.Spec.Contract)}</pre></details>`
+      : "") +
+    (j.Build?.Checks?.length ? `<h3>集成验证</h3><pre>${esc(j.Build.Checks.join("\n"))}</pre>` : "") +
     `<div class="co-path">${rows}</div>${(j.Notes || []).map((t) => `<p>补充 · ${esc(t)}</p>`).join("")}
  ${j.Reason ? `<p class="co-warn">${esc(j.Reason)}</p>` : ""}${j.Answer ? `<h3>交付成果</h3><pre>${esc(j.Answer)}</pre>` : ""}${files}`
   const key = [j.Spec.ID, owner, j.Phase === "invited", terminal(j), j.Paused, j.Phase === "hung"].join("-")
@@ -131,7 +160,7 @@ function showJob(j: Job) {
     : terminal(j)
       ? ""
       : j.Phase === "invited"
-        ? `<p>同意后将由本子网处理，结果会返回发起方及获准的下游分支。</p>${btn("accept", "同意")}${btn("exit", "拒绝")}`
+        ? `<p>${j.Spec.Project ? "同意后在离线沙箱中运行工程代码。已保存的源码会同步给发起方，按依赖交给下游，换人后可由替补继续。" : "同意后将由本子网处理，结果会返回发起方及获准的下游分支。"}</p>${btn("accept", "同意")}${btn("exit", "拒绝")}`
         : btn("exit", "退出协作")
 }
 function history() {
@@ -163,6 +192,7 @@ function compose(previous?: Job, peer = "") {
   }
   content(`<h2>${previous ? "重新组织协作" : "发起协作"}</h2>
  <select id="coMode" ${previous ? "disabled" : ""}><option value="simple">直接委托 · 一位协作者</option><option value="joint" ${!simple ? "selected" : ""}>联合计划 · 含我的子网</option></select>
+ <label id="coProjectLine"><input type="checkbox" id="coProject" ${previous?.Spec.Project ? "checked" : ""} ${previous ? "disabled" : ""}> 工程开发 · 同步源码，在沙箱运行和集成测试</label>
  <textarea id="coGoal" rows="4" placeholder="希望交付什么？">${esc(previous?.Spec.Goal || "")}</textarea>
  <h3>选择协作对象</h3>${peers.length === 1 ? "<p>先在设备与共享中邀请其他用户。</p>" + btn("pair", "前往配对") : ""}
  <div id="coPeople">${peers.map(row).join("")}</div>
@@ -172,6 +202,7 @@ function compose(previous?: Job, peer = "") {
   const choices = () =>
     Array.from(el("coPeople").querySelectorAll<HTMLInputElement>('input[type="checkbox"]:not(:disabled)'))
   const adapt = () => {
+    el("coProjectLine").hidden = mode.value !== "joint"
     el("coPeople").classList.toggle("co-simple", mode.value === "simple")
     if (mode.value === "simple")
       choices()
@@ -206,7 +237,7 @@ function settings() {
     if (Array.from(el("coRules").children).some((x) => (x as HTMLElement).dataset.peer === r.Peer)) return
     el("coRules").insertAdjacentHTML(
       "beforeend",
-      `<div class="co-person" data-peer="${esc(r.Peer)}"><strong>${esc(r.Peer)}</strong><label><input type="checkbox" ${r.Simple ? "checked" : ""}> 委托</label><label><input type="checkbox" ${r.Joint ? "checked" : ""}> 联合计划</label>${btn("remove", "移除")}</div>`,
+      `<div class="co-person" data-peer="${esc(r.Peer)}"><strong>${esc(r.Peer)}</strong><label><input type="checkbox" ${r.Simple ? "checked" : ""}> 委托</label><label><input type="checkbox" ${r.Joint ? "checked" : ""}> 联合计划</label><label><input type="checkbox" ${r.Project ? "checked" : ""}> 工程执行</label>${btn("remove", "移除")}</div>`,
     )
   }
   data.Auto?.forEach(add)
@@ -296,9 +327,14 @@ export function setupCoop(studio: Studio) {
       const Auto = Array.from(el("coRules").children)
         .map((r) => {
           const boxes = r.querySelectorAll("input")
-          return { Peer: (r as HTMLElement).dataset.peer, Simple: boxes[0].checked, Joint: boxes[1].checked }
+          return {
+            Peer: (r as HTMLElement).dataset.peer,
+            Simple: boxes[0].checked,
+            Joint: boxes[1].checked,
+            Project: boxes[2].checked,
+          }
         })
-        .filter((r) => r.Simple || r.Joint)
+        .filter((r) => r.Simple || r.Joint || r.Project)
       await call("coop.settings", {
         payload: { Auto, Name: input("coName").value, Manual: input("coManual").value },
       })
@@ -326,6 +362,7 @@ export function setupCoop(studio: Studio) {
       const payload = {
         Mode,
         Goal,
+        Project: Mode === "joint" && input("coProject").checked,
         Parties,
         Previous: composing,
         Inherit: !!composing && input("coInherit").checked,

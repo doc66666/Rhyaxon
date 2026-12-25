@@ -18,6 +18,7 @@ const ChunkSize = c.MaxChunkSize
 
 // Share is a live, recipient-specific grant. No grant is restored on restart.
 type Share struct {
+	Branch        bool          `json:"branch,omitempty"` // single-recipient checkpoint, verified by grant ID
 	Reuse         *ProjectReuse `json:"reuse,omitempty"`
 	LocalReceipts bool          `json:"localReceipts,omitempty"`
 	Tags          []string      `json:"tags,omitempty"` // explicit introduction only
@@ -101,19 +102,34 @@ func (h *Host) prune() {
 	}
 }
 func (h *Host) Share(ctx context.Context, peer, kind, task string, guide bool, data []byte) (Share, error) {
-	return h.share(ctx, peer, kind, task, guide, data, false)
+	return h.share(ctx, peer, kind, task, guide, data, normalShare)
 }
 
 // Project bundles use the same verified transfer, but are presented in
 // the plan that owns them, not as unsolicited user chat attachments.
 func (h *Host) ShareProject(ctx context.Context, peer string, data []byte) (Share, error) {
-	return h.share(ctx, peer, "file", "", false, data, true)
+	return h.share(ctx, peer, "file", "", false, data, projectShare)
 }
-func (h *Host) share(ctx context.Context, peer, kind, task string, guide bool, data []byte, project bool) (Share, error) {
+
+// ShareBranch reuses the artifact transport without giving the recipient
+// a secondary project.delegate capability or publishing in the directory.
+func (h *Host) ShareBranch(ctx context.Context, peer string, data []byte) (Share, error) {
+	return h.share(ctx, peer, "file", "", false, data, branchShare)
+}
+
+type shareScope int
+
+const (
+	normalShare shareScope = iota
+	projectShare
+	branchShare
+)
+
+func (h *Host) share(ctx context.Context, peer, kind, task string, guide bool, data []byte, scope shareScope) (Share, error) {
 	if peer == "" || peer == h.Node || h.Node == "" {
 		return Share{}, c.ErrInvalid
 	}
-	s := Share{Project: project, ViewVersion: 1, ID: nonce(), Peer: peer, Kind: kind, Task: task, Expires: time.Now().Add(15 * time.Minute)}
+	s := Share{Project: scope != normalShare, Branch: scope == branchShare, ViewVersion: 1, ID: nonce(), Peer: peer, Kind: kind, Task: task, Expires: time.Now().Add(15 * time.Minute)}
 	switch kind {
 	case PlanWatch:
 		if h.PlanGraph == nil {
@@ -209,7 +225,7 @@ func (h *Host) listShares(peer, projectTask string) []Share {
 	h.prune()
 	out := []Share{}
 	for _, v := range h.live {
-		if v.Kind == readKind {
+		if v.Kind == readKind || v.Branch {
 			continue
 		}
 		if peer == "" || peer == v.Peer {
@@ -386,7 +402,7 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 			return c.Receipt{}, err
 		}
 		return deliver(token)
-	case r.Capability == "project.release" && s.Project && s.Kind == "file":
+	case r.Capability == "project.release" && !v.Branch && s.Project && s.Kind == "file":
 		var reader ProjectReader
 		if json.Unmarshal(r.Arguments, &reader) != nil || reader.Attempt == "" || reader.Task == "" || reader.Peer == "" {
 			return c.Receipt{}, c.ErrInvalid
@@ -399,7 +415,7 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		h.releaseReaderLocked(reader, p.Node)
 		h.mu.Unlock()
 		return result(true)
-	case r.Capability == "project.delegate" && s.Project && s.Kind == "file":
+	case r.Capability == "project.delegate" && !v.Branch && s.Project && s.Kind == "file":
 		var args ProjectReader
 		if json.Unmarshal(r.Arguments, &args) != nil {
 			return c.Receipt{}, c.ErrInvalid
@@ -469,6 +485,10 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 			return c.Receipt{}, c.ErrOffline
 		}
 		return deliver(data)
+	case r.Capability == "artifact.verify" && s.Branch && s.Kind == "file":
+		// GrantRef, recipient, task and expiration were checked above.
+		// An individual checkpoint must not be discoverable via share.list.
+		return deliver(s)
 	case r.Capability == "artifact.chunk" && s.Kind == "file":
 		var start int
 		if json.Unmarshal(r.Arguments, &start) != nil || start < 0 || start >= len(data) || start%ChunkSize != 0 {
@@ -593,7 +613,16 @@ func (h *Host) Receive(ctx context.Context, tr c.Transport, peer c.Principal, s 
 	stream := c.StreamOpen{StreamID: fingerprint([]string{"file", peer.Node, h.Node, s.ID}), Kind: c.StreamArtifact, From: peer.Node, To: h.Node, TaskID: s.Task, AttemptID: r.AttemptID, OperationID: r.OperationID, GrantRef: s.ID, ViewVersion: version, ExpiresAt: s.Expires, Artifact: s.Artifact, ChunkSize: ChunkSize}
 	check := func(ctx context.Context) error {
 		var shares []Share
-		if err := h.Call(ctx, tr, peer.Node, Share{Task: "directory"}, "share.list", nil, &shares); err != nil {
+		if s.Branch {
+			var item Share
+			if err := h.Call(ctx, tr, peer.Node, s, "artifact.verify", nil, &item); err != nil {
+				return err
+			}
+			if !item.Branch || !item.Project {
+				return c.ErrDenied
+			}
+			shares = []Share{item}
+		} else if err := h.Call(ctx, tr, peer.Node, Share{Task: "directory"}, "share.list", nil, &shares); err != nil {
 			return err
 		}
 		for _, live := range shares {
