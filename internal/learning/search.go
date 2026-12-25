@@ -109,7 +109,11 @@ func (s *Store) Search(ctx context.Context, p contracts.Principal, q contracts.S
 		if best.score <= 0 {
 			continue
 		}
-		out = append(out, citationFor(rev, best.sec, query))
+		cite := citationFor(rev, best.sec, query)
+		if q.Passage {
+			cite.Excerpt = matchedPassage(best.sec.Text, cite.Excerpt)
+		}
+		out = append(out, cite)
 		if len(out) == maxResults {
 			break
 		}
