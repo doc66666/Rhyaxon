@@ -4,12 +4,15 @@ import { chromium } from "playwright-core"
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
 import { once } from "node:events"
-import { mkdtemp, mkdir } from "node:fs/promises"
+import { mkdtemp, mkdir, writeFile, unlink, rmdir } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import assert from "node:assert/strict"
 
 const env = { ...process.env }
+const gpu = env.RHYAX_GPU_SMI && env.RHYAX_GPU_UUID
+let sensorDir
 for (const k of Object.keys(env)) if (/^(RHYAX_|DEEPSEEK_API_KEY)/i.test(k)) delete env[k]
 const children = [],
   errors = []
@@ -176,6 +179,14 @@ async function node(id, owner = "lab") {
   await new Promise((done) => tmp.close(done))
   const dir = resolve(root, id)
   await mkdir(dir, { recursive: true })
+  const extra = []
+  if (gpu && id === "pc") {
+    sensorDir ??= await mkdtemp(resolve(tmpdir(), "rhyax-sensor-"))
+    const config = resolve(sensorDir, "extensions.json")
+    const sensors = [{ driver: "nvidia-smi", path: process.env.RHYAX_GPU_SMI, uuid: process.env.RHYAX_GPU_UUID }]
+    await writeFile(config, JSON.stringify({ sensors }), { mode: 0o600, flag: "wx" })
+    extra.push("-extensions", config)
+  }
   const proc = spawn(
     resolve(".local/rhyax-mesh.exe"),
     [
@@ -188,6 +199,7 @@ async function node(id, owner = "lab") {
       "-workspace",
       dir,
       ...(id === "pc" ? ["-guides", resolve("docs/plan/lab/guides.json")] : []),
+      ...extra,
     ],
     {
       windowsHide: true,
@@ -202,6 +214,7 @@ async function node(id, owner = "lab") {
       .then((r) => r.ok)
       .catch(() => false),
   )
+  if (extra.length) await unlink(extra[1])
   const post = async (data, path = "/api/station", bin = false) => {
     const r = await fetch(url + path, {
       method: "POST",
@@ -443,7 +456,7 @@ try {
   console.log("OK paired devices")
   assert.deepEqual(
     (await a.post({ op: "capabilities" })).map((v) => v.name),
-    ["learning.search", "mesh.peers"],
+    [...(gpu ? ["device.read"] : []), "learning.search", "mesh.peers"],
   )
   assert.deepEqual(
     (await b.post({ op: "capabilities" })).map((v) => v.name),
@@ -576,6 +589,17 @@ try {
   await left.click("#devicesTab")
   await right.click("#devicesTab")
   await left.click("#labPanel summary")
+  if (gpu) {
+    await left.selectOption("#probePoint", "gpu-core")
+    assert.ok(await left.isHidden("#toggleProbe"))
+    assert.ok(await left.isDisabled("#useProbe"))
+    assert.ok(!(await left.isChecked("#includeProbe")))
+    await left.click("#readProbe")
+    await left.locator("#probeValue").filter({ hasText: /显卡核心温度.*\d+ °C/ }).waitFor()
+    await left.selectOption("#probePoint", "S3")
+    assert.equal(await left.textContent("#probeValue"), "")
+    console.log("OK physical GPU UI, fresh reading, isolated from simulated corrections")
+  }
   await left.click("#toggleProbe")
   await left.click("#readProbe")
   await left.locator("#probeValue").filter({ hasText: "29.9" }).waitFor()
@@ -871,4 +895,8 @@ try {
   for (const child of children) child.kill()
   fake.closeAllConnections()
   fake.close()
+  if (sensorDir) {
+    await unlink(resolve(sensorDir, "extensions.json")).catch((e) => { if (e.code !== "ENOENT") throw e })
+    await rmdir(sensorDir)
+  }
 }
