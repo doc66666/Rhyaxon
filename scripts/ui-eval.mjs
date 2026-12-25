@@ -243,6 +243,14 @@ async function run(width, height, fallback = false) {
     page.on("pageerror", (e) => errors.push(e.message))
     const loc = (s) => page.locator(s)
     const click = (s) => loc(s).click()
+    const openTab = async (id) => {
+      if (width > 650) return click('#dockTabs [data-value="' + id + '"]')
+      if (id === "results") {
+        await click('#handNav [data-value="more"]')
+        return click('.handMenu [data-value="results"]')
+      }
+      await click('#handNav [data-value="' + id + '"]')
+    }
     const text = (s, value) => loc(s).filter({ hasText: value }).last().waitFor()
     const send = async (q) => {
       await loc("#input").fill(q)
@@ -370,7 +378,12 @@ async function run(width, height, fallback = false) {
     await text("#work", "下轮")
     checks("steering interrupted held worker", firstWorker && reviews === 2)
     await loc("#notice").waitFor({ state: "hidden" })
+    if (width <= 650) await openTab("tasks")
     await loc("#miniGraph .phase").first().waitFor()
+    if (width <= 650) {
+      await shot("tasks")
+      await openTab("chat")
+    }
     checks("chat radius", await loc(".mine .bubble").last().evaluate(el =>
       getComputedStyle(el).borderRadius === "17px"))
     await shot("waiting")
@@ -416,12 +429,16 @@ async function run(width, height, fallback = false) {
     await loc("#panel [data-act=version]").last().click()
     checks("branch from first round", (await loc("#input").inputValue()).startsWith("从版本 "))
     await loc("#input").fill("")
-    await click('[data-ui=tab][data-value=results]')
+    await openTab("results")
     const result=loc('#dockBody [data-ui=output]').filter({hasText:"接口说明.md"})
     await result.first().click()
     checks("verified workspace output", await loc("#studio textarea").inputValue()==="使用中文")
     await click("[data-preview=close]")
-    await click('[data-ui=tab][data-value=tasks]')
+    await openTab("tasks")
+    if (width <= 650) {
+      checks("full-height task view", await loc("#center").isHidden() && await loc("#dockBody").isVisible())
+      await openTab("chat")
+    }
     await loc("#documents").setInputFiles({
       name: "draft.html",
       mimeType: "text/html",
@@ -442,9 +459,13 @@ async function run(width, height, fallback = false) {
     await click('[data-preview=close]')
     checks("draft survives preview",await loc('[data-act=docRemove]').count()===1)
     await click('[data-act=docRemove]')
-    await click('[data-ui=tab][data-value=network]')
+    await openTab("network")
     await page.locator(".netMap").waitFor()
-    await click('[data-ui=tab][data-value=tasks]')
+    await openTab("tasks")
+    if (width <= 650) {
+      checks("full-height task view", await loc("#center").isHidden() && await loc("#dockBody").isVisible())
+      await openTab("chat")
+    }
     await page.evaluate(() => {
       const canvas = document.createElement("canvas")
       canvas.width = 120

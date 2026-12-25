@@ -190,7 +190,10 @@ async function node(id, owner = "lab") {
     extra.push("-extensions", config)
   }
   const proc = spawn(
-    resolve(".local/rhyax-mesh.exe"),
+    resolve(process.argv.includes("--client")
+      ? ".local/clients/" + (process.platform === "win32" ? "windows-amd64/rhyaxon.exe" :
+        "linux-" + (process.arch === "arm64" ? "arm64" : "amd64") + "/rhyaxon")
+      : ".local/rhyax-mesh.exe"),
     [
       "-state",
       resolve(dir, "node.json"),
@@ -389,7 +392,9 @@ async function checkEnrollment(browser) {
   await first.click('[data-ui="deskConfirm"]')
   await wait(async()=> (await primary.flows()).desk.notices?.some(n=>n.source===r.node))
   await first.click('[data-ui="local"]')
-  await first.click("#alerts")
+  const deskSize = first.viewportSize()
+  await first.setViewportSize({width:390,height:844})
+  await first.click('#handNav [data-value="inbox"].unread')
   await first.locator('#dockBody [data-ui="deskResult"]').first().click()
   await first.locator("#runBody").filter({hasText:"Q-17"}).waitFor()
   await first.click('[data-ui="deskQuote"]')
@@ -404,6 +409,12 @@ async function checkEnrollment(browser) {
   assert.equal(sent.payload.run,(await primary.flows()).desk.notices.find(n=>n.source===r.node).id)
   await first.waitForSelector("#deskQuote",{state:"hidden"})
   assert.equal(await first.isDisabled("#deskMode"),false)
+  await first.click('#handNav [data-value="network"]')
+  await first.click('.netMap [data-ui="node"][data-value="'+r.node+'"]')
+  await first.click('.netMap [data-ui="desk"][data-value="'+r.node+'"]')
+  await first.waitForSelector("#deskText")
+  await first.setViewportSize(deskSize)
+  console.log("OK mobile notice, quoted follow-up and direct device navigation")
   await first.click('[data-ui="nodes"][data-value="'+r.node+'"]')
   assert.equal(await first.isVisible("#deskText"),false)
   assert.equal(await first.isVisible("#input"),false)
