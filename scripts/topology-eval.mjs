@@ -40,7 +40,7 @@ export async function checkTopology(browser, node, root) {
     await base.post({ op: "complete", payload: await other.post({ op: "accept", payload: invite }) })
   }
   const errors = []
-  const page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, hasTouch: true })
   page.setDefaultTimeout(12000)
   page.on("pageerror", e => errors.push(e.message))
   await page.goto(base.url)
@@ -52,12 +52,12 @@ export async function checkTopology(browser, node, root) {
   await archive.filter({ hasText: "云仓" }).waitFor()
   await map.locator('.netGear[data-value="lab/edge"]').filter({ hasText: "2" }).waitFor()
   await page.locator('#channels .channel').filter({ hasText: "长桥" }).waitFor()
-  const marks = await page.locator("#channels .channel .orb svg path").evaluateAll(paths => paths.map(p => p.getAttribute("d")))
+  const marks = await page.locator("#channels .channel tide-mark").evaluateAll(nodes => nodes.map(p => (Number(p.dataset.seed) >>> 4) & 7))
   assert.ok(new Set(marks).size >= 5)
   await page.evaluate(() => document.fonts.ready)
   assert.ok(await page.evaluate(() => [...document.fonts].some(f => f.family.includes("JetBrains Mono") && f.status === "loaded")))
-  assert.equal(await machines.count(), 5)
-  assert.equal(await map.locator(".netWires line").count(), await map.locator(".netMachine:is(.connected,.available)").count())
+  assert.equal(await machines.count(), 6)
+  assert.equal(await map.locator(".netWires path[data-peer]").count(), await map.locator(".netMachine:is(.connected,.available)").count())
   for (const [width, height] of [[1366,850], [390,844], [320,670], [812,576]]) {
     await page.setViewportSize({ width, height })
     await page.mouse.move(1,1)
@@ -68,12 +68,12 @@ export async function checkTopology(browser, node, root) {
       return { left: Math.min(r.left,label.left), right: Math.max(r.right,label.right),
         top: r.top, bottom: label.bottom, size: r.width }
     }))
-    assert.equal(bounds.length, 5)
+    assert.equal(bounds.length, 6)
     for (const [i, a] of bounds.entries()) {
       assert.ok(a.size >= 44 && a.left >= 0 && a.right <= width + 1, JSON.stringify(a))
       for (const b of bounds.slice(i + 1)) {
         assert.ok(a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right,
-          "overlapping device labels at " + width)
+          "overlapping device labels at " + width + JSON.stringify([a,b]))
       }
     }
     assert.ok(await page.locator("#dockBody").evaluate(el => el.scrollWidth <= el.clientWidth + 1))
@@ -83,9 +83,11 @@ export async function checkTopology(browser, node, root) {
         return r.left >= 0 && r.right <= innerWidth && el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))
       }), "blocked peripheral at " + width)
     }
+    await map.locator(".netMachine.local canvas").waitFor()
     await page.screenshot({ path: resolve(root, width+"-map.png") })
   }
   await page.setViewportSize({ width: 1366, height: 850 })
+  await checkGestures(page, map, archive)
   await map.locator('.netGear[data-value="lab/edge"]').click()
   const probes = map.locator(".netInfo[open] .netPeripheral")
   assert.equal(await probes.count(), 2)
@@ -101,7 +103,7 @@ export async function checkTopology(browser, node, root) {
     await base.post({ op:"refreshPeer", peer })
   }
   await map.locator('[data-ui="map"][data-value="people"]').click()
-  await map.locator(".netWires line").nth(3).waitFor({state:"attached"})
+  await map.locator(".netWires path[data-peer]").nth(3).waitFor({state:"attached"})
   assert.equal(await map.locator('[data-ui="subnet"]').count(), 4)
   const reef = map.locator('[data-ui="subnet"][data-value="owner/reef"]')
   assert.match(await reef.innerText(), /可见 2 台/)
@@ -120,10 +122,8 @@ export async function checkTopology(browser, node, root) {
   await map.locator(".netInfo[open]").filter({ hasText: "测试资料" }).waitFor()
   assert.equal(await map.locator('[data-ui="desk"]').count(), 0)
   await page.keyboard.press("Escape")
-  await map.locator('[data-value="next"]').click()
   await machines.filter({ hasText: "长桥" }).click()
   assert.equal(await map.locator(".netIdentity b").innerText(), "长桥")
-  await map.locator('[data-value="prev"]').click()
   await archive.click()
   await devices[0].peer.post({ op: "revoke", id: devices[0].access.id })
   await base.post({ op: "list", peer: "lab/archive" })
@@ -137,6 +137,79 @@ export async function checkTopology(browser, node, root) {
   console.log("OK 11 stations, 5 subnets, responsive map, P3 probe and grant withdrawal", root)
   await checkLargeMap(page, root)
   assert.deepEqual(errors, [])
+}
+
+async function checkGestures(page, map, archive) {
+  const pos = async loc => {
+    const {x,y,width,height} = await loc.boundingBox()
+    return {x:x+width/2,y:y+height/2}
+  }
+  const drag = async (p,dx,dy) => {
+    await page.mouse.move(p.x,p.y)
+    await page.mouse.down()
+    await page.mouse.move(p.x+dx,p.y+dy,{steps:9})
+    await page.mouse.up()
+  }
+  const at = (p, q, dx, dy) => {
+    assert.ok(Math.abs((q.x-p.x)-dx)<2 && Math.abs((q.y-p.y)-dy)<2, JSON.stringify({p,q,dx,dy}))
+  }
+  const root = map.locator(".netMachine.local")
+  const sensor = map.locator('.netGear[data-value="lab/archive"]')
+  const wire = map.locator('path[data-peer="lab/archive"]')
+  const d = await wire.getAttribute("d")
+  const p = await pos(archive), h = await pos(root), s = await pos(sensor)
+  await drag(p,-53,32)
+  at(p, await pos(archive), -53,32)
+  at(h, await pos(root),0,0)
+  at(s, await pos(sensor),-53,32)
+  assert.notEqual(await wire.getAttribute("d"),d)
+  assert.equal(await map.locator(".netIdentity b").innerText(),"北辰")
+  const plane = await map.locator(".networkLines").boundingBox()
+  await drag({x:plane.x+45,y:plane.y+90},33,20)
+  at(h,await pos(root),33,20)
+  await archive.click()
+  await map.locator(".netIdentity").filter({hasText:"云仓"}).waitFor()
+  at(p,await pos(archive),-20,52)
+  const anchor = await pos(root)
+  await page.mouse.move(anchor.x,anchor.y)
+  await page.mouse.wheel(0,-120)
+  const percent = map.locator('[data-cam="fit"]')
+  await percent.filter({hasText:"127%"}).waitFor()
+  at(anchor,await pos(root),0,0)
+  await map.locator('[data-cam="art"]').click()
+  assert.ok(await archive.locator(".netRig").isVisible())
+  await map.locator('[data-cam="art"]').click()
+  await map.locator('[data-cam="reset"]').click()
+  at(p,await pos(archive),0,0)
+  const canvas = root.locator("canvas")
+  const sample = () => canvas.evaluate(c => c.toDataURL())
+  const before = await sample()
+  await page.waitForFunction(v => document.querySelector(".netMachine.local canvas")?.toDataURL() !== v, before)
+  await page.click("#motion")
+  const still = await sample()
+  await page.waitForTimeout(160)
+  assert.equal(await sample(),still)
+  await page.click("#motion")
+  await page.emulateMedia({reducedMotion:"reduce"})
+  const reduced = await sample()
+  await page.waitForTimeout(160)
+  assert.equal(await sample(),reduced)
+  await page.emulateMedia({reducedMotion:"no-preference"})
+  await page.setViewportSize({width:390,height:844})
+  const mid = await pos(root)
+  const client = await page.context().newCDPSession(page)
+  const touch = (type, gap) => client.send("Input.dispatchTouchEvent",{type,
+    touchPoints:gap ? [-1,1].map((v,id)=>({id,x:mid.x+v*gap,y:mid.y})) : []})
+  const initial = parseInt(await percent.innerText())
+  await touch("touchStart",42)
+  await touch("touchMove",54)
+  await touch("touchMove",75)
+  await touch("touchEnd",0)
+  assert.ok(parseInt(await percent.innerText()) > initial*1.5)
+  await client.detach()
+  await page.setViewportSize({width:1366,height:850})
+  await map.locator('[data-cam="reset"]').click()
+  console.log("OK drag and pan, attached sensors, selection stability, focal zoom, rig mode, pause, reduced motion and pinch")
 }
 
 // No synthetic traffic reaches peers. This pass measures UI behavior only.
@@ -163,6 +236,10 @@ async function checkLargeMap(page, root) {
   await page.click('#dockTabs [data-value="network"]')
   const map = page.locator(".netMap")
   const search = map.locator("#mapSearch")
+  await map.locator('.networkLines[data-count="120"]').waitFor()
+  assert.equal(await map.locator(".netVertex").count(), 121)
+  await page.screenshot({path:resolve(root,"dense-map.png")})
+  await map.locator('[data-ui="layout"]').click()
   await map.locator(".netIndex").waitFor()
   assert.equal(await map.locator(".netTile").count(), 48)
   assert.equal(await map.locator(".netAccessory").count(), 5)
@@ -175,7 +252,7 @@ async function checkLargeMap(page, root) {
   assert.equal(await map.locator(".netTile").count(),24)
   await search.fill("显卡核心温度")
   assert.equal(await map.locator(".netTile").count(),10)
-  await map.locator('[data-value="lab/site-110"]').click()
+  await map.locator('[data-ui="locate"][data-value="lab/site-110"]').click()
   assert.equal(await map.locator(".netIdentity b").innerText(), "听澜 110")
   assert.equal(await map.locator('.netGear[data-value="lab/site-110"] .gpu').count(),1)
   await search.fill("无此设备")
@@ -185,7 +262,7 @@ async function checkLargeMap(page, root) {
   await page.screenshot({path:resolve(root,"320-dense.png")})
   assert.ok(await page.locator("#dockBody").evaluate(el => el.scrollWidth <= el.clientWidth+1))
   await search.pressSequentially("site-119")
-  await map.locator('[data-value="lab/site-119"]').click()
+  await map.locator('[data-ui="locate"][data-value="lab/site-119"]').click()
   assert.equal(await map.locator(".netIdentity b").innerText(),"风帆 119")
   console.log("OK 120-device snapshot, filtered paging, resource search, private profile isolation and jump to node")
 }
