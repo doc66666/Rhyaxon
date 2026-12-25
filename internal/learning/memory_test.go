@@ -290,11 +290,17 @@ func TestMemoryRankLimitDuplicatesAndInvalidIDs(t *testing.T) {
 }
 
 func TestMemoryAliasVocabulary(t *testing.T) {
-	if l.MemoryAliasVersion != 1 {
-		t.Fatalf("alias version = %d, want 1", l.MemoryAliasVersion)
+	if l.MemoryAliasVersion != 2 {
+		t.Fatalf("alias version = %d, want 2", l.MemoryAliasVersion)
 	}
 	aliases := l.MemoryAliases()
-	want := map[string]string{"报警": "告警", "警报": "告警"}
+	want := map[string]string{
+		"报警": "告警", "警报": "告警",
+		"漏报": "缺测", "漏测": "缺测",
+		"更正": "修正", "修改": "修正",
+		"掉网": "断线", "断网": "断线", "掉线": "断线",
+		"火车": "高铁",
+	}
 	if len(aliases) != len(want) {
 		t.Fatalf("base vocabulary = %v, want exactly %v", aliases, want)
 	}

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "aliasVersion": 1,
+  "aliasVersion": 2,
   "candidates": [
     {"revision": "rev-rail-1", "title": "救援专线预留带宽：救援优先并预留余量", "tags": ["救援", "专线", "带宽", "约束", "余量", "应急", "线路", "保留", "容量"], "updatedUnixNano": 100},
     {"revision": "rev-rail-2", "title": "追加约束：救援专线优先，预留余量允许恰好剩余一个单位", "tags": ["救援", "专线", "追加约束", "预算"], "updatedUnixNano": 200},

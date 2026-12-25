@@ -17,7 +17,7 @@
 | 移除/撤回 | `Remove` 清理切片、索引与清单；移除当前版后检索返回 `ErrNotFound`，不偷偷回退到旧版或缓存 | 真实实现 |
 | `learning.search` Provider | `Provider.List` 仅对 owner 视图返回能力；`Invoke` 严格校验协议/能力/版本/来源/任务，解码 `SearchQuery`，越权返回空结果 + `ErrDenied`；零命中返回空结果（成功） | 真实实现 |
 | `Draft.Export` | 只导出指定修订的指定行/列（按请求顺序）；单列空值写为 `""` 以保证 CSV 回读保留缺测行；拒绝仅本地列与未知行列；UTF-8 无 BOM、LF、末行 LF；确定性字节与不透明 `exp-<摘要前 16 位>` 引用 | 真实实现，与 `approved.csv` 逐字节一致 |
-| 离线测试 | 85 个测试入口（含 P4 复测、自审边界、第三轮边界、属性测试、#9 记忆排序 10 项、实验 07 11 项、证据回归/相邻摘录/JSON/真实查询/lab07/Passage/状态续接等 11 项）；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝、修订保留、记忆排序边界、两版证据与证据修复回归 | 真实实现（离线，无网络、无模型、无真机） |
+| 离线测试 | 86 个测试入口（含 P4 复测、自审边界、第三轮边界、属性测试、#9 记忆排序 11 项、实验 07 11 项、证据回归/相邻摘录/JSON/真实查询/lab07/Passage/状态续接等 11 项）；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝、修订保留、记忆排序边界、词频对照、两版证据与证据修复回归 | 真实实现（离线，无网络、无模型、无真机） |
 
 ## 明确仍是模拟、后续或未实现
 
@@ -44,18 +44,20 @@
 | `export.go` | `Export`（`contracts.Draft`）与 CSV 字节格式 |
 | `provider.go` | `learning.search` 的 `contracts.Provider` |
 | `memory.go` | `MemoryRanker`：`contracts.MemoryRetriever` 的本地排序实现（#9 P1） |
-| `memory_aliases.go` | 可版本化基础词表（`MemoryAliasVersion = 1`）与确定性别名展开 |
-| `testdata/memory_samples.json` | #9 对照样例：9 个候选、S1–S11（版本与词表版本随文件记录） |
+| `memory_aliases.go` | 可版本化基础词表（`MemoryAliasVersion = 2`）与确定性别名展开 |
+| `testdata/memory_samples.json` | #9 对照样例：9 个候选、S1–S11（版本与词表版本随文件记录；`aliasVersion=2`） |
+| `testdata/memory_relevance.json` | P4 12 问词频对照（同 8 条元数据；词频侧预期，保留“交作业→报告”已知漏检） |
 | `experiment.go` | 实验 07：`Rule`、`Evaluate`、`Experiment`/`Report`、`Correct`/`Reject`/`Basis`（#6 P1） |
 | `lab07.go` | 实验 07 教学入口：`NewLab07`/`Sample07`/`ReviewSkill07`（P4 集成；仅嵌入已评审 Skill） |
 | `lab07/SKILL.md` | 经评审的教学 Skill 内容；不解释模型/对端提供的文件 |
 | `adjacent_test.go`、`experiment_json_test.go` | P4 的相邻事实摘录与非有限值/时间戳 JSON 回归 |
 | `evidence_regression_test.go` | P4 证据补丁回归（长句同义摘录、移除 CSV 身份、阈值精度） |
 | `realquery_test.go` | 真实查询样例：同义词、长句、旧版引用、重新导入 |
+| `memory_relevance_test.go` | 本地词频 12 问对照（不接 GPU/网络），断言词表 v2 的效果与已知漏检 |
 | `passage_test.go` | `SearchQuery.Passage` 的现行/比较查询与 `learning.search` `passage` 参数 |
 | `state_test.go` | 实验 07 整份 `Experiment` JSON 往返、恢复后继续修订（宿主账本/重启续接） |
 | `lab07_test.go` | 教学入口/样例/Skill 内容回归 |
-| `*_test.go` | 85 个离线测试（P4 复测、自审边界、第三轮边界、属性测试、记忆排序 10 项、实验 07 11 项、证据/真实查询/lab07/Passage/状态续接等 11 项） |
+| `*_test.go` | 86 个离线测试（P4 复测、自审边界、第三轮边界、属性测试、记忆排序 11 项、实验 07 11 项、证据/真实查询/lab07/Passage/状态续接等 11 项） |
 
 ## 接线点（交给角色 4）
 
@@ -112,9 +114,9 @@ _, _ = store.Index(ctx, owner, learning.IndexSpec{
 - **排序**：相关度分数降序 → `UpdatedUnixNano` 降序 → `Revision` 升序；只返回 `Allowed` 内、去重、正相关的 ID，最多 `Limit` 条；不为凑数补无关项。
 - **空与错误**：`Limit<=0`、无候选、无匹配均为成功空结果（`[]string{}`、`nil`）；取消/超时返回 `ctx.Err()` 且不返回部分结果（起始、候选循环中、循环后、排序后均检查）。`Scope` 不参与授权；排序器不访问 `Allowed` 之外的任何存储。
 - **相关度基线**：复用 `learning.Search` 的本地词频（ASCII 数字/单位 + 中文二元组，词频封顶 3）；`Title` + `Tags` 是唯一排序文本，脱敏由宿主在调用前完成。
-- **基础词表 v1**：`MemoryAliasVersion = 1`；`MemoryAliases()` 返回副本。版本 1 只含课程级告警措辞归一化：`报警→告警`、`警报→告警`（与 `learning.Search` 一致）；展开时最长键优先、再按字典序，结果不依赖 map 顺序。升级基础词表须同时升版本并更新 `testdata/memory_samples.json`。**项目特有别名**由 P4 经用户确认后按项目/资料版本写入候选 `Tags`（例如 S2/S11 的 rail-1 带 `应急/线路/保留/容量` 标签），不写入基础表；别名只影响相关性，不改变授权。
-- **对照样例**：`testdata/memory_samples.json`（9 候选、S1–S11），`TestMemoryRankSamplesS1ToS11` 校验版本/词表版本一致、输出 ⊆ `Allowed`、去重、上限、`first`、`mustNot` 与空结果。S2/S11 的项目别名由候选 `Tags` 承载；S5/S7 在样例中表示“宿主已过滤旧版/越权候选”：排序器只消费 `Allowed`；宿主过滤与撤销由 P4 的 `internal/bridge/synapse` 覆盖，真实排序器到位后联合复测。
-- **其他测试**：取消/超时/循环中/循环后/返回前取消（无部分结果）、排序与同分、`Limit`/重复 ID/空 ID/不凑数、重复 `Revision` 取最佳元数据且 `Limit` 按去重后计数、基础词表副本与课程级归一化、`Tags` 承载项目别名、`Allowed` 与 `Tags` 不被修改、并发调用安全、`Allowed` 顺序无关与重复调用一致；`property_test.go` 另含固定种子的随机性质测试（300 轮：排序、重复合并、`Limit`、`Allowed` 成员不变量）。
+- **基础词表 v2**：`MemoryAliasVersion = 2`；`MemoryAliases()` 返回副本。版本 2 在告警措辞（`报警/警报→告警`）基础上加入**通用学习/设备近义归一化**：`漏报/漏测→缺测`、`更正/修改→修正`、`掉网/断网/掉线→断线`、`火车→高铁`；均为通用近义/上下位词，不写单题短语，不含 `交作业→报告` 这类题目级映射。展开时最长键优先、再按字典序，结果不依赖 map 顺序。升级基础词表须同时升版本并更新 `testdata/memory_samples.json` 与 `testdata/memory_relevance.json`。**项目特有别名**仍由 P4 经用户确认后按项目/资料版本写入候选 `Tags`（如 S2/S11 的 rail-1 带 `应急/线路/保留/容量` 标签），不写入基础表；别名只影响相关性，不改变授权。
+- **对照样例**：`testdata/memory_samples.json`（9 候选、S1–S11），`TestMemoryRankSamplesS1ToS11` 校验版本/词表版本一致、输出 ⊆ `Allowed`、去重、上限、`first`、`mustNot` 与空结果。`testdata/memory_relevance.json` 与 P4 的 GPU 对照使用**同一 8 条元数据、12 个问题**，仅跑本地词频路径（无 GPU/网络）：字面 4/4、同义改写 **5/6**（v1 基线 1/6，新增 5 组通用归一化后；仅“交作业要写哪些项目？”仍漏检，期望空，未加单题短语）、无关 2/2 返回空；`TestMemoryLexicalRelevance` 断言结果并保留该已知漏检。样本小，只说明本组词频路径的效果，不宣称与向量持平或泛化准确率。
+- **其他测试**：取消/超时/循环中/循环后/返回前取消（无部分结果）、排序与同分、`Limit`/重复 ID/空 ID/不凑数、重复 `Revision` 取最佳元数据且 `Limit` 按去重后计数、基础词表副本与通用归一化、`Tags` 承载项目别名、`Allowed` 与 `Tags` 不被修改、并发调用安全、`Allowed` 顺序无关与重复调用一致；`property_test.go` 另含固定种子的随机性质测试（300 轮：排序、重复合并、`Limit`、`Allowed` 成员不变量）；`memory_relevance_test.go` 为 12 问词频对照。
 - **接线**：宿主构造 `ranker := learning.NewMemoryRanker()` 并传给 `synapse.View.Rank(ctx, use, text, limit, ranker)`；身份/受众/作用域/项目/用途/期限/替代/撤销过滤与加载前复核均由宿主负责（见 `docs/plan/handoff.md` 的 #9 部分）。本包不做宿主回退、不签发许可、不持久化。
 
 ## 实验 07 读数校验与更正（#6，P1）
@@ -153,7 +155,7 @@ _, _ = store.Index(ctx, owner, learning.IndexSpec{
 
 **已复跑**
 - `go test -count=3 -p 1 -tags=mesh -run 'TestDeviceMesh|TestDeviceReview|TestReadCatalog|TestCapabilityPortLocalLanes|TestCapabilityToolRoundTrip|TestP4JointHandoff' ./cmd/rhyax ./internal/bridge ./internal/rhyax ./internal/extensions/devices`：4 包全部通过（3 轮）。
-- `internal/learning` 85 项、`-count=3`、`-shuffle=on`、`go vet`、`gofmt`；语句覆盖 98.6%。
+- `internal/learning` 86 项、`-count=3`、`-shuffle=on`、`go vet`、`gofmt`；语句覆盖 98.6%。
 
 **不同讲义**
 - 模块层：`LabRule("G1")` 严格 `>` 与 `LabRule("G2")` `>=` 在同一原表上分别得到「G1 无触发 / G2 在 S3 触发（证据 S2+S3，S4 缺测，S5 单独不触发）」；`Basis` 对 G1 当前/缺失返回 `mismatch`/`missing-current-guide`；测试 `TestExperiment07LabG1StrictThreshold`、`TestExperiment07LabG2AndBasis`、`TestRealQuerySamples/old-version`。
@@ -171,7 +173,7 @@ _, _ = store.Index(ctx, owner, learning.IndexSpec{
 
 ```sh
 go test -count=1 -v ./internal/learning/...
-go test -count=1 -run '^(TestMemory|TestExperiment07|TestRealQuery|TestLab07|TestSearchPassage|TestLongSynonym|TestRemovedCSV|TestEvidenceKeeps|TestBlockingEvaluation|TestReviewPR15|TestSelfReview|TestRound3|TestProperty)' -v ./internal/learning
+go test -count=1 -run '^(TestMemory|TestExperiment07|TestRealQuery|TestLab07|TestSearchPassage|TestLongSynonym|TestRemovedCSV|TestEvidenceKeeps|TestBlockingEvaluation|TestReviewPR15|TestSelfReview|TestRound3|TestProperty)' -v ./internal/learning   # 含 TestMemoryLexicalRelevance
 go vet ./internal/learning/...
 gofmt -l internal/learning
 go test -count=1 ./internal/learning/... ./internal/contracts/... ./internal/bridge/... ./internal/mesh/...
@@ -184,10 +186,10 @@ go test -count=3 -p 1 -tags=mesh -run 'TestDeviceMesh|TestDeviceReview|TestReadC
 
 本次运行记录（2026-12-25，Windows x64，Go 1.25.0，离线、无密钥；含 #9 记忆排序、实验 07、P4 证据补丁、真实查询样例、Passage 对照、状态续接与工作台验收）：
 
-- `go test -count=1 -v ./internal/learning/...`：**85 个测试全部通过**（含 `p1_review_test.go` 4 项、`selfreview_test.go` 13 项、`round3_test.go` 16 项、`property_test.go` 6 项、`memory_test.go` 10 项、`experiment_test.go` 11 项、`evidence_regression_test.go` 3 项、`adjacent_test.go` 2 项、`experiment_json_test.go` 1 项、`realquery_test.go` 1 项、`lab07_test.go` 1 项、`passage_test.go` 2 项、`state_test.go` 1 项）。
+- `go test -count=1 -v ./internal/learning/...`：**86 个测试全部通过**（含 `p1_review_test.go` 4 项、`selfreview_test.go` 13 项、`round3_test.go` 16 项、`property_test.go` 6 项、`memory_test.go` 10 项、`memory_relevance_test.go` 1 项、`experiment_test.go` 11 项、`evidence_regression_test.go` 3 项、`adjacent_test.go` 2 项、`experiment_json_test.go` 1 项、`realquery_test.go` 1 项、`lab07_test.go` 1 项、`passage_test.go` 2 项、`state_test.go` 1 项）。
 - `go test -count=1 -run '^(TestRealQuerySamples|TestLab07Helpers|TestLongSynonymExcerpt|TestRemovedCSVSelectionCannotChangeSource|TestEvidenceKeepsRulePrecision|TestBlockingEvaluationJSON|TestSearchPassageCurrentAndCompare|TestSearchPassageThroughProvider|TestExperiment07StateRoundTrip)$' -v ./internal/learning`：通过（同义词/长句/旧版引用/重新导入、lab07 入口、P4 证据修复与 JSON 回归、Passage 现行/比较与 Provider、整份 Experiment 状态往返）。
 - `go test -count=1 -run '^TestExperiment07' ./internal/learning`：11 项通过（G2/G1 样例、接受 S3=29.9 两版证据、拒绝/过期、确认与更正校验 17 子用例、人工与二次修订、间隔/缺测/连续次数、单位冲突/Blocking、规则与输入校验、不可变与 JSON 序列化、0 值更正）。
-- `go test -count=1 -run '^TestMemory' ./internal/learning`：10 项通过（S1–S11 子用例、取消/超时/三段取消、排序、上限/重复/空 ID/最佳重复元数据、基础词表与副本、Tags 项目别名、Allowed 顺序无关、不修改 Allowed、Tags 承载别名、并发安全）。
+- `go test -count=1 -run '^TestMemory' ./internal/learning`：11 项通过（S1–S11 子用例、取消/超时/三段取消、排序、上限/重复/空 ID/最佳重复元数据、基础词表 v2 与副本、Tags 项目别名、Allowed 顺序无关、不修改 Allowed、Tags 承载别名、并发安全、12 问词频对照）。
 - `go vet ./internal/learning/...`：通过；`gofmt -l internal/learning`：无输出。
 - `go test -count=1 ./internal/learning/... ./internal/contracts/... ./internal/bridge/... ./internal/mesh/...`：通过（`contracttest`、`bridge`、`bridge/synapse`、`mesh`、`memorysync` 基线无回归）。
 - P4 外设/工作台交接命令（`-count=3`）：`cmd/rhyax`、`internal/bridge`、`internal/rhyax`、`internal/extensions/devices` 4 包全部通过（3 轮）。
@@ -235,7 +237,8 @@ go test -count=3 -p 1 -tags=mesh -run 'TestDeviceMesh|TestDeviceReview|TestReadC
 ## 已知限制
 
 - 词频基线不做 IDF/语义相似度；`为什么两组报警结论不同` 依赖同义归一化 + 比较查询逐版本取最佳小节；同义改写的更广覆盖留待 #9 P1 评估。
-- 记忆排序同为基础词频基线：同义改写依赖课程级基础词表（`报警/警报→告警`）与宿主写入 `Tags` 的项目别名；项目别名不在基础表中；不做向量/embedding，不加载正文；`Allowed` 的过滤、过期/替代/撤销与加载前复核全部由宿主负责（本包只验证只消费 `Allowed`）；P4 已在 `internal/bridge/synapse/learning_test.go` 用真实排序器联合回归（版本、跨项目隔离、空命中、过期、撤销）；本地还临时验证过真实 `MemoryRanker` 接入 `rhyax` 引擎后的命中/权威空结果（临时文件未提交）。
+- 记忆排序同为基础词频基线：同义改写依赖基础词表 v2（告警措辞 + 通用学习/设备近义归一化）与宿主写入 `Tags` 的项目别名；项目别名不在基础表中；不做向量/embedding，不加载正文；`Allowed` 的过滤、过期/替代/撤销与加载前复核全部由宿主负责（本包只验证只消费 `Allowed`）；P4 已在 `internal/bridge/synapse/learning_test.go` 用真实排序器联合回归（版本、跨项目隔离、空命中、过期、撤销）；本地还临时验证过真实 `MemoryRanker` 接入 `rhyax` 引擎后的命中/权威空结果（临时文件未提交）。
+- 词频对照（`testdata/memory_relevance.json`）使用 P4 GPU 对照的同一 8 条元数据/12 问，仅 12 题的合成小样本：字面 4/4、同义改写 5/6（v1 1/6）、无关 2/2；仅“交作业要写哪些项目？”仍漏检，未加单题短语；不能据此宣称与向量持平或泛化准确率。基础词表 v2 的通用近义映射（如 `火车→高铁`）为词义近似，可能带来少量误召回，需由后续真实查询样例与 P4 审核评估。
 - `MemoryRanker` 对 `Allowed` 中重复 `Revision` 取相关度最高的元数据（同分取更新时间较新，再同取先出现）；`Limit<=0` 返回空；`ctx` 取消/超时返回 `ctx.Err()` 且不返回部分结果。
 - 实验 07：`Experiment` 仅进程内、非并发安全（宿主按任务串行访问）；报告/修订/拒绝/依据由 P4 保存到账本、分配持久 ID 与摘要校验值；确认的内容绑定与失效、待发冻结、原授权作废、乙端零文件由 P4/P2/P3 负责；探头离线/最后有效采样时间/人工录入 UI 与真实设备由 P3 负责；真实查询样例已补（合成材料），跨重启修订身份仍归宿主（P4 证据补丁只覆盖单个 Store 生命周期）；未与 P4 宿主/P3 前端完成端到端联调。
 - 实验 07 的 `Rule` 由宿主按当前指南、章节引用与学生确认组装；`LabRule` 的 G1/G2 参数仅供样例与测试，不在业务代码中解析讲义自然语言。
