@@ -330,17 +330,33 @@ func (l *meshLink) refresh(ctx context.Context, id string) error {
 	return err
 }
 
+// A grant can lose a single peripheral without changing its ID. Include the
+// public status in the recipient's change key, but ignore sampling timestamps.
+func directoryGrantKey(g bridge.Share) string {
+	key := g.ID + "/" + g.BoundTask
+	if g.Profile == nil {
+		return key
+	}
+	if g.Project && g.BoundTask == "" && g.Profile.Slots > 0 {
+		key += "/ready"
+	}
+	if len(g.Profile.Devices) > 0 {
+		devices := slices.Clone(g.Profile.Devices)
+		for i := range devices {
+			devices[i].CheckedAt, devices[i].LastValidAt = 0, 0
+		}
+		key += "/" + directoryDigest(devices)
+	}
+	return key
+}
+
 // Notify only the recipient of changed grants. Periodic reconciliation is
 // limited to live grants, so a restarted recipient catches up without a scan.
 func (l *meshLink) maintain(ctx context.Context) {
 	p, h := l.pool, l.station.host
 	local := map[string][]string{}
 	for _, g := range userShares(h.List("")) {
-		key := g.ID + "/" + g.BoundTask
-		if g.Profile != nil && g.Project && g.BoundTask == "" && g.Profile.Slots > 0 {
-			key += "/ready"
-		}
-		local[g.Peer] = append(local[g.Peer], key)
+		local[g.Peer] = append(local[g.Peer], directoryGrantKey(g))
 	}
 	now := time.Now()
 	var jobs []func()

@@ -50,11 +50,47 @@ export const deviceSymbols = `<svg class="netSymbols" width="0" height="0" aria-
   ${machines.map((machine,i)=>`<g id="map-device-${i}" transform="translate(${i===1?16:7} ${i===1?9:i===0?8:2}) scale(.93)">${machine}</g>`).join("")}
 </defs></svg>`
 
+// One symbol per subnet, independent of the private devices behind it.
+const solids = [
+  `<path fill="#151b24" d="M80 17 126 64 80 117 34 64Z"/>
+   <path d="M80 17 64 81 80 117 96 81 80 17M34 64l30 17h32l30-17M34 64h92M53 44l18 9h18l18-9M64 81l32-17M96 81 64 64"/>`,
+  `<path fill="#121923" d="M80 18 124 39V90L80 113 36 90V39Z"/>
+   <path d="M36 39 80 61 124 39M80 61v52M36 56l44 22 44-22M36 73l44 22 44-22M50 32l44 22v51M65 25l44 22v51M51 98V47l44-22M66 105V54l44-22"/>`,
+  `<path fill="#121923" d="M80 13 129 91 80 115 31 91Z"/>
+   <path d="M80 13v102M31 91l49-20 49 20M43 72l37 19 37-19M56 51l24 14 24-14M69 31l11 7 11-7M80 13 55 103M80 13l25 90"/>`,
+  `<path fill="#131c27" d="M36 43v47a44 22 0 0 0 88 0V43"/>
+   ${seq(4,i=>`<ellipse cx="80" cy="${42+i*16}" rx="44" ry="22" fill="${i===0 ? "#161f2c" : "none"}"/>`)}
+   <ellipse cx="80" cy="42" rx="21" ry="10"/><path d="M56 61v47M80 64v48M104 61v47"/>`,
+]
+export function subnetArt(key?: string) {
+  const hash = Array.from(key ?? "").reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) >>> 0, 0)
+  const shape = solids[(hash ^ (hash >>> 11)) & 3]
+  return `<svg viewBox="0 0 160 156" class="netRig netGlobe" aria-hidden="true" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <ellipse cx="80" cy="113" rx="73" ry="34" stroke="#37404c" stroke-dasharray="3 6"/>
+    <path d="M19 110v6a61 27 0 0 0 122 0v-6" fill="#151921" stroke="#4b5462"/>
+    <ellipse cx="80" cy="110" rx="61" ry="27" fill="#151920" stroke="#6e7e95"/>
+    <ellipse cx="80" cy="110" rx="48" ry="20" stroke="#404e62"/>
+    <g stroke="${key ? "#9cacc1" : "#bacfe9"}" stroke-width="1.45">
+      ${key ? shape : `<circle cx="80" cy="67" r="45" fill="#111720"/>
+      <g transform="rotate(-25 80 67)">
+        <ellipse cx="80" cy="67" rx="23" ry="45"/>
+        <path d="M80 22v90M35 67h90M42 43q38 13 76 0M42 91q38-13 76 0" opacity=".65"/>
+      </g>
+      <path d="M120 47c44-4-61 72-88 50q-5-6 6-18" stroke-width="2.7"/>
+      <circle cx="103" cy="76" r="4.5" fill="#d7e6f9" stroke="#1b2331"/>`}
+    </g>
+  </svg>`
+}
+
+export function deviceGlyph(os = "", role = "") {
+  return /android|ios/i.test(os) || /手机|平板/.test(role) ? "phone"
+    : /服务器|server|nas\b|归档|集群/i.test(role) ? "rack"
+    : /笔记本|laptop|notebook|便携/i.test(role) ? "notebook"
+    : os ? "pc" : "nodes"
+}
+
 export function machineArt(os = "", role = "") {
-  const index = /android|ios/i.test(os) ? 3
-    : /服务器|server|nas\b/i.test(role) ? 2
-    : /笔记本|laptop|notebook/i.test(role) ? 1
-    : os ? 0 : 4
+  const index = ["pc","notebook","rack","phone","nodes"].indexOf(deviceGlyph(os, role))
   return `<svg viewBox="0 0 160 156" class="netRig" aria-hidden="true" stroke-linejoin="round" stroke-linecap="round" stroke="#6b717d" stroke-width=".95">
     <path class="plinth" d="M1 111 79 72 158 111 80 150Z"/>
     <path d="M1 116 80 155 158 116" stroke="#363d47" fill="none"/>

@@ -1,5 +1,5 @@
 import { createDesk } from "./desk"
-import { topology, pageSize } from "./topology"
+import { topology, mapState, subnetKey } from "./topology"
 import type { State } from "./app"
 import { icon, windowStack } from "./art"
 import {
@@ -19,7 +19,7 @@ import {
   refreshPeer,
   title,
 } from "./station"
-import type { Peer, View } from "./station"
+import type { Peer, Profile, View } from "./station"
 import { collaboration } from "./partners"
 import type { Entry } from "./partners"
 import { avatar, baseName, button as btn, bytes, el, empty, nickname, patch, when } from "./ui"
@@ -92,9 +92,8 @@ export function createShell(actions: {
     tab = "tasks"
   let pinnedTask = false
   let dockTouched = false
-  let mapScope = "own",
-    mapNode = "",
-    mapPage = 0,
+  let map = mapState(),
+    composingSearch = false,
     graphSig = "",
     lastRoom = ""
   let local: MediaStream | undefined,
@@ -105,17 +104,22 @@ export function createShell(actions: {
   const screenDialog = el("bigScreen") as HTMLDialogElement
   const showPeer = () => (room.kind === "local" ? "" : room.peer)
   const localName = () => stationView().device?.node || "local"
+  const fallbackName = (node: string) =>
+    /^u-[a-f0-9]{32}\/d-[a-f0-9]{32}$/.test(node) ? "设备 " + node.slice(-6) : nickname(node)
   const label = (node: string) => {
     if (node === "local") return "本机"
     const name = node === localName() ? stationView().device?.resources.displayName :
       offers().find(o => o.peer === node && o.share.profile?.displayName && !o.share.boundTask)?.share.profile?.displayName
-    return name || (/^u-[a-f0-9]{32}\/d-[a-f0-9]{32}$/.test(node) ? "设备 " + node.slice(-6) : nickname(node))
+    return name || fallbackName(node)
   }
   const desk = createDesk(label,peer=>select(peer?{kind:"device",peer}:{kind:"local"}),render,actions.notify)
   const own = (p: Peer) => !!p.subject && p.subject === stationView().device?.resources.subject
   const available = (x: string) => stationView().peers.find((p) => p.node === x)
-  const allowedPeers = (group: string) =>
-    stationView().peers.filter((p) => own(p) === (group === "own"))
+  const allowedPeers = (group: string) => {
+    const { peers, device } = stationView()
+    return peers.filter(p => (!!p.subject && p.subject === device?.resources.subject) === (group === "own"))
+      .sort((a,b) => a.node.localeCompare(b.node))
+  }
   const offers = () => stationView().offers.filter((x) => Date.parse(x.share.expires) > Date.now())
   const grants = () =>
     stationView().device?.shares.filter((s) => Date.parse(s.expires) > Date.now()) ?? []
@@ -135,6 +139,15 @@ export function createShell(actions: {
     const { device } = stationView(),
       ownGroup = scope === "own"
     const peers = allowedPeers(scope)
+    const here = localName()
+    const home = label(here)
+    const names = new Map<string, string>()
+    const jobs = new Map<string, number>()
+    for (const {peer, share} of offers()) {
+      if (!share.boundTask && share.profile?.displayName && !names.has(peer))
+        names.set(peer, share.profile.displayName)
+    }
+    for (const {peer} of views()) jobs.set(peer, (jobs.get(peer) ?? 0) + 1)
     el("scope")
       .querySelectorAll<HTMLElement>("button")
       .forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === scope)))
@@ -147,20 +160,19 @@ export function createShell(actions: {
     const list = peers
       .map((p) => {
         const n = p.node
-        const paired = `<span class="paired">${avatar(localName())}${avatar(n)}</span>`
-        const busy = views().filter((v) => v.peer === n).length
+        const busy = jobs.get(n)
         return btn(
           "nodes",
           n,
-          paired +
-            `<span class="caption"><b>${esc(label(localName()))} ${icon("sync")} ${esc(label(n))}</b><small>${live(p.online)}${p.online ? (busy ? busy + " 项共享任务" : peerState(p)) : peerState(p)}</small></span>`,
+          avatar(n) +
+            `<span class="caption"><b>${esc(home)} ${icon("sync")} ${esc(names.get(n) || fallbackName(n))}</b><small>${live(p.online)}${p.online ? (busy ? busy + " 项共享任务" : peerState(p)) : peerState(p)}</small></span>`,
           "channel" +
             (room.kind === "nodes" && n === room.peer ? " current" : second === n ? " secondary" : ""),
-          localName() + " ↔ " + n,
+          here + " ↔ " + n,
         )
       })
       .join("")
-    const people = peers
+    const people = ownGroup ? "" : peers
       .map((p) =>
         btn(
           "direct",
@@ -492,26 +504,40 @@ export function createShell(actions: {
     return `<div class="boards"><div class="taskRail">${rows}</div><div class="mapBody"><div class="mapLabel"><b>${esc(nameFor(chosen))}</b><small>${chosen.plan ? (chosen.plan.swarm ? "蜂群 · " : "司南 · ")+esc(label(chosen.plan.coordinator || chosen.peer || localName()))+" · "+ esc(title(f.phase)) : "第 " + f.round + " 轮"}</small>${line}${btn("details", selected, (chosen.plan ? "查看交接与修改" : "详情与批注") + icon("right"))}</div><div id="miniGraph"></div></div></div>`
   }
   function network() {
-    // Discovery order changes while devices reconnect. Keep page slots stable.
-    const peers = allowedPeers(mapScope).sort((a, b) => a.node.localeCompare(b.node))
-    const selected = peers.findIndex(p => p.node === mapNode)
-    if (selected >= 0) mapPage = Math.floor(selected / pageSize)
-    else {
-      mapNode = ""
-      mapPage = Math.max(0, Math.min(mapPage, Math.ceil(peers.length / pageSize) - 1))
+    const peers = allowedPeers(map.scope)
+    const profiles = new Map<string, Profile>()
+    for (const { peer, share } of offers()) {
+      if (share.kind === "profile" && !share.boundTask && share.profile && !profiles.has(peer))
+        profiles.set(peer, share.profile)
     }
-    const shared = offers().filter(o => o.share.kind === "profile" && !o.share.boundTask)
     return topology({
       device: stationView().device,
-      peers,
-      scope: mapScope,
-      selection: mapNode,
-      page: mapPage,
-      label,
-      profile: node => shared.find(o => o.peer === node)?.share.profile,
+      ownCount: 1 + allowedPeers("own").length,
+      navigation: map,
+      peers, profiles,
+      localName: label(localName()),
       canUse: desk.canUse,
     })
   }
+
+  function filterMap(event: Event) {
+    const field = event.target
+    if (!(field instanceof HTMLInputElement) || field.id !== "mapSearch" || composingSearch) return
+    if (map.query === field.value) return
+    map.query = field.value
+    map.page = 0
+    map.node = ""
+    dock()
+  }
+  const body = el("dockBody")
+  body.addEventListener("compositionstart", e => {
+    if ((e.target as HTMLElement).id === "mapSearch") composingSearch = true
+  })
+  body.addEventListener("compositionend", e => {
+    composingSearch = false
+    filterMap(e)
+  })
+  body.addEventListener("input", filterMap)
   function pending(history = false) {
     const items = state?.messages?.filter((m) => m.card) ?? []
     const jobs = state?.tasks?.filter((x) => x.approval) ?? []
@@ -636,7 +662,7 @@ export function createShell(actions: {
         )
         .join(""),
     )
-    if (folded) return
+    if (folded || (mapOpen && composingSearch)) return
     const html =
       tab === "more"
         ? morePanel()
@@ -652,11 +678,24 @@ export function createShell(actions: {
                 ? desk.notices(false)+results()
                 : transfers()
     const focus = document.activeElement
+    const search = mapOpen && focus instanceof HTMLInputElement && focus.id === "mapSearch" ? focus : null
+    const caret = search?.selectionStart ?? 0
     const previous = mapOpen ? el("dockBody").querySelector<HTMLDetailsElement>(".netInfo[open]") : null
+    const lastIndex = mapOpen ? body.querySelector<HTMLElement>(".netIndex") : null
+    const scrollTop = lastIndex?.parentElement?.dataset.page === String(map.page) && !search ? lastIndex.scrollTop : 0
     if (patch("dockBody", html)) {
+      if (scrollTop) {
+        const list = body.querySelector<HTMLElement>(".netIndex")
+        if (list) list.scrollTop = scrollTop
+      }
       const details = el("dockBody").querySelector<HTMLDetailsElement>(".netInfo")
       if (previous && details && previous.dataset.node === details.dataset.node) details.open = true
       graphSig = ""
+      if (search) {
+        const field = el("mapSearch") as HTMLInputElement | null
+        field?.focus({ preventScroll: true })
+        field?.setSelectionRange(caret, caret)
+      }
       if (mapOpen && focus instanceof HTMLButtonElement && focus.closest(".netMap")) {
         const next = Array.from(el("dockBody").querySelectorAll<HTMLButtonElement>("button"))
           .find(b => b.dataset.ui === focus.dataset.ui && b.dataset.value === focus.dataset.value)
@@ -839,26 +878,34 @@ export function createShell(actions: {
         shell.classList.toggle("expanded")
         dock()
         return
-      case "resource":
-        if (!available(id)) return
-        mapScope = own(available(id)!) ? "own" : "people"
-        mapNode = id
+      case "resource": {
+        const peer = available(id)
+        if (!peer) return
+        map = own(peer) ? mapState("own", "", id) : mapState("people", subnetKey(peer), id)
         void refreshPeer(id).catch(actions.notify)
         chooseTab("network")
         return
-      case "map":
-        mapScope = id
-        mapPage = 0
-        mapNode = ""
-        dock()
-        return
-      case "mapPage": {
-        const total = Math.max(1, Math.ceil(allowedPeers(mapScope).length / pageSize))
-        mapPage = (mapPage + (id === "next" ? 1 : -1) + total) % total
-        mapNode = ""
-        dock()
-        return
       }
+      case "map":
+      case "subnet":
+        map = op === "map" ? mapState(id) : mapState("people", id)
+        dock()
+        return
+      case "layout":
+        map.layout = id === "index" ? "index" : "detail"
+        map.node = ""
+        map.page = 0
+        dock()
+        return
+      case "clearMap":
+        map.query = ""
+        dock()
+        return
+      case "mapPage":
+        map.page = (map.page + (id === "next" ? 1 : -1) + map.pages) % map.pages
+        map.node = ""
+        dock()
+        return
       case "taskView":
         chooseTab("tasks")
         return
@@ -867,10 +914,21 @@ export function createShell(actions: {
         returnToChat()
         dock()
         return
+      case "locate":
       case "node":
-        mapNode = id
+      case "gear": {
+        if (op === "locate") map.layout = "detail"
+        map.node = id
         dock()
+        if (op === "gear") {
+          const details = body.querySelector<HTMLDetailsElement>(".netInfo")
+          if (details && details.dataset.node === (id || localName())) {
+            details.open = true
+            details.scrollIntoView({ block: "nearest" })
+          }
+        }
         return
+      }
       case "task":
         pinnedTask = true
         selected = id
@@ -1052,6 +1110,7 @@ export function createShell(actions: {
   })
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+      if ((e.target as HTMLElement).id === "mapSearch") return
       const info = el("dockBody").querySelector<HTMLDetailsElement>(".netInfo[open]")
       if (info) {
         info.open = false

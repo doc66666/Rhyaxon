@@ -290,6 +290,7 @@ func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 	mux.HandleFunc("GET /api/console/{view}", s.consoleView)
 	mountFiles(mux, e)
 	for route, file := range map[string]string{
+		"/jetbrains-mono.woff2": "assets/jetbrains-mono.woff2", "/jetbrains-mono-OFL.txt": "assets/jetbrains-mono-OFL.txt",
 		"/{$}": "web/index.html", "/app.js": "web/dist/app.js", "/shell.css": "web/shell.css", "/station.css": "web/station.css", "/style.css": "web/style.css", "/beacons.svg": "assets/beacons.svg",
 	} {
 		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, clientassets.Files, file) })

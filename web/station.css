@@ -2,7 +2,7 @@
   margin: 0;
   background: #0b0c0e;
   color: #eceef0;
-  font: 15px/1.65 system-ui, sans-serif;
+  font: 15px/1.65 system-ui, "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
   color-scheme: dark;
 }
 .enrollment main { max-width: 530px; margin: 9vh auto; padding: 24px; }

@@ -1,3 +1,10 @@
+/* Fontsource JetBrains Mono Latin v5.3.1. Served locally with its OFL license. */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/jetbrains-mono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
 :root {
   color-scheme: dark;
   --ink: #050505;
@@ -11,15 +18,10 @@
   --bright: #f3f3f3;
   --pad: clamp(16px, 3vw, 40px);
   --column: min(828px, calc(100% - 2 * var(--pad)));
-  font:
-    16px/1.7 "Inter",
-    "Segoe UI Variable Text",
-    "Segoe UI",
-    "PingFang SC",
-    "Microsoft YaHei UI",
-    "Microsoft YaHei",
-    "Noto Sans SC",
-    sans-serif;
+  --sans: "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
+    "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", Consolas, var(--sans);
+  font: 16px/1.7 var(--sans);
   background: var(--ink);
   color: var(--bright);
   scrollbar-color: #383838 transparent;
@@ -484,10 +486,7 @@ footer {
 }
 code,
 pre {
-  font:
-    14px/1.7 "Cascadia Mono",
-    Consolas,
-    monospace;
+  font: 14px/1.7 var(--mono);
 }
 :not(pre) > code {
   background: #202020;
@@ -996,7 +995,7 @@ input::placeholder {
   border-color: #798ba5;
 }
 .blueprint li small {
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
   margin-bottom: 3px;
 }
 .verification li {

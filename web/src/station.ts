@@ -15,6 +15,8 @@ type Flow = {
   updated: number
 }
 type Probe = {
+  kind?: string
+  unit?: string
   sample?: string
   ref: string
   source: string
@@ -582,10 +584,14 @@ async function startScreen() {
     throw err
   }
 }
-const probeStatus = (d: Probe) =>
-  !d.online || Date.now() - d.checkedAt > 45000 ? "离线或状态过期" : d.busy ? "忙碌" : "在线"
-const probeName = (d: Probe) =>
-  d.sample === "gpu-core" ? "显卡核心温度 · NVIDIA" : (d.sample ?? "lab07.S3") + " · 模拟温度"
+export const probeStatus = (d: Probe) => {
+  const age = Date.now() - d.checkedAt
+  return !d.online || !Number.isFinite(age) || age < -5000 || age > 45000 ? "离线或状态过期" : d.busy ? "忙碌" : "在线"
+}
+export const probeName = (d: Probe) =>
+  d.sample === "gpu-core" ? "显卡核心温度 · NVIDIA"
+    : d.source === "simulated" ? (d.sample ?? "lab07.S3") + " · 模拟温度"
+    : d.sample || d.kind || d.source || "外设"
 const selectedProbe = () => {
   const point = sel("probePoint").value
   const alias = point === "gpu-core" ? point : "lab07." + point

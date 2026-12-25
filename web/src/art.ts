@@ -8,6 +8,12 @@ export const beacons = source
   .replace(/<title>.*?<\/title>/, "")
 
 const strokes: Record<string, string> = {
+  search: "M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5",
+  rack: "M3 3h18v7H3zM3 14h18v7H3zM6 6.5h1M6 17.5h1M13 6.5h5M13 17.5h5",
+  notebook: "M4 16V5h16v11M2 16h20l-2 3H4z",
+  thermometer: "M9 13V5a3 3 0 0 1 6 0v8a5 5 0 1 1-6 0ZM12 10v8m6-12h3m-3 4h2",
+  gpu: "M2 5h20v13H2zM6 18v2h9v-2M10 11.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm9 0a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z",
+  plug: "M5 8h14v3a7 7 0 0 1-14 0zM9 3v5m6-5v5m-3 10v4",
   windows: "M3 7h14v13H3zM7 4h14v13M3 11h14",
   plus: "M5 12h14M12 5v14",
   transfer: "M7 3v16m-4-4 4 4 4-4m6 6V5m-4 4 4-4 4 4",

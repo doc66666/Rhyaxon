@@ -6,7 +6,7 @@
   --raised: #202225;
   --edge: rgba(222, 230, 240, 0.095);
   --fine: rgba(222, 230, 240, 0.064);
-  --quiet: #898f97;
+  --quiet: #989fa9;
   --muted: #a6acb4;
   --bright: #e9ebed;
   --signal: #b4c5db;
@@ -16,9 +16,7 @@
   --side: clamp(246px, 20vw, 336px);
   --pad: clamp(12px, 2vw, 32px);
   --inset: clamp(18px, 2.8vw, 52px);
-  font-family:
-    "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
-    "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  font-family: var(--sans);
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
@@ -147,8 +145,12 @@ body > header > .spacer {
   min-width: 0;
   min-height: 0;
 }
+#shell time, #shell .railLabel small, .netMap, #shell .caption small, #activity {
+  font-family: var(--mono);
+  font-variant-ligatures: none;
+}
 #shell small {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--quiet);
 }
@@ -404,62 +406,23 @@ body > header > .spacer {
   height: 36px;
 }
 .orb {
-  border-radius: 50%;
-  background: #23282f;
-  color: #b2c7df;
+  border-radius: 11px;
+  background: #202834;
+  color: #b9cdea;
 }
-.orb.tone1 {
-  background: #25282a;
-  color: #d0d3d7;
-}
-.orb.tone2 {
-  background: #1f292a;
-  color: #adc8c6;
-}
-.orb.tone3 {
-  background: #292726;
-  color: #d7cabc;
-}
-.orb svg {
-  width: 88%;
-  height: 88%;
-}
+.orb.tone1 { background: #25272b; color: #d6dbe3; }
+.orb.tone2 { background: #1c2b2b; color: #b2d2cb; }
+.orb.tone3 { background: #2d2925; color: #ddc9b3; }
+.orb svg { width: 71%; height: 71%; }
 @media (prefers-reduced-motion: no-preference) {
-  .current .orb svg,
-  .exchange .orb svg {
-    animation: sway 14s ease-in-out infinite alternate;
-  }
-  @keyframes sway {
-    from {
-      transform: rotate(-8deg);
-    }
-    to {
-      transform: rotate(12deg);
-    }
-  }
+  .current .orb svg, .channel:hover .orb svg { animation: riseMark .42s ease-out; }
+  @keyframes riseMark { 45% { transform: translateY(-2px); } }
 }
 .portrait {
   background: #24262a;
   color: #d4d9e0;
   border-radius: 50%;
   font-size: 15px;
-}
-.paired {
-  position: relative;
-  width: 36px;
-  height: 36px;
-  flex: none;
-}
-.paired .orb {
-  position: absolute;
-  width: 25px;
-  height: 25px;
-  left: 0;
-  top: 0;
-}
-.paired .orb:last-child {
-  inset: auto 0 0 auto;
-  outline: 2px solid var(--panel);
 }
 #local {
   --column: min(794px, calc(100% - 2 * clamp(18px, 5cqw, 60px)));
@@ -1116,10 +1079,7 @@ body:not(.reading) #input {
   line-height: 1.8;
 }
 .studioBody .source {
-  font:
-    13px/1.7 "Cascadia Mono",
-    Consolas,
-    monospace;
+  font: 14px/1.7 var(--mono);
 }
 .studioBody .paper {
   max-width: 100%;
@@ -1288,7 +1248,7 @@ body:not(.reading) #input {
   }
   #shell .tab {
     flex-direction: column;
-    font-size: 10px;
+    font-size: 12px;
     gap: 2px;
     flex: 1;
     padding: 3px 0;
@@ -1373,7 +1333,7 @@ body:not(.reading) #input {
   #activity {
     min-width: 20px;
     padding: 4px;
-    font-size: 11px;
+    font-size: 12px;
     gap: 5px;
   }
   #connection {
@@ -1396,7 +1356,7 @@ body:not(.reading) #input {
   }
   #shell .studioModes button {
     padding: 7px;
-    font-size: 11px;
+    font-size: 12px;
   }
   .studioBody {
     flex-direction: column;
@@ -1406,7 +1366,7 @@ body:not(.reading) #input {
     padding: 10px;
   }
   .studioHint {
-    font-size: 11px;
+    font-size: 12px;
   }
   #channelsView.split {
     flex-direction: column;
@@ -1429,7 +1389,7 @@ body:not(.reading) #input {
   }
   #shell .tab small {
     display: block;
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.2;
     color: inherit;
   }
@@ -1489,7 +1449,7 @@ body:not(.reading) #input {
     font-size: 23px;
   }
   #welcome time {
-    font-size: 11px;
+    font-size: 12px;
   }
   #welcome #loom {
     width: 68%;
@@ -1505,7 +1465,7 @@ body:not(.reading) #input {
     padding-bottom: 13px;
   }
   #local #modelName {
-    font-size: 11px;
+    font-size: 12px;
     min-width: 0;
     max-width: 22%;
   }
@@ -1593,7 +1553,7 @@ body:not(.reading) #input {
     justify-content: center;
     gap: 4px;
     height: 60px;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.25;
     background: none;
     color: #93989f;
@@ -1657,9 +1617,87 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 }
 .netTop {
   padding: 22px var(--inset) 4px;
+  gap: 12px;
   justify-content: space-between;
 }
+.netTop > div:first-child { min-width: 0; margin-right: auto; }
 .netScope { gap: 18px; }
+.netScope b { max-width: 30cqw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 18px; }
+.netScope button, .netPair { white-space: nowrap; }
+.netOptions, .netOptions label, .netHint { display: flex; align-items: center; gap: 10px; }
+.netOptions label {
+  border: 1px solid #2c3037;
+  border-radius: 8px;
+  background: #101215;
+  padding: 0 11px;
+  color: var(--quiet);
+  gap: 8px;
+}
+.netOptions label:focus-within { border-color: #7d8ea5; color: var(--bright); }
+#mapSearch {
+  width: clamp(138px, 16cqw, 260px);
+  height: 36px;
+  font: inherit;
+  font-size: 13px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--bright);
+  outline: none;
+}
+#mapSearch::placeholder { color: var(--quiet); }
+#shell .netMode { padding: 8px; white-space: nowrap; color: var(--signal); }
+.netHint { border-top: 1px solid var(--edge); padding: 19px var(--inset); color: var(--muted); font-size: 13px; }
+.netMap > .empty { flex: 1; }
+.netTop, .netLegend { position: relative; z-index: 1; }
+.netIndex {
+  flex: 1 1 0;
+  overflow: auto;
+  min-height: 250px;
+  padding: 22px var(--inset);
+  scrollbar-gutter: stable;
+}
+.netOrigin, .netBand h3, #shell .netTile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+.netOrigin { width: max-content; max-width: 100%; padding: 0 0 0 7px; }
+.netBand { margin-left: 15px; padding: 19px 0 4px 26px; border-left: 1px solid #647184; }
+.netBand.available { border-left-style: dashed; }
+.netBand.unknown { border-left-color: transparent; }
+.netBand h3 {
+  position: relative;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 450;
+  margin: 0 0 10px;
+}
+.netBand:not(.unknown) h3:before {
+  content: "";
+  position: absolute;
+  width: 17px;
+  left: -27px;
+  border-top: 1px solid #647184;
+}
+.netBand.available h3:before { border-top-style: dashed; }
+.netBand > div { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill,minmax(min(144px,100%),1fr)); }
+#shell .netTile {
+  border: 1px solid #292d33;
+  padding: 11px;
+  justify-content: start;
+  gap: 8px;
+  color: #d9dfe7;
+  min-width: 0;
+  background: #111317;
+}
+.netTile > .glyph { color: #a6b8cd; }
+.connected .netTile > .glyph { color: var(--mint); }
+.unknown .netTile > .glyph { color: var(--quiet); }
+#shell .netTile:hover { background: var(--raised); }
+.netTile b, .netOrigin b { overflow: hidden; text-overflow: ellipsis; }
+.netAccessory { margin-left: auto; display: inline-flex; color: var(--lamp); }
 #shell .netScope button {
   border: 0;
   padding: 0;
@@ -1705,28 +1743,82 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 .netSymbols, .netWires { position: absolute; pointer-events: none; }
 .netWires { inset: 0; width: 100%; height: 100%; stroke: #677389; stroke-width: 1.2; }
 .netWires .available { stroke: #67707c; stroke-dasharray: 4 6; }
-#shell .netMachine {
-  --size: min(24cqw, clamp(85px, 22dvh - 76px, 154px));
+.netVertex {
+  --size: min(24cqw, clamp(80px, 22dvh - 79px, 154px));
   position: absolute;
   top: 50%;
   left: 50%;
   width: var(--size);
   height: var(--size);
-  translate: -50% -71%;
+  translate: -50% -68%;
+}
+#shell .netMachine {
+  width: 100%;
+  height: 100%;
   border: none;
   background: none;
   padding: 0;
   border-radius: 3px;
   touch-action: manipulation;
 }
-#shell [data-count="0"] .netMachine { --size: min(42cqw, clamp(128px, 40dvh - 94px, 222px)); }
-#shell [data-count="1"] .netMachine { --size: min(32cqw, clamp(90px, 35dvh - 113px, 184px)); }
-#shell .netMachine:nth-of-type(2) { left: 83.333%; top: 16.667%; }
-#shell .netMachine:nth-of-type(3) { left: 16.667%; top: 83.333%; }
-#shell .netMachine:nth-of-type(4) { left: 16.667%; top: 16.667%; }
-#shell .netMachine:nth-of-type(5) { left: 83.333%; top: 83.333%; }
-#shell [data-count="1"] .netMachine.local { left: 25%; top: 62.5%; }
-#shell [data-count="1"] .netMachine:nth-of-type(2) { left: 75%; top: 37.5%; }
+[data-count="0"] .netVertex { --size: min(42cqw, clamp(128px, 40dvh - 94px, 222px)); }
+[data-count="1"] .netVertex { --size: min(32cqw, clamp(90px, 35dvh - 113px, 184px)); }
+.netVertex:nth-of-type(2) { left: 83.333%; top: 16.667%; }
+.netVertex:nth-of-type(3) { left: 16.667%; top: 83.333%; }
+.netVertex:nth-of-type(4) { left: 16.667%; top: 16.667%; }
+.netVertex:nth-of-type(5) { left: 83.333%; top: 83.333%; }
+[data-count="1"] .netVertex:first-of-type { left: 25%; top: 62.5%; }
+[data-count="1"] .netVertex:nth-of-type(2) { left: 75%; top: 37.5%; }
+.netMap .ready { --lamp: var(--mint); }
+.netMap .busy { --lamp: #d6b786; }
+.netMap .offline { --lamp: #848b95; }
+#shell .netGear {
+  --lead: clamp(10px, 2.5cqw, 34px);
+  position: absolute;
+  left: calc(94% + var(--lead));
+  top: 39%;
+  display: flex;
+  gap: 4px;
+  background: #171b20;
+  border: 1px solid #454f5b;
+  color: #c6d1e0;
+  border-radius: 10px;
+  padding: 8px;
+  min-width: 36px;
+}
+#shell .netGear:hover { border-color: #95aaca; }
+.netGear:before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  width: calc(var(--lead) + 4px);
+  border-top: 1px solid #69788b;
+}
+.netGear:after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lamp);
+  box-shadow: 0 0 0 2px #0b0d10;
+}
+#shell .netVertex:is(:nth-of-type(2),:nth-of-type(5)) .netGear {
+  right: calc(94% + var(--lead));
+  left: auto;
+}
+.netVertex:is(:nth-of-type(2),:nth-of-type(5)) .netGear:before { left: 100%; right: auto; }
+.netPeripheral {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-block: 8px;
+  border-top: 1px solid var(--edge);
+}
+.netPeripheral small { display: block; }
+.netPeripheral > .glyph { color: var(--lamp); }
 .netRig { pointer-events: none; position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .netRig .plinth { fill: #101216; stroke: #454e5a; }
 .netMachine[aria-pressed=true] .plinth { fill: #18212e; stroke: #adbed9; }
@@ -1747,9 +1839,14 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 .netLabel i { background: #686f79; width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .netMachine:is(.local, .connected) i { background: var(--mint); }
 .netMachine.available i { background: #9faec2; }
-.netLabel em { font-size: 10px; font-style: normal; flex: none; background: #222a37; color: #c8d8ed; padding: 1px 5px; border-radius: 4px; }
+.netLabel em { font-size: 12px; font-style: normal; flex: none; background: #222a37; color: #c8d8ed; padding: 1px 5px; border-radius: 4px; }
 .netLabel b, .netIdentity b, .netIdentity small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#shell .netLabel small { font-size: 11px; color: #9da4ae; white-space: nowrap; }
+#shell .netLabel b { font-size: 15px; }
+#shell .netLabel small { font-size: 13px; color: #a4acb7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#shell .netLabel .right { width: 13px; height: 13px; }
+.netLabel { grid-template-columns: minmax(0,1fr); }
+.netLabel small span:last-child { display: none; }
+.netLabel > span { max-width: 100%; }
 .netLegend { padding: 5px var(--inset) 13px; gap: 18px; color: #999fa8; font-size: 12px; }
 .netLegend > span { display: inline-flex; gap: 7px; align-items: center; }
 .netLegend > span:before { content: ""; width: 20px; border-top: 1px solid #828ea0; }
@@ -1804,7 +1901,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
   height: 37px;
 }
 .netFoot dl { margin: 0; gap: clamp(15px, 2.2cqw, 32px); white-space: nowrap; }
-.netFoot dt { color: var(--quiet); font-size: 11px; }
+.netFoot dt { color: var(--quiet); font-size: 13px; }
 .netFoot dd { font-size: 14px; margin: 3px 0 0; }
 .netActions { border-left: 1px solid var(--edge); padding-left: 14px; gap: 10px; }
 #shell .enterDevice {
@@ -1828,21 +1925,39 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
   .netInfo { flex: 1; }
   .netIdentity > .glyph:last-child { display: none; }
   .netActions { border: 0; padding: 0; gap: 3px; }
-  .netLegend { gap: 12px; padding-bottom: 6px; font-size: 11px; }
+  .netLegend { gap: 12px; padding-bottom: 6px; font-size: 12px; flex-wrap: wrap; }
   .netScope { gap: 12px; }
   #shell .netScope button { font-size: 13px; min-height: 40px; }
   #shell .netScope button[aria-pressed=true] { font-size: 18px; }
   #shell .netPair { padding: 10px 9px; font-size: 12px; }
-  .netTop { padding-top: 8px; }
+  .netTop { padding-top: 8px; flex-wrap: wrap; gap: 6px; }
+  .netTop > div:first-child { flex: 1; }
+  .netScope b { font-size: 16px; }
+  .netOptions { width: 100%; order: 3; }
+  .netOptions label { flex: 1; min-width: 0; }
+  #mapSearch { flex: 1; width: 0; }
+  #shell .netGear { --lead: 8px; padding: 7px; }
+  .netGear .glyph:nth-child(2) { display: none; }
   .netTop small { margin-top: 0; }
   .netPager + .netLink { display: none; }
 }
 @container (max-width: 480px) {
   .networkLines { min-height: 320px; }
   .netLabel > span { gap: 3px; }
+  .netSubnets .netLabel small span:first-child { display: none; }
+  .netSubnets .netLabel small span:last-child { display: inline; }
   .netLabel { text-shadow: 0 0 3px #0a0b0d, 0 0 5px #0a0b0d; }
-  #shell .netLabel small { font-size: 10px; }
-  #shell .netLabel b, #shell .netLink, #shell .enterDevice { font-size: 12px; }
+  .netBand > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .netBand { padding-left: 14px; margin-left: 8px; }
+  .netBand:not(.unknown) h3:before { left: -15px; width: 10px; }
+  .netOrigin { padding-left: 0; }
+  #shell .netTile { gap: 5px; padding: 10px 6px; min-height: 44px; }
+  #shell .netLabel small { font-size: 12px; }
+  #shell .netLabel b { font-size: 14px; }
+  .netHint { font-size: 12px; }
+  .netScope b { max-width: 25cqw; }
+  #shell .netTop small { font-size: 12px; }
+  #shell .netLink, #shell .enterDevice { font-size: 12px; }
   #shell .netLink, #shell .enterDevice { min-height: 42px; }
   #shell .enterDevice { padding-inline: 9px; }
   .netLegend > span:before { width: 14px; }
@@ -1850,7 +1965,20 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 }
 @container (max-width: 380px) {
   .netLabel em, #shell .netIdentity .glyph:first-child { display: none; }
-  .netFoot dl div { flex-direction: column; align-items: start; gap: 0; }
-  #shell .netMachine { --size: min(22cqw, 75px); }
+  .netLabel small span:first-child { display: none; }
+  .netLabel small span:last-child { display: inline; }
+  .netFoot dl div { gap: 4px; }
+  .netFoot dt { font-size: 12px; }
+  #shell .netIdentity small { font-size: 12px; }
+  .netVertex { --size: min(22cqw, 75px); }
   .netLegend { gap: 9px; }
+}
+@media (max-height: 720px) {
+  @container (max-width: 480px) {
+    .networkLines { min-height: 278px; }
+    .netVertex { --size: min(20cqw, 62px); translate: -50% -75%; }
+    .netLabel { gap: 0; padding-block: 1px; }
+    .netFoot { padding-block: 6px; gap: 5px; }
+    .netLegend { padding-block: 6px 2px; }
+  }
 }

@@ -7,5 +7,5 @@ import "embed"
 
 const Bundled = true
 
-//go:embed web/index.html web/dist/app.js web/shell.css web/station.css web/style.css web/enroll.html web/enroll.js assets/beacons.svg
+//go:embed web/index.html web/dist/app.js web/shell.css web/station.css web/style.css web/enroll.html web/enroll.js assets/beacons.svg assets/jetbrains-mono.woff2 assets/jetbrains-mono-OFL.txt
 var Files embed.FS
