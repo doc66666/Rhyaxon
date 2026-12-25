@@ -60,10 +60,7 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 		if i < 0 || j.Pins[i] != pin {
 			return nil, c.ErrDenied
 		}
-		if !j.terminal() {
-			j.Reports[i].State = "left"
-			s.hangLocked(j, "协作者 "+p.Node+" 已退出")
-		}
+		s.departLocked(j, i)
 		return true, nil
 	case "collab.offer":
 		spec := m.Spec
@@ -233,6 +230,12 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 		}
 	}
 	changed := false
+	if len(m.Roster) > 0 {
+		if err := j.updateRoster(m.Roster); err != nil {
+			return coopReport{}, err
+		}
+		changed = true
+	}
 	if j.Paused != m.Pause {
 		j.Paused = m.Pause
 		s.pauseChild(j)
@@ -396,7 +399,9 @@ func (s *station) coopSend(ctx context.Context, j *coopJob, i int, m coopWire) (
 	op := "control"
 	if m.Action == "offer" {
 		op = "offer"
-		m.Spec = &j.Spec
+		if m.Spec == nil {
+			m.Spec = &j.Spec
+		}
 	}
 	if !m.SameNotes {
 		m.Notes = j.Notes
@@ -422,9 +427,11 @@ func (s *station) coopSend(ctx context.Context, j *coopJob, i int, m coopWire) (
 			return coopReport{}, c.ErrInvalid
 		}
 		if _, err = s.pullCode(ctx, j.Spec.ID, j.Spec.Parties[i].Peer, j.Pins[i], r.Code.Tree); err != nil {
-			if errors.Is(err, c.ErrConflict) {
+			if errors.Is(err, c.ErrConflict) || errors.Is(err, c.ErrDenied) && s.coopEpoch(j.Spec.Parties[i].Peer) == j.Pins[i] {
+				// A newer write or withdrawal can revoke the object between poll
+				// and fetch. Refresh the authenticated state before deciding.
 				err = c.ErrBusy
-			} // a newer write won the race
+			}
 			if errors.Is(err, errSource) {
 				err = c.ErrInvalid
 			}

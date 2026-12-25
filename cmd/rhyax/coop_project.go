@@ -39,6 +39,9 @@ func (s *station) startCodeLocked(j *coopJob, run *coopRun, w *codeWork) error {
 		last = r.Code.Pass
 	}
 	if w.Pass == last {
+		if r.Code.Request != coopSum(w) {
+			return c.ErrConflict
+		}
 		return nil
 	}
 	if w.Pass != last+1 || (r.State != "bound" && r.State != "done") {
@@ -62,7 +65,8 @@ func (s *station) startCodeLocked(j *coopJob, run *coopRun, w *codeWork) error {
 	r.State = "running"
 	r.Version = w.Version
 	r.Reused = false
-	r.Code = &coopCode{Pass: w.Pass, Seed: w.Own, Tree: w.Own}
+	r.Code = &coopCode{Pass: w.Pass, Seed: w.Own, Tree: w.Own, Request: coopSum(w), InputHash: coopSum(w.Read)}
+	j.Build.Starts = append(j.Build.Starts, codeStart{Slot: j.Index, Pass: w.Pass, Version: w.Version, Request: r.Code.Request, At: time.Now().UnixMilli()})
 	j.Phase = "running"
 	snap := coopCopy(j)
 	if err := s.coop.change(j); err != nil {
@@ -278,7 +282,7 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 	for {
 		b.Lock()
 		j := b.state.Jobs[id]
-		if ctx.Err() != nil || j.terminal() {
+		if ctx.Err() != nil || j.Phase != "review" || len(j.Build.Moves) != len(snap.Build.Moves) {
 			b.Unlock()
 			return
 		}

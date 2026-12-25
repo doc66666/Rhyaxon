@@ -103,6 +103,7 @@ type coopCommand struct {
 	Inherit                    bool
 }
 type coopWire struct {
+	Roster        []string  `json:",omitempty"`
 	Want          codeTree  `json:",omitempty"`
 	Work          *codeWork `json:",omitempty"`
 	ID, Action    string
@@ -357,6 +358,13 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 	}
 	local := j.Spec.Origin == s.host.Node
 	switch a.Op {
+	case "coop.replace":
+		if len(q.Parties) != 1 {
+			return nil, c.ErrInvalid
+		}
+		if err := s.replaceLocked(j, q.Text, q.Parties[0].Peer); err != nil {
+			return nil, err
+		}
 	case "coop.accept":
 		if local || j.Phase != "invited" || j.Spec.Until <= time.Now().UnixMilli() || j.OriginPin != s.coopEpoch(j.Spec.Origin) {
 			return nil, c.ErrDenied

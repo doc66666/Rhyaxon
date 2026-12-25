@@ -290,20 +290,31 @@ export function graph(f: Flow, root = el("diagram"), choose?: (step: string) => 
       }),
     )
     .join("")
-  const nodes = steps
-    .map((s, i) => {
-      const marked = f.marks?.some((m) => m.stepId === s.stepId)
-      return `<button data-step="${i}" aria-pressed="${s.stepId === selected}" class="step" data-state="${esc(s.state)}" title="${esc(stepTitle(s.stepId, i))}">${phaseIcon(s.state)}<b>${esc(stepTitle(s.stepId, i))}${marked ? icon("bookmark") : ""}</b><small>${esc(title(s.state))}</small></button>`
-    })
-    .join("")
   const left = root.scrollLeft,
     top = root.scrollTop
-  root.innerHTML = `<div class="graph"><svg width="${width}" height="${height}" aria-hidden="true"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" stroke="#767c84" stroke-width="1.6" fill="none"/></marker></defs>${edges}</svg>${nodes}</div>`
+  // Keep buttons in place across status and revision updates. Replacing a
+  // pressed step during an incoming handoff drops the click (and focus).
+  const layout = JSON.stringify([marker, f.taskId, steps.map(s => [s.stepId, f.links[s.stepId]])])
+  if (root.firstElementChild?.getAttribute("data-layout") !== layout) {
+    const nodes = steps.map((s, i) =>
+      `<button data-step="${i}" class="step" title="${esc(stepTitle(s.stepId, i))}"></button>`
+    ).join("")
+    root.innerHTML = `<div class="graph"><svg width="${width}" height="${height}" aria-hidden="true"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" stroke="#767c84" stroke-width="1.6" fill="none"/></marker></defs>${edges}</svg>${nodes}</div>`
+    root.firstElementChild!.setAttribute("data-layout", layout)
+  }
   const canvas = root.querySelector<HTMLElement>(".graph")!
   canvas.style.width = width + "px"
   canvas.style.height = height + "px"
   root.querySelectorAll<HTMLElement>("[data-step]").forEach((btn, i) => {
-    const pos = positions.get(steps[i].stepId)!
+    const s = steps[i]
+    const pos = positions.get(s.stepId)!
+    btn.setAttribute("aria-pressed", String(s.stepId === selected))
+    const marked = !!f.marks?.some((m) => m.stepId === s.stepId)
+    if (btn.dataset.state !== s.state || btn.dataset.marked !== String(marked)) {
+      btn.dataset.state = s.state
+      btn.dataset.marked = String(marked)
+      btn.innerHTML = `${phaseIcon(s.state)}<b>${esc(stepTitle(s.stepId, i))}${marked ? icon("bookmark") : ""}</b><small>${esc(title(s.state))}</small>`
+    }
     btn.style.left = pos.x + "px"
     btn.style.top = pos.y + "px"
   })

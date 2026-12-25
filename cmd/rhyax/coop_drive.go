@@ -62,7 +62,10 @@ func (s *station) driveCoop(id string, run *coopRun) {
 	}
 	_ = b.change(j)
 	b.Unlock()
-	offered := make([]bool, len(j.Spec.Parties))
+	offered := make([]string, len(j.Spec.Parties))
+	pending := make([]*codeWork, len(offered))
+	invites := make([]*coopSpec, len(offered))
+	knownMoves := make([]int, len(offered))
 	knownNotes := make([]int, len(offered))
 	for ctx.Err() == nil {
 		b.Lock()
@@ -70,10 +73,11 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			b.Unlock()
 			return
 		}
+		j.settleInputs()
 		snap := coopCopy(j)
 		b.Unlock()
 		for i, part := range snap.Spec.Parties {
-			if i == snap.Index {
+			if i == snap.Index || snap.Reports[i].State == "left" {
 				continue
 			}
 			if ctx.Err() != nil {
@@ -81,12 +85,28 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			}
 			rp := snap.Reports[i]
 			m := coopWire{Action: "poll", SameNotes: knownNotes[i] == len(snap.Notes)}
-			if offered[i] {
+			if offered[i] == part.Peer {
 				m.Known = coopSum(rp)
-			}
-			if !offered[i] {
+				if snap.Build != nil && knownMoves[i] != len(snap.Build.Moves) {
+					for _, p := range snap.Spec.Parties {
+						m.Roster = append(m.Roster, p.Peer)
+					}
+				}
+			} else {
+				pending[i] = nil
+				// Keep the offer byte-stable across retries even if a second slot moves.
+				if invites[i] == nil || invites[i].Parties[i].Peer != part.Peer {
+					invites[i] = &snap.Spec
+					if snap.Build != nil {
+						knownMoves[i] = len(snap.Build.Moves)
+					}
+				}
+				m.Spec = invites[i]
+				knownNotes[i] = 0
+				m.SameNotes = false
 				m.Action = "offer"
-			} else if !snap.Paused {
+			}
+			if m.Action != "offer" && !snap.Paused && pending[i] == nil {
 				switch snap.Phase {
 				case "preparing":
 					if rp.Reused && rp.State == "accepted" {
@@ -104,16 +124,33 @@ func (s *station) driveCoop(id string, run *coopRun) {
 					}
 				case "running":
 					if snap.Spec.Project {
-						work, err := snap.codeWork(i)
+						if rp.State == "accepted" {
+							m.Action = "prepare"
+							break
+						}
+						if rp.State == "ready" {
+							m.Action = "bind"
+							for _, r := range snap.Reports {
+								m.Graphs = append(m.Graphs, r.Graph)
+							}
+							break
+						}
 						b.Lock()
+						if !j.currentWriter(i, part.Peer, snap.Pins[i]) || j.terminal() || j.Paused || len(j.Notes) != len(snap.Notes) {
+							b.Unlock()
+							continue
+						}
+						j.settleInputs()
+						work, err := j.codeWork(i)
 						if err != nil {
 							s.hangLocked(j, err.Error())
 							b.Unlock()
 							return
 						}
-						if work != nil && !j.terminal() && !j.Paused {
+						if work != nil {
 							m.Action = "code"
 							m.Work = work
+							pending[i] = work
 							j.Build.Allowed[i] = work.allowed()
 						}
 						b.Unlock()
@@ -141,6 +178,10 @@ func (s *station) driveCoop(id string, run *coopRun) {
 				b.Unlock()
 				return
 			}
+			if !j.currentWriter(i, part.Peer, snap.Pins[i]) {
+				b.Unlock()
+				continue
+			}
 			if err != nil {
 				if errors.Is(err, c.ErrDenied) || errors.Is(err, c.ErrInvalid) || errors.Is(err, c.ErrConflict) {
 					s.hangLocked(j, fmt.Sprintf("%s 拒绝协作更新 %s · %v", part.Peer, m.Action, err))
@@ -157,17 +198,35 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			if !m.SameNotes {
 				knownNotes[i] = len(snap.Notes)
 			}
-			offered[i] = true
-			if m.Work != nil && next.Code != nil && next.Code.Pass >= m.Work.Pass && j.Build.Target == i {
-				j.Build.Target = -1
-				j.Build.Repair = ""
+			offered[i] = part.Peer
+			invites[i] = nil
+			if len(m.Roster) > 0 {
+				knownMoves[i] = len(snap.Build.Moves)
 			}
-			if next.State == "left" || next.State == "failed" {
-				// An exit can overtake the last transfer. Only the previously
-				// verified tree is safe to hand off to the replacement.
-				if next.State == "left" && j.Spec.Project {
-					next.Code = j.Reports[i].Code
+			if next.State == "left" {
+				s.departLocked(j, i)
+				b.Unlock()
+				continue
+			}
+			// After a lost reply first poll the worker. Only a matching request can
+			// acknowledge that turn, even if user guidance arrived in the meantime.
+			if j.Spec.Project && j.Bound {
+				w := pending[i]
+				if !validCodeReply(rp, next, w) {
+					s.hangLocked(j, "工程分支回执与派发内容不一致")
+					b.Unlock()
+					return
 				}
+				if w != nil && next.Code != nil && next.Code.Pass == w.Pass && j.Build.Target == i {
+					j.Build.Target = -1
+					j.Build.Repair = ""
+				}
+				pending[i] = nil
+			}
+			if j.Bound && j.Spec.Project && len(next.Graph) == 0 {
+				next.Graph = rp.Graph
+			}
+			if next.State == "failed" {
 				j.Reports[i] = next
 				s.hangLocked(j, part.Peer+" 已退出或受阻 "+next.Reason)
 				b.Unlock()
@@ -204,7 +263,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 				return
 			}
 		}
-		if !j.Paused && j.Reason == "" {
+		if !j.Paused && (j.Reason == "" || j.Spec.Project && j.Bound && j.Phase == "running") {
 			last := j.Phase
 			switch last {
 			case "asking":
@@ -229,6 +288,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 				}
 			case "running":
 				if j.Spec.Project {
+					j.settleInputs()
 					work, err := j.codeWork(j.Index)
 					if err == nil && work != nil {
 						err = s.startCodeLocked(j, run, work)
@@ -255,7 +315,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 						b.spawn(func() { s.coopAmend(ctx, id, prev, v) })
 					}
 				}
-				done := j.every("done") && (j.Build == nil || j.Build.Target < 0)
+				done := j.every("done") && (j.Build == nil || j.Build.Target < 0 && len(j.Build.Refresh) == 0 && j.Reason == "")
 				for _, r := range j.Reports {
 					done = done && r.Version == len(j.Notes)
 				}
@@ -286,7 +346,7 @@ func (j *coopJob) depends(i int) ([]string, bool) {
 	var inputs []string
 	for _, d := range j.Spec.Parties[i].Depends {
 		r := j.Reports[d]
-		if r.State != "done" || r.Version != len(j.Notes) {
+		if r.State != "done" || r.Version != len(j.Notes) || j.Build != nil && j.Build.Refresh[d] {
 			return nil, false
 		}
 		inputs = append(inputs, r.Text)

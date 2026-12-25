@@ -19,7 +19,13 @@ type Report = {
   Graph: { Name: string; Needs: number[] | null }[] | null
 }
 type Job = {
-  Build?: { Checks?: string[]; Folder?: string; Frozen: boolean }
+  Build?: {
+    Checks?: string[]
+    Folder?: string
+    Frozen: boolean
+    Moves?: { Slot: number; From: string; To: string; Files: number }[]
+    Refresh?: Record<number, boolean>
+  }
   Spec: {
     Project: boolean
     Contract?: string
@@ -67,7 +73,12 @@ const labels: Record<string, string> = {
   failed: "受阻",
 }
 const mode = (j: Job) => (j.Spec.Mode === "simple" ? "直接委托" : j.Spec.Project ? "联合工程" : "联合计划")
-const state = (j: Job) => (j.Paused && !terminal(j) ? "已暂停" : labels[j.Phase] || "等待")
+const state = (j: Job) => {
+  if (j.Paused && !terminal(j)) return "已暂停"
+  if (j.Spec.Project && j.Phase === "running" && j.Reports.some((r) => r.State === "left"))
+    return "待选接手方"
+  return labels[j.Phase] || "等待"
+}
 let data: Snapshot | undefined,
   selected = "",
   composing = "",
@@ -101,15 +112,22 @@ function content(html: string) {
 }
 function showJob(j: Job) {
   const owner = j.Spec.Origin === data?.Self
-  const main = JSON.stringify(j)
+  const vacancies =
+    owner && j.Spec.Project && j.Phase === "running"
+      ? j.Spec.Parties.filter((_, i) => j.Reports[i].State === "left")
+      : []
+  const main = JSON.stringify([j, vacancies.length ? data?.Peers : null])
   if (main === signature) return
   signature = main
   const meta = `<small>${mode(j)}　/　第 ${j.Spec.Round} 轮　/　${state(j)}</small><h2>${esc(j.Spec.Goal)}</h2><small>发起方　${esc(who(j.Spec.Origin))} · ${when(j.Updated)}</small>`
   const rows = j.Spec.Parties.map((p, i) => {
     const r = j.Reports[i]
+    const moves = j.Build?.Moves?.filter((m) => m.Slot === i) ?? []
     const deps = p.Depends?.map((d) => who(j.Spec.Parties[d].Peer)).join("、")
     return `<div class="co-step"><header><strong>${i + 1}　${esc(who(p.Peer))}</strong><small>${r.Reused ? "已继承 · " : ""}${labels[r.State] || "待确认"}</small></header>
-   <p>${esc(p.Role || "等待分工")}</p>${deps ? `<small>上游　${esc(deps)}</small>` : ""}
+   <p>${esc(p.Role || "等待分工")}</p>
+  ${moves.map((m) => `<small>${esc(who(m.From))} → ${esc(who(m.To))} · 保留 ${m.Files} 个文件</small><br>`).join("")}
+  ${j.Build?.Refresh?.[i] ? `<small class="co-warn">等待上游确认最新文件</small><br>` : ""}${deps ? `<small>上游　${esc(deps)}</small>` : ""}
    ${
      r.Code
        ? `<p><small>第 ${r.Code.Pass} 次开发 · ${Object.keys(r.Code.Tree ?? {}).length} 个文件${r.Code.Seed && Object.keys(r.Code.Seed).length ? " · 接续 " + Object.keys(r.Code.Seed).length + " 个文件" : ""}</small></p><small>${Object.keys(
@@ -150,18 +168,37 @@ function showJob(j: Job) {
     `<div class="co-path">${rows}</div>${(j.Notes || []).map((t) => `<p>补充 · ${esc(t)}</p>`).join("")}
  ${j.Reason ? `<p class="co-warn">${esc(j.Reason)}</p>` : ""}${j.Answer ? `<h3>交付成果</h3><pre>${esc(j.Answer)}</pre>` : ""}${files}`
   const key = [j.Spec.ID, owner, j.Phase === "invited", terminal(j), j.Paused, j.Phase === "hung"].join("-")
-  if (form === key) return
-  form = key
-  el("coActions").innerHTML = owner
-    ? terminal(j)
-      ? btn("reselect", j.Phase === "hung" ? "重新选择协作者" : "引用并继续") +
-        (j.Phase === "hung" ? btn("stop", "完全终止") : "")
-      : `<textarea id="coNote" rows="2" placeholder="补充需求，发送给本轮参与者"></textarea>${btn("add", "追加需求")}${j.Paused ? btn("resume", "继续") : btn("pause", "暂停")}${btn("stop", "终止")}`
-    : terminal(j)
-      ? ""
-      : j.Phase === "invited"
-        ? `<p>${j.Spec.Project ? "同意后在离线沙箱中运行工程代码。已保存的源码会同步给发起方，按依赖交给下游，换人后可由替补继续。" : "同意后将由本子网处理，结果会返回发起方及获准的下游分支。"}</p>${btn("accept", "同意")}${btn("exit", "拒绝")}`
-        : btn("exit", "退出协作")
+  if (form !== key) {
+    form = key
+    el("coActions").innerHTML = owner
+      ? terminal(j)
+        ? btn("reselect", j.Phase === "hung" ? "重新选择协作者" : "引用并继续") +
+          (j.Phase === "hung" ? btn("stop", "完全终止") : "")
+        : `<div id="coSlots"></div><textarea id="coNote" rows="2" placeholder="补充需求，发送给本轮参与者"></textarea>${btn("add", "追加需求")}${j.Paused ? btn("resume", "继续") : btn("pause", "暂停")}${btn("stop", "终止")}`
+      : terminal(j)
+        ? ""
+        : j.Phase === "invited"
+          ? `<p>${j.Spec.Project ? "同意后在离线沙箱中运行工程代码。已保存的源码会同步给发起方，按依赖交给下游，换人后可由替补继续。" : "同意后将由本子网处理，结果会返回发起方及获准的下游分支。"}</p>${btn("accept", "同意")}${btn("exit", "拒绝")}`
+          : btn("exit", "退出协作")
+  }
+  const slots = document.getElementById("coSlots")
+  if (!slots) return
+  const used = new Set(
+    [...j.Spec.Parties.map((p) => p.Peer), ...(j.Build?.Moves || []).map((m) => m.From)].map(
+      (p) => p.split("/")[0],
+    ),
+  )
+  const choices = (data?.Peers || []).filter((p) => !used.has(p.Owner))
+  const fragment = vacancies
+    .map(
+      (p) => `<div class="co-person"><label>${esc(who(p.Peer))} 已退出 · 独立分支可继续
+  <select aria-label="选择接手方"><option value="">${choices.length ? "选择接手方…" : "暂无其他联系人"}</option>${choices.map((c) => `<option value="${esc(c.Peer)}">${esc(c.Peer)}</option>`).join("")}</select></label>${btn("replace", "邀请接手", p.Peer)}</div>`,
+    )
+    .join("")
+  if (slots.dataset.version !== fragment) {
+    slots.innerHTML = fragment
+    slots.dataset.version = fragment
+  }
 }
 function history() {
   const items = list()
@@ -375,6 +412,14 @@ export function setupCoop(studio: Studio) {
     const j = data.Jobs[selected]
     if (!j) return
     if (op === "reselect") return compose(j)
+    if (op === "replace") {
+      const Peer = target.closest(".co-person")?.querySelector("select")?.value
+      if (!Peer) throw Error("请选择接手方")
+      await call("coop.replace", { id: selected, payload: { Text: id, Parties: [{ Peer }] } })
+      notice("已发出邀请，接手方同意后可接续已保存的文件")
+      await sync()
+      return
+    }
     if (op === "attach") {
       const picker = document.createElement("input")
       picker.type = "file"
@@ -415,7 +460,17 @@ export function setupCoop(studio: Studio) {
     const Text = op === "add" ? input("coNote").value.trim() : op === "folder" ? id : ""
     if (op === "add" && !Text) return
     if (op === "stop" && !confirm("终止本次协作？已交付的成果会保留。")) return
-    if (op === "exit" && !confirm("退出后，发起方的任务将挂起。确定退出？")) return
+    if (
+      op === "exit" &&
+      !confirm(
+        j.Spec.Project && ["bound", "running"].includes(j.Phase)
+          ? "退出后将停止你的分支，已同步的文件可由接手方继续使用。确定退出？"
+          : j.Spec.Project
+            ? "确定退出此次工程协作？发起方将收到通知。"
+            : "退出后，发起方的任务将挂起。确定退出？",
+      )
+    )
+      return
     await call("coop." + (op === "folder" ? "open" : op), { id: selected, payload: { Text } })
     if (op === "add" && document.getElementById("coNote")) input("coNote").value = ""
     notice("")

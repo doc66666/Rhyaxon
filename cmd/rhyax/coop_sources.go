@@ -20,10 +20,11 @@ import (
 // before accepting a checkpoint; no credentials or file contents enter the plan.
 type codeTree map[string]string
 type coopCode struct {
-	Tree     codeTree
-	Pass     int
-	Seed     codeTree `json:",omitempty"`
-	Commands []string `json:",omitempty"`
+	Request, InputHash string
+	Tree               codeTree
+	Pass               int
+	Seed               codeTree `json:",omitempty"`
+	Commands           []string `json:",omitempty"`
 }
 type codeWork struct {
 	Pass, Version int
@@ -36,7 +37,10 @@ type codeTransfer struct {
 	Bytes              int
 }
 type coopBuild struct {
-	Root      string `json:",omitempty"`
+	Moves     []codeMove   `json:",omitempty"`
+	Starts    []codeStart  `json:",omitempty"`
+	Refresh   map[int]bool `json:",omitempty"`
+	Root      string       `json:",omitempty"`
 	Seeds     []codeTree
 	Allowed   []codeTree     `json:",omitempty"`
 	Transfers []codeTransfer `json:",omitempty"`
@@ -136,7 +140,7 @@ func (s *station) codeOffer(ctx context.Context, peer, pin string, m coopWire) (
 	var allowed codeTree
 	if j.Spec.Origin == s.host.Node {
 		i := slices.IndexFunc(j.Spec.Parties, func(p coopParty) bool { return p.Peer == peer })
-		if i >= 0 && pin == j.Pins[i] {
+		if j.currentWriter(i, peer, pin) {
 			allowed = j.Build.Allowed[i]
 		}
 	} else if j.Spec.Origin == peer && j.OriginPin == pin {
@@ -170,7 +174,7 @@ func (s *station) codeOffer(ctx context.Context, peer, pin string, m coopWire) (
 	b.Lock()
 	defer b.Unlock()
 	run := b.runs[m.ID]
-	if run == nil || run.ctx.Err() != nil || j.terminal() || s.coopEpoch(peer) != pin {
+	if run == nil || run.ctx.Err() != nil || j.terminal() || !j.sourcePeer(peer, pin) || s.coopEpoch(peer) != pin {
 		s.host.Revoke(sh.ID)
 		return nil, c.ErrDenied
 	}
@@ -206,7 +210,7 @@ func (s *station) pullCode(ctx context.Context, id, peer, pin string, tree codeT
 	b := &s.coop
 	b.Lock()
 	job := b.state.Jobs[id]
-	if job == nil || job.terminal() || job.Build == nil {
+	if job == nil || job.terminal() || job.Build == nil || !job.sourcePeer(peer, pin) {
 		b.Unlock()
 		return nil, c.ErrDenied
 	}
@@ -262,7 +266,7 @@ func (s *station) pullCode(ctx context.Context, id, peer, pin string, tree codeT
 		}
 		b.Lock()
 		j := b.state.Jobs[id]
-		if j == nil || j.terminal() {
+		if j == nil || j.terminal() || !j.sourcePeer(peer, pin) {
 			b.Unlock()
 			return nil, c.ErrConflict
 		}
@@ -324,10 +328,14 @@ func (s *station) inheritCode(j, prev *coopJob) error {
 		mapped[i] = old
 		mapped[i].Peer = p.Peer
 		r := prev.Reports[i]
-		if r.Code == nil {
+		tree := prev.Build.Seeds[i]
+		if r.Code != nil {
+			tree = r.Code.Tree
+		}
+		if len(tree) == 0 {
 			continue
 		}
-		files, err := s.codeObjects(prev.Spec.ID, r.Code.Tree)
+		files, err := s.codeObjects(prev.Spec.ID, tree)
 		if err != nil {
 			return errors.New("旧工程文件缺失或校验失败")
 		}
@@ -350,7 +358,7 @@ func (s *station) inheritCode(j, prev *coopJob) error {
 func (j *coopJob) codeWork(i int) (*codeWork, error) {
 	r := j.Reports[i]
 	fix := j.Build.Target == i
-	if r.State != "bound" && !(r.State == "done" && (r.Version < len(j.Notes) || fix)) {
+	if r.State != "bound" && !(r.State == "done" && (r.Version < len(j.Notes) || fix || j.Build.Refresh[i])) {
 		return nil, nil
 	}
 	if _, ok := j.depends(i); !ok {
