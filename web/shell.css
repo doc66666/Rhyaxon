@@ -972,7 +972,6 @@ body:not(.reading) #input {
   overscroll-behavior: contain;
 }
 #dockBody > .empty,
-.networkLines,
 #miniGraph {
   background: var(--ink);
 }
@@ -1039,116 +1038,6 @@ body:not(.reading) #input {
 .mapLabel b {
   max-width: 60%;
 }
-.netMap {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-.netMap > .segments {
-  padding: 2px 16px;
-  border-bottom: 1px solid var(--fine);
-}
-.netMap .segments button {
-  padding: 5px 10px;
-  font-size: 12px;
-}
-.netBody {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(222px, 30%);
-  flex: 1;
-}
-.networkLines {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  place-items: center;
-  gap: calc(2 * var(--wire));
-  padding: 12px 8px;
-  --wire: clamp(21px, 4vw, 68px);
-}
-.networkLines > div {
-  justify-self: start;
-  position: relative;
-  display: grid;
-  gap: 14px;
-}
-.hub {
-  width: clamp(125px, 13vw, 190px);
-  height: 62px;
-  background: transparent;
-  border: 1px solid transparent;
-  position: relative;
-  padding: 9px;
-}
-.hub.chosen {
-  background: #1b1d20;
-  border-color: #41464e;
-}
-.hub .orb {
-  width: 30px;
-  height: 30px;
-}
-.networkLines > div .hub:before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  right: 100%;
-  width: var(--wire);
-  border-top: 1px solid #535861;
-}
-.networkLines > div:before {
-  content: "";
-  position: absolute;
-  top: 31px;
-  bottom: 31px;
-  left: calc(-1 * var(--wire));
-  border-left: 1px solid #535861;
-}
-.networkLines > .hub {
-  justify-self: end;
-}
-.networkLines > .hub:after {
-  position: absolute;
-  content: "";
-  top: 50%;
-  left: 100%;
-  width: calc(var(--wire) + 2px);
-  border-top: 1px solid #535861;
-}
-.profileText {
-  border-left: 1px solid var(--edge);
-  padding: 7px 16px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.profileText .row {
-  gap: 3px;
-}
-.profileText .row b {
-  min-width: 0;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-}
-#shell .profileText .glyph {
-  width: 13px;
-  height: 13px;
-}
-#shell:not(.expanded) .toolList {
-  display: none;
-}
-#shell .profileText .row:first-child button {
-  gap: 4px;
-  white-space: nowrap;
-}
-#shell .profileText button {
-  font-size: 11.5px;
-  padding: 4px;
-  color: var(--signal);
-}
 .sheet {
   padding: 10px 20px;
   max-width: 1100px;
@@ -1167,8 +1056,7 @@ body:not(.reading) #input {
   min-height: 51px;
 }
 .lineItem button,
-.sheet .railLabel button,
-.profileText button {
+.sheet .railLabel button {
   color: var(--signal);
 }
 .guideQuery input {
@@ -1383,12 +1271,6 @@ body:not(.reading) #input {
     font-size: 16px;
     gap: 7px;
   }
-  .netBody {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .profileText {
-    border-top: 1px solid var(--edge);
-  }
 }
 @media (max-width: 650px) {
   #dockTabs {
@@ -1469,15 +1351,6 @@ body:not(.reading) #input {
   .mapLabel {
     min-height: 25px;
   }
-  .netMap .segments {
-    padding: 2px 8px;
-    gap: 1px;
-  }
-  .netMap .segments button {
-    padding: 5px 6px;
-    white-space: nowrap;
-    font-size: 11.5px;
-  }
   #miniGraph .graph {
     zoom: 0.8;
   }
@@ -1491,10 +1364,6 @@ body:not(.reading) #input {
   #shell .sheet button {
     padding: 6px;
     font-size: 12px;
-  }
-  .networkLines {
-    --wire: clamp(9px, 4vw, 16px);
-    padding: 12px 3px;
   }
   body > header .brand .wordmark,
   #activity .glyph,
@@ -1535,11 +1404,6 @@ body:not(.reading) #input {
   }
   #shell .studioBody :is(.paper, .source) {
     padding: 10px;
-  }
-  #shell .hub {
-    max-width: calc(50vw - 23px);
-    gap: 7px;
-    padding: 5px;
   }
   .studioHint {
     font-size: 11px;
@@ -1761,16 +1625,232 @@ body:not(.reading) #input {
   }
   .handMenu .glyph { color: var(--muted); }
   .handMenu .glyph:last-child { color: var(--quiet); }
-  #shell .deskNotice, .netMap .segments button, #shell .taskRail button { min-height: 44px; }
+  #shell .deskNotice, #shell .taskRail button { min-height: 44px; }
   #shell .taskRail { max-height: 55px; }
-  .netBody { grid-template-rows: minmax(160px,1fr) auto; }
-  #shell .profileText { padding: 14px 17px; gap: 8px; }
-  #shell .profileText b { overflow-wrap: anywhere; }
-  #shell .profileText button { min-height: 40px; }
-  .netMap .segments button { padding: 6px 8px; font-size: 12px; }
+
 }
 @media (max-width: 650px) and (max-height: 550px) {
   #handNav button { height: 44px; }
   #handNav .glyph { width: 17px; height: 17px; }
   #handTitle { padding: 4px 14px; font-size: 16px; }
+}
+
+/* The device map is a view of the local node. Never imply links between peers. */
+.mapReturn, #shell.mapOpen [data-ui="expand"], #shell.mapOpen #handTitle,
+body:has(#shell.mapOpen) #roomHead { display: none; }
+@media (min-width: 811px) {
+  body:has(#shell.mapOpen) .mapReturn { display: inline-flex; margin: 0 auto 0 16px; }
+}
+.netMap {
+  --wave: #96aac3;
+  --inset: clamp(16px, 2.3vw, 36px);
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background: #0a0b0d;
+  color: var(--bright);
+  container-type: inline-size;
+}
+.netTop, .netScope, .netLegend, .netPager, .netFoot, .netActions, .netFoot dl {
+  display: flex;
+  align-items: center;
+}
+.netTop {
+  padding: 22px var(--inset) 4px;
+  justify-content: space-between;
+}
+.netScope { gap: 18px; }
+#shell .netScope button {
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  color: var(--quiet);
+  background: none;
+  font-size: 14px;
+}
+#shell .netScope button[aria-pressed=true] {
+  font-weight: 550;
+  font-size: 21px;
+  color: var(--bright);
+}
+#shell .netScope button:hover { color: var(--bright); }
+.netTop small { display: block; margin-top: 4px; }
+#shell .netPair {
+  border: 1px solid #32353c;
+  background: #141619;
+  border-radius: 7px;
+  color: #e2e6ed;
+  padding: 8px 13px;
+}
+#shell .netPair:hover { background: #1c1f23; }
+.networkLines {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 404px;
+}
+.networkLines:is([data-count="0"], [data-count="1"]) { min-height: 269px; }
+.networkLines:before {
+  content: "";
+  position: absolute;
+  inset: -32px 0 -12px;
+  pointer-events: none;
+  background-image:
+    linear-gradient(27deg, transparent 48.6%, #191c21 50%, transparent 51.4%),
+    linear-gradient(-27deg, transparent 48.6%, #191c21 50%, transparent 51.4%);
+  background-size: 68px 34.65px;
+  background-position: center;
+  mask-image: radial-gradient(ellipse 75% 61%, #000 15%, #000a 59%, transparent);
+}
+.netSymbols, .netWires { position: absolute; pointer-events: none; }
+.netWires { inset: 0; width: 100%; height: 100%; stroke: #677389; stroke-width: 1.2; }
+.netWires .available { stroke: #67707c; stroke-dasharray: 4 6; }
+#shell .netMachine {
+  --size: min(24cqw, clamp(85px, 22dvh - 76px, 154px));
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--size);
+  height: var(--size);
+  translate: -50% -71%;
+  border: none;
+  background: none;
+  padding: 0;
+  border-radius: 3px;
+  touch-action: manipulation;
+}
+#shell [data-count="0"] .netMachine { --size: min(42cqw, clamp(128px, 40dvh - 94px, 222px)); }
+#shell [data-count="1"] .netMachine { --size: min(32cqw, clamp(90px, 35dvh - 113px, 184px)); }
+#shell .netMachine:nth-of-type(2) { left: 83.333%; top: 16.667%; }
+#shell .netMachine:nth-of-type(3) { left: 16.667%; top: 83.333%; }
+#shell .netMachine:nth-of-type(4) { left: 16.667%; top: 16.667%; }
+#shell .netMachine:nth-of-type(5) { left: 83.333%; top: 83.333%; }
+#shell [data-count="1"] .netMachine.local { left: 25%; top: 62.5%; }
+#shell [data-count="1"] .netMachine:nth-of-type(2) { left: 75%; top: 37.5%; }
+.netRig { pointer-events: none; position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.netRig .plinth { fill: #101216; stroke: #454e5a; }
+.netMachine[aria-pressed=true] .plinth { fill: #18212e; stroke: #adbed9; }
+.netMachine[aria-pressed=true] .netLabel b { color: #c5d6ee; }
+.netMachine.unknown:not([aria-pressed=true]) .netRig { opacity: .6; }
+.netLabel {
+  position: absolute;
+  top: 100%;
+  width: max-content;
+  max-width: min(31cqw, 222px);
+  padding: 4px 3px;
+  display: grid;
+  gap: 3px;
+  color: var(--bright);
+}
+[data-count="0"] .netLabel, [data-count="1"] .netLabel { max-width: min(46cqw, 230px); }
+.netLabel > span { min-width: 0; display: flex; align-items: center; gap: 6px; justify-content: center; }
+.netLabel i { background: #686f79; width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.netMachine:is(.local, .connected) i { background: var(--mint); }
+.netMachine.available i { background: #9faec2; }
+.netLabel em { font-size: 10px; font-style: normal; flex: none; background: #222a37; color: #c8d8ed; padding: 1px 5px; border-radius: 4px; }
+.netLabel b, .netIdentity b, .netIdentity small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#shell .netLabel small { font-size: 11px; color: #9da4ae; white-space: nowrap; }
+.netLegend { padding: 5px var(--inset) 13px; gap: 18px; color: #999fa8; font-size: 12px; }
+.netLegend > span { display: inline-flex; gap: 7px; align-items: center; }
+.netLegend > span:before { content: ""; width: 20px; border-top: 1px solid #828ea0; }
+.netLegend > span:nth-child(2):before { border-top-style: dashed; }
+.netLegend > .netLink, .netPager { margin-left: auto; }
+.netPager + .netLink { margin-left: 0; }
+.netPager button { padding: 6px; }
+#shell .netLink { color: var(--signal); white-space: nowrap; padding-inline: 6px; }
+.netFoot {
+  position: relative;
+  padding: 18px var(--inset);
+  border-top: 1px solid var(--edge);
+  gap: clamp(12px, 2cqw, 28px);
+  background: #0f1012;
+}
+.netInfo { min-width: 0; margin: 0 auto 0 0; }
+.netInfo > div {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% - 4px);
+  left: var(--inset);
+  width: min(360px, 100% - 2 * var(--inset));
+  max-height: min(320px, 48dvh);
+  overflow: auto;
+  padding: 17px 18px 10px;
+  background: #141518;
+  border: 1px solid #34363c;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.netInfo p { color: var(--muted); font-size: 13px; margin: 8px 0; }
+.netInfo[open] .netIdentity .glyph:last-child { rotate: -90deg; }
+.netIdentity {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  padding: 6px 0;
+  gap: 10px;
+  text-align: left;
+  min-width: 0;
+  margin-right: auto;
+  color: var(--bright);
+}
+.netIdentity > span { min-width: 0; }
+#shell .netIdentity .glyph:first-child {
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--card);
+  padding: 8px;
+  width: 37px;
+  height: 37px;
+}
+.netFoot dl { margin: 0; gap: clamp(15px, 2.2cqw, 32px); white-space: nowrap; }
+.netFoot dt { color: var(--quiet); font-size: 11px; }
+.netFoot dd { font-size: 14px; margin: 3px 0 0; }
+.netActions { border-left: 1px solid var(--edge); padding-left: 14px; gap: 10px; }
+#shell .enterDevice {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #e3e6e9;
+  color: #141619;
+  white-space: nowrap;
+  font-weight: 550;
+}
+#shell .enterDevice:hover { background: white; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .netRig { transition: translate .2s ease, filter .2s ease; }
+  .netMachine:hover .netRig { translate: 0 -4px; filter: brightness(1.17); }
+}
+@container (max-width: 750px) {
+  .netFoot { flex-wrap: wrap; gap: 8px; padding-block: 10px 13px; }
+  .netFoot dl { order: 3; width: 100%; justify-content: space-between; gap: 7px; }
+  .netFoot dl div { display: flex; align-items: center; gap: 6px; }
+  .netFoot dd { margin-top: 0; font-size: 12px; }
+  .netInfo { flex: 1; }
+  .netIdentity > .glyph:last-child { display: none; }
+  .netActions { border: 0; padding: 0; gap: 3px; }
+  .netLegend { gap: 12px; padding-bottom: 6px; font-size: 11px; }
+  .netScope { gap: 12px; }
+  #shell .netScope button { font-size: 13px; min-height: 40px; }
+  #shell .netScope button[aria-pressed=true] { font-size: 18px; }
+  #shell .netPair { padding: 10px 9px; font-size: 12px; }
+  .netTop { padding-top: 8px; }
+  .netTop small { margin-top: 0; }
+  .netPager + .netLink { display: none; }
+}
+@container (max-width: 480px) {
+  .networkLines { min-height: 320px; }
+  .netLabel > span { gap: 3px; }
+  .netLabel { text-shadow: 0 0 3px #0a0b0d, 0 0 5px #0a0b0d; }
+  #shell .netLabel small { font-size: 10px; }
+  #shell .netLabel b, #shell .netLink, #shell .enterDevice { font-size: 12px; }
+  #shell .netLink, #shell .enterDevice { min-height: 42px; }
+  #shell .enterDevice { padding-inline: 9px; }
+  .netLegend > span:before { width: 14px; }
+  .netFoot { padding-inline: 12px; }
+}
+@container (max-width: 380px) {
+  .netLabel em, #shell .netIdentity .glyph:first-child { display: none; }
+  .netFoot dl div { flex-direction: column; align-items: start; gap: 0; }
+  #shell .netMachine { --size: min(22cqw, 75px); }
+  .netLegend { gap: 9px; }
 }

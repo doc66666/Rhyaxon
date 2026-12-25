@@ -1,4 +1,5 @@
 import { createDesk } from "./desk"
+import { topology, pageSize } from "./topology"
 import type { State } from "./app"
 import { icon, windowStack } from "./art"
 import {
@@ -93,6 +94,7 @@ export function createShell(actions: {
   let dockTouched = false
   let mapScope = "own",
     mapNode = "",
+    mapPage = 0,
     graphSig = "",
     lastRoom = ""
   let local: MediaStream | undefined,
@@ -490,40 +492,25 @@ export function createShell(actions: {
     return `<div class="boards"><div class="taskRail">${rows}</div><div class="mapBody"><div class="mapLabel"><b>${esc(nameFor(chosen))}</b><small>${chosen.plan ? (chosen.plan.swarm ? "蜂群 · " : "司南 · ")+esc(label(chosen.plan.coordinator || chosen.peer || localName()))+" · "+ esc(title(f.phase)) : "第 " + f.round + " 轮"}</small>${line}${btn("details", selected, (chosen.plan ? "查看交接与修改" : "详情与批注") + icon("right"))}</div><div id="miniGraph"></div></div></div>`
   }
   function network() {
-    const { device } = stationView(),
-      peers = allowedPeers(mapScope)
-    const cur = peers.find((p) => p.node === mapNode)
-    const target = cur?.node ?? localName()
-    const profile = cur
-      ? offers().find((g) => g.peer === target && g.share.kind === "profile")?.share.profile
-      : device?.resources
-    const chooser = `<div class="segments">${["我的子网", "用户网络"].map((v, i) => btn("map", i ? "people" : "own", v, mapScope === (i ? "people" : "own") ? "chosen" : "")).join("")}${line}${btn("pair", "", icon("lock") + "连接与授权")}</div>`
-    const hub = btn(
-      "node",
-      "",
-      avatar(localName()) + item(label(localName()), device?.enabled ? "本机" : "独立运行"),
-      "hub" + (!cur ? " chosen" : ""),
-    )
-    const points = peers
-      .map((p) =>
-        btn(
-          "node",
-          p.node,
-          avatar(p.node) +
-            item(
-              (p.subject && !own(p) ? p.subject + " · " : "") + label(p.node),
-              peerState(p) + (p.tier === "neighbor" ? " · 优先邻居" : p.tier === "standby" ? " · 备用" : ""),
-            ),
-          "hub" + (cur === p ? " chosen" : ""),
-        ),
-      )
-      .join("")
-    const desc = profile
-      ? [profile.os, profile.arch, profile.cpu + " 线程", "空闲 " + profile.slots].join(" · ")
-      : "尚未共享能力档案"
-    const tools = [...(profile?.tools ?? []), ...(profile?.tags ?? [])].join(" · ")
-    return `<div class="netMap">${chooser}<div class="netBody"><div class="networkLines">${hub}<div>${points || btn("pair", "", icon("nodes") + "配对设备", "hub")}</div></div>
-    <div class="profileText"><div class="row"><b>${esc(label(target))}</b>${line}${btn("profile", target, "设备资源" + icon("right"))}</div><small>${esc(desc)}</small>${tools ? `<small class="toolList" title="${esc(tools)}">${esc(tools)}</small>` : ""}<div class="row">${cur ? (desk.canUse(target) ? btn("desk", target, "进入设备") : "") + btn("nodes", target, "查看交接") : btn("rights", "", "管理授权")}</div></div></div></div>`
+    // Discovery order changes while devices reconnect. Keep page slots stable.
+    const peers = allowedPeers(mapScope).sort((a, b) => a.node.localeCompare(b.node))
+    const selected = peers.findIndex(p => p.node === mapNode)
+    if (selected >= 0) mapPage = Math.floor(selected / pageSize)
+    else {
+      mapNode = ""
+      mapPage = Math.max(0, Math.min(mapPage, Math.ceil(peers.length / pageSize) - 1))
+    }
+    const shared = offers().filter(o => o.share.kind === "profile" && !o.share.boundTask)
+    return topology({
+      device: stationView().device,
+      peers,
+      scope: mapScope,
+      selection: mapNode,
+      page: mapPage,
+      label,
+      profile: node => shared.find(o => o.peer === node)?.share.profile,
+      canUse: desk.canUse,
+    })
   }
   function pending(history = false) {
     const items = state?.messages?.filter((m) => m.card) ?? []
@@ -610,6 +597,9 @@ export function createShell(actions: {
     const waiting = pending()
     if (!dockTouched) shell.classList.toggle("collapsed", handset.matches || !views().length)
     const folded = shell.classList.contains("collapsed")
+    const mapOpen = !folded && tab === "network"
+    shell.classList.toggle("mapOpen", mapOpen)
+    if (mapOpen) shell.classList.add("expanded")
     const fold = el("dock").querySelector<HTMLButtonElement>('[data-ui="collapse"]')!
     fold.ariaExpanded = String(!folded)
     fold.title = fold.ariaLabel = folded ? "打开全局面板" : "收起全局面板"
@@ -661,7 +651,18 @@ export function createShell(actions: {
               : tab === "results"
                 ? desk.notices(false)+results()
                 : transfers()
-    if (patch("dockBody", html)) graphSig = ""
+    const focus = document.activeElement
+    const previous = mapOpen ? el("dockBody").querySelector<HTMLDetailsElement>(".netInfo[open]") : null
+    if (patch("dockBody", html)) {
+      const details = el("dockBody").querySelector<HTMLDetailsElement>(".netInfo")
+      if (previous && details && previous.dataset.node === details.dataset.node) details.open = true
+      graphSig = ""
+      if (mapOpen && focus instanceof HTMLButtonElement && focus.closest(".netMap")) {
+        const next = Array.from(el("dockBody").querySelectorAll<HTMLButtonElement>("button"))
+          .find(b => b.dataset.ui === focus.dataset.ui && b.dataset.value === focus.dataset.value)
+        next?.focus({ preventScroll: true })
+      }
+    }
     if (tab === "memory" && state)
       el("memoryUsage").textContent =
         `历史记录 ${bytes(state.used)} / ${bytes(state.limit)} · 暂存 ${state.days?.length ?? 0} 天`
@@ -676,6 +677,7 @@ export function createShell(actions: {
   }
   function chooseTab(id: string) {
     dockTouched = true
+    if (tab === "network" && id !== tab && !handset.matches) shell.classList.remove("expanded")
     tab = id
     shell.classList.remove("collapsed")
     if (handset.matches || innerHeight <= 550) shell.classList.add("expanded")
@@ -684,11 +686,22 @@ export function createShell(actions: {
   }
   function returnToChat() {
     shell.classList.remove("expanded")
-    if (handset.matches) shell.classList.add("collapsed")
+    if (handset.matches || tab === "network") {
+      shell.classList.add("collapsed")
+      shell.classList.remove("mapOpen")
+    }
+    // A later resize or incoming task may reopen the automatic progress dock.
+    // Only an explicit visit to the device map should cover the conversation.
+    if (tab === "network") tab = "tasks"
     syncNavigation()
   }
   handset.addEventListener("change", () => {
     if (tab === "more") tab = "tasks"
+    if (tab === "network" && shell.classList.contains("mapOpen")) {
+      dismiss()
+      dock()
+      return
+    }
     dismiss()
     returnToChat()
     dockTouched = false
@@ -835,7 +848,23 @@ export function createShell(actions: {
         return
       case "map":
         mapScope = id
+        mapPage = 0
         mapNode = ""
+        dock()
+        return
+      case "mapPage": {
+        const total = Math.max(1, Math.ceil(allowedPeers(mapScope).length / pageSize))
+        mapPage = (mapPage + (id === "next" ? 1 : -1) + total) % total
+        mapNode = ""
+        dock()
+        return
+      }
+      case "taskView":
+        chooseTab("tasks")
+        return
+      case "leaveMap":
+        dismiss()
+        returnToChat()
         dock()
         return
       case "node":
@@ -1008,7 +1037,10 @@ export function createShell(actions: {
     screenDialog.querySelector("div")!.replaceChildren()
   }
   document.addEventListener("click", (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-ui]")
+    const target = e.target as HTMLElement
+    const info = el("dockBody").querySelector<HTMLDetailsElement>(".netInfo[open]")
+    if (info && !info.contains(target)) info.open = false
+    const b = target.closest<HTMLElement>("[data-ui]")
     if (!b) return
     const op = b.dataset.ui!
     if (["receive", "save"].includes(op)) (b as HTMLButtonElement).disabled = true
@@ -1020,6 +1052,11 @@ export function createShell(actions: {
   })
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+      const info = el("dockBody").querySelector<HTMLDetailsElement>(".netInfo[open]")
+      if (info) {
+        info.open = false
+        return
+      }
       dismiss()
       returnToChat()
     }
