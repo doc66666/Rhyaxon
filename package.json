@@ -9,7 +9,7 @@
     "dev": "npm run build && go run ./cmd/rhyax",
     "test": "npm run build && go test ./...",
     "test:ui": "npm run build && node scripts/ui-eval.mjs",
-    "test:clients": "npm run build:clients && node scripts/client-eval.mjs && node scripts/station-eval.mjs --client"
+    "test:clients": "npm run build:clients && node scripts/client-eval.mjs && node scripts/station-eval.mjs --client && node scripts/station-eval.mjs --client --topology"
   },
   "devDependencies": {
     "@types/markdown-it": "14.1.2",

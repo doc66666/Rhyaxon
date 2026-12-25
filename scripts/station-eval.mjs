@@ -414,6 +414,9 @@ async function checkEnrollment(browser) {
   await first.click('.netMap [data-ui="desk"][data-value="'+r.node+'"]')
   await first.waitForSelector("#deskText")
   await first.setViewportSize(deskSize)
+  await first.locator("#channels").waitFor()
+  await first.locator("#deskText").waitFor()
+  assert.equal(await first.isVisible(".netMap"), false)
   console.log("OK mobile notice, quoted follow-up and direct device navigation")
   await first.click('[data-ui="nodes"][data-value="'+r.node+'"]')
   assert.equal(await first.isVisible("#deskText"),false)
@@ -459,7 +462,7 @@ async function checkEnrollment(browser) {
 
 }
 let browser
-try {
+async function exerciseStation() {
   const a = await node("pc"),
     b = await node("pad")
   const inv = await a.post({ op: "invite" })
@@ -989,6 +992,13 @@ try {
   await checkEnrollment(browser)
   assert.deepEqual(errors, [])
   console.log("OK read-only preview, stop and revocation", root)
+}
+try {
+  if (process.argv.includes("--topology")) {
+    const { checkTopology } = await import("./topology-eval.mjs")
+    browser = await chromium.launch({ channel: "chrome", headless: true })
+    await checkTopology(browser, node, root)
+  } else await exerciseStation()
 } finally {
   await browser?.close()
   for (const child of children) child.kill()
