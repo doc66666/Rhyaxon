@@ -35,6 +35,7 @@ type Share struct {
 	Expires       time.Time     `json:"expires"`
 }
 type live struct {
+	skillLive   func(string) bool
 	mcp         func() []c.ToolHint
 	openText    func() TextWorker
 	predecessor string
@@ -594,6 +595,12 @@ func (h *Host) Call(ctx context.Context, tr c.Transport, to string, s Share, op 
 // Receive pulls immutable approved chunks. It never publishes partial data.
 // The inbound grant is minted locally after an explicit accept on this device.
 func (h *Host) Receive(ctx context.Context, tr c.Transport, peer c.Principal, s Share) (c.Receipt, error) {
+	return h.ReceiveProgress(ctx, tr, peer, s, nil)
+}
+
+// ReceiveProgress reports offsets requested by the verified inbox. Only a
+// successful return confirms the final digest and grant.
+func (h *Host) ReceiveProgress(ctx context.Context, tr c.Transport, peer c.Principal, s Share, progress func(int64)) (c.Receipt, error) {
 	if h.Inbox == nil || peer.Node == "" || s.Kind != "file" || s.Peer != h.Node || s.Task != s.ID || s.Artifact == nil || s.Artifact.Ref != s.ID || s.Artifact.Bytes > MaxFile || s.Artifact.Bytes < 0 || !s.Expires.After(time.Now()) {
 		return c.Receipt{}, c.ErrInvalid
 	}
@@ -636,6 +643,9 @@ func (h *Host) Receive(ctx context.Context, tr c.Transport, peer c.Principal, s 
 	pull := artifactPull{tr: transport, open: stream}
 	defer pull.close()
 	grant, err := h.Inbox.StageStream(ctx, peer, r, stream, check, func(ctx context.Context, cursor c.ArtifactCursor) (c.ArtifactChunk, error) {
+		if progress != nil {
+			progress(cursor.NextOffset)
+		}
 		if pull.tr != nil {
 			part, err := pull.next(ctx, cursor)
 			if !errors.Is(err, c.ErrUnsupported) {

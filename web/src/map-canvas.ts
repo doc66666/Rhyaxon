@@ -1,7 +1,9 @@
+import { LinkMotion } from "./link-motion"
+
 // World positions stay independent of the camera. No coordinates are sent to
 // the network. Only pointer movement changes the stored device offsets.
 type Point = { x: number; y: number }
-type Vertex = Point & { key: string; el: HTMLElement; wire?: SVGPathElement; signal?: SVGPathElement }
+type Vertex = Point & { key: string; el: HTMLElement; wire?: SVGPathElement }
 type Camera = Point & { scale: number; auto: boolean; offsets: Map<string, Point> }
 const fresh = (): Camera => ({ x:0, y:0, scale:1, auto:true, offsets:new Map() })
 const distance = (a: Point, b: Point) => Math.hypot(a.x-b.x, a.y-b.y)
@@ -39,6 +41,7 @@ function layout(count: number, width: number, height: number): Point[] {
 }
 
 export function mapCanvas(host: HTMLElement) {
+  const motion = new LinkMotion("spark")
   let surface: HTMLElement | null = null
   let plane: HTMLElement | null = null
   let vertices: Vertex[] = []
@@ -59,9 +62,21 @@ export function mapCanvas(host: HTMLElement) {
       if (!v.wire) continue
       const dx = (v.x - center.x)*.44
       const d = `M${center.x} ${center.y} C${center.x+dx} ${center.y} ${v.x-dx} ${v.y} ${v.x} ${v.y}`
-      v.wire.setAttribute("d", d)
-      v.signal?.setAttribute("d", d)
+      if (v.wire.getAttribute("d") !== d) v.wire.setAttribute("d", d)
     }
+  }
+  function syncArcs() {
+    if (!surface || camera.scale < .65) return motion.clear()
+    const paths: SVGPathElement[] = []
+    for (const v of vertices) {
+      if (!v.wire?.classList.contains("connected")) continue
+      // Only animate peers in frame. Panning back or zooming in on a dense
+      // network restores the arcs without a new discovery request.
+      if (Math.abs(camera.x+v.x*camera.scale) > width/2+unit*camera.scale/2 ||
+          Math.abs(camera.y+v.y*camera.scale) > height/2+unit*camera.scale/2) continue
+      paths.push(v.wire)
+    }
+    motion.sync(surface,paths,unit/2)
   }
   function paint() {
     if (!plane || !surface) return
@@ -73,6 +88,7 @@ export function mapCanvas(host: HTMLElement) {
     surface.classList.toggle("compactMap", scale < .65)
     surface.classList.toggle("farMap", scale < .38)
     surface.style.setProperty("--inverse", String(1/scale))
+    syncArcs()
     const level = host.querySelector<HTMLElement>('[data-cam="fit"]')
     if (level) level.textContent = Math.round(scale*100) + "%"
     host.querySelector('[data-cam="art"]')?.setAttribute("aria-pressed", String(art))
@@ -127,6 +143,7 @@ export function mapCanvas(host: HTMLElement) {
     const next = host.querySelector<HTMLElement>(".networkLines")
     if (next === surface) return
     watcher.disconnect()
+    motion.clear()
     const sameSpace = !!surface && !!next && surface.dataset.space === next.dataset.space && surface.dataset.query === next.dataset.query
     if (!sameSpace) {
       contacts.clear()
@@ -141,20 +158,12 @@ export function mapCanvas(host: HTMLElement) {
     const saved = prior ?? fresh()
     if (!prior) cameras.set(key, saved)
     if (!sameSpace) camera = surface.dataset.query ? fresh() : saved
-    const wires = new Map(Array.from(plane.querySelectorAll<SVGPathElement>(".netWires path"), wire => [wire.dataset.peer,wire]))
+    const wires = new Map(Array.from(plane.querySelectorAll<SVGPathElement>(".netWires > path[data-peer]"), wire => [wire.dataset.peer,wire]))
     const nodes = plane.querySelectorAll<HTMLElement>(".netVertex")
-    vertices = Array.from(nodes, (el,index) => {
+    vertices = Array.from(nodes, el => {
       const key = el.dataset.key ?? ""
       const wire = wires.get(key)
-      let signal: SVGPathElement | undefined
-      if (wire?.classList.contains("connected") && nodes.length <= 28) {
-        signal = document.createElementNS("http://www.w3.org/2000/svg","path")
-        signal.setAttribute("class","netSignal")
-        signal.setAttribute("pathLength","100")
-        signal.style.animationDelay = -index*1.17 + "s"
-        wire.after(signal)
-      }
-      return {el,key,x:0,y:0,wire,signal}
+      return {el,key,x:0,y:0,wire}
     })
     if (active?.node) {
       active.node = vertices.find(v => v.key === active?.node?.key)
@@ -191,6 +200,7 @@ export function mapCanvas(host: HTMLElement) {
       v.x += dx
       v.y += dy
       edges()
+      syncArcs()
     } else {
       camera.x += delta.x
       camera.y += delta.y

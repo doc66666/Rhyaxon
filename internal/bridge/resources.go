@@ -81,18 +81,25 @@ func (h *Host) AllowResources(ctx context.Context, peer string, tags []string, m
 }
 
 type TextBinding struct {
-	Open   func() TextWorker
-	Skills []c.SkillHint
-	MCP    func() []c.ToolHint
+	SkillLive func(string) bool
+	Open      func() TextWorker
+	Skills    []c.SkillHint
+	MCP       func() []c.ToolHint
 }
 
 func scopeTools(v *live, r *c.Resources) {
+	if v.skillLive != nil {
+		r.Skills = slices.DeleteFunc(slices.Clone(r.Skills), func(sk c.SkillHint) bool { return !v.skillLive(sk.Tag) })
+	}
 	r.MCP = nil
 	if v.mcp != nil {
 		r.MCP = v.mcp()
 	}
 	// Offline or changed definitions can no longer match a required alias.
 	r.Tags = slices.DeleteFunc(slices.Clone(r.Tags), func(tag string) bool {
+		if v.skillLive != nil && strings.HasPrefix(tag, "skill.") {
+			return !v.skillLive(tag)
+		}
 		return strings.HasPrefix(tag, "mcp.") && !slices.ContainsFunc(r.MCP, func(t c.ToolHint) bool { return t.Tag == tag })
 	})
 }
@@ -176,7 +183,7 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 	if len(h.live) >= 64 {
 		return Share{}, c.ErrConflict
 	}
-	h.live[s.ID] = &live{Share: s, openText: binding.Open, mcp: binding.MCP}
+	h.live[s.ID] = &live{Share: s, openText: binding.Open, mcp: binding.MCP, skillLive: binding.SkillLive}
 	// Do not let a caller editing the returned draft mutate the grant.
 	if s.Profile != nil {
 		draft := *s.Profile

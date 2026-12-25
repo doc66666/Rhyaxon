@@ -46,8 +46,9 @@ func (l *meshLink) capabilitySnapshot(peer string) (ms.ResyncResponse, error) {
 		return ms.ResyncResponse{}, c.ErrDenied
 	}
 	seen := maps.Clone(r.Seen)
+	removed := maps.Clone(r.Removed)
 	d.mu.Unlock()
-	return l.CapabilityMemory(peer, bridge.CapabilityCatalog(), seen, r.Updated, r.Cleared)
+	return l.CapabilityMemoryWithRemovals(peer, bridge.CapabilityCatalog(), seen, r.Updated, r.Cleared, removed)
 }
 
 // Verify the entire signed, revocation-first view before using the local

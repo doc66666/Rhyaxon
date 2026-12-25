@@ -15,10 +15,7 @@
   <body>
     <header>
       <button class="mobileNav" data-ui="nav" aria-label="打开对话列表" data-icon="menu"></button>
-      <button class="brand" data-act="home" title="潮生" aria-label="潮生">
-        <span data-mark></span>
-        Rhyaxon<span class="wordmark">潮生</span>
-      </button>
+      <button class="brand" data-act="home" title="潮生" aria-label="潮生">rhyaxon · 潮生</button>
       <div class="roomHead" id="roomHead"></div>
       <button class="mapReturn" data-ui="leaveMap"><span data-icon="back"></span>返回工作台</button>
       <button id="back" data-act="back" hidden><span data-icon="back"></span>回到对话</button>
@@ -49,6 +46,7 @@
           <button data-ui="scope" data-value="people" aria-pressed="false">用户网络</button>
         </nav>
         <div id="channelsList"></div>
+        <nav id="centerNav" aria-label="管理中心"></nav>
         <div id="mast" aria-hidden="true"></div>
         <button class="identity" data-ui="profile" id="identity"></button>
       </aside>
@@ -202,11 +200,38 @@
       </section>
       <section id="deviceBoard" hidden>
         <p id="connectHint"></p>
-        <div id="localResources"></div>
+        <details id="myCard" hidden>
+          <summary id="myCardTitle">本机身份与能力</summary>
+          <details id="cardIdentity"><summary>配对时核对设备</summary><p id="identityText"></p></details>
+          <p id="cardFacts"></p>
+          <fieldset id="cardEditor" disabled>
+            <div class="cardFields">
+              <label>设备名称<input id="cardName" maxlength="48" placeholder="例如 剪辑工作站"></label>
+              <label>主要角色<input id="cardRole" maxlength="48" placeholder="例如 视频制作"></label>
+            </div>
+            <label>能力标签<input id="cardTags" placeholder="用空格或逗号分隔"></label>
+            <label>分工说明<textarea id="cardDescription" maxlength="240" placeholder="适合处理哪些工作，有哪些使用偏好？"></textarea></label>
+            <fieldset><legend>可列入档案的工具</legend><div id="cardTools"></div></fieldset>
+            <p>扫描仅检查已知工具、系统和已登记资源。共享时对方和参与分工的模型可见名称、角色、说明与选中工具。文件、资料和外设需另行授权。</p>
+            <div class="row"><button id="suggestCard">生成分工建议</button><button id="scanCard">重新扫描</button><button id="resetCard">还原草稿</button><button id="saveCard">确认并保存</button></div>
+            <div id="cardProposal" hidden>
+              <strong id="cardProposalRole"></strong>
+              <p id="cardProposalText"></p><p id="cardProposalTags"></p>
+              <div class="row"><button id="applyProposal">填入草稿</button><button id="dismissProposal">保留原稿</button></div>
+            </div>
+          </fieldset>
+          <p id="cardStatus" role="status">正在读取本机档案…</p>
+        </details>
+        <details id="scanDetails">
+          <summary>本机资源详情</summary>
+          <div id="localResources"></div>
+        </details>
         <details id="deskSettings" hidden>
           <summary>我的设备与默认司南</summary>
           <p>两端分别开启工作台后，可查看对话、日程、偏好和交付文件，并以设备所有者身份发送任务。桌面共享另行授权。</p>
           <div id="deskPermissions"></div>
+          <p>私聊同步单独授权。两端开启后，同步既有与后续消息及附件，可代为转发回复。已开启同步的其他自有设备也可接收副本。关闭后停止同步，已下载的副本不会被远程删除。</p>
+          <div id="chatPermissions"></div>
           <div class="row"><select id="leader" aria-label="默认司南"></select><button id="saveLeader">设为司南</button></div>
           <p id="leaderHint"></p>
         </details>
@@ -234,31 +259,9 @@
           <p>双方开启共享后，可通过配对连接发送经脱敏、截短的查询、历史标题和标签。正文和向量索引保留在本机。工作台权限单独管理。</p>
           <div id="vectorPermissions"></div>
         </details>
-        <details id="myCard" hidden>
-          <summary id="myCardTitle">本机身份与能力</summary>
-          <p id="cardIdentity"></p>
-          <p id="cardFacts"></p>
-          <fieldset id="cardEditor" disabled>
-            <div class="cardFields">
-              <label>设备名称<input id="cardName" maxlength="48" placeholder="例如 剪辑工作站"></label>
-              <label>主要角色<input id="cardRole" maxlength="48" placeholder="例如 视频制作"></label>
-            </div>
-            <label>能力标签<input id="cardTags" placeholder="用空格或逗号分隔"></label>
-            <label>分工说明<textarea id="cardDescription" maxlength="240" placeholder="适合处理哪些工作，有哪些使用偏好？"></textarea></label>
-            <fieldset><legend>可列入档案的工具</legend><div id="cardTools"></div></fieldset>
-            <p>扫描仅检查已知工具、系统和已登记资源。共享时对方和参与分工的模型可见名称、角色、说明与选中工具。文件、资料和外设需另行授权。</p>
-            <div class="row"><button id="suggestCard">生成分工建议</button><button id="scanCard">重新扫描</button><button id="resetCard">还原草稿</button><button id="saveCard">确认并保存</button></div>
-            <div id="cardProposal" hidden>
-              <strong id="cardProposalRole"></strong>
-              <p id="cardProposalText"></p><p id="cardProposalTags"></p>
-              <div class="row"><button id="applyProposal">填入草稿</button><button id="dismissProposal">保留原稿</button></div>
-            </div>
-          </fieldset>
-          <p id="cardStatus" role="status">正在读取本机档案…</p>
-        </details>
         <details id="pair"><summary>配对设备</summary>
           <p>只与已核对身份的设备交换配对信息。邀请在 5 分钟后过期。</p>
-          <textarea id="pairData" spellcheck="false" placeholder="在对端粘贴邀请并接受，再将返回凭据粘回发起端"></textarea>
+          <input type="password" id="pairData" autocomplete="off" aria-label="设备配对码" placeholder="粘贴邀请或回执，也可从二维码图片导入">
           <div class="row"><button id="inviteOwn" hidden>添加我的设备</button><button id="invite">创建邀请</button><button id="accept">接受邀请</button><button id="complete">完成配对</button></div>
         </details>
         <div id="peers"></div>
@@ -310,6 +313,10 @@
           <label id="guideOpt" hidden><input type="checkbox" id="includeGuide"> 允许本次文本计划或蜂群检索 <span id="materialName"></span>，摘录可交给模型处理。</label>
           <label><input type="checkbox" id="includeDirect"> 允许已配对的参与设备直接读取本次文本计划的步骤结果，收发双方均需勾选。</label>
           <div class="row"><input id="profileTags" placeholder="标签，如 开发、编译" aria-label="本机能力标签"/><button id="publishProfile">共享档案 15 分钟</button><button id="allowIntro">允许介绍本机</button></div>
+          <details id="extensionScope"><summary>附加工具与技能授权</summary>
+            <small>只用于下方本次计划或蜂群委托。未勾选的扩展不会共享。</small>
+            <div id="extensionGrants"></div>
+          </details>
           <div class="row"><button id="allowSwarm">允许一次蜂群协作</button><small>仅限同一用户，含已配对设备间的结果直取</small></div>
           <div class="row"><button id="allowPlan">允许接收一次计划</button><small>向所选设备共享档案并接受文本工作</small></div>
           <div class="row"><button id="allowProject">允许接收一次工程计划</button><small>在沙箱运行已授权的 Python、Go 或 Node.js 工程并交回产出</small></div>

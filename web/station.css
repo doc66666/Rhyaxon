@@ -6,7 +6,7 @@
   color-scheme: dark;
 }
 .enrollment main { max-width: 530px; margin: 9vh auto; padding: 24px; }
-.enrollment header { display: flex; align-items: center; gap: 14px; letter-spacing: .08em; }
+.enrollment header .rx-sign { display: block; width: min(100%, 254px); height: auto; color: #e8edf3; }
 .enrollment h1 { margin: 42px 0 12px; font-size: 30px; }
 .enrollment h2 { font-size: 16px; margin: 36px 0 10px; padding-top: 24px; border-top: 1px solid #303236; }
 .enrollment p, .enrollment label { color: #abb2be; overflow-wrap: anywhere; }
@@ -175,96 +175,177 @@
   color: #c2cad4;
   margin-bottom: 12px;
 }
-/* Use the same geometry in the dock and in the annotation dialog.
-   A 160 x 90 cell has its connection centre at (80, 21). */
-#diagram,
-#miniGraph {
+/* The task graph uses a common, centre-origin coordinate space in both
+   panels. Keep zoom and pointer transforms independent of the SVG paths. */
+#diagram, #miniGraph {
+  position: relative;
+  display: grid;
+  place-items: center;
   background: var(--ink);
-  overflow: auto;
-  display: flex;
-  align-items: safe center;
-  justify-content: safe center;
+  color: var(--quiet);
+  font-size: 13px;
+  overflow: hidden;
 }
 #diagram {
-  min-height: 126px;
-  max-height: 340px;
-  padding-block: 10px;
-  border-radius: 10px;
+  height: clamp(210px,35dvh,340px);
   border: 1px solid var(--fine);
+  border-radius: 10px;
 }
-#diagram:empty {
-  display: none;
+#diagram:empty { display:none; }
+#miniGraph { flex: 1; min-height:0; }
+task-scene, .taskFrame { position: absolute; inset:0; }
+.taskFrame {
+  overflow: clip;
+  background: radial-gradient(circle,#c1d1e512 .75px,transparent 1px) 50% 50%/23px 23px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
-#miniGraph {
-  flex: 1;
+.taskFrame:active { cursor:grabbing; }
+task-scene.condensed .taskFrame { cursor:auto; background:none; touch-action:auto; }
+#miniGraph task-scene:not(.condensed) .taskFrame { bottom:44px; }
+.taskZoom {
+  display:flex;
+  position:absolute;
+  right:15px;
+  bottom:7px;
+  align-items:center;
+  gap:3px;
 }
-.graph {
-  position: relative;
-  flex: none;
+#diagram .taskZoom { background:var(--ink); right:4px; bottom:3px; border-radius:8px; }
+task-scene.condensed .taskZoom { display:none; }
+#diagram .taskZoom button, #miniGraph .taskZoom button {
+  display:grid;
+  place-items:center;
+  background:none;
+  border:0;
+  min-width:30px;
+  height:30px;
+  padding:0 5px;
+  font:12px var(--mono,monospace);
+  color:var(--muted);
+}
+#miniGraph .taskZoom button:hover, #diagram .taskZoom button:hover { background:var(--raised); color:var(--bright); }
+.taskZoom .glyph { width:14px; height:14px; }
+.taskFrame > .graph {
+  position:absolute;
+  left:50%;
+  top:50%;
+  width:0;
+  height:0;
+  transform-origin:0 0;
 }
 .graph > svg {
-  display: block;
-  fill: none;
-  stroke: #494f57;
-  stroke-width: 1.1;
+  position:absolute;
+  width:1px;
+  height:1px;
+  overflow:visible;
+  pointer-events:none;
+  fill:none;
+  stroke-width:1.15;
 }
-#station .graph .step,
-#miniGraph .step {
-  position: absolute;
-  width: 160px;
-  height: 74px;
-  padding: 0 6px;
-  border: 0;
-  display: flex;
-  justify-content: flex-start;
-  flex-direction: column;
-  gap: 2px;
-  align-items: center;
-  text-align: center;
-  font-size: 13px;
-  color: var(--bright);
-  background: none;
+.graph .idle { stroke:#444a53; stroke-dasharray:3 5; }
+.graph .settled { stroke:#556f67; }
+.graph .conducting { stroke:#85a9ca; stroke-width:1.5; }
+.wireMotion {
+  display:none;
+  fill:none;
+  stroke-linecap:round;
+  stroke-linejoin:round;
 }
-.graph .step b {
-  max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-weight: 500;
+@media (prefers-reduced-motion:no-preference) {
+  body:not(.still) .wireMotion:not(.resting) { display:inline; }
+  body:not(.still) .wireMotion:not(.resting) + path { visibility:hidden; }
 }
-#station .graph .step small,
-#miniGraph .step small {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--quiet);
+#station .graph .step, #miniGraph .graph .step {
+  display:flex;
+  position:absolute;
+  transform:translate(-50%,calc(-.5 * var(--coin)));
+  width:var(--caption);
+  height:auto;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-start;
+  padding:0;
+  border:0;
+  gap:3px;
+  background:none;
+  text-align:center;
+  color:var(--bright);
+  font-size:14px;
+  line-height:1.4;
 }
-.graph .step small,
-.phase {
-  transition:
-    color 0.16s,
-    border-color 0.16s;
+.taskMark {
+  position:relative;
+  display:grid;
+  place-items:center;
+  width:var(--coin);
+  height:var(--coin);
+  margin-bottom:7px;
+  border:1px solid #464d56;
+  border-radius:50%;
+  background:var(--ink);
 }
-#station .graph .step:hover small,
-#miniGraph .step:hover small {
-  color: var(--bright);
+.taskMark .orb { width:88%; height:88%; }
+.step[data-state=completed] .orb { filter:none; opacity:.92; }
+.taskMark .phase {
+  position:absolute;
+  right:-3px;
+  bottom:-1px;
+  margin:0;
+  height:18px;
+  width:18px;
+  border:0;
+  background:#202329;
+  box-shadow:0 0 0 2px var(--ink);
 }
-#station .graph .step[aria-pressed="true"] .phase {
-  box-shadow: 0 0 0 3px var(--ink), 0 0 0 4px #76869a;
+.subnetPoint .taskMark:before {
+  content:"";
+  position:absolute;
+  inset:4px;
+  border:1px dashed #79879c;
+  border-radius:inherit;
 }
-#station .graph .step[aria-pressed="true"] b {
-  color: var(--signal);
-  font-weight: 600;
+.subnetPoint .taskMark .orb { width:73%; height:73%; }
+.step:is([data-state=queued],[data-state=waiting],[data-state=bound]) .taskMark { border-style:dashed; }
+.step:is([data-state=failed],[data-state=blocked]) .taskMark { border-color:#c0956a; }
+.step[data-state=running] .taskMark { border-color:#9dbad9; }
+.step[data-state=running] .taskMark:after {
+  content:"";
+  position:absolute;
+  inset:-6px;
+  border:1px solid #7391b3;
+  opacity:.34;
+  border-radius:inherit;
 }
-#station .graph .step b .glyph,
-#shell .graph .step b .glyph {
-  display: inline-block;
-  vertical-align: middle;
-  width: 12px;
-  height: 12px;
-  margin-left: 5px;
-  color: var(--signal);
+.graph .step:is(:hover,[aria-pressed=true]) .taskMark { outline:1px solid #91a8c4; outline-offset:3px; }
+.graph .step b, .graph .step small {
+  display:block;
+  max-width:100%;
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+  font-weight:400;
 }
+#diagram .graph .step small, #miniGraph .graph .step small {
+  margin:0;
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.4;
+}
+#diagram .graph .step[data-state=running] small, #miniGraph .graph .step[data-state=running] small { color:#bfdbfb; }
+#diagram .graph .step[data-state=blocked] small, #miniGraph .graph .step[data-state=blocked] small { color:#dbb893; }
+#station .graph .step b .glyph, #shell .graph .step b .glyph {
+  display:inline-block;
+  vertical-align:middle;
+  width:12px;
+  height:12px;
+  margin-left:4px;
+  color:var(--signal);
+}
+#diagram .graph .step, #miniGraph :is(.condensed,.vertical) .graph .step { font-size:13px; }
+:is(.condensed,.vertical) .taskMark { margin-bottom:2px; }
+:is(.condensed,.vertical) .taskMark .phase { width:14px; height:14px; }
 .phase {
   display: inline-grid;
   place-items: center;
@@ -316,12 +397,6 @@
   width: 73%;
   height: 73%;
   stroke-width: 2;
-}
-.graph .phase {
-  margin: 2px 0 7px;
-}
-.graph .step:hover .phase {
-  border-color: var(--bright);
 }
 .taskRail .phase {
   width: 14px;
@@ -533,7 +608,7 @@
 /* Collaboration lives above the workspace; keep reading position while status changes. */
 #coopOpen {position:relative}
 #coopOpen i {position:absolute;right:2px;top:3px;width:7px;height:7px;border-radius:50%;background:#adc3da}
-#coop {width:min(940px,95vw);height:min(720px,90dvh);padding:0;overflow:hidden;color:var(--bright);background:#0b0c0e;border:1px solid #34373b;border-radius:18px}
+#coop {width:min(980px,95vw);max-width:95vw;max-height:92dvh;height:min(720px,90dvh);padding:0;overflow:hidden;color:var(--bright);background:#0b0c0e;border:1px solid #34373b;border-radius:18px}
 #coop::backdrop{background:#000a}
 #coop>header,#coop .co-step header,.co-file,.co-person{display:flex;align-items:center;gap:10px}
 #coop>header{height:60px;padding:0 20px;border-bottom:1px solid #282a2e}
@@ -580,3 +655,95 @@
  .co-body aside{border-bottom:1px solid #27292e}
  #coop>header{padding:0 12px}
 }
+
+/* Enrollment and device profiles */
+.enrollment main { max-width:490px; margin:clamp(8px,6vh,74px) auto; }
+.enrollment header .rx-sign { width:min(100%,232px); }
+.enrollment h1 { letter-spacing:.04em; font-weight:550; }
+.enrollment .tidalMesh { display:none; }
+.enrollment main button { font-size:14px; font-weight:500; }
+.enrollment main button:is(#join,#create) { width:100%; padding:13px 18px; }
+.enrollment #choices, .enrollment #reply { min-width:0; }
+.enrollment textarea { font-family:inherit; font-size:14px; line-height:1.6; padding:16px; }
+.enrollment label { font-size:14px; }
+.enrollment #status { color:#d9c3a2; font-size:13px; }
+@media(min-width:920px) {
+ .enrollment { display:grid; min-height:100dvh; }
+ .enrollment main { align-self:center; display:grid; width:min(88vw,1000px); max-width:none; grid-template-columns:1fr 1fr; column-gap:8%; }
+ .enrollIntro { grid-row:1/3; }
+ .enrollment h1 { margin-top:56px; font-size:34px; }
+ .enrollment .tidalMesh { display:block; width:100%; color:#828e9e; mask-image:linear-gradient(90deg,transparent,#000 20%,#000 80%,transparent); }
+ .enrollment #choices, .enrollment #reply, .enrollment #status { padding-left:14%; border-left:1px solid #25282c; }
+ .enrollment #status { margin:0; padding-top:14px; }
+ .enrollment textarea { height:128px; }
+}
+#station #hostName { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+#station header strong, #station header button { flex-shrink:0; }
+#station #deviceBoard > details { background:transparent; border:none; border-top:1px solid #24272b; padding:0 3px; margin:0; border-radius:0; }
+#station #deviceBoard > details > summary { cursor:pointer; padding:16px 0; font-size:14px; color:#c9cfd7; font-weight:500; }
+#station #deviceBoard > details[open] > summary { color:#f3f4f6; }
+#station #deviceBoard > details[open] { padding-bottom:17px; }
+#station #deviceBoard > details summary::marker { color:#939ba6; font-size:11px; }
+#station #deviceBoard > details > summary:hover { color:white; }
+#station #deviceBoard > details :is(p, small) { font-size:13px; line-height:1.7; }
+#station #myCard #cardIdentity { padding:0; border:none; }
+#station #cardIdentity summary { cursor:pointer; color:#a7b2bd; }
+#station #myCard #identityText { color:#a8b3c0; white-space:pre-line; font-family:var(--mono); font-size:12px; line-height:1.8; }
+#station #myCard #cardFacts { margin-bottom:18px; color:#c3c9d2; }
+#station #cardEditor label { font-size:13px; color:#b6bdc7; }
+#station #cardEditor :is(input:not([type="checkbox"]),textarea) { border:1px solid #33373c; border-radius:7px; background:#101214; color:#e6ebf1; padding:10px 12px; font-size:14px; }
+#station #cardEditor input[type="checkbox"], #coop input[type="checkbox"] { accent-color:#cad6df; width:15px; height:15px; margin:0 7px 0 0; vertical-align:middle; }
+#station #myCard #cardEditor > fieldset { padding:12px 0; border:none; border-top:1px solid #282b30; border-radius:0; min-width:0; }
+#station #cardEditor legend { padding:0 12px 0 0; }
+#station #cardTools { gap:10px 19px; }
+#station #saveCard { margin-left:auto; }
+#station #saveCard:not(:disabled):hover, #coop [data-co=start]:hover { background:#fafbfc; color:#121417; }
+#coop .co-label { display:block; font-size:13px; color:#abb3bc; margin:20px 0 8px; }
+#coop #coGoal { margin-top:0; line-height:1.7; padding:14px; }
+#coop #coMode { width:100%; }
+#coop #coProjectLine:not([hidden]) { display:block; margin-top:13px; font-size:13px; color:#bac4cd; }
+#coop .co-person { gap:8px; }
+#coop .co-person label { display:flex; align-items:center; min-height:33px; gap:6px; cursor:pointer; font-size:14px; }
+#coop .co-person label small { font-family:var(--mono); }
+#coop .co-person [data-co=card] { background:none; border:none; color:#afbed0; }
+#coop .co-person:not(:has(input:checked)) .co-job { display:none; }
+#coop .co-job { padding-left:28px; grid-template-columns:auto minmax(0,1fr); }
+#coop .co-job input[type=text] { min-width:0; margin:0; }
+#coop .co-body > section:has(.co-send) { padding-block:14px 0; scroll-padding-bottom:88px; }
+#coop #coMain:has(.co-send) h2 { margin-top:3px; }
+#coop #coMain:has(.co-send) + #coActions:empty, #coop #coNotice:empty { display:none; }
+#coop .co-send { display:flex; position:sticky; bottom:0; background:#0b0c0e; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:10px; padding:16px 0; border-top:1px solid var(--edge); }
+#coop .co-send p { color:#a5adb6; font-size:13px; margin:0; }
+#coop [data-co=start] { padding:11px 18px; }
+@media(max-width:660px) {
+ #coop .co-body { grid-template-rows:auto minmax(0,1fr); }
+ #coop .co-body aside { padding:8px 12px; }
+ #coop .co-body aside button { flex-shrink:0; }
+ #coop .co-body > section { padding-top:6px; }
+ #coop .co-job { padding:0; grid-template-columns:1fr; }
+ #coop [data-co=start] { width:100%; }
+ #coop .co-send { padding:10px 0; }
+ #coop .co-body > section:has(.co-send) { scroll-padding-bottom:110px; }
+ #station #hostName { display:none; }
+ #station header { gap:6px; }
+ #station header button { padding:6px; }
+}
+
+dialog.decision{color:#eceef1;background:#141619;border:1px solid #393e45;border-radius:18px;width:min(410px,calc(100% - 32px));padding:24px;margin:auto;box-sizing:border-box;max-height:85dvh;box-shadow:0 22px 90px #0008}
+.decision::backdrop{background:#0009}
+.decision form{display:block;margin:0}
+.decision h2{margin:0;font-size:17px;font-weight:550}
+.decision p{white-space:pre-wrap;overflow-wrap:anywhere;color:#c1c6ce;margin:14px 0 24px;line-height:1.75;font-size:14px}
+.decision footer{display:flex;justify-content:end;gap:10px}
+.decision button{border:1px solid #353a40;background:transparent;color:#dee3ec;border-radius:10px;min-height:40px;padding:6px 18px;cursor:pointer}
+.decision .primary{background:#e2e7ec;color:#121417}
+.decision button:focus-visible{outline:2px solid #95accb;outline-offset:2px}
+
+.pairSecret{background:#0d1013;color:#dde1e7;width:100%;min-width:0;box-sizing:border-box;border:1px solid #343a42;padding:12px;border-radius:10px;letter-spacing:.06em;font-size:13px}
+.pairSecret::placeholder{letter-spacing:0}
+.pairTools{margin:10px 0 15px}
+.pairButtons{display:flex;flex-wrap:wrap;gap:6px}
+.pairTools .pairButtons button{font-size:12px;width:auto;background:#191d22;border:1px solid #343a42;color:#d4dbe4;border-radius:8px;min-height:36px;padding:6px 9px;margin:0}
+.pairTools button:disabled{opacity:.44}
+.pairTools small{display:block;color:#a1aab7;font-size:12px;margin:7px 0}
+.pairTools canvas:not([hidden]){display:block;width:min(100%,400px);height:auto;margin:10px auto;image-rendering:pixelated}

@@ -53,7 +53,7 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 		who, ok := l.Identity(issuer)
 		return ok && who.Subject == h.Owner && mesh.Fingerprint(key) == pin && l.AllowsProjectEdge(peer, key)
 	}
-	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: h,
+	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: chatExecutor{h, s},
 		ProjectReader:      h.ResolveProjectReader,
 		AdvertiseAddresses: advertise, DiscoveryAddr: s.discoveryAddr, DiscoveryInterface: s.discoveryInterface,
 		MuxHandler: func(sess *mesh.Session) {
@@ -80,7 +80,20 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	if managedOwner(h.Owner) {
 		s.initVectors(dir)
 	}
+	s.chat.dir = filepath.Join(dir, "messages")
+	s.link = l
+	for _, p := range n.TrustedPeers() {
+		epoch := s.chatEpoch(p.Node, pairingPin(p))
+		if _, err = s.chat.open(p.Node, epoch); err != nil {
+			s.link = nil
+			pool.close()
+			n.Close()
+			return err
+		}
+	}
+	s.restoreMirrors()
 	if err = n.Start(); err != nil {
+		s.link = nil
 		s.vectors.close()
 		pool.close()
 		n.Close()
@@ -88,13 +101,13 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	}
 	unmount, err := s.catalog.Mount(bridge.ReadGrant{Principal: h.OwnerFor("directory"), Provider: "mesh", Capability: mesh.CapabilityPeers, Version: 1}, n.Provider())
 	if err != nil {
+		s.link = nil
 		s.vectors.close()
 		pool.close()
 		n.Close()
 		return err
 	}
 	l.unmount = unmount
-	s.link = l
 	if err = s.openCoop(dir); err != nil {
 		s.link.Close()
 		s.link = nil
@@ -127,19 +140,27 @@ func (l *meshLink) Pin(id string) string {
 	}
 	return ""
 }
+func pairingPin(p mesh.TrustedPeer) string {
+	return mesh.Fingerprint(p.PublicKey) + "@" + p.PairedAt.UTC().Format(time.RFC3339Nano)
+}
 func (l *meshLink) coopPin(id string) string {
+	_, pin := l.chatIdentity(id)
+	return pin
+}
+func (l *meshLink) chatIdentity(id string) (c.Principal, string) {
 	for _, p := range l.TrustedPeers() {
 		if p.Node == id {
-			return mesh.Fingerprint(p.PublicKey) + "@" + p.PairedAt.UTC().Format(time.RFC3339Nano)
+			return c.Principal{Subject: p.Subject, Node: id, Audience: p.Audience}, pairingPin(p)
 		}
 	}
-	return ""
+	return c.Principal{}, ""
 }
+
 func (l *meshLink) ownerEpochs() map[string]string {
 	epochs := map[string]string{}
 	for _, p := range l.TrustedPeers() {
 		if p.Audience == "own-device" && p.Subject == l.station.host.Owner && validManagedNode(p.Node, p.Subject) {
-			epochs[p.Node] = mesh.Fingerprint(p.PublicKey) + "@" + p.PairedAt.UTC().Format(time.RFC3339Nano)
+			epochs[p.Node] = pairingPin(p)
 		}
 	}
 	return epochs

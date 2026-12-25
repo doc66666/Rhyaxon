@@ -188,6 +188,12 @@ func run() error {
 			previous := unmount
 			unmount = func() { stop(); previous() }
 		}
+		if err := station.openExtensions(ctx, *db+".extensions"); err != nil {
+			unmount()
+			return nil, nil, nil, fmt.Errorf("加载本机扩展失败: %w", err)
+		}
+		previous := unmount
+		unmount = func() { station.closeExtensions(); previous() }
 		var reply any
 		if id != "" {
 			if err := station.connect(boot.dir, *listen); err != nil {

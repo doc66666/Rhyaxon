@@ -1,3 +1,4 @@
+import { summary,taskTitle } from "./presentation"
 import { md } from "./markup"
 import { icon } from "./art"
 import { call, esc, refreshStation, showStation, stagePlan, stationView } from "./station"
@@ -98,7 +99,7 @@ export function createDesk(
             : m.runId && !user
               ? btn("deskResult", JSON.stringify([n, m.runId]), "查看结果")
               : ""
-        return `<article class="deskMessage ${user ? "fromMe" : ""}"><small>${esc(user ? "你" : label(n))}　${when(m.at)}</small>${user ? `<p>${esc(m.text)}</p>` : `<div class="md">${md.render(m.text)}</div>`}${controls}</article>`
+        return `<article class="deskMessage ${user ? "fromMe" : ""}"><small>${esc(user ? "你" : label(n))}　${when(m.at)}</small>${user ? `<p>${esc(m.text)}</p>` : `<div class="md">${md.render(summary(m.text))}</div>`}${controls}</article>`
       })
       .join("")
     const thread = el("deskThread")
@@ -169,7 +170,7 @@ export function createDesk(
     return (
       `<div class="railLabel">${icon("clock")}定时任务</div>` +
       ((view.timers ?? [])
-        .map((t) => `<p>${esc(t.Goal)}<br><small>${when(t.Next)} · ${esc(t.When)}</small></p>`)
+        .map((t) => `<p>${esc(taskTitle(t.Goal))}<br><small>${when(t.Next)} · ${esc(t.When)}</small></p>`)
         .join("") || '<p class="subtle">暂无定时任务</p>') +
       `<div class="railLabel">${icon("pc")}设备资源</div><p>${esc(r.displayName || label(current))} · ${esc(r.os)} / ${esc(r.arch)}<br>${r.cpu} 核 · 空闲 ${r.slots}<br>${esc((r.tags ?? []).join(" · "))}</p>
       <details><summary>工作区和偏好</summary><p>${esc(view.workspace || "未指定工作目录")}</p><p>${esc(prefs.join(" · ") || "暂无偏好")}</p><p>${esc((r.tools ?? []).join(" · "))}</p></details>
@@ -207,7 +208,7 @@ export function createDesk(
         const result = await call<Result>("desk.result", { peer, id: run })
         el("runBody").innerHTML =
           `<div class="row"><small>${esc(label(peer))} · ${when(result.at)} · ${result.failed ? "未完成" : "已完成"}</small><span class="spacer"></span>${btn("deskClose", "", icon("close"), "", "关闭")}</div>
-        <h3>${esc(result.title)}</h3><div class="md">${md.render(result.body)}</div>${files(peer, result.files)}
+        <h3>${esc(result.title)}</h3><div class="md">${md.render(summary(result.body))}</div>${files(peer, result.files)}
         <div class="row">${btn("deskEnter", peer, "进入设备")}${btn("deskQuote", id, "引用并继续")}</div>`
         if (!dialog.open) dialog.showModal()
         refreshStation()
@@ -290,7 +291,7 @@ export function createDesk(
     if (!text || !n || busy) return
     const d = draft(n)
     if (d.mode !== "device") {
-      stagePlan(text, d.mode)
+      await stagePlan(text, d.mode)
       return
     }
     if (!view) {
@@ -330,7 +331,7 @@ export function createDesk(
       drafts.delete(n)
       quote(n)
     } else {
-      if (!stagePlan(text, mode.value)) throw Error("计划草稿已保留")
+      if (!await stagePlan(text, mode.value)) throw Error("计划草稿已保留")
       mode.value = "device"
     }
     return true

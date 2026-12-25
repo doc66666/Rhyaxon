@@ -16,6 +16,9 @@ const RouteLifetime = 7 * 24 * time.Hour
 // CapabilityMemory signs only the device's own small discovery index.
 // No task identifiers, provider addresses, dialogue or artifact data.
 func (n *Node) CapabilityMemory(to string, catalog map[string]string, seen map[string]time.Time, updated, cleared time.Time) (ms.ResyncResponse, error) {
+	return n.CapabilityMemoryWithRemovals(to, catalog, seen, updated, cleared, nil)
+}
+func (n *Node) CapabilityMemoryWithRemovals(to string, catalog map[string]string, seen map[string]time.Time, updated, all time.Time, removed map[string]time.Time) (ms.ResyncResponse, error) {
 	id := n.identity
 	var out ms.ResyncResponse
 	if !slices.ContainsFunc(n.TrustedPeers(), func(p TrustedPeer) bool { return p.Node == to && p.Subject == id.Subject && p.Audience == "own-device" }) || updated.IsZero() {
@@ -27,6 +30,10 @@ func (n *Node) CapabilityMemory(to string, catalog map[string]string, seen map[s
 	now := time.Now()
 	for _, key := range slices.Sorted(maps.Keys(catalog)) {
 		mid := "route-" + key
+		cleared := all
+		if t := removed[key]; t.After(cleared) {
+			cleared = t
+		}
 		if !cleared.IsZero() {
 			revoke.Revoked = append(revoke.Revoked, ms.Revocation{MemoryID: mid, ThroughVersion: uint64(cleared.UnixNano())})
 		}

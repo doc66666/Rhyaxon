@@ -1,3 +1,5 @@
+import { observeMotion } from "./motion"
+
 // Living node marks. Each family has a different flow field. The same opaque
 // device ID drives its silhouette, direction and palette in every view.
 const tau = Math.PI * 2
@@ -129,47 +131,16 @@ export function drawTide(ctx: Ctx, seed: number, time: number, small: boolean) {
   ctx.globalAlpha = 1
 }
 
-// A single clock serves the visible marks. Lists can contain hundreds of
-// dormant nodes. Only visible canvases allocate a backing store.
-const moving = new Set<TideMark>()
-const reduced = matchMedia("(prefers-reduced-motion: reduce)")
-let frame = 0, last = 0, elapsed = 0
-function tick(now: number) {
-  frame = 0
-  if (!moving.size || document.hidden || reduced.matches || document.body.classList.contains("still")) {
-    last = 0
-    return
-  }
-  if (!last || now-last >= 1000/24) {
-    if (last) elapsed += Math.min(now-last, 100)/1000
-    last = now
-    for (const mark of moving) mark.draw(elapsed)
-  }
-  frame = requestAnimationFrame(tick)
-}
-function wake() {
-  if (!frame && moving.size) frame = requestAnimationFrame(tick)
-}
-const visible = new IntersectionObserver(entries => {
-  for (const e of entries) {
-    const mark = e.target as TideMark
-    if (e.isIntersecting && mark.isConnected) {
-      mark.draw(elapsed)
-      if (!mark.hasAttribute("data-off")) moving.add(mark)
-    } else moving.delete(mark)
-  }
-  wake()
-})
 class TideMark extends HTMLElement {
   private ctx?: Ctx
   private seed = 0
+  private unobserve?: () => void
   connectedCallback() {
     this.seed = Number(this.dataset.seed)
-    visible.observe(this)
+    this.unobserve = observeMotion(this, this)
   }
   disconnectedCallback() {
-    visible.unobserve(this)
-    moving.delete(this)
+    this.unobserve?.()
   }
   draw(time: number) {
     if (!this.ctx) {
@@ -182,9 +153,6 @@ class TideMark extends HTMLElement {
   }
 }
 customElements.define("tide-mark", TideMark)
-reduced.addEventListener("change", wake)
-document.addEventListener("visibilitychange", wake)
-new MutationObserver(wake).observe(document.body, {attributes:true, attributeFilter:["class"]})
 
 export function avatar(name: string, online = true, large = false) {
   const seed = Array.from(name).reduce((a,c) => Math.imul(a^c.charCodeAt(0),16777619)>>>0, 2166136261)

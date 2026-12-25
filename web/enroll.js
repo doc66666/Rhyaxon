@@ -1,4 +1,13 @@
+import { pairing } from "./src/pairing"
+import { identity } from "./src/presentation"
+import { ask } from "./src/confirm"
+import { mountBrand } from "./src/brand"
+
+mountBrand(document.querySelector(".enrollment header"))
+
 const el = id => document.getElementById(id)
+pairing("invitation")
+const receiptReady=pairing("receipt",true)
 const enter = () => location.replace("/?setup=complete#my-device")
 async function enroll(mode) {
   el("create").disabled = el("join").disabled = true
@@ -9,7 +18,7 @@ async function enroll(mode) {
       catch { throw Error("请粘贴完整邀请。") }
       const owner = invitation?.inviter?.subject
       if (!owner || invitation.joinerAudience !== "own-device") throw Error("请使用「添加我的设备」专用邀请。")
-      if (!confirm("请在自己的邀请设备核对用户 ID 和设备 ID。\n" + owner + "\n" + invitation.inviter.node + "\n确认这两台设备都属于你？")) return
+      if (!await ask("请在自己的邀请设备核对用户与设备。\n" + identity(invitation.inviter.node) + "\n确认这两台设备都属于你？")) return
     }
     const res = await fetch("/api/enroll", {
       method: "POST", headers: {"Content-Type":"application/json"},
@@ -21,8 +30,8 @@ async function enroll(mode) {
     el("choices").hidden = true
     el("reply").hidden = false
     el("receipt").value = JSON.stringify(result.acceptance)
-    el("receipt").select()
-    el("status").textContent = "本机设备 ID · " + result.node
+    receiptReady()
+    el("status").textContent = "请在邀请设备完成配对"
   } catch(e) {
     el("status").textContent = e.message
   } finally {
@@ -31,11 +40,4 @@ async function enroll(mode) {
 }
 el("create").onclick = () => enroll("create")
 el("join").onclick = () => enroll("join")
-el("copy").onclick = async () => {
-  el("receipt").select()
-  try {
-    await navigator.clipboard.writeText(el("receipt").value)
-    el("status").textContent = "回执已复制"
-  } catch { el("status").textContent = "请手动复制选中的回执" }
-}
 el("enter").onclick = enter

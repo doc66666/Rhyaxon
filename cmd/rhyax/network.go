@@ -35,6 +35,8 @@ type link interface {
 	Close() error
 }
 type station struct {
+	chat               chatBook
+	addons             extensionBook
 	coop               coopBook
 	mcp                *mc.Hub
 	resumeCommitted    bool
@@ -45,6 +47,7 @@ type station struct {
 	skillVersions      map[string][32]byte
 	vectors            *vectorService
 	desk               deskBook
+	transfers          transferBook
 	card               nodeCard
 	peripherals        deviceRegistry
 	lesson             reviewLedger
@@ -67,7 +70,7 @@ func localStation(e *rhyax.Engine, node string) *station {
 	owner, _, _ := strings.Cut(node, "/")
 	s := &station{engine: e, tools: discoverTools(), host: &bridge.Host{Node: node, Owner: owner, Store: e.TaskStore(node)}}
 	e.SetCapabilities(s.agentCapability)
-	e.SetExternalTools(func() []rhyax.ExternalTool { handles, _ := s.mcp.Bind(nil, true); return externalTools(handles) })
+	e.SetExternalTools(func() []rhyax.ExternalTool { handles, _ := s.allMCP().Bind(nil, true); return externalTools(handles) })
 	e.SetTaskDesk(s.taskDesk)
 	s.host.Profile = s.localResources
 	s.host.Inventory = s.card.inventory
@@ -110,6 +113,7 @@ func (s *station) watch(ctx context.Context) {
 		case <-ticker.C:
 			s.link.maintain(ctx)
 			s.wakeDesk(ctx)
+			s.wakeChat(ctx)
 			s.wakeReceipts(ctx, time.Now())
 		}
 	}
@@ -120,7 +124,7 @@ func respond(w http.ResponseWriter, result any, err error) {
 		for _, p := range []struct {
 			err error
 			msg string
-		}{{c.ErrConflict, "步骤或回执已变化，请刷新后核对"}, {c.ErrDenied, "没有有效授权"}, {c.ErrOffline, "对方离线或结果未知，请核对原操作"}, {c.ErrDisabled, "未启用 P2 网络"}, {c.ErrInvalid, "参数或摘要无效"}, {c.ErrUnsupported, "当前端不支持此操作"}} {
+		}{{c.ErrConflict, "步骤或回执已变化，请刷新后核对"}, {c.ErrDenied, "没有有效授权"}, {c.ErrOffline, "对方离线或结果未知，请核对原操作"}, {c.ErrDisabled, "请先启用设备网络"}, {c.ErrInvalid, "参数或摘要无效"}, {c.ErrUnsupported, "当前端不支持此操作"}} {
 			if errors.Is(err, p.err) {
 				code = p.msg
 				break
@@ -163,22 +167,58 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		return s.coopAction(ctx, a)
 	}
 	h := s.host
+	if a.Op == "extensions.options" {
+		if a.Peer != "" || a.Task != "" || a.ID != "" || len(a.Payload) != 0 {
+			return nil, c.ErrDenied
+		}
+		options := []string{}
+		handles, _ := s.allMCP().Bind(nil, true)
+		for _, h := range handles {
+			if h.Delegatable() {
+				options = append(options, h.Tag)
+			}
+		}
+		skills := s.skillSnapshot()
+		for _, id := range skills.names() {
+			if sk := skills[id]; sk.delegated {
+				options = append(options, "skill."+id+"."+sk.revision)
+			}
+		}
+		return options, nil
+	}
 	if op, ok := strings.CutPrefix(a.Op, "mcp."); ok {
 		if a.Peer != "" || a.Task != "" || len(a.Payload) > 0 {
 			return nil, c.ErrDenied
 		}
 		if op != "status" {
-			if err := s.mcp.Action(ctx, a.ID, op); err != nil {
+			s.skillMu.RLock()
+			_, managed := s.addons.state.Items["mcp/"+a.ID]
+			s.skillMu.RUnlock()
+			// Persisted changes require the owner API and an expected version.
+			if managed && op != "refresh" {
+				return nil, c.ErrDenied
+			}
+			if err := s.allMCP().Action(ctx, a.ID, op); err != nil {
 				return nil, err
 			}
 		}
-		return s.mcp.Status(), nil
+		return s.services(), nil
 	}
-	if a.Op == "skills.reload" {
+	if a.Op == "skills.reload" || a.Op == "skills.list" || a.Op == "context.history" {
 		if a.Peer != "" || a.ID != "" || a.Task != "" || len(a.Payload) > 0 {
 			return nil, c.ErrDenied
 		}
-		return s.reloadSkills()
+		switch a.Op {
+		case "context.history":
+			if s.engine == nil {
+				return nil, c.ErrDisabled
+			}
+			return s.engine.ContextHistory(), nil
+		case "skills.list":
+			return s.skillList(), nil
+		default:
+			return s.reloadSkills()
+		}
 	}
 	if strings.HasPrefix(a.Op, "desk.") {
 		return s.deskAction(ctx, a)
@@ -247,10 +287,17 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		}
 	}
 	switch a.Op {
-	case "routes.allow", "routes.revoke", "routes.clear":
+	case "routes.allow", "routes.revoke", "routes.clear", "routes.forget":
 		return true, s.routeAction(a)
 	case "network":
-		return s.link.localPeers(), nil
+		net := s.link.localPeers()
+		net.Transfers = s.transfers.list()
+		for _, r := range s.mirrorRooms() {
+			t := r.thread
+			net.Mirrors = append(net.Mirrors, localPeer{VisiblePeer: c.VisiblePeer{Node: t.peer, Route: "synced"}, Subject: r.Subject, ChatEpoch: t.epoch, ChatVersion: t.version[0].Load(), ReadCount: t.readCount.Load(), Incoming: t.incoming.Load()})
+		}
+		slices.SortFunc(net.Mirrors, func(a, b localPeer) int { return strings.Compare(a.Node, b.Node) })
+		return net, nil
 	case "refreshPeer":
 		if err := s.link.refresh(ctx, a.Peer); err != nil {
 			return nil, err
@@ -422,11 +469,19 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	case "annotate":
 		return true, h.Call(ctx, s.link, a.Peer, a.Share, "task.annotate", a.Intent, nil)
 	case "receive":
-		return h.Receive(ctx, s.link, p, a.Share)
+		if a.Share.Artifact == nil {
+			return nil, c.ErrInvalid
+		}
+		progress := s.transfers.start("share:"+a.Share.ID, a.Peer, "共享文件", "接收", a.Share.Artifact.Bytes)
+		receipt, err := h.ReceiveProgress(ctx, s.link, p, a.Share, progress.advance)
+		progress.finish(err)
+		return receipt, err
 	}
 	return nil, c.ErrUnsupported
 }
 func (s *station) mount(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/chat", s.chatAPI)
+	mux.HandleFunc("POST /api/extensions", s.extensionAPI)
 	mux.HandleFunc("GET /api/delivery", s.coopDownload)
 	mux.HandleFunc("GET /api/flows", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"desk": s.deskIndex(), "guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.allPlans(), "node": s.host.Node, "managed": managedOwner(s.host.Owner), "enabled": s.link != nil, "shares": userShares(s.host.List(""))}, nil)

@@ -12,6 +12,7 @@ import (
 // One timestamp per standard capability. Never re-advertise a received hint.
 type routeState struct {
 	Share            map[string]string
+	Removed          map[string]time.Time
 	Seen             map[string]time.Time
 	Updated, Cleared time.Time
 }
@@ -24,6 +25,25 @@ type routeHints struct {
 
 const routeRetention = 7 * 24 * time.Hour
 
+type routeNote struct {
+	ID        string `json:"id"`
+	Summary   string `json:"summary"`
+	Source    string `json:"source"`
+	LastUsed  int64  `json:"lastUsed"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
+func routeNotes(source string, seen map[string]time.Time, now time.Time) []routeNote {
+	var out []routeNote
+	catalog := bridge.CapabilityCatalog()
+	for k, t := range seen {
+		if title := catalog[k]; title != "" && now.Before(t.Add(routeRetention)) {
+			out = append(out, routeNote{k, title, source, t.UnixMilli(), t.Add(routeRetention).UnixMilli()})
+		}
+	}
+	slices.SortFunc(out, func(a, b routeNote) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
 func routeTitles(seen map[string]time.Time, now time.Time) []string {
 	var titles []string
 	catalog := bridge.CapabilityCatalog()
@@ -94,6 +114,23 @@ func (s *station) rememberCapabilities(ids []string) error {
 }
 
 func (s *station) routeAction(a request) error {
+	if a.Op == "routes.forget" {
+		d := &s.desk
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if !managedOwner(s.host.Owner) || a.Peer != "" || a.Task != "" || d.state.Routes.Seen[a.ID].IsZero() {
+			return c.ErrDenied
+		}
+		return d.update(func(st *deskState) {
+			r := &st.Routes
+			r.advance()
+			delete(r.Seen, a.ID)
+			if r.Removed == nil {
+				r.Removed = map[string]time.Time{}
+			}
+			r.Removed[a.ID] = r.Updated
+		})
+	}
 	epoch := s.ownerEpochs()[a.Peer]
 	if !managedOwner(s.host.Owner) || a.Task != "" || a.ID != "" || a.Op == "routes.clear" && a.Peer != "" || a.Op != "routes.clear" && epoch == "" {
 		return c.ErrDenied
@@ -108,6 +145,7 @@ func (s *station) routeAction(a request) error {
 		switch a.Op {
 		case "routes.clear":
 			r.Seen = nil
+			r.Removed = nil
 			r.Cleared = r.Updated
 		case "routes.allow":
 			if r.Share == nil {

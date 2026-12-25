@@ -25,7 +25,7 @@ func consoleTasks(x *Session) []consoleTask {
 		if !a.active() {
 			continue
 		}
-		out = append(out, consoleTask{ID: a.ID, Request: a.Request, Goal: a.Goal, Status: a.Status, Relay: a.Relay,
+		out = append(out, consoleTask{ID: a.ID, Request: a.Request, Goal: consoleText(a.Goal), Status: a.Status, Relay: a.Relay,
 			Approval: a.Approval, Local: a.Local, Pending: len(a.Inbox) > a.Applied})
 	}
 	return out
@@ -51,9 +51,16 @@ func consoleText(text string) string {
 	})
 }
 
+// A signed guide is stored with attribution for the worker. Project the
+// human explanation without removing text from ordinary user messages.
+var remoteGuide = regexp.MustCompile(`^【peer/[^】]+ · [^】]+】`)
+
 func consoleMessage(m *Message) *Message {
 	item := *m
 	item.Work, item.Candidates = nil, nil
+	if item.Role == "user" && item.UpdateFor != "" && item.Reviewed {
+		item.Text = remoteGuide.ReplaceAllString(item.Text, "来自协作设备 · ")
+	}
 	if item.Card != nil {
 		card := *item.Card
 		card.Draft = nil

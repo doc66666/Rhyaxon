@@ -24,6 +24,11 @@ type networkCounters struct {
 	FileBytes      int64 `json:"fileBytes"`
 }
 type localPeer struct {
+	ChatEpoch   string `json:"chatEpoch,omitempty"`
+	ChatVersion uint64 `json:"chatVersion,omitempty"`
+	NodeVersion uint64 `json:"nodeVersion,omitempty"`
+	ReadCount   uint64 `json:"readCount,omitempty"`
+	Incoming    uint64 `json:"incoming,omitempty"`
 	c.VisiblePeer
 	Subject    string         `json:"subject"`
 	ObservedAt int64          `json:"observedAt,omitempty"`
@@ -32,8 +37,10 @@ type localPeer struct {
 	Shares     []bridge.Share `json:"shares,omitempty"`
 }
 type localNetwork struct {
-	Peers []localPeer     `json:"peers"`
-	Stats networkCounters `json:"stats"`
+	Transfers []transferView  `json:"transfers,omitempty"`
+	Mirrors   []localPeer     `json:"mirrors,omitempty"`
+	Peers     []localPeer     `json:"peers"`
+	Stats     networkCounters `json:"stats"`
 }
 type searchSpec struct {
 	Tags      []string `json:"tags"`

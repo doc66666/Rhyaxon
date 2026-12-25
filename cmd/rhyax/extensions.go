@@ -21,8 +21,8 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
-// A manifest is enabled only by a host launch flag. There is intentionally
-// no HTTP/model method that accepts commands, paths or a Skill body.
+// The launch manifest and hardware bindings stay read-only to the UI.
+// Owner-managed additions live in a separate local registry.
 type extensionManifest struct {
 	MCP     []mc.Config
 	Sensors []sensorBinding
@@ -37,6 +37,7 @@ type extensionManifest struct {
 	}
 }
 type localSkill struct {
+	managed          bool
 	body, revision   string
 	delegated        bool
 	shareDescription bool
@@ -99,7 +100,27 @@ func readCatalog(manifest string) (extensionManifest, skillSet, error) {
 func (s *station) skillSnapshot() skillSet {
 	s.skillMu.RLock()
 	defer s.skillMu.RUnlock()
-	return s.skills
+	if len(s.addons.state.Items) == 0 {
+		return s.skills
+	}
+	skills := skillSet{}
+	maps.Copy(skills, s.skills)
+	for _, item := range s.addons.state.Items {
+		if v := item.Spec; v.Kind == "skill" && !v.Disabled {
+			skills[v.ID] = v.skill()
+		}
+	}
+	return skills
+}
+
+func (s *station) skillCurrent(id string, sk localSkill) bool {
+	if !sk.managed {
+		return true
+	}
+	s.skillMu.RLock()
+	defer s.skillMu.RUnlock()
+	v := s.addons.state.Items["skill/"+id].Spec
+	return v.ID == id && !v.Disabled && v.revision() == sk.revision
 }
 
 // Local reload only reads the original manifest. It never starts or
@@ -110,6 +131,9 @@ func (s *station) publishSkills(path string, skills skillSet) error {
 	}
 	next := map[string][32]byte{}
 	for id, sk := range skills {
+		if _, conflict := s.addons.state.Items["skill/"+id]; conflict {
+			return c.ErrConflict
+		}
 		key := id + "." + sk.revision
 		hash := sha256.Sum256([]byte(sk.body))
 		if old, exists := s.skillVersions[key]; exists && hash != old {
@@ -384,8 +408,17 @@ func (s *station) delegatedResources(snapshot skillSet, work bridge.TextWork, me
 	if len(approved)+len(devices)+len(methods) == 0 {
 		return nil, func(raw []byte) string { return string(raw) }
 	}
+	liveSkills := func() skillSet {
+		skills := skillSet{}
+		for id, sk := range approved {
+			if s.skillCurrent(id, sk) {
+				skills[id] = sk
+			}
+		}
+		return skills
+	}
 	bind := func(raw []byte) string {
-		return bindResources(raw, approved.catalog(work.Requires.Tags, work.Instruction), devices)
+		return bindResources(raw, liveSkills().catalog(work.Requires.Tags, work.Instruction), devices)
 	}
 	scope := &rhyax.DelegatedTools{Skills: len(approved) > 0, Devices: len(devices) > 0, External: methods}
 	scope.Call = func(ctx context.Context, op string, args json.RawMessage) (string, error) {
@@ -405,10 +438,10 @@ func (s *station) delegatedResources(snapshot skillSet, work bridge.TextWork, me
 					}
 				}
 			}
-			return bindResources([]byte("{}"), approved.catalog(nil, ""), live), nil
+			return bindResources([]byte("{}"), liveSkills().catalog(nil, ""), live), nil
 		case "load_skill":
 			var q struct{ ID string }
-			if decodeLocal(args, &q) == nil && approved[q.ID].body != "" {
+			if decodeLocal(args, &q) == nil && approved[q.ID].body != "" && s.skillCurrent(q.ID, approved[q.ID]) {
 				return approved[q.ID].body, nil
 			}
 		case "inspect_device", "invoke_capability":

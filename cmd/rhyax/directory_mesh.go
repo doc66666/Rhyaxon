@@ -102,6 +102,14 @@ func (l *meshLink) localPeers() localNetwork {
 	ranked := p.rankLocked(ids, now)
 	add := func(id, tier string) {
 		peer := localPeer{VisiblePeer: c.VisiblePeer{Node: id, Route: "unknown"}, Subject: current[id].Subject, Tier: tier, Connected: connected[id]}
+		peer.ChatEpoch = l.station.chatEpoch(id, pairingPin(current[id]))
+		if v, ok := l.station.chat.threads.Load(peer.ChatEpoch); ok {
+			t := v.(*chatThread)
+			peer.ChatVersion = t.version[0].Load()
+			peer.NodeVersion = t.version[1].Load()
+			peer.ReadCount = t.readCount.Load()
+			peer.Incoming = t.incoming.Load()
+		}
 		if r := p.history[id]; r != nil {
 			if !r.seen.IsZero() {
 				peer.ObservedAt = r.seen.UnixMilli()
@@ -159,6 +167,8 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		return nil, c.ErrDenied
 	}
 	switch r.Capability {
+	case "directory.chat", "directory.chat.read", "directory.chat.deliver", "directory.chat.owner.rooms", "directory.chat.owner.page", "directory.chat.owner.file", "directory.chat.owner.submit", "directory.chat.owner.read":
+		return l.station.chatRPC(ctx, p, r)
 	case "directory.experience":
 		if len(r.Arguments) != 0 || p.Subject != l.station.host.Owner || p.Audience != "own-device" {
 			return nil, c.ErrDenied

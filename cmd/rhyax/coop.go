@@ -43,8 +43,15 @@ type coopStep struct {
 	Name  string
 	Needs []int
 }
+
+// Counts only. Private device identities, step IDs, inputs and control
+// handles never cross the subnet boundary in a progress update.
+type coopProgress struct {
+	Steps, Active, Done int
+}
 type coopReport struct {
-	Code                *coopCode `json:",omitempty"`
+	Progress            *coopProgress `json:",omitempty"`
+	Code                *coopCode     `json:",omitempty"`
 	State, Text, Reason string
 	Graph               []coopStep
 	Version             int
