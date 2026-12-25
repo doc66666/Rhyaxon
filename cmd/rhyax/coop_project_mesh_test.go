@@ -80,6 +80,11 @@ func fixtureBuild(t *testing.T, owner string, hold ...<-chan struct{}) rhyax.Mod
 				write("unused.txt", "not an imported dependency")
 				return
 			}
+		case "stable":
+			if i == 1 {
+				write("b.mjs", "export default 22")
+				return
+			}
 		case "two":
 			if i == 1 {
 				write("b.mjs", "export default 21")

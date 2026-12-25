@@ -201,6 +201,7 @@ func TestCoopRelayReceipts(t *testing.T) {
 	done := coopCopy(live)
 	done.State = "done"
 	done.Code.Tree = codeTree{"b": "first"}
+	done.Code.Revision++
 	if !validCodeReply(live, done, nil) {
 		t.Fatal("valid completion")
 	}
