@@ -776,6 +776,45 @@ try {
   assert.equal(settings.Auto[0].Epoch, "")
   assert.equal(await c.post({ op:"coop.list", payload:{ Text:settings.Key } }), false)
   await remote.close()
+  // A changing list must keep a draft and the selected successor intact.
+  // Wire-level approval, actual transfers and replay are covered in TestCoopRelay.
+  const relay = await browser.newPage({ viewport: {width:390,height:820} })
+  relay.setDefaultTimeout(15000)
+  let swap, updates=0
+  await relay.route("**/api/station", async route => {
+    const req = route.request()
+    const body = req.method()==="POST" ? req.postDataJSON() : {}
+    if (body.op==="coop.replace") {
+      swap=body
+      return route.fulfill({json:true})
+    }
+    if (body.op!=="coop.list") return route.continue()
+    const parties=["lab/pc",swap?"new/desk":"old/desk","busy/desk"].map(Peer=>({Peer,Role:"工程开发"}))
+    const j={
+      Spec:{ID:"demo",Project:true,Mode:"joint",Round:1,Origin:"lab/pc",Goal:"工程接续",Parties:parties},
+      Phase:"running",Updated:++updates,Reports:[{State:"bound"},{State:swap?"invited":"left"},{State:"running"}],
+      Build:{Moves:swap?[{From:"old/desk",To:"new/desk",Slot:1,Files:1}]:[]}
+    }
+    return route.fulfill({json:{Self:"lab/pc",Key:String(updates),Jobs:{demo:j},
+      Peers:["old/tablet","busy/desk","new/desk"].map(Peer=>({Peer,Owner:Peer.split("/")[0]}))}})
+  })
+  await relay.goto(a.url)
+  await relay.click("#coopOpen")
+  await relay.locator("#coSlots select").waitFor()
+  assert.equal(await relay.locator("#coSlots option").count(),2)
+  await relay.fill("#coNote","保留追加草稿")
+  await relay.selectOption("#coSlots select","new/desk")
+  const revision=updates
+  await wait(()=>updates>revision)
+  assert.equal(await relay.inputValue("#coSlots select"),"new/desk")
+  await relay.click("#coSlots [data-co=replace]")
+  await relay.locator("#coMain").filter({hasText:"保留 1 个文件"}).waitFor()
+  assert.equal(swap.id,"demo")
+  assert.deepEqual(swap.payload,{Text:"old/desk",Parties:[{Peer:"new/desk"}]})
+  assert.equal(await relay.inputValue("#coNote"),"保留追加草稿")
+  assert.ok(await relay.locator("#coop").evaluate(e=>e.scrollWidth<=e.clientWidth+1))
+  await relay.close()
+  console.log("OK replacement selection, owner filtering, handoff, retained draft")
   const receipt = (await c.flows()).shares.find(s => s.kind === "file" && s.peer === "lab/pc")
   await c.post({ op: "revoke", id: receipt.id })
   await left.locator("#privateRoom [data-co=job]").waitFor()

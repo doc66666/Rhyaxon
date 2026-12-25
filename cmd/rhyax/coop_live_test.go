@@ -19,7 +19,7 @@ func TestLiveCoop(t *testing.T) {
 	switch scenario {
 	case "":
 		t.Skip("explicit paid test only")
-	case "simple", "joint", "replace", "simple-replace", "sources", "engineering":
+	case "simple", "joint", "replace", "simple-replace", "sources", "engineering", "relay":
 	default:
 		t.Fatal("unknown trial")
 	}
@@ -55,6 +55,10 @@ func TestLiveCoop(t *testing.T) {
 			}
 		}, nil)
 		return m
+	}
+	if scenario == "relay" {
+		coopRelayLive(t, model)
+		return
 	}
 	if scenario == "engineering" {
 		coopEngineeringLive(t, model)

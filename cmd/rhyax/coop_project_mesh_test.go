@@ -32,11 +32,15 @@ func buildDesk(t *testing.T, owner, root string, model rhyax.Model) *station {
 	t.Cleanup(e.Close)
 	s := localStation(e, owner+"/desk")
 	mustPlan(t, s.connect(filepath.Join(root, ".transport"), "127.0.0.1:0"))
-	t.Cleanup(func() { s.link.Close() })
+	t.Cleanup(func() {
+		if s.link != nil {
+			s.link.Close()
+		}
+	})
 	return s
 }
 
-func fixtureBuild(t *testing.T, owner string) rhyax.Model {
+func fixtureBuild(t *testing.T, owner string, hold ...<-chan struct{}) rhyax.Model {
 	var n atomic.Int32
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -66,6 +70,13 @@ func fixtureBuild(t *testing.T, owner string) rhyax.Model {
 				return
 			}
 			if i == 2 {
+				if len(hold) > 0 {
+					select {
+					case <-r.Context().Done():
+						return
+					case <-hold[0]:
+					}
+				}
 				write("unused.txt", "not an imported dependency")
 				return
 			}
@@ -81,6 +92,13 @@ func fixtureBuild(t *testing.T, owner string) rhyax.Model {
 			}
 		case "reserve":
 			if i == 1 {
+				if len(hold) > 0 {
+					select {
+					case <-r.Context().Done():
+						return
+					case <-hold[0]:
+					}
+				}
 				replyProjectTool(w, i, "read_file", map[string]string{"path": "b.mjs"})
 				return
 			}
@@ -198,6 +216,9 @@ func TestCoopEngineering(t *testing.T) {
 		t.Fatal("sibling read")
 	}
 	coopDo(t, c, "exit", id, coopCommand{})
+	buildWait(t, a, id, func(j *coopJob) bool { return j.Phase == "running" && j.Reports[2].State == "left" })
+	// Explicit whole-round restart remains available to the initiating user.
+	coopDo(t, a, "exit", id, coopCommand{})
 	coopPhase(t, a, id, "hung")
 	q.Previous = id
 	q.Inherit = true
