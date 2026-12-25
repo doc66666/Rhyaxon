@@ -257,26 +257,22 @@ func excerptFor(sec Section, query map[string]int) string {
 
 // windowExcerpt returns at most limit runes of sentence. Long sentences are cut
 // around a matching query term so the excerpt contains the evidence that
-// matched; the result is always a substring of sentence. Matching is performed
-// on a per-rune lowercased copy, so ASCII terms such as "gpu" still find "GPU"
-// while the returned window keeps the original casing and text.
+// matched. Use the same case and synonym normalization as tokenize. The
+// aliases preserve rune counts, so we can slice the unmodified source.
 func windowExcerpt(sentence string, query map[string]int, limit int) string {
 	runes := []rune(sentence)
 	if len(runes) <= limit {
 		return sentence
 	}
-	lowerRunes := make([]rune, len(runes))
-	for i, r := range runes {
-		lowerRunes[i] = unicode.ToLower(r)
-	}
+	normalized := []rune(normalizeText(sentence))
 	starts := make(map[int]bool)
 	for term := range query {
 		needle := []rune(term)
 		if len(needle) == 0 {
 			continue
 		}
-		for from := 0; from+len(needle) <= len(lowerRunes); from++ {
-			if !runePrefixEqual(lowerRunes[from:from+len(needle)], needle) {
+		for from := 0; from+len(needle) <= len(normalized); from++ {
+			if !runePrefixEqual(normalized[from:from+len(needle)], needle) {
 				continue
 			}
 			start := from - (limit-len(needle))/2

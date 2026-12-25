@@ -20,17 +20,22 @@ import (
 type Store struct {
 	cfg Config
 
-	mu      sync.RWMutex
-	revs    map[string]*Revision
-	current map[string]string // document id -> active revision id
+	mu          sync.RWMutex
+	revs        map[string]*Revision
+	current     map[string]string // document id -> active revision id
+	removedData map[string]dataIdentity
 }
+
+// A CSV Selection only names the revision. Retain its identity, not its
+// contents, while removed. Guide citations already carry their own digest.
+type dataIdentity struct{ document, digest string }
 
 var _ contracts.Draft = (*Store)(nil)
 
 // NewStore creates an empty collection. An invalid Config disables operations
 // with contracts.ErrDisabled.
 func NewStore(cfg Config) *Store {
-	return &Store{cfg: cfg, revs: make(map[string]*Revision), current: make(map[string]string)}
+	return &Store{cfg: cfg, revs: make(map[string]*Revision), current: make(map[string]string), removedData: make(map[string]dataIdentity)}
 }
 
 // Collection returns the configured collection identifier.
@@ -51,7 +56,8 @@ func (s *Store) authorize(p contracts.Principal) error {
 // Index imports one local file as an immutable revision. Only files the user
 // explicitly passes are read. A new revision ID becomes the active version
 // when MakeCurrent is set; the previous active revision is kept as archived.
-// Reusing an existing revision ID returns contracts.ErrConflict.
+// Reusing an existing revision ID returns contracts.ErrConflict. Within this
+// Store, removed CSV revisions can only be restored with the same document and bytes.
 func (s *Store) Index(ctx context.Context, p contracts.Principal, spec IndexSpec) (Revision, error) {
 	if err := ctx.Err(); err != nil {
 		return Revision{}, err
@@ -141,6 +147,12 @@ func (s *Store) Index(ctx context.Context, p contracts.Principal, spec IndexSpec
 	if _, exists := s.revs[rev.ID]; exists {
 		return Revision{}, contracts.ErrConflict
 	}
+	if old, ok := s.removedData[rev.ID]; ok {
+		if rev.Kind != KindData || old.document != rev.DocID || old.digest != rev.SHA256 {
+			return Revision{}, contracts.ErrConflict
+		}
+		delete(s.removedData, rev.ID)
+	}
 	s.revs[rev.ID] = rev
 	if spec.MakeCurrent {
 		s.setCurrentLocked(rev.DocID, rev.ID)
@@ -194,6 +206,9 @@ func (s *Store) Remove(ctx context.Context, p contracts.Principal, revID string)
 	rev, ok := s.revs[revID]
 	if !ok {
 		return contracts.ErrNotFound
+	}
+	if rev.Kind == KindData {
+		s.removedData[rev.ID] = dataIdentity{document: rev.DocID, digest: rev.SHA256}
 	}
 	delete(s.revs, rev.ID)
 	if s.current[rev.DocID] == rev.ID {
