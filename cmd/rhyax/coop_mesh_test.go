@@ -98,6 +98,46 @@ func coopFixture(owner string, profiles *atomic.Int32) rhyax.Model {
 		return "120", nil
 	})
 }
+func TestCoopSwarmProgress(t *testing.T) {
+	var calls atomic.Int32
+	model := coopFixture("west", &calls)
+	origin := coopNode(t, "east/desk", model)
+	receiver := coopNode(t, "west/desk", model)
+	release := make(chan struct{})
+	worker := coopNode(t, "west/private", modelFunc(func(ctx context.Context, in rhyax.Input) (string, error) {
+		select {
+		case <-release:
+			return `{"action":"complete","text":"120"}`, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}))
+	pairPlan(t, receiver, worker)
+	pairPlan(t, origin, receiver)
+	_, err := worker.action(t.Context(), request{Op: "allowSwarm", Peer: receiver.host.Node})
+	mustPlan(t, err)
+	id := coopDo(t, origin, "start", "", coopCommand{Mode: "simple", Goal: "整理交班摘要", Parties: []coopParty{{Peer: receiver.host.Node}}}).(string)
+	coopPhase(t, receiver, id, "invited")
+	coopDo(t, receiver, "accept", id, coopCommand{})
+	var report coopReport
+	for until := time.Now().Add(12 * time.Second); time.Now().Before(until); time.Sleep(40 * time.Millisecond) {
+		origin.coop.Lock()
+		report = coopCopy(origin.coop.state.Jobs[id].Reports[0])
+		origin.coop.Unlock()
+		if report.Progress != nil || report.State == "failed" {
+			break
+		}
+	}
+	close(release)
+	raw, _ := json.Marshal(report)
+	if report.Progress == nil || *report.Progress != (coopProgress{Steps: 1, Active: 1}) || bytes.Contains(raw, []byte(worker.host.Node)) {
+		t.Fatalf("expected aggregate-only running receipt, got %s", raw)
+	}
+	if coopPhase(t, origin, id, "done").Reports[0].Progress != nil {
+		t.Fatal("running counters survived delivery")
+	}
+}
+
 func TestCoopLifecycle(t *testing.T) {
 	for _, scenario := range []string{"simple", "joint", "replace", "simple-replace"} {
 		t.Run(scenario, func(t *testing.T) {

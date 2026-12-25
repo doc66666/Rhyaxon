@@ -1,3 +1,4 @@
+import { answerNext } from "./decision.mjs"
 // Offline browser regression. A controllable OpenAI fixture holds a review
 // and a worker open independently. No production profile, key or API call.
 import { chromium } from "playwright-core"
@@ -245,9 +246,9 @@ async function run(width, height, fallback = false) {
     const click = (s) => loc(s).click()
     const openTab = async (id) => {
       if (width > 650) return click('#dockTabs [data-value="' + id + '"]')
-      if (id === "results") {
+      if (id === "results" || id === "memory") {
         await click('#handNav [data-value="more"]')
-        return click('.handMenu [data-value="results"]')
+        return click('.handMenu [data-value="' + id + '"]')
       }
       await click('#handNav [data-value="' + id + '"]')
     }
@@ -352,10 +353,12 @@ async function run(width, height, fallback = false) {
     await loc("#panel").waitFor({ state: "hidden" })
     await click("header [data-act=settings]")
     checks("restore automatic context window", (await loc("#contextTokens").inputValue()) === "")
+    await click("#panel .workRecipes summary")
     await click("#panel [data-id=team]")
     checks("collaboration starter", await loc("#parallelWork").isChecked() && !(await loc("#strictWork").isChecked()))
     await loc("#input").fill("")
     await click("header [data-act=settings]")
+    await click("#panel [data-act=settingTab][data-id=timers]")
     await click("#panel [data-id=relay]")
     checks("settings template", (await loc("#input").inputValue()).includes("持续推进"))
     await click("#workMode")
@@ -429,6 +432,16 @@ async function run(width, height, fallback = false) {
     await loc("#panel [data-act=version]").last().click()
     checks("branch from first round", (await loc("#input").inputValue()).startsWith("从版本 "))
     await loc("#input").fill("")
+    await openTab("memory")
+    await click('.hubTabs [data-value="1"]')
+    const checkpoint = loc(".hubCommit").first()
+    await checkpoint.waitFor()
+    const head = await checkpoint.getAttribute("data-value")
+    checks("local history and parent links", !!head && await loc(".hubFocus [data-ui=hubSelect]").count() > 0 && await noInternals())
+    await click("[data-ui=continueVersion]")
+    checks("continue from checkpoint, keeping original history", await loc("#input").isVisible() &&
+      (await loc("#input").inputValue()).startsWith("从版本 " + head.slice(0,12)))
+    await loc("#input").fill("")
     await openTab("results")
     const result=loc('#dockBody [data-ui=output]').filter({hasText:"接口说明.md"})
     await result.first().click()
@@ -455,7 +468,21 @@ async function run(width, height, fallback = false) {
     await click("[data-preview=both]")
     await loc("#studio textarea").fill("<h1>Second</h1>")
     await text(".paper h1", "Second")
-    page.once("dialog", (d) => d.accept())
+    const chooser=page.waitForEvent("filechooser")
+    await click('[data-preview=add]')
+    await (await chooser).setFiles({name:"other.ts",mimeType:"text/plain",buffer:Buffer.from("const id=42")})
+    await loc('[data-preview="tab-1"]').waitFor()
+    await click('[data-preview=syntax]')
+    await text(".studioCode .hljs-keyword","const")
+    await click('[data-preview=tree]')
+    await click('[data-preview=file-0]')
+    checks("draft survives tab switch",await loc("#studio textarea").inputValue()==="<h1>Second</h1>")
+    checks("preview toolbar fits",await loc("#studio").evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    await click('[data-preview=close]')
+    await loc("dialog.decision[open]").waitFor()
+    await page.keyboard.press("Escape")
+    checks("dismiss keeps preview",await loc("#studio textarea").inputValue()==="<h1>Second</h1>")
+    await answerNext(page)
     await click('[data-preview=close]')
     checks("draft survives preview",await loc('[data-act=docRemove]').count()===1)
     await click('[data-act=docRemove]')
@@ -506,6 +533,7 @@ async function run(width, height, fallback = false) {
       !(await (await fetch(url + "/api/state")).json()).timers?.length,
     )
     await click("header [data-act=settings]")
+    await click("#panel .workRecipes summary")
     await click("#panel [data-id=design]")
     const starter = await loc("#input").inputValue()
     checks("natural language project starter", starter.includes("多模块 Go 项目"))
@@ -520,6 +548,7 @@ async function run(width, height, fallback = false) {
     await loc("[data-kind=timer] [data-act=no]").last().click()
     await loc("[data-kind=timer]").waitFor({ state: "hidden" })
     await click("header [data-act=settings]")
+    await click("#panel .workRecipes summary")
     await click("#panel [data-id=verify]")
     checks("verification starter", (await loc("#input").inputValue()).includes("Go 自动验收"))
     await send("每隔1分钟持续推进 Go 自动验收[price]，实现价格翻倍，最多2轮")

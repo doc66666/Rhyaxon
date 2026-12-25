@@ -283,6 +283,15 @@ func TestRouteMemoryConsent(t *testing.T) {
 	if len(times) != 2 {
 		t.Fatal("missing ranked memories", times)
 	}
+	deskDo(t, b, request{Op: "routes.forget", ID: "warehouse.intake.rules"}, nil)
+	reduced, err := b.link.(*meshLink).capabilitySnapshot(a.host.Node)
+	mustPlan(t, err)
+	verified, err := l.verifyHints(t.Context(), peer, epoch, reduced)
+	mustPlan(t, err)
+	if len(verified) != 1 || verified["sensor.temperature"].IsZero() || len(reduced.Revocation.Revoked) != 1 || len(b.deskIndex().Knowledge) != 1 {
+		t.Fatal("forget changed unrelated hints", verified)
+	}
+	mustPlan(t, b.rememberCapabilities([]string{"warehouse.intake.rules"}))
 	snap.Index.Entries[0].Entry.Title = "edited"
 	if _, err = l.verifyHints(t.Context(), peer, epoch, snap); err == nil {
 		t.Fatal("forged route")

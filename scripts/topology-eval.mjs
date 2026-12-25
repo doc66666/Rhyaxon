@@ -228,9 +228,10 @@ async function checkLargeMap(page, root) {
     if (i === 2) share.boundTask = "private"
     return {node, subject:"lab", online:i%7 !== 6, connected:i%7 < 2, route:i%7 === 6 ? "stale" : "available", shares:[share]}
   })
+  let peers = items
   await page.route("**/api/station", route => {
     if (route.request().postDataJSON()?.op !== "network") return route.continue()
-    return route.fulfill({json:{peers:items}})
+    return route.fulfill({json:{peers}})
   })
   await page.setViewportSize({ width: 1366, height: 850 })
   await page.click('#dockTabs [data-value="network"]')
@@ -265,4 +266,42 @@ async function checkLargeMap(page, root) {
   await map.locator('[data-ui="locate"][data-value="lab/site-119"]').click()
   assert.equal(await map.locator(".netIdentity b").innerText(),"风帆 119")
   console.log("OK 120-device snapshot, filtered paging, resource search, private profile isolation and jump to node")
+  await page.setViewportSize({width:1366,height:850})
+  await search.fill("")
+  peers = [0,3,7,4,5,6].map((i,k)=>({...items[i],connected:k<3}))
+  await map.locator('.networkLines[data-count="6"]').waitFor()
+  await map.locator('[data-cam="reset"]').click()
+  const arcs = map.locator(".netWires .wireMotion.spark")
+  const check = async n => {
+    await page.waitForFunction(n=>document.querySelectorAll(".netWires .wireMotion.spark + path.connected").length===n,n)
+    assert.equal(await arcs.count(),n)
+    assert.equal(await map.locator(".netWires .wireMotion.tide").count(),0)
+  }
+  await check(3)
+  const arc = arcs.first()
+  assert.equal(await arc.locator("path").count(),3)
+  const start = await arc.locator("path").last().getAttribute("d")
+  await page.waitForFunction(d=>{
+    const p=document.querySelector(".netWires .wireMotion.spark")?.querySelector("path:last-child")
+    return p?.getAttribute("d") && p.getAttribute("d")!==d
+  },start)
+  await page.screenshot({path:resolve(root,"arcs.png")})
+  await page.click("#motion")
+  assert.equal(await arc.evaluate(el=>getComputedStyle(el).display),"none")
+  assert.equal(await map.locator(".netWires path.connected:visible").count(),3)
+  await page.click("#motion")
+  for (let i=0;i<3;i++) await map.locator('[data-cam="out"]').click()
+  await check(0)
+  await map.locator('[data-cam="reset"]').click()
+  await check(3)
+  peers[0].connected=false
+  await map.locator('path[data-peer="lab/site-000"].available').waitFor({state:"attached"})
+  await check(2)
+  peers[0].connected=true
+  await check(3)
+  peers.push(...["reef","bay"].map((subject,i)=>({node:subject+"/home",subject,online:true,connected:i===0,route:"available",shares:[]})))
+  await map.locator('[data-ui="map"][data-value="people"]').click()
+  await map.locator(".netSubnets path.available").waitFor({state:"attached"})
+  await check(1)
+  console.log("OK active arcs, zoom, pause, disconnect, reconnect and subnet overview")
 }
