@@ -405,19 +405,9 @@ body > header > .spacer {
   width: 36px;
   height: 36px;
 }
-.orb {
-  border-radius: 11px;
-  background: #202834;
-  color: #b9cdea;
-}
-.orb.tone1 { background: #25272b; color: #d6dbe3; }
-.orb.tone2 { background: #1c2b2b; color: #b2d2cb; }
-.orb.tone3 { background: #2d2925; color: #ddc9b3; }
-.orb svg { width: 71%; height: 71%; }
-@media (prefers-reduced-motion: no-preference) {
-  .current .orb svg, .channel:hover .orb svg { animation: riseMark .42s ease-out; }
-  @keyframes riseMark { 45% { transform: translateY(-2px); } }
-}
+.orb { width: 39px; height: 39px; }
+.orb canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.orb[data-off] { filter: grayscale(.8); opacity: .6; }
 .portrait {
   background: #24262a;
   color: #d4d9e0;
@@ -1508,12 +1498,6 @@ body:not(.reading) #input {
     height: 44px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .orb svg {
-    animation: none;
-  }
-}
-
 /* A phone has one reading surface. Keep the conversation mounted while
    switching to a full-height device, task or notification view. */
 #handNav, #handTitle { display: none; }
@@ -1725,50 +1709,100 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
   position: relative;
   isolation: isolate;
   flex: 1;
-  min-height: 404px;
+  min-height: 342px;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  background: radial-gradient(circle, #272b32 .85px, transparent 1px) center / 24px 24px;
 }
-.networkLines:is([data-count="0"], [data-count="1"]) { min-height: 269px; }
-.networkLines:before {
-  content: "";
-  position: absolute;
-  inset: -32px 0 -12px;
-  pointer-events: none;
-  background-image:
-    linear-gradient(27deg, transparent 48.6%, #191c21 50%, transparent 51.4%),
-    linear-gradient(-27deg, transparent 48.6%, #191c21 50%, transparent 51.4%);
-  background-size: 68px 34.65px;
-  background-position: center;
-  mask-image: radial-gradient(ellipse 75% 61%, #000 15%, #000a 59%, transparent);
+.networkLines:focus-visible { outline: 1px solid #54657d; outline-offset: -2px; }
+.networkLines.dragging, #shell .networkLines.dragging button { cursor: grabbing; }
+.netPlane { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
+.netSymbols, .netWires { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
+.netWires path { stroke: #607288; stroke-width: 1.3; }
+.netWires .available { stroke: #57616e; stroke-dasharray: 3 6; }
+.netWires .netSignal { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.still) .networkLines:not(.compactMap) .netSignal {
+    display: block;
+    stroke: #bbd7e4;
+    stroke-linecap: round;
+    stroke-width: 2.5;
+    stroke-dasharray: 1 99;
+    animation: netPulse 5.4s ease-in-out infinite alternate;
+  }
 }
-.netSymbols, .netWires { position: absolute; pointer-events: none; }
-.netWires { inset: 0; width: 100%; height: 100%; stroke: #677389; stroke-width: 1.2; }
-.netWires .available { stroke: #67707c; stroke-dasharray: 4 6; }
+@keyframes netPulse {
+  0%, 14% { stroke-dashoffset: 0; }
+  86%, 100% { stroke-dashoffset: -99; }
+}
 .netVertex {
-  --size: min(24cqw, clamp(80px, 22dvh - 79px, 154px));
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: var(--size);
-  height: var(--size);
-  translate: -50% -68%;
+  width: var(--unit);
+  height: var(--unit);
+  translate: -50% -50%;
 }
+.netVertex:hover, .netVertex:focus-within { z-index: 4; }
 #shell .netMachine {
   width: 100%;
   height: 100%;
   border: none;
-  background: none;
+  background: #0a0b0d;
   padding: 0;
-  border-radius: 3px;
-  touch-action: manipulation;
+  border-radius: 50%;
+  touch-action: none;
+  cursor: grab;
 }
-[data-count="0"] .netVertex { --size: min(42cqw, clamp(128px, 40dvh - 94px, 222px)); }
-[data-count="1"] .netVertex { --size: min(32cqw, clamp(90px, 35dvh - 113px, 184px)); }
-.netVertex:nth-of-type(2) { left: 83.333%; top: 16.667%; }
-.netVertex:nth-of-type(3) { left: 16.667%; top: 83.333%; }
-.netVertex:nth-of-type(4) { left: 16.667%; top: 16.667%; }
-.netVertex:nth-of-type(5) { left: 83.333%; top: 83.333%; }
-[data-count="1"] .netVertex:first-of-type { left: 25%; top: 62.5%; }
-[data-count="1"] .netVertex:nth-of-type(2) { left: 75%; top: 37.5%; }
+.netMachine .orb { position: absolute; inset: 0; width: 100%; height: 100%; }
+.netMachine .orb:before, .netSubnets .netMachine .orb:after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1px solid #343e4a;
+}
+.netMachine.local .orb:before, .netMachine[aria-pressed=true] .orb:before { border-color: #849bb8; }
+.netMachine.local .orb:after, .netSubnets .netMachine .orb:after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 1px dashed #475361;
+}
+.networkLines:not(.showRigs) .netRig, .showRigs .netMachine .orb { display: none; }
+.showRigs .netMachine { background: transparent; }
+.netDot { display: none; }
+.compactMap .netLabel, .compactMap .netGear { visibility: hidden; }
+.compactMap .netVertex:is(:hover,:focus-within) .netLabel {
+  visibility: visible;
+  background: #15171c;
+  border-radius: 8px;
+  transform: scale(var(--inverse));
+  transform-origin: 50% 0%;
+  padding-inline: 10px;
+}
+.farMap .netWires path { opacity: .48; }
+.farMap .netVertex .netMachine :is(.netRig,.orb) { display: none; }
+.farMap .netDot {
+  display: block;
+  background: #667181;
+  width: 66%;
+  height: 66%;
+  border-radius: 50%;
+  border: 2px solid #8e9bac;
+}
+.farMap .connected .netDot { background: #a2cebd; }
+.farMap .local .netDot { background: #edf3ff; width: 100%; height: 100%; }
+.farMap .unknown .netDot { background: #1c1f25; }
+.netTools { display: flex; align-items: center; gap: 2px; }
+#shell .netTools button { padding: 6px; height: 34px; min-width: 34px; color: var(--muted); }
+#shell .netTools [data-cam=fit] { width: 55px; font: 13px var(--mono); }
+#shell .netTools [data-cam=art] { margin-left: 7px; border: 1px solid var(--edge); border-radius: 7px; }
+.netTools [aria-pressed=false] .tide, .netTools [aria-pressed=true] .pc { display: none; }
+.netLegend:has(.netTools) { padding-top: 10px; }
+.netTools { margin-left: auto; }
+.netLegend .netTools + .netLink { margin-left: 0; }
 .netMap .ready { --lamp: var(--mint); }
 .netMap .busy { --lamp: #d6b786; }
 .netMap .offline { --lamp: #848b95; }
@@ -1805,11 +1839,11 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
   background: var(--lamp);
   box-shadow: 0 0 0 2px #0b0d10;
 }
-#shell .netVertex:is(:nth-of-type(2),:nth-of-type(5)) .netGear {
+#shell .netVertex:not(.west):not(:first-of-type) .netGear {
   right: calc(94% + var(--lead));
   left: auto;
 }
-.netVertex:is(:nth-of-type(2),:nth-of-type(5)) .netGear:before { left: 100%; right: auto; }
+.netVertex:not(.west):not(:first-of-type) .netGear:before { left: 100%; right: auto; }
 .netPeripheral {
   display: flex;
   align-items: center;
@@ -1826,7 +1860,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 .netMachine.unknown:not([aria-pressed=true]) .netRig { opacity: .6; }
 .netLabel {
   position: absolute;
-  top: 100%;
+  top: calc(100% + 7px);
   width: max-content;
   max-width: min(31cqw, 222px);
   padding: 4px 3px;
@@ -1844,7 +1878,8 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 #shell .netLabel b { font-size: 15px; }
 #shell .netLabel small { font-size: 13px; color: #a4acb7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #shell .netLabel .right { width: 13px; height: 13px; }
-.netLabel { grid-template-columns: minmax(0,1fr); }
+.netLabel { grid-template-columns: minmax(0,1fr); gap: 0; line-height: 1.35; background: #0a0b0de8; border-radius: 6px; }
+#shell .netLabel small .glyph { height: 14px; width: 14px; display: inline-block; vertical-align: -2px; margin-right: 5px; }
 .netLabel small span:last-child { display: none; }
 .netLabel > span { max-width: 100%; }
 .netLegend { padding: 5px var(--inset) 13px; gap: 18px; color: #999fa8; font-size: 12px; }
@@ -1914,8 +1949,8 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 }
 #shell .enterDevice:hover { background: white; }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .netRig { transition: translate .2s ease, filter .2s ease; }
-  .netMachine:hover .netRig { translate: 0 -4px; filter: brightness(1.17); }
+  .netRig, .netMachine .orb { transition: translate .2s ease, filter .2s ease; }
+  .netMachine:hover :is(.netRig,.orb) { translate: 0 -2px; filter: brightness(1.17); }
 }
 @container (max-width: 750px) {
   .netFoot { flex-wrap: wrap; gap: 8px; padding-block: 10px 13px; }
@@ -1939,12 +1974,20 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
   #shell .netGear { --lead: 8px; padding: 7px; }
   .netGear .glyph:nth-child(2) { display: none; }
   .netTop small { margin-top: 0; }
-  .netPager + .netLink { display: none; }
+  .netPager + .netLink, .netTools + .netLink { display: none; }
 }
 @container (max-width: 480px) {
-  .networkLines { min-height: 320px; }
+  .networkLines { min-height: 296px; }
+  .netTools { margin: 0 auto; }
+  .netLegend:has(.netTools) { padding-block: 4px; }
+  #shell .netTools button { min-width: 39px; height: 39px; }
+  .netLegend:has(.netTools) > span { display: none; }
+  .netLabel small span:first-of-type { display: none; }
+  .netLabel small span:last-child { display: inline; }
   .netLabel > span { gap: 3px; }
-  .netSubnets .netLabel small span:first-child { display: none; }
+  .netLabel { max-width: 28cqw; padding-inline: 0; }
+  #shell .netLabel small .glyph { width: 12px; height: 12px; margin-right: 3px; }
+  .netSubnets .netLabel small span:first-of-type { display: none; }
   .netSubnets .netLabel small span:last-child { display: inline; }
   .netLabel { text-shadow: 0 0 3px #0a0b0d, 0 0 5px #0a0b0d; }
   .netBand > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1965,19 +2008,17 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 }
 @container (max-width: 380px) {
   .netLabel em, #shell .netIdentity .glyph:first-child { display: none; }
-  .netLabel small span:first-child { display: none; }
+  .netLabel small span:first-of-type { display: none; }
   .netLabel small span:last-child { display: inline; }
   .netFoot dl div { gap: 4px; }
   .netFoot dt { font-size: 12px; }
   #shell .netIdentity small { font-size: 12px; }
-  .netVertex { --size: min(22cqw, 75px); }
   .netLegend { gap: 9px; }
 }
 @media (max-height: 720px) {
   @container (max-width: 480px) {
-    .networkLines { min-height: 278px; }
-    .netVertex { --size: min(20cqw, 62px); translate: -50% -75%; }
-    .netLabel { gap: 0; padding-block: 1px; }
+    .networkLines { min-height: 290px; }
+    .netLabel { gap: 0; padding-block: 1px; top: calc(100% + 4px); }
     .netFoot { padding-block: 6px; gap: 5px; }
     .netLegend { padding-block: 6px 2px; }
   }

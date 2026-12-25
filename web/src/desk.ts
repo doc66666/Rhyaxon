@@ -352,7 +352,7 @@ export function createDesk(
             btn(
               "desk",
               p.node,
-              avatar(p.node) +
+              avatar(p.node, p.online) +
                 `<span class="caption"><b>${esc(label(p.node))}</b><small>${p.online ? "在线" : "未确认在线"} · ${p.node === d.choice.node ? "司南" : "设备工作台"}</small></span>`,
               "channel" + (active === p.node ? " current" : ""),
             ),

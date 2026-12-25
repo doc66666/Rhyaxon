@@ -2,7 +2,7 @@ import { icon } from "./art"
 import { deviceGlyph, deviceSymbols, machineArt, subnetArt } from "./device-art"
 import { esc, peerState, probeName, probeStatus } from "./station"
 import type { Device, Peer, Profile } from "./station"
-import { button as btn, nickname } from "./ui"
+import { button as btn, nickname, avatar } from "./ui"
 
 type Peripheral = NonNullable<Profile["devices"]>[number]
 type Route = "connected" | "available" | "unknown"
@@ -82,17 +82,21 @@ function matches(entry: Entry, q: string, profiles: Map<string, Profile>) {
   })
 }
 
-const corners = [[5,1], [1,5], [1,1], [5,5]]
 function links(visible: Entry[]) {
-  const pair = visible.length === 1
-  const [cx, cy] = pair ? [1.5,3.75] : [3,3]
-  return `<svg class="netWires" viewBox="0 0 6 6" preserveAspectRatio="none" aria-hidden="true">
-    ${visible.map(({ state },i) => {
-      if (state === "unknown") return ""
-      const [x,y] = pair ? [4.5,2.25] : corners[i]
-      return `<line class="${state}" vector-effect="non-scaling-stroke" x1="${cx}" y1="${cy}" x2="${x}" y2="${y}"/>`
-    }).join("")}
+  return `<svg class="netWires" width="1" height="1" aria-hidden="true" fill="none">
+    ${visible.map(({ state, key }) => state === "unknown" ? "" :
+      `<path class="${state}" data-peer="${esc(key)}" vector-effect="non-scaling-stroke"/>`).join("")}
   </svg>`
+}
+
+function controls() {
+  const tool = (action: string, glyph: string, label: string) =>
+    `<button type="button" data-cam="${action}" aria-label="${label}" title="${label}">${icon(glyph)}</button>`
+  return `<div class="netTools" role="group" aria-label="拓扑视图">
+    ${tool("out","minus","缩小")}<button type="button" data-cam="fit" title="适应画布" aria-label="适应画布">100%</button>${tool("in","plus","放大")}
+    ${tool("home","target","定位本机")}${tool("reset","restore","恢复默认布局")}
+    <button type="button" data-cam="art" aria-label="切换设备造型" title="切换设备造型" aria-pressed="false">${icon("pc")}${icon("tide")}</button>
+  </div>`
 }
 
 function gearGlyph(d: Peripheral) {
@@ -185,8 +189,8 @@ export function topology(input: MapInput) {
 
   const q = nav.query.trim().toLowerCase()
   const filtered = q ? entries.filter(e => matches(e, q, profiles)) : entries
-  const index = nav.layout ? nav.layout === "index" : entries.length > 8
-  const size = index ? 48 : 4
+  const index = nav.layout === "index"
+  const size = index ? 48 : Math.max(1, filtered.length)
   const pos = !upper && !index ? filtered.findIndex(e => e.key === nav.node) : -1
   if (pos < 0) nav.node = ""
   nav.pages = Math.max(1, Math.ceil(filtered.length / size))
@@ -205,10 +209,13 @@ export function topology(input: MapInput) {
     const text = [caption, leader ? "默认司南" : "", detail].filter(Boolean).join(" · ")
     const state = e?.state ?? "local"
     const action = upper ? (e ? "subnet" : "map") : "node"
-    return `<div class="netVertex"><button class="netMachine ${state}" type="button" data-ui="${action}" data-value="${esc(e?.key ?? (upper ? "own" : ""))}"
+    const symbol = upper ? "nodes" : deviceGlyph(card?.os, card?.role)
+    return `<div class="netVertex" data-key="${esc(e?.key ?? "")}"><button class="netMachine ${state}" type="button" data-ui="${action}" data-value="${esc(e?.key ?? (upper ? "own" : ""))}"
       aria-label="${esc(text)}" title="${esc(text)}" ${upper ? "" : `aria-pressed="${(nav.node || local) === node}"`}>
+      ${avatar(node, state !== "unknown", true)}
       ${upper ? subnetArt(e?.key) : machineArt(card?.os, card?.role)}
-      <span class="netLabel"><span><i></i><b>${esc(caption)}</b>${leader ? "<em>司南</em>" : ""}${upper ? icon("right") : ""}</span><small><span>${esc(detail)}</span><span>${esc(status)}</span></small></span>
+      <span class="netDot" aria-hidden="true"></span>
+      <span class="netLabel"><span><i></i><b>${esc(caption)}</b>${leader ? "<em>司南</em>" : ""}${upper ? icon("right") : ""}</span><small>${icon(symbol)}<span>${esc(detail)}</span><span>${esc(status)}</span></small></span>
     </button>${upper ? "" : hardware(card, e?.key)}</div>`
   }
 
@@ -233,15 +240,16 @@ export function topology(input: MapInput) {
   const body = q && !filtered.length
     ? `<div class="empty">没有匹配项${btn("clearMap", "", "清除搜索", "netLink")}</div>`
     : index && visible.length ? overview(visible, filtered, upper, home)
-    : `<div class="networkLines${upper ? " netSubnets" : ""}" data-count="${visible.length}">
-      ${deviceSymbols}${links(visible)}${machine()}${visible.map(machine).join("")}
+    : `<div class="networkLines${upper ? " netSubnets" : ""}" data-space="${esc(own ? "own" : nav.subnet || "people")}"
+        data-query="${esc(q)}" data-count="${visible.length}" tabindex="0" role="group" aria-label="网络画布，拖动平移，滚轮或双指缩放，按 0 适应画布">
+      <div class="netPlane">${deviceSymbols}${links(visible)}${machine()}${visible.map(machine).join("")}</div>
     </div>`
   const pair = device?.enabled ? btn("pair", "", icon("plus") + (own ? "接入设备" : "连接用户"), "netPair") : ""
   return `<section class="netMap" data-page="${nav.page}" aria-label="${esc(heading)}">
     <div class="netTop"><div><div class="netScope">${tabs}</div><small>${info}</small></div>${search}${pair}</div>
     ${body}
     <div class="netLegend">${visible.length && !index ? '<span>已连接</span><span>可连接</span>' : ""}
-      ${q ? `<b>${filtered.length} 项</b>` : ""}${pager}${btn("taskView", "", "查看任务" + icon("arrow"), "netLink")}
+      ${q ? `<b>${filtered.length} 项</b>` : ""}${pager}${!index && (!q || visible.length) ? controls() : ""}${btn("taskView", "", "查看任务" + icon("arrow"), "netLink")}
     </div>
     ${upper ? `<div class="netHint">${icon("nodes")}${peers.length ? "选择子网查看已配对设备。连线仅代表本机观测到的连接。" : "连接其他用户后，这里会显示可见的子网。"}</div>` : inspector(input, filtered[pos])}
   </section>`

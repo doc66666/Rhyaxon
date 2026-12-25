@@ -1,3 +1,4 @@
+import { mapCanvas } from "./map-canvas"
 import { createDesk } from "./desk"
 import { topology, mapState, subnetKey } from "./topology"
 import type { State } from "./app"
@@ -164,7 +165,7 @@ export function createShell(actions: {
         return btn(
           "nodes",
           n,
-          avatar(n) +
+          avatar(n, p.online || p.connected === true) +
             `<span class="caption"><b>${esc(home)} ${icon("sync")} ${esc(names.get(n) || fallbackName(n))}</b><small>${live(p.online)}${p.online ? (busy ? busy + " 项共享任务" : peerState(p)) : peerState(p)}</small></span>`,
           "channel" +
             (room.kind === "nodes" && n === room.peer ? " current" : second === n ? " secondary" : ""),
@@ -258,7 +259,7 @@ export function createShell(actions: {
                 ),
               )
               .join("") || ""
-          return `<div class="exchange ${m.mine ? "sent" : ""}">${kind === "nodes" ? avatar(m.mine ? localName() : peer) : tag(m.from)}<div><small>${esc(m.from)}　${when(m.at)}</small><div class="bubble">${ref}${esc(m.text)}${files}</div></div></div>`
+          return `<div class="exchange ${m.mine ? "sent" : ""}">${kind === "nodes" ? avatar(m.mine ? localName() : peer, m.mine || !!available(peer)?.online) : tag(m.from)}<div><small>${esc(m.from)}　${when(m.at)}</small><div class="bubble">${ref}${esc(m.text)}${files}</div></div></div>`
         })
         .join("") ||
       empty(
@@ -530,6 +531,7 @@ export function createShell(actions: {
     dock()
   }
   const body = el("dockBody")
+  const canvas = mapCanvas(body)
   body.addEventListener("compositionstart", e => {
     if ((e.target as HTMLElement).id === "mapSearch") composingSearch = true
   })
@@ -684,6 +686,7 @@ export function createShell(actions: {
     const lastIndex = mapOpen ? body.querySelector<HTMLElement>(".netIndex") : null
     const scrollTop = lastIndex?.parentElement?.dataset.page === String(map.page) && !search ? lastIndex.scrollTop : 0
     if (patch("dockBody", html)) {
+      canvas.sync()
       if (scrollTop) {
         const list = body.querySelector<HTMLElement>(".netIndex")
         if (list) list.scrollTop = scrollTop
@@ -884,6 +887,7 @@ export function createShell(actions: {
         map = own(peer) ? mapState("own", "", id) : mapState("people", subnetKey(peer), id)
         void refreshPeer(id).catch(actions.notify)
         chooseTab("network")
+        canvas.locate(id)
         return
       }
       case "map":
@@ -920,6 +924,7 @@ export function createShell(actions: {
         if (op === "locate") map.layout = "detail"
         map.node = id
         dock()
+        if (op === "locate") canvas.locate(id)
         if (op === "gear") {
           const details = body.querySelector<HTMLDetailsElement>(".netInfo")
           if (details && details.dataset.node === (id || localName())) {
