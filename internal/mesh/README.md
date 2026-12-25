@@ -179,6 +179,23 @@ closed, err := sess.CloseIfIdle() // 同一把会话锁下原子检查并关闭
 - **核心 P4 可选补丁已合入**：`5ca59c5` 在入队/发送前检查取消，取消的 Send 保留 credit/序号，取消的 `SendResume` 不消耗唯一重试机会（`TestCanceledSendPreservesCreditAndSequence`、`TestCanceledResumeCanRetryOnce`）；`619f66f` 为多候选拨号预留剩余时间，包括 TCP 成功但 TLS 握手卡住的地址（`TestStalledAddressLeavesTimeForPairedPeer`）。`04a1cf6` 的关闭/撤销并发握手拒绝、`7a85f6d` 的项目读边界均随最新 `character4` 保留。
 - **边界**：这是底层传输生命周期 API，不决定邻居、不选择路由、不保存任务许可或回执；宿主仍需在自己的租约/任务保护下调用，并处理事件丢失与重连重拨。`Node.Subscribe` 当前为进程内订阅，不跨重启持久化事件。
 
+## 真实墙钟长稳采集（Issue #13）
+
+`internal/mesh/soak_wall_test.go` 提供默认跳过的真实墙钟压测入口，不使用 `Config.Now` 或证书模拟时钟；普通 `go test` 不执行：
+
+```sh
+MESH_SOAK_RUN=1 \
+MESH_SOAK_DURATION=25h10m \
+MESH_SOAK_INTERVAL=10m \
+MESH_SOAK_REPORT=/absolute/path/report.json \
+go test -count=1 -timeout=0 -run '^TestMeshWallClockSoak$' ./internal/mesh
+```
+
+- 两个独立身份目录的真实回环节点配对后，先提交一个请求并**故意丢弃首次回复**（`Attempts=1`，`ReplyFault=dropFirstReply(kindSend)`）；随后只按原 `operationId` `Query`，持续核对 executor `writes/receipts` 保持 `1/1`，不重复执行。
+- 整个运行期间保持一条独立认证 mux 会话；每 10 分钟在持久会话上发一次 control 心跳，并用 `Node.Query` 建立**新的真实 TLS 握手**（同时触发到期前 6 小时窗口的证书续期观察）。记录每次探测的证书序列号、`NotBefore/NotAfter`、`certRotations`、双方固定身份公钥指纹、`TrustedPeers`、持久会话是否存活、心跳/查询耗时、操作号、原始回执与计数。
+- 报告每个探测周期原子写入 JSON（`state: running|passed|failed`、`probes[]`、`initialCertA/B`、`finalCertA/B`、`renewalObserved`、`identityUnchanged`、`peersUnchanged`、`persistentSessionKept`、`writes/receipts` 等）。计划时长 ≥25h 时，只有结束时双方 `certRotations` 都真实增长、身份/信任关系未变、持久会话未断且计数仍为 `1/1` 才标记 `passed`；短时长仅用于烟测，不宣称长稳。
+- **本环境无法完成连续 25h 墙钟长稳运行**：此前本机启动的实跑均被外部中断，报告停留在 `state=running`、未写 `passed`，不计作通过证据。角色 2 不再在本机继续启动长跑；上述入口保留给具备持续运行条件的正式长稳环境使用。只有报告 `state=passed`（真实续期、身份/信任、持久会话与 `writes/receipts=1/1` 均满足）后，才能提请 P4 对照宿主记录；当前 #13 保持打开，不宣称真实 25h 已通过。该入口是同进程两身份回环的真实墙钟 TLS，不等同物理双机或宿主运行记录。
+
 ## 公共接口接线点（交给角色 4）
 
 ```go
@@ -214,8 +231,8 @@ go test -count=1 ./internal/contracts/... ./internal/bridge/...
 
 工作目录为角色 2 的 `character2` 分支，使用本地下载的 Go 1.27.5、便携 WinLibs MinGW-w64 GCC 16.2.0（UCRT）与模块代理；没有设置或调用任何真实模型密钥。GCC 压缩包经官方发布 SHA-256 校验后解压到被忽略的 `.local/tools/mingw64`，仅通过本次进程环境设置 `CGO_ENABLED=1` 与 `CC`，未修改系统 PATH。
 
-- `go test -count=1 ./internal/mesh/... ./internal/contracts/... ./internal/bridge/... ./internal/bridge/synapse ./internal/learning/... ./internal/extensions/...`：通过。`internal/mesh` 共 44 个 `Test` 入口，其中 43 个实际执行通过，`TestMeshHelperProcess` 只在父测试启动的子进程中运行、普通列表中被跳过；`contracts/contracttest`、`bridge`、`bridge/synapse`、`learning`、`extensions/devices` 基线通过。
-- `go test -count=1 -cover ./internal/mesh/...`：语句覆盖率 76.7%（`internal/mesh/memorysync` 80.4%）。
+- 已同步最新基线 `9443dd2`（PR #24 已合并；本地 `character2` 与远端同步）。`go test -count=1 ./internal/mesh/... ./internal/contracts/... ./internal/bridge/... ./internal/bridge/synapse ./internal/learning/... ./internal/extensions/...`：通过。`internal/mesh` 共 45 个 `Test` 入口，其中 43 个正常活跃通过，`TestMeshHelperProcess` 仅子进程运行、`TestMeshWallClockSoak` 默认跳过（真实运行另启）；`contracts/contracttest`、`bridge`、`bridge/synapse`、`learning`、`extensions/devices` 基线通过。
+- `go test -count=1 -cover ./internal/mesh/...`：语句覆盖率 76.8%（`internal/mesh/memorysync` 80.4%）。
 - `go test -race -count=3 ./internal/mesh/...`：通过（CGO_ENABLED=1，MinGW-w64 GCC 16.2.0），包含并发证书续期、并发重发、双进程、mux 优先级/流控/续传与 StageStream 集成测试。
 - 已并入 P4 的回归 `TestMuxCancelledPendingOpenDoesNotCloseOtherStreams`；`go test -count=10 -p 1 -tags=mesh -run '^TestMuxCancelledPendingOpenDoesNotCloseOtherStreams$' ./internal/mesh` 通过。
 - N2 新增测试：`TestSignedAddressRecordMonotonicPersistenceAndReconnect`、`TestAddressRecordRejectsTamperExpiryFutureAndStrangers`、`TestRevokePeerClosesMuxSessionsAndBlocksStaleRepair`、`TestLANDiscoveryUpdatesOnlyPairedPeersAndReconnectAfterRestart`；覆盖地址持久化/重启/重连、篡改/过期/未来/陌生设备、撤销墓碑/活跃会话关闭/禁止静默重配/显式清除后重配、回环组播发现与陌生设备忽略。`GOOS=linux` 与 `GOOS=darwin` 交叉编译 `internal/mesh` 测试通过。
@@ -230,7 +247,8 @@ go test -count=1 ./internal/contracts/... ./internal/bridge/...
 
 - 每次 v1 RPC 仍新建一次 TLS 连接；多路复用走独立持久 `Session`。本切片的 mux 层未做应用层定时重传（TLS/TCP 保序可靠，断线走新会话 + `nextOffset` 续传），没有拥塞窗口/BBR、跨进程 outbox、流持久化或宿主 UI；没有接入真实物理网络/Android/媒体采集。
 - 发现仅实现可选的局域网签名组播首片：没有 mDNS 兼容、可信设备介绍、多接口/多播路径选择、跨网会合/灯塔/中继；地址过期后不主动清除旧缓存，由宿主重新配对或后续发现更新处理。撤销是本机墓碑，不跨设备传播。
-- 生命周期事件是进程内 best-effort 通知（满缓冲丢弃）；`CloseIfIdle` 仅在宿主实际替换回收路径时生效，当前宿主仍以自身 users/tasks 与原始 `Session.Close` 管理连接池，P4 接线后仍需联合验收。未执行真实双机换址/断流/撤权重启和真实 25h 长稳；上述仅为回环模拟与回环多进程证据。
+- 生命周期事件是进程内 best-effort 通知（满缓冲丢弃）；P4 已在 `character4` 的 `f2f6604` 中接入 `Subscribe/Snapshot/Reserve/CloseIfIdle` 到宿主目录与连接池（后续以宿主测试为准）。未执行真实双机换址/断流/撤权重启和真实 25h 长稳；上述仅为回环模拟与回环多进程证据。
+- 真实墙钟长稳由可选 `TestMeshWallClockSoak` 采集；本环境无法完成连续 25h 实跑，未得到 `passed`，不构成 #13 证据；入口保留给具备持续运行条件的正式长稳环境。它使用真实 TLS/TCP 回环与真实时钟，但仍是单进程内两身份节点，不是物理双机或 P4 宿主运行记录。
 - TLS 只使用 TLS 1.3 + Ed25519 临时证书；没有 OCSP/CRL/PKI。证书续期不等于信任撤销/轮换：后者属于后续角色 4 权限版本与角色 2 的邀请撤销流程。续期依赖节点时钟；严重时钟异常会按证书有效期拒绝并表现为离线，需要校时后由下一次握手恢复。
 - 回环地址之外的暴露、NAT 可达性、防火墙、真实网络延迟和丢包未实测。
 - `mesh.peers` 的在线探测是读取时短期探测，不是持续心跳；高延迟下可能短暂显示离线。
