@@ -93,7 +93,7 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 	b.mu.Lock()
 	v.mu.Lock()
 	unlock := func() { v.mu.Unlock(); b.mu.Unlock() }
-	if !slices.Contains(b.items, v) || !authorized() {
+	if v.view.Parent != "" || !slices.Contains(b.items, v) || !authorized() {
 		unlock()
 		return c.ErrDenied
 	}

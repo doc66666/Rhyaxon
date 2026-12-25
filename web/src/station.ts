@@ -81,6 +81,8 @@ type GPUDevice = { uuid:string; index:number; name:string; total:number; free:nu
 type VectorStatus = { enabled:boolean; gpu:boolean; supported:boolean; selected?:string; installing?:boolean; free?:number; batch?:number; device?:string; providers:number; indexed:number; pending:number; total:number; info?:string }
 type DeskIndex = { experience?:string[]; vectors?:VectorStatus; node: string; peers: { node: string; name?: string; online: boolean; allowed: boolean; routes?:boolean; hints?:string[]; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
 type Plan = {
+  paused?: boolean
+  parent?: string
   home?: string
   former?: string
   term?: number
@@ -1136,7 +1138,7 @@ function drawPlans() {
             : p.creator===device.node && (active || p.phase==="blocked"))
         const waiting = p.awaitingAccess && p.resumable
         const access = waiting ? '<button data-open-pair>前往配对</button>' : ""
-        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${waiting ? "等待授权" : esc(title(p.phase))} · ${p.swarm ? "蜂群" : p.project ? "工程" : "文本"} v${Number(p.revision || 1)}</strong>${active ? `<button data-stop="${esc(p.id)}">停止派发</button>` : p.resumable ? `${access}<button data-resume="${esc(p.id)}">${waiting ? "核验并继续" : "核对并继续"}</button>` : ""}</div>
+        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${waiting ? "等待授权" : esc(title(p.phase))} · ${p.swarm ? "蜂群" : p.project ? "工程" : "文本"} v${Number(p.revision || 1)}</strong>${p.parent ? `<button data-co="job" data-id="${esc(p.parent)}">协作详情</button>` : active ? `${p.paused ? `<button data-resume="${esc(p.id)}">继续</button>` : `<button data-pause="${esc(p.id)}">暂停</button>`}<button data-stop="${esc(p.id)}">终止</button>` : p.resumable ? `${access}<button data-resume="${esc(p.id)}">${waiting ? "核验并继续" : "核对并继续"}</button>` : ""}</div>
       <small>${p.swarm ? "发起设备" : "司南"} · ${esc(deskName(p.coordinator || device.node))}　${p.creator ? "来自 "+esc(deskName(p.creator)) : ""}${p.former ? "　接管自 "+esc(deskName(p.former)) : ""}</small>${p.coordinator && p.coordinator!==device.node ? `<button data-full="${esc(p.id)}">查看完整结果</button>${transferable ? `<button data-handoff="${esc(p.id)}">${p.project ? "接管工程" : "交给当前司南"}</button>` : ""}` : ""}<p>${esc(p.goal)}</p>${(p.changes ?? []).map((c) => `<p>v${Number(c.revision)} · ${esc(c.text)}<br><small>同步范围　${esc(c.affected.join("、"))}</small></p>`).join("")}${planSteps(p)}
       ${(p.checks ?? []).map((log, i) => `<details><summary>第 ${i + 1} 轮集成 · ${esc(log.split("\n")[0])}</summary><pre>${esc(log)}</pre></details>`).join("")}
       <small>${(p.events ?? []).map(esc).join("　/　")}</small><p>${esc(p.answer)}</p></article>`
@@ -1714,6 +1716,10 @@ export function setupStation() {
         pre.textContent=[v.goal,...Object.values(v.partial??{}),v.answer].join("\n\n")
         button.replaceWith(pre)
       }).catch(err=>note(String(err)))
+      return
+    }
+    if (button?.dataset.pause) {
+      void call("pausePlan", {id:button.dataset.pause}).then(refreshStation).catch(err=>note(String(err)))
       return
     }
     const resume = button?.dataset.resume

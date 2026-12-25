@@ -24,6 +24,7 @@ type meshLink struct {
 
 func (l *meshLink) Close() error {
 	if l.station != nil {
+		l.station.closeCoop()
 		l.station.vectors.close()
 	}
 	l.pool.close()
@@ -94,6 +95,11 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	}
 	l.unmount = unmount
 	s.link = l
+	if err = s.openCoop(dir); err != nil {
+		s.link.Close()
+		s.link = nil
+		return err
+	}
 	if err = s.restorePlans(filepath.Join(dir, "plans")); err != nil {
 		s.link.Close()
 		s.link = nil
@@ -117,6 +123,14 @@ func (l *meshLink) Pin(id string) string {
 	for _, p := range l.TrustedPeers() {
 		if p.Node == id {
 			return mesh.Fingerprint(p.PublicKey)
+		}
+	}
+	return ""
+}
+func (l *meshLink) coopPin(id string) string {
+	for _, p := range l.TrustedPeers() {
+		if p.Node == id {
+			return mesh.Fingerprint(p.PublicKey) + "@" + p.PairedAt.UTC().Format(time.RFC3339Nano)
 		}
 	}
 	return ""

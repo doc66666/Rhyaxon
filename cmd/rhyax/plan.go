@@ -30,6 +30,7 @@ const plannerShape = `
 const reviewInstruction = `返回 {"answer":"最终结果及必要假设"}。确实无法交付时返回 {"blocked":"缺少的必要信息"}。`
 
 type planInput struct {
+	gate     *coopGate
 	Backup   string `json:"backup,omitempty"`
 	binding  planBinding
 	id       string
@@ -41,6 +42,8 @@ type planInput struct {
 	Peers    []string `json:"peers"`
 }
 type planProgress struct {
+	Paused bool   `json:"paused,omitempty"`
+	Parent string `json:"parent,omitempty"`
 	planBinding
 	Assignments    map[string]assignmentLabel `json:"assignments,omitempty"`
 	Swarm          bool                       `json:"swarm,omitempty"`
@@ -78,6 +81,8 @@ type guideRoute struct {
 	request c.Request
 }
 type voyage struct {
+	pause        chan struct{}
+	gate         *coopGate
 	probing      bool
 	probeNext    time.Time
 	probeDelay   time.Duration
@@ -109,7 +114,7 @@ func (v *voyage) snapshot() planProgress {
 	defer v.mu.Unlock()
 	p := v.view
 	p.Assignments = v.labelsLocked()
-	p.Editable = (p.Phase == "running" || !p.Swarm && p.Phase == "completed") && time.Now().Before(v.recovery.Until) && v.recovery.Edit == nil
+	p.Editable = p.Parent == "" && (p.Phase == "running" || !p.Swarm && p.Phase == "completed") && time.Now().Before(v.recovery.Until) && v.recovery.Edit == nil
 	p.Resumable = p.Resumable && time.Now().Before(v.recovery.Until)
 	p.Applied = maps.Clone(p.Applied)
 	p.Required = maps.Clone(p.Required)
@@ -281,6 +286,12 @@ func (s *station) startPlan(in planInput) (string, error) {
 		v.recovery.Swarm = &swarmLedger{Entry: in.Entry, Moves: map[string]bridge.Hop{}, Auto: in.Discover}
 	}
 	v.path = b.checkpointPath(id)
+	if in.gate != nil {
+		v.view.Parent = in.gate.parent
+		if !in.Swarm {
+			v.gate = in.gate
+		}
+	}
 	v.station = s
 	b.items = append(b.items, v)
 	s.launch(v)
@@ -298,6 +309,9 @@ func (s *station) launch(v *voyage) {
 		defer v.leader.Close()
 		defer cancel()
 		answer, err := s.navigate(ctx, v, v.recovery.Pins)
+		if err == nil {
+			err = v.awaitResume(ctx)
+		}
 		v.mu.Lock()
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -313,7 +327,9 @@ func (s *station) launch(v *voyage) {
 			v.view.Phase = "completed"
 		}
 		v.view.AwaitingAccess = ctx.Err() == nil && errors.Is(err, errAwaitAccess)
-		v.view.Resumable = ctx.Err() == nil && (v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAwaitPeer)) && time.Now().Before(v.recovery.Until)
+		v.view.Paused = false
+		v.pause = nil
+		v.view.Resumable = v.view.Parent == "" && ctx.Err() == nil && (v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAwaitPeer)) && time.Now().Before(v.recovery.Until)
 		if v.view.Folder != "" {
 			answer += "\n已保存到工作区的 " + v.view.Folder + " 目录。"
 		}
@@ -473,6 +489,9 @@ func (v *voyage) think(ctx context.Context, role string, data map[string]any, ou
 // Keep the identity stable. Send only the protocol for this decision in
 // the current turn, allowing the same leader lane to retain its history.
 func (v *voyage) decide(ctx context.Context, role string, data map[string]any, output any, search *rhyax.ExternalTool) error {
+	if err := v.awaitResume(ctx); err != nil {
+		return err
+	}
 	delivery := role == "reconcile" && !v.view.Project && data["workerBlock"] == nil
 	policy, _ := bridge.BossPrompt(c.Plan)
 	policy += "\n执行最新 stage，按本轮 replyFormat 输出 JSON，用户补充优先。"
@@ -905,6 +924,9 @@ type workerBlock struct{ reason string }
 func (b workerBlock) Error() string { return "执行受阻：" + b.reason }
 
 func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p candidate, work bridge.TextWork, request c.Request) (string, error) {
+	if err := v.awaitResume(ctx); err != nil {
+		return "", err
+	}
 	resuming := request.OperationID != ""
 	issued := time.Now() // upper bound even when resuming a saved ticket
 	if !resuming {
@@ -1195,6 +1217,11 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 			v.view.Required[step.ID] = 1
 		}
 		v.mu.Unlock()
+	}
+	if v.gate != nil {
+		if err := v.gate.barrier(ctx, v, steps); err != nil {
+			return "", err
+		}
 	}
 	results := maps.Clone(v.view.Partial)
 	limit := 1

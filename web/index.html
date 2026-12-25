@@ -23,6 +23,7 @@
       <button id="back" data-act="back" hidden><span data-icon="back"></span>回到对话</button>
       <div class="spacer"></div>
       <button id="screenStop" hidden>停止共享</button>
+      <button id="coopOpen" title="跨用户协作" aria-label="跨用户协作" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="3.4"/><path d="M2 20v-2a6 6 0 0 1 12 0v2M15 5a3.4 3.4 0 1 1 0 6.6M17 13a6 6 0 0 1 5 6v1"/></svg><i hidden></i></button>
       <button id="stationOpen" title="任务图与设备" aria-label="任务图与设备">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><rect x="9" y="2" width="6" height="6" rx="2"/><rect x="2" y="16" width="6" height="6" rx="2"/><rect x="16" y="16" width="6" height="6" rx="2"/><path d="M12 8v4M5 16v-4h14v4"/></svg>
       </button>
@@ -173,9 +174,16 @@
     </dialog>
     <div id="notice" hidden role="alert"></div>
     <dialog id="runResult" aria-label="定时任务结果"><div id="runBody"></div></dialog>
+    <dialog id="coop" aria-label="跨用户协作">
+      <header><strong>跨用户协作</strong><span class="spacer"></span><button data-co="profile">身份与自动接单</button><button data-co="close" aria-label="关闭">×</button></header>
+      <div class="co-body">
+        <aside><button data-co="new">＋ 发起协作</button><div id="coHistory"></div></aside>
+        <section><div id="coMain"></div><div id="coActions"></div><p role="status" id="coNotice"></p></section>
+      </div>
+    </dialog>
     <dialog id="station" aria-label="节点协作">
       <header><strong>节点协作</strong><small id="hostName"></small><div class="spacer"></div>
-        <button id="checkRuntime">运行检查</button><button id="closeStation" aria-label="关闭协作面板">×</button>
+        <button data-co="home">跨用户协作</button><button id="checkRuntime">运行检查</button><button id="closeStation" aria-label="关闭协作面板">×</button>
       </header>
       <nav><button id="tasksTab" aria-pressed="true">任务流转</button><button id="devicesTab">设备与共享</button><span id="stationStatus" role="status"></span></nav>
       <section id="taskBoard">

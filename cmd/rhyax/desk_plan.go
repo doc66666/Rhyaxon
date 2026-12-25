@@ -268,6 +268,8 @@ func (s *station) servePlan(ctx context.Context, actor string, q deskRequest) (a
 		return nil, c.ErrDenied
 	}
 	switch q.Action {
+	case "pausePlan":
+		return true, s.setPaused(q.ID, true)
 	case "stopPlan":
 		return true, s.plans.stop(q.ID)
 	case "resumePlan":

@@ -1,0 +1,440 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+)
+
+var validCoopID = regexp.MustCompile(`^C-[A-Za-z0-9_-]{16,60}$`)
+
+// Only an authenticated owner console can create a root. A peer can propose one
+// branch or operate its original invitation; it has no RPC to create children.
+func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any, error) {
+	pin := s.coopEpoch(p.Node)
+	if pin == "" || p.Subject == s.host.Owner || p.Audience != "member" {
+		return nil, c.ErrDenied
+	}
+	b := &s.coop
+	if r.Capability == "collab.attach" {
+		return s.coopReceiveOffer(p, pin, r.Arguments)
+	}
+	if r.Capability == "collab.profile" {
+		return s.coopCard(ctx), nil
+	}
+	var m coopWire
+	if decodeLocal(r.Arguments, &m) != nil || !validCoopID.MatchString(m.ID) {
+		return nil, c.ErrInvalid
+	}
+	b.Lock()
+	defer b.Unlock()
+	j := b.state.Jobs[m.ID]
+	switch r.Capability {
+	case "collab.leave":
+		if j == nil || j.Spec.Origin != s.host.Node {
+			return nil, c.ErrDenied
+		}
+		i := slices.IndexFunc(j.Spec.Parties, func(a coopParty) bool { return a.Peer == p.Node })
+		if i < 0 || j.Pins[i] != pin {
+			return nil, c.ErrDenied
+		}
+		if !j.terminal() {
+			j.Reports[i].State = "left"
+			s.hangLocked(j, "协作者 "+p.Node+" 已退出")
+		}
+		return true, nil
+	case "collab.offer":
+		spec := m.Spec
+		if spec == nil || spec.ID != m.ID || spec.Origin != p.Node || !validSpec(*spec) {
+			return nil, c.ErrInvalid
+		}
+		if len(m.Notes) > 32 {
+			return nil, c.ErrInvalid
+		}
+		for _, note := range m.Notes {
+			if !cleanCoop(note, 4096) {
+				return nil, c.ErrInvalid
+			}
+		}
+		i := slices.IndexFunc(spec.Parties, func(a coopParty) bool { return a.Peer == s.host.Node })
+		if i < 0 {
+			return nil, c.ErrDenied
+		}
+		if j != nil {
+			if j.OriginPin != pin || coopSum(*spec) != coopSum(j.Spec) {
+				return nil, c.ErrConflict
+			}
+			return j.Reports[i], nil
+		}
+		if len(b.state.Jobs) > 0 {
+			pending := 0
+			for _, old := range b.state.Jobs {
+				if old.Spec.Origin == p.Node && !old.terminal() {
+					pending++
+				}
+			}
+			if pending >= 16 {
+				return nil, c.ErrBusy
+			}
+		}
+		state := "invited"
+		if slices.ContainsFunc(b.state.Auto, func(a coopRule) bool {
+			return a.Peer == p.Node && a.Epoch == pin && (spec.Mode == "simple" && a.Simple || spec.Mode == "joint" && a.Joint)
+		}) {
+			state = "accepted"
+		}
+		j = &coopJob{Spec: *spec, Notes: m.Notes, Index: i, Phase: state, OriginPin: pin, Reports: make([]coopReport, len(spec.Parties))}
+		j.Reports[i].State = state
+		b.state.Jobs[m.ID] = j
+		if err := b.change(j); err != nil {
+			delete(b.state.Jobs, m.ID)
+			return nil, err
+		}
+		b.run(j)
+		b.spawn(func() { s.coopCard(b.ctx) })
+		return j.Reports[i], nil
+	case "collab.control":
+		if j == nil || j.Spec.Origin != p.Node || j.OriginPin != pin || j.Index < 0 {
+			return nil, c.ErrDenied
+		}
+		report, err := s.coopControlLocked(j, m)
+		if err == nil && m.Known != "" && m.Known == coopSum(report) {
+			return coopReport{State: "unchanged"}, nil
+		}
+		return report, err
+	}
+	return nil, c.ErrUnsupported
+}
+func validSpec(t coopSpec) bool {
+	now := time.Now()
+	if t.Round < 1 || t.Until <= now.UnixMilli() || t.Until > now.Add(25*time.Hour).UnixMilli() || t.Goal == "" || !cleanCoop(t.Goal, 8000) || len(t.Parties) < 1 || len(t.Parties) > 13 {
+		return false
+	}
+	if t.Mode != "simple" && t.Mode != "joint" || t.Mode == "simple" && len(t.Parties) != 1 {
+		return false
+	}
+	owners := map[string]bool{}
+	origin, _, _ := strings.Cut(t.Origin, "/")
+	for _, p := range t.Parties {
+		o, _, ok := strings.Cut(p.Peer, "/")
+		if !ok || o == "" || owners[o] || len(p.Peer) > 256 || p.Role == "" || !cleanCoop(p.Role, 1024) || !cleanCoop(p.Preference, 512) || o == origin && (p.Peer != t.Origin || t.Mode == "simple") {
+			return false
+		}
+		owners[o] = true
+	}
+	if t.Mode == "joint" && (!owners[origin] || len(owners) < 2) {
+		return false
+	}
+	return coopDAG(len(t.Parties), func(i int) []int { return t.Parties[i].Depends })
+}
+func coopDAG(n int, edges func(int) []int) bool {
+	if n < 1 || n > 64 {
+		return false
+	}
+	state := make([]int, n)
+	var visit func(int) bool
+	visit = func(i int) bool {
+		if i < 0 || i >= n || state[i] == 1 {
+			return false
+		}
+		if state[i] == 2 {
+			return true
+		}
+		state[i] = 1
+		for _, k := range edges(i) {
+			if !visit(k) {
+				return false
+			}
+		}
+		state[i] = 2
+		return true
+	}
+	for i := range n {
+		if !visit(i) {
+			return false
+		}
+	}
+	return true
+}
+func validCoopGraph(g []coopStep) bool {
+	for _, v := range g {
+		if v.Name == "" || !cleanCoop(v.Name, 192) || len(v.Needs) > 64 {
+			return false
+		}
+	}
+	return coopDAG(len(g), func(i int) []int { return g[i].Needs })
+}
+func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) {
+	b := &s.coop
+	r := &j.Reports[j.Index]
+	if j.terminal() {
+		return *r, nil
+	}
+	if j.Spec.Until <= time.Now().UnixMilli() {
+		j.Phase = "hung"
+		r.State = "left"
+		s.cancelCoopLocked(j)
+		return *r, b.change(j)
+	}
+	if m.Action == "stop" {
+		j.Paused = false
+		j.Phase = "stopped"
+		s.cancelCoopLocked(j)
+		return *r, b.change(j)
+	}
+	if m.SameNotes {
+		m.Notes = j.Notes
+	}
+	if len(m.Notes) > 32 || len(m.Notes) < len(j.Notes) || !slices.Equal(j.Notes, m.Notes[:len(j.Notes)]) {
+		return coopReport{}, c.ErrConflict
+	}
+	for _, note := range m.Notes {
+		if !cleanCoop(note, 4096) {
+			return coopReport{}, c.ErrInvalid
+		}
+	}
+	if m.Action == "run" || m.Action == "revise" {
+		n := len(j.Spec.Parties[j.Index].Depends)
+		if len(m.Inputs) < n || len(m.Inputs) > n+1 {
+			return coopReport{}, c.ErrInvalid
+		}
+		for _, text := range m.Inputs {
+			if text == "" || !cleanCoop(text, 32<<10) {
+				return coopReport{}, c.ErrInvalid
+			}
+		}
+	}
+	changed := false
+	if j.Paused != m.Pause {
+		j.Paused = m.Pause
+		s.pauseChild(j)
+		changed = true
+	}
+	if len(m.Notes) > len(j.Notes) {
+		j.Notes = slices.Clone(m.Notes)
+		changed = true
+	}
+	if r.State == "invited" {
+		if changed {
+			return *r, b.change(j)
+		}
+		return *r, nil
+	}
+	run := b.runs[j.Spec.ID]
+	if run == nil {
+		run = b.run(j)
+	}
+	if !j.Paused {
+		switch m.Action {
+		case "reuse":
+			if r.State == "accepted" {
+				// Never let the requesting peer author a result in our name.
+				// Recover only our own already delivered, versioned source.
+				prev := b.state.Jobs[m.Previous]
+				if prev == nil || prev.Index < 0 || prev.OriginPin != j.OriginPin || prev.Spec.Origin != j.Spec.Origin ||
+					j.Spec.Mode != "joint" || prev.Spec.Mode != "joint" || prev.Spec.Round+1 != j.Spec.Round || prev.Spec.Goal != j.Spec.Goal ||
+					len(prev.Notes) > len(j.Notes) || !slices.Equal(prev.Notes, j.Notes[:len(prev.Notes)]) {
+					return coopReport{}, c.ErrDenied
+				}
+				old, current := prev.Spec.Parties[prev.Index], j.Spec.Parties[j.Index]
+				result := prev.Reports[prev.Index]
+				if len(old.Depends)+len(current.Depends) > 0 || old.Role != current.Role || old.Preference != current.Preference ||
+					result.State != "done" || result.Version != len(prev.Notes) || result.Text == "" {
+					return coopReport{}, c.ErrConflict
+				}
+				j.Previous = m.Previous
+				*r = result
+				r.Reused = true
+				changed = true
+			}
+		case "prepare":
+			if r.State == "accepted" {
+				j.Phase = "preparing"
+				r.State = "preparing"
+				changed = true
+				b.spawn(func() { s.coopWorker(run.ctx, j.Spec.ID, run.gate) })
+			}
+		case "bind":
+			if !j.Bound && (r.State == "ready" || r.State == "done" && r.Reused) {
+				if len(m.Graphs) != len(j.Reports) {
+					return coopReport{}, c.ErrInvalid
+				}
+				for _, g := range m.Graphs {
+					if !validCoopGraph(g) {
+						return coopReport{}, c.ErrInvalid
+					}
+				}
+				if coopSum(m.Graphs[j.Index]) != coopSum(r.Graph) {
+					return coopReport{}, c.ErrDenied
+				}
+				for k, g := range m.Graphs {
+					j.Reports[k].Graph = g
+				}
+				j.Bound = true
+				j.Phase = "bound"
+				if !r.Reused {
+					r.State = "bound"
+				}
+				changed = true
+			}
+		case "revise":
+			if j.Bound && (r.State == "running" || r.State == "done") && r.Version < len(j.Notes) {
+				j.Inputs = m.Inputs
+				changed = true
+			}
+		case "run":
+			if r.State == "bound" && j.Bound {
+				j.Inputs = m.Inputs
+				r.State = "running"
+				r.Version = len(j.Notes)
+				j.Phase = "running"
+				changed = true
+				run.gate.start <- coopContext(j.Notes, j.Inputs)
+			}
+		case "finish":
+			if r.State != "done" || r.Version != len(j.Notes) {
+				return coopReport{}, c.ErrConflict
+			}
+			j.Answer = r.Text
+			j.Phase = "done"
+			changed = true
+			run.cancel()
+			s.coopDeliverLocked(j)
+		case "poll":
+		default:
+			return coopReport{}, c.ErrInvalid
+		}
+		if r.State == "done" && r.Version < len(j.Notes) {
+			changed = true
+			r.State = "running"
+			old, version := r.Text, r.Version
+			b.spawn(func() { s.coopAmend(run.ctx, j.Spec.ID, old, version) })
+		}
+	}
+	if changed {
+		return *r, b.change(j)
+	}
+	return *r, nil
+}
+
+// Called with the collaboration book locked. The origin stores all branch
+// reports, whereas recipients see only their declared upstream inputs.
+func (s *station) amendmentInputs(j *coopJob) ([]string, bool) {
+	if j.Spec.Origin == s.host.Node {
+		return j.depends(j.Index)
+	}
+	return slices.Clone(j.Inputs), true
+}
+func (s *station) coopAmend(ctx context.Context, id, old string, rev int) {
+	b := &s.coop
+	b.Lock()
+	j := b.state.Jobs[id]
+	spec := j.Spec
+	notes := slices.Clone(j.Notes)
+	part := spec.Parties[j.Index]
+	inputs, _ := s.amendmentInputs(j)
+	b.Unlock()
+	out, err := s.coopAsk(ctx, "delegate", "按补充和最新上游成果更新职责内的内容。", map[string]any{"goal": spec.Goal, "role": part.Role, "previous": old, "changes": notes[rev:], "inputs": inputs})
+	b.Lock()
+	defer b.Unlock()
+	if ctx.Err() != nil || j.terminal() {
+		return
+	}
+	r := &j.Reports[j.Index]
+	if err != nil {
+		r.State = "failed"
+		r.Reason = "更新未完成"
+	} else {
+		r.State = "done"
+		r.Text = out
+		r.Version = len(notes)
+	}
+	_ = b.change(j)
+}
+func (s *station) hangLocked(j *coopJob, reason string) {
+	j.Paused = false
+	j.Reason = reason
+	j.Phase = "hung"
+	s.cancelCoopLocked(j)
+	_ = s.coop.change(j)
+}
+func (s *station) coopSend(ctx context.Context, j *coopJob, i int, m coopWire) (coopReport, error) {
+	m.ID = j.Spec.ID
+	op := "control"
+	if m.Action == "offer" {
+		op = "offer"
+		m.Spec = &j.Spec
+	}
+	if !m.SameNotes {
+		m.Notes = j.Notes
+	}
+	m.Pause = j.Paused
+	var r coopReport
+	err := s.coopCall(ctx, j.Spec.Parties[i].Peer, j.Pins[i], op, m, &r)
+	if err == nil && r.State == "unchanged" {
+		if m.Known == "" {
+			return coopReport{}, c.ErrConflict
+		}
+		return j.Reports[i], nil
+	}
+	if err == nil && (!slices.Contains([]string{"invited", "accepted", "preparing", "ready", "bound", "running", "done", "failed", "left"}, r.State) || r.Version < 0 || r.Version > len(j.Notes) ||
+		r.State == "done" && (r.Text == "" || len(r.Graph) == 0) || !cleanCoop(r.Text, 32<<10) || len(r.Reason) > 256 || len(r.Graph) > 0 && !validCoopGraph(r.Graph)) {
+		err = c.ErrInvalid
+	}
+	return r, err
+}
+func (s *station) coopPropose(ctx context.Context, j *coopJob) error {
+	t := &j.Spec
+	if t.Mode == "simple" {
+		t.Parties[0].Role = "直接委托"
+		return nil
+	}
+	profiles := map[int]coopProfile{}
+	for i, p := range t.Parties {
+		if p.Peer == s.host.Node {
+			profiles[i] = s.coopCard(ctx)
+			continue
+		}
+		var card coopProfile
+		if err := s.coopCall(ctx, p.Peer, j.Pins[i], "profile", nil, &card); err != nil {
+			return fmt.Errorf("读取协作档案失败 %s: %w", p.Peer, err)
+		}
+		if !cleanCoop(card.Name, 96) || !cleanCoop(card.Manual, 512) || !cleanCoop(card.Summary, 512) {
+			return c.ErrInvalid
+		}
+		profiles[i] = card
+	}
+	data := map[string]any{"goal": t.Goal, "changes": j.Notes, "members": t.Parties, "profiles": profiles}
+	raw, err := s.coopAsk(ctx, "navigator", `为各子网分工。按 members 原顺序返回 JSON {"parts":[{"role":"交付内容","depends":[0]}]}，依赖填上游下标（从0开始），无依赖填 []。保留指定职责，优先满足偏好，避免环路。`, data)
+	if err != nil {
+		return err
+	}
+	var result struct {
+		Parts []struct {
+			Role    string
+			Depends []int
+		}
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "```json"), "```"))), &result) != nil || len(result.Parts) != len(t.Parties) {
+		return errors.New("分工格式无效")
+	}
+	for i, part := range result.Parts {
+		if t.Parties[i].Role == "" {
+			t.Parties[i].Role = part.Role
+		}
+		if !j.Reports[i].Reused {
+			t.Parties[i].Depends = part.Depends
+		}
+	}
+	if !validSpec(*t) {
+		return errors.New("分工无法形成有效依赖图")
+	}
+	return nil
+}

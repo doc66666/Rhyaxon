@@ -1,4 +1,5 @@
 import { createShell, studio } from "./shell"
+import { setupCoop } from "./coop"
 import { setupStation, refreshStation } from "./station"
 import { beacons, icon } from "./art"
 import { threads } from "./threads"
@@ -1256,6 +1257,7 @@ picker.onchange = () => {
   picker.value = ""
 }
 setupStation()
+setupCoop(studio)
 const shell = createShell({
   notify,
   run: action,

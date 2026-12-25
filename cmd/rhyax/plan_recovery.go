@@ -114,7 +114,9 @@ func (s *station) restorePlans(dir string) error {
 		if err != nil || json.Unmarshal(raw, &d) != nil || d.Version != 1 || d.View.ID+".json" != entry.Name() || d.Resume.Local != s.fingerprint {
 			continue
 		}
-		if !time.Now().Before(d.Resume.Until) {
+		// Cross-user plans recover through a fresh consent round. Replaying
+		// a detached child would bypass the parent graph and its approvals.
+		if d.View.Parent != "" || !time.Now().Before(d.Resume.Until) {
 			_ = os.Remove(name)
 			continue
 		}
@@ -141,6 +143,7 @@ func (s *station) restorePlans(dir string) error {
 			continue
 		}
 		v.view.Phase = "blocked"
+		v.view.Paused = false
 		v.restored = true
 		v.view.Resumable = true
 		if v.view.AwaitingAccess {
@@ -237,6 +240,9 @@ func (v *voyage) validRecord(node string) bool {
 }
 
 func (s *station) resumePlan(id string) error {
+	if v := s.plans.get(id); v != nil && v.snapshot().Paused {
+		return s.setPaused(id, false)
+	}
 	return s.resumeIf(id, nil, "")
 }
 func (s *station) resumeIf(id string, expected *voyage, tickets string) error {

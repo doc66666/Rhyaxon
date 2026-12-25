@@ -1,0 +1,427 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/bridge"
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+)
+
+func (s *station) setPaused(id string, on bool) error {
+	v := s.plans.get(id)
+	if v == nil {
+		return c.ErrNotFound
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.view.Phase != "running" && v.view.Phase != "review" && v.view.Phase != "planning" {
+		return c.ErrConflict
+	}
+	if v.view.Paused == on {
+		return nil
+	}
+	if on {
+		v.pause = make(chan struct{})
+	} else {
+		close(v.pause)
+		v.pause = nil
+	}
+	v.view.Paused = on
+	v.view.Updated = time.Now().UnixMilli()
+	return nil
+}
+func (v *voyage) awaitResume(ctx context.Context) error {
+	for {
+		v.mu.Lock()
+		wake := v.pause
+		v.mu.Unlock()
+		if wake == nil {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-wake:
+		}
+	}
+}
+
+// The planner has finished, but no work may start until the origin has
+// distributed the approved graph and released this branch's dependencies.
+func (g *coopGate) barrier(ctx context.Context, v *voyage, steps []c.PlanStep) error {
+	graph := make([]coopStep, len(steps))
+	for i, st := range steps {
+		graph[i].Name = st.ID
+		for _, key := range st.Depends {
+			graph[i].Needs = append(graph[i].Needs, slices.IndexFunc(steps, func(k c.PlanStep) bool { return key == k.ID }))
+		}
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case g.ready <- graph:
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case input := <-g.start:
+		if input != "" {
+			v.mu.Lock()
+			v.view.Goal += "\n" + input
+			for i := range steps {
+				if len(steps[i].Depends) == 0 && !evidenceStep(steps[i]) {
+					steps[i].Check += "\n" + input
+					v.view.Steps[i].Check = steps[i].Check
+				}
+			}
+			v.mu.Unlock()
+		}
+	}
+	return nil
+}
+
+func (s *station) coopAsk(ctx context.Context, role, prompt string, body any) (string, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return "", err
+	}
+	lane := s.engine.NewPlanLane()
+	defer lane.Close()
+	if role == "profile" || role == "reconcile" {
+		prompt += " 返回 JSON {\"answer\":\"正文\"}。"
+	}
+	ch, err := lane.Start(ctx, role, prompt, string(data))
+	if err != nil {
+		return "", err
+	}
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case result := <-ch:
+		if result.Err != nil {
+			return "", result.Err
+		}
+		answer := strings.TrimSpace(result.Text)
+		if role == "profile" || role == "reconcile" {
+			var v struct{ Answer string }
+			if json.Unmarshal([]byte(answer), &v) == nil && v.Answer != "" {
+				answer = v.Answer
+			}
+		}
+		if answer == "" || !cleanCoop(answer, 32<<10) {
+			return "", c.ErrInvalid
+		}
+		return answer, nil
+	}
+}
+
+func (s *station) refreshOnPair() {
+	if s.link == nil || !managedOwner(s.host.Owner) || s.card.version() == 0 {
+		return
+	}
+	b := &s.coop
+	b.Lock()
+	b.spawn(func() { s.coopCard(b.ctx) })
+	b.Unlock()
+}
+func (s *station) coopCard(ctx context.Context) coopProfile {
+	// Only membership, approved capability versions and devices enter this
+	// fingerprint. Live scores, check timestamps and load must not cause calls.
+	type fact struct {
+		Pin, Role            string
+		Tags, Tools, Devices []string
+		Revision             uint64
+	}
+	facts := []fact{}
+	add := func(pin string, r c.Resources) {
+		f := fact{Pin: pin, Role: r.Role, Tags: r.Tags, Tools: r.Tools, Revision: r.ProfileVersion}
+		for _, d := range r.Devices {
+			f.Devices = append(f.Devices, bridge.DeviceCapability(d))
+		}
+		sort.Strings(f.Devices)
+		facts = append(facts, f)
+	}
+	add(s.fingerprint, s.localResources())
+	for _, p := range s.link.localPeers().Peers {
+		if p.Subject != s.host.Owner {
+			continue
+		}
+		var res c.Resources
+		for _, g := range p.Shares {
+			if g.Profile != nil && g.Peer == s.host.Node && (g.Kind == "profile" || g.Kind == "plan" || g.Kind == "swarm") {
+				res = *g.Profile
+				break
+			}
+		}
+		add(s.link.Pin(p.Node), res)
+	}
+	slices.SortFunc(facts, func(a, b fact) int { return strings.Compare(a.Pin, b.Pin) })
+	hash := coopSum(facts)
+	b := &s.coop
+	b.Lock()
+	if b.state.Topology == hash || b.ctx.Err() != nil {
+		p := b.state.Profile
+		b.Unlock()
+		return p
+	}
+	if ready := b.profiling; ready != nil {
+		b.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-ready:
+		}
+		b.Lock()
+		defer b.Unlock()
+		return b.state.Profile
+	}
+	b.profiling = make(chan struct{})
+	b.Unlock()
+	for i := range facts {
+		facts[i].Pin = ""
+	}
+	output, err := s.coopAsk(ctx, "profile", "将本子网可承接的工作概括为至多四个短语，单行。只基于已知能力，不含设备名称或内部标识。", facts)
+	b.Lock()
+	defer b.Unlock()
+	if err == nil {
+		words := []rune(strings.Join(strings.Fields(output), " "))
+		b.state.Profile.Summary = string(words[:min(96, len(words))])
+		b.state.Topology = hash
+		_ = b.save()
+	}
+	close(b.profiling)
+	b.profiling = nil
+	return b.state.Profile
+}
+
+func (s *station) internalPeers(ctx context.Context, simple bool) []string {
+	pins := map[string]string{}
+	for _, p := range s.link.localPeers().Peers {
+		id, ok := s.link.Identity(p.Node)
+		if ok && id.Subject == s.host.Owner && (!managedOwner(s.host.Owner) || id.Audience == "own-device") {
+			pins[p.Node] = s.link.Pin(p.Node)
+		}
+	}
+	kind := "plan"
+	if simple {
+		kind = "swarm"
+	}
+	var ids []string
+	for _, p := range s.availableKind(ctx, "", pins, kind) {
+		if !p.project && p.Subject == s.host.Owner && p.Slots > 0 && (!simple || p.PeerReads) {
+			ids = append(ids, p.Node)
+		}
+	}
+	return ids
+}
+func (s *station) waitChild(ctx context.Context, id string) (planProgress, error) {
+	v := s.plans.get(id)
+	if v == nil {
+		return planProgress{}, c.ErrNotFound
+	}
+	v.mu.Lock()
+	done := v.done
+	v.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		_ = s.plans.stop(id)
+		return planProgress{}, ctx.Err()
+	case <-done:
+		p := v.snapshot()
+		if p.Phase != "completed" {
+			return p, errors.New(p.Answer)
+		}
+		return p, nil
+	}
+}
+
+func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
+	b := &s.coop
+	b.Lock()
+	j := b.state.Jobs[id]
+	spec := coopCopy(j.Spec)
+	idx := j.Index
+	b.Unlock()
+	simple := spec.Mode == "simple"
+	task := spec.Goal
+	if !simple {
+		task = "本次负责：" + spec.Parties[idx].Role + "\n全局背景：" + task
+	}
+	var failure error
+	defer func() {
+		b.Lock()
+		defer b.Unlock()
+		if failure != nil && ctx.Err() == nil && !j.terminal() {
+			r := &j.Reports[idx]
+			r.State = "failed"
+			r.Reason = "子任务执行失败"
+			j.Reason = failure.Error()
+			_ = b.change(j)
+		}
+	}()
+	ids := s.internalPeers(ctx, simple)
+	var child string
+	launch := func(goal string, g *coopGate) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		in := planInput{Goal: goal, Peers: ids, Swarm: simple, gate: g}
+		if simple {
+			in.Entry = ids[0]
+			in.gate = gate // released before a swarm is started, retains its parent ID
+		}
+		var err error
+		child, err = s.startPlan(in)
+		if err != nil {
+			return err
+		}
+		b.Lock()
+		j.Child = child
+		if j.Paused {
+			s.pauseChild(j)
+		}
+		b.Unlock()
+		if ctx.Err() != nil {
+			_ = s.plans.stop(child)
+			return ctx.Err()
+		}
+		return nil
+	}
+	graph := []coopStep{{Name: "本地处理"}}
+	if simple {
+		graph[0].Name = "蜂群委托"
+	}
+	var nested *coopGate
+	if !simple && len(ids) > 0 {
+		nested = &coopGate{id, gate.ready, make(chan string, 1)}
+		if failure = launch(task, nested); failure != nil {
+			return
+		}
+		v := s.plans.get(child)
+		v.mu.Lock()
+		done := v.done
+		v.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			_ = s.plans.stop(child)
+			return
+		case <-done:
+			failure = errors.New(v.snapshot().Answer)
+			return
+		case graph = <-gate.ready:
+		}
+	}
+	b.Lock()
+	if j.terminal() || ctx.Err() != nil {
+		b.Unlock()
+		return
+	}
+	r := &j.Reports[idx]
+	r.Graph = graph
+	r.State = "ready"
+	_ = b.change(j)
+	b.Unlock()
+	var input string
+	select {
+	case <-ctx.Done():
+		return
+	case input = <-gate.start:
+	}
+	b.Lock()
+	version := j.Reports[idx].Version
+	b.Unlock()
+	if input != "" {
+		task += "\n" + input
+	}
+	if nested != nil {
+		nested.start <- input
+	}
+	var answer string
+	if len(ids) > 0 {
+		if simple {
+			if failure = launch(task, nil); failure != nil {
+				return
+			}
+		}
+		p, err := s.waitChild(ctx, child)
+		if err != nil {
+			failure = err
+			return
+		}
+		answer = p.Answer
+	} else {
+		// A one-device swarm may only finish locally. No neighbour outside
+		// the accepting account is a permissible handoff target.
+		if simple {
+			var raw string
+			raw, failure = s.coopAsk(ctx, "delegate", swarmInstruction, map[string]any{
+				"instruction": task, "swarm": map[string]any{"self": s.host.Node, "peers": []string{}},
+			})
+			if failure == nil {
+				d, err := decodeSwarmDecision(raw)
+				if err != nil || d.Action != "complete" {
+					failure = errors.New("本机无法独立完成本次委托")
+					return
+				}
+				answer = d.Text
+			}
+		} else {
+			answer, failure = s.coopAsk(ctx, "delegate", "完成已授权的任务，直接交付所需内容。", task)
+		}
+		if failure != nil {
+			return
+		}
+	}
+	for {
+		b.Lock()
+		if ctx.Err() != nil || j.terminal() {
+			b.Unlock()
+			return
+		}
+		notes := slices.Clone(j.Notes)
+		if !j.Paused && len(notes) == version {
+			if !cleanCoop(answer, 32<<10) || answer == "" {
+				failure = c.ErrInvalid
+				b.Unlock()
+				return
+			}
+			r := &j.Reports[idx]
+			r.Text = answer
+			r.State = "done"
+			r.Version = version
+			_ = b.change(j)
+			b.Unlock()
+			return
+		}
+		paused := j.Paused
+		inputs, ready := s.amendmentInputs(j)
+		b.Unlock()
+		if paused || !ready {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(150 * time.Millisecond):
+			}
+			continue
+		}
+		answer, failure = s.coopAsk(ctx, "delegate", "只更新职责内受补充影响的内容，其他分工的变更由对应方处理。", map[string]any{"goal": spec.Goal, "role": spec.Parties[idx].Role, "previous": answer, "changes": notes[version:], "inputs": inputs})
+		if failure != nil {
+			return
+		}
+		version = len(notes)
+	}
+}
+
+func coopContext(notes, inputs []string) string {
+	if len(notes) == 0 && len(inputs) == 0 {
+		return ""
+	}
+	data, _ := json.Marshal(map[string]any{"补充": notes, "上游成果": inputs})
+	return fmt.Sprintf("交接信息 %s", data)
+}

@@ -35,6 +35,7 @@ type link interface {
 	Close() error
 }
 type station struct {
+	coop               coopBook
 	mcp                *mc.Hub
 	resumeCommitted    bool
 	skills             skillSet
@@ -80,6 +81,7 @@ func localStation(e *rhyax.Engine, node string) *station {
 	}
 	s.host.PlanGraph = s.planGraph
 	s.host.ChangePlan = s.changePlan
+	s.host.CollabRPC = s.coopRPC
 	return s
 }
 func (s *station) watch(ctx context.Context) {
@@ -157,6 +159,9 @@ type request struct {
 }
 
 func (s *station) action(ctx context.Context, a request) (any, error) {
+	if strings.HasPrefix(a.Op, "coop.") {
+		return s.coopAction(ctx, a)
+	}
 	h := s.host
 	if op, ok := strings.CutPrefix(a.Op, "mcp."); ok {
 		if a.Peer != "" || a.Task != "" || len(a.Payload) > 0 {
@@ -236,7 +241,7 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	if s.vectors != nil && strings.HasPrefix(a.Op, "embedding.") {
 		return s.vectors.action(ctx, a)
 	}
-	if a.Op == "editPlan" && a.Peer == "" || a.Op == "stopPlan" || a.Op == "resumePlan" || a.Op == "guidePlan" {
+	if a.Op == "editPlan" && a.Peer == "" || a.Op == "stopPlan" || a.Op == "pausePlan" || a.Op == "resumePlan" || a.Op == "guidePlan" {
 		if peer := s.planOwner(a.ID); peer != "" && peer != h.Node {
 			return s.callDesk(ctx, peer, deskRequest{Action: a.Op, ID: a.ID, Step: a.Task, Worker: a.Peer, Data: a.Payload})
 		}
@@ -283,6 +288,8 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 			return nil, c.ErrInvalid
 		}
 		return true, s.guidePlan(ctx, a.ID, a.Task, a.Peer, guide.Attempt, guide.Text)
+	case "pausePlan":
+		return true, s.setPaused(a.ID, true)
 	case "resumePlan":
 		return true, s.resumePlan(a.ID)
 	case "stopPlan":
@@ -291,6 +298,7 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		result, err := s.link.Pair(a.Op, a.Payload)
 		if err == nil && (a.Op == "accept" || a.Op == "complete") {
 			s.rescan()
+			s.refreshOnPair()
 			if a.Op == "accept" {
 				err = s.joinDesk(a.Payload)
 			}
@@ -419,6 +427,7 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	return nil, c.ErrUnsupported
 }
 func (s *station) mount(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/delivery", s.coopDownload)
 	mux.HandleFunc("GET /api/flows", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"desk": s.deskIndex(), "guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.allPlans(), "node": s.host.Node, "managed": managedOwner(s.host.Owner), "enabled": s.link != nil, "shares": userShares(s.host.List(""))}, nil)
 	})
@@ -463,7 +472,7 @@ func (s *station) mount(mux *http.ServeMux) {
 		}
 		kind := r.PathValue("kind")
 		maxSize := int64(bridge.ChunkSize)
-		if kind == "file" {
+		if kind == "file" || kind == "delivery" {
 			maxSize = bridge.MaxFile
 		}
 		if r.Header.Get("Content-Type") != "application/octet-stream" {
@@ -476,6 +485,9 @@ func (s *station) mount(mux *http.ServeMux) {
 			return
 		}
 		switch kind {
+		case "delivery":
+			grant, err := s.shareCoop(r.Context(), r.URL.Query().Get("id"), r.URL.Query().Get("name"), b)
+			respond(w, grant, err)
 		case "frame":
 			respond(w, true, s.host.Frame(r.URL.Query().Get("id"), b))
 		case "file":

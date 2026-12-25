@@ -69,6 +69,7 @@ type PlanEdit struct {
 }
 
 type Host struct {
+	CollabRPC    func(context.Context, c.Principal, c.Request) (any, error)
 	EmbeddingRPC func(context.Context, c.Principal, c.Request) (any, error)
 	DirectoryRPC func(context.Context, c.Principal, c.Request) (any, error)
 	ProjectPin   func(string) string
@@ -292,6 +293,16 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 			return c.Receipt{}, c.ErrInvalid
 		}
 		return c.Receipt{TaskID: r.TaskID, Operation: r.Operation(), Status: c.Committed, Result: &c.Result{Data: raw}}, nil
+	}
+	if r.TaskID == "collaboration" && strings.HasPrefix(r.Capability, "collab.") && h.CollabRPC != nil {
+		if p.Audience != "member" || p.Subject == h.Owner || len(r.Arguments) > 384<<10 {
+			return c.Receipt{}, c.ErrDenied
+		}
+		reply, err := h.CollabRPC(ctx, p, r)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		return result(reply)
 	}
 	if r.TaskID == "embedding" && strings.HasPrefix(r.Capability, "embedding.") && h.EmbeddingRPC != nil {
 		if p.Subject != h.Owner || p.Audience != "own-device" || len(r.Arguments) > 32<<10 {

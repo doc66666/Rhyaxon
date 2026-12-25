@@ -1,0 +1,397 @@
+import { call, esc, stationView, showStation } from "./station"
+import { when, el } from "./ui"
+import type { Studio } from "./studio"
+
+type Party = { Peer: string; Role: string; Preference: string; Depends: number[] | null }
+type Rule = { Peer: string; Simple: boolean; Joint: boolean }
+type Profile = { Name: string; Manual: string; Summary: string }
+type Report = {
+  State: string
+  Text: string
+  Reason: string
+  Reused: boolean
+  Graph: { Name: string; Needs: number[] | null }[] | null
+}
+type Job = {
+  Spec: { ID: string; Mode: string; Round: number; Origin: string; Parties: Party[]; Goal: string }
+  Phase: string
+  Reason: string
+  Answer: string
+  Updated: number
+  Paused: boolean
+  Child: string
+  Notes: string[] | null
+  Reports: Report[]
+  Files: { Name: string; Size: number }[] | null
+  Attachments: { Name: string; Local: string; Share: { id: string; expires: string } }[] | null
+}
+type Snapshot = {
+  Key: string
+  Self: string
+  Profile: Profile
+  Auto: Rule[] | null
+  Peers: { Peer: string; Owner: string }[] | null
+  Jobs: Record<string, Job>
+}
+const labels: Record<string, string> = {
+  draft: "正在分工",
+  asking: "等待各方同意",
+  invited: "待你确认",
+  accepted: "已同意",
+  preparing: "规划分支",
+  ready: "计划已提交",
+  binding: "同步拓扑",
+  bound: "等待依赖",
+  running: "执行中",
+  review: "汇总中",
+  done: "已完成",
+  left: "已退出",
+  stopped: "已终止",
+  hung: "已挂起",
+  failed: "受阻",
+}
+const mode = (j: Job) => (j.Spec.Mode === "simple" ? "直接委托" : "联合计划")
+const state = (j: Job) => (j.Paused && !terminal(j) ? "已暂停" : labels[j.Phase] || "等待")
+let data: Snapshot | undefined,
+  selected = "",
+  composing = "",
+  signature = "",
+  form = "",
+  last = ""
+const list = () => Object.values(data?.Jobs ?? {}).sort((a, b) => b.Updated - a.Updated)
+const btn = (action: string, text: string, id = "") =>
+  `<button type="button" data-co="${action}" data-id="${esc(id)}">${esc(text)}</button>`
+const short = (s: string) => (s.length > 30 ? s.slice(0, 22) + "…" + s.slice(-6) : s)
+const input = (id: string) => el(id) as HTMLInputElement
+const who = (id: string) => (data?.Self === id ? "我的子网" : short(id.split("/")[0]))
+const url = (id: string, name: string) => "/api/delivery?" + new URLSearchParams({ id, name })
+const terminal = (j: Job) => ["left", "stopped", "hung", "done"].includes(j.Phase)
+export function coopCards(peer: string) {
+  const cards = list().filter(
+    (j) =>
+      j.Spec.Origin === peer || (j.Spec.Origin === data?.Self && j.Spec.Parties.some((p) => p.Peer === peer)),
+  )
+  return `<div class="co-thread">${btn("direct", "委托给对方", peer)}${cards.map((j) => `<article><small>${mode(j)} · ${state(j)} · ${when(j.Updated)}</small><p>${esc(j.Spec.Goal)}</p>${j.Answer ? `<p>${esc(j.Answer.slice(0, 180))}</p>` : ""}${btn("job", j.Files?.length ? "查看成果" : "查看协作", j.Spec.ID)}</article>`).join("")}</div>`
+}
+function notice(text: string) {
+  el("coNotice").textContent = text
+}
+function content(html: string) {
+  el("coMain").innerHTML = html
+  el("coActions").replaceChildren()
+  form = ""
+  signature = ""
+  notice("")
+}
+function showJob(j: Job) {
+  const owner = j.Spec.Origin === data?.Self
+  const main = JSON.stringify(j)
+  if (main === signature) return
+  signature = main
+  const meta = `<small>${mode(j)}　/　第 ${j.Spec.Round} 轮　/　${state(j)}</small><h2>${esc(j.Spec.Goal)}</h2><small>发起方　${esc(who(j.Spec.Origin))} · ${when(j.Updated)}</small>`
+  const rows = j.Spec.Parties.map((p, i) => {
+    const r = j.Reports[i]
+    const deps = p.Depends?.map((d) => who(j.Spec.Parties[d].Peer)).join("、")
+    return `<div class="co-step"><header><strong>${i + 1}　${esc(who(p.Peer))}</strong><small>${r.Reused ? "已继承 · " : ""}${labels[r.State] || "待确认"}</small></header>
+   <p>${esc(p.Role || "等待分工")}</p>${deps ? `<small>上游　${esc(deps)}</small>` : ""}
+   ${r.Graph?.length ? `<ol>${r.Graph.map((g) => `<li>${esc(g.Name)}${g.Needs?.length ? "　← " + g.Needs.map((k) => esc(r.Graph?.[k]?.Name)).join("、") : ""}</li>`).join("")}</ol>` : ""}
+   ${r.Text && j.Spec.Mode === "joint" ? `<details><summary>分项成果</summary><pre>${esc(r.Text)}</pre></details>` : ""}</div>`
+  }).join("")
+  const files =
+    (j.Files || [])
+      .map((f) => {
+        const href = esc(url(j.Spec.ID, f.Name))
+        const title = j.Attachments?.find((a) => a.Local === f.Name)?.Name || f.Name
+        const image = /\.(png|jpe?g|gif|webp)$/i.test(f.Name)
+          ? `<img src="${href}" width="82" loading="lazy" alt="预览">`
+          : ""
+        return `<div class="co-file">${image}<span>${esc(title)}　${f.Size} B</span>${btn("preview", "预览", f.Name)}<a href="${href}" download>保存</a>${btn("folder", "所在文件夹", f.Name)}</div>`
+      })
+      .join("") +
+    (j.Attachments || [])
+      .filter((a) => !a.Local)
+      .map(
+        (a) =>
+          `<div class="co-file"><span>${esc(a.Name)} · ${when(Date.parse(a.Share.expires))} 前可取</span>${btn("fetch", "接收并预览", a.Share.id)}</div>`,
+      )
+      .join("") +
+    (!owner && j.Phase === "done" ? btn("attach", "向发起方补交文件或图片") : "")
+  el("coMain").innerHTML =
+    meta +
+    `<div class="co-path">${rows}</div>${(j.Notes || []).map((t) => `<p>补充 · ${esc(t)}</p>`).join("")}
+ ${j.Reason ? `<p class="co-warn">${esc(j.Reason)}</p>` : ""}${j.Answer ? `<h3>交付成果</h3><pre>${esc(j.Answer)}</pre>` : ""}${files}`
+  const key = [j.Spec.ID, owner, j.Phase === "invited", terminal(j), j.Paused, j.Phase === "hung"].join("-")
+  if (form === key) return
+  form = key
+  el("coActions").innerHTML = owner
+    ? terminal(j)
+      ? btn("reselect", j.Phase === "hung" ? "重新选择协作者" : "引用并继续") +
+        (j.Phase === "hung" ? btn("stop", "完全终止") : "")
+      : `<textarea id="coNote" rows="2" placeholder="补充需求，发送给本轮参与者"></textarea>${btn("add", "追加需求")}${j.Paused ? btn("resume", "继续") : btn("pause", "暂停")}${btn("stop", "终止")}`
+    : terminal(j)
+      ? ""
+      : j.Phase === "invited"
+        ? `<p>同意后将由本子网处理，结果会返回发起方及获准的下游分支。</p>${btn("accept", "同意")}${btn("exit", "拒绝")}`
+        : btn("exit", "退出协作")
+}
+function history() {
+  const items = list()
+  const next = items
+    .map(
+      (j) =>
+        `<button data-co="job" data-id="${esc(j.Spec.ID)}" aria-pressed="${j.Spec.ID === selected}"><small>${mode(j)} · ${state(j)}</small><span>${esc(j.Spec.Goal)}</span></button>`,
+    )
+    .join("")
+  if (el("coHistory").innerHTML !== next) el("coHistory").innerHTML = next
+  if (data?.Jobs[selected]) showJob(data.Jobs[selected])
+}
+function compose(previous?: Job, peer = "") {
+  if (!data) return
+  selected = ""
+  composing = previous?.Spec.ID || ""
+  const peers = [{ Peer: data.Self, Owner: "我的子网" }, ...(data.Peers || [])]
+  const simple = previous?.Spec.Mode !== "joint"
+  const row = ({ Peer: id }: (typeof peers)[number]) => {
+    const own = id === data?.Self
+    const old = previous?.Spec.Parties.find((p) => p.Peer === id)
+    const active = old && previous?.Reports[previous.Spec.Parties.indexOf(old)].State !== "left"
+    return `<div class="co-person" data-peer="${esc(id)}" ${own ? 'data-own="yes"' : ""}>
+   <label title="${esc(id)}"><input type="checkbox" ${own ? "checked disabled" : active || peer === id ? "checked" : ""}> ${esc(who(id))} <small>${own ? "" : esc(id.split("/").at(-1)?.slice(-8))}</small></label>
+   ${own ? "" : btn("card", "能力说明", id)}<small class="co-desc"></small>
+   <div class="co-job"><select aria-label="分工方式"><option value="auto">自主分工</option><option value="fixed" ${old?.Role ? "selected" : ""}>指定负责</option><option value="prefer">优先负责</option></select>
+   <input type="text" placeholder="可指定负责内容" value="${esc(old?.Role || "")}"></div></div>`
+  }
+  content(`<h2>${previous ? "重新组织协作" : "发起协作"}</h2>
+ <select id="coMode" ${previous ? "disabled" : ""}><option value="simple">直接委托 · 一位协作者</option><option value="joint" ${!simple ? "selected" : ""}>联合计划 · 含我的子网</option></select>
+ <textarea id="coGoal" rows="4" placeholder="希望交付什么？">${esc(previous?.Spec.Goal || "")}</textarea>
+ <h3>选择协作对象</h3>${peers.length === 1 ? "<p>先在设备与共享中邀请其他用户。</p>" + btn("pair", "前往配对") : ""}
+ <div id="coPeople">${peers.map(row).join("")}</div>
+ ${previous ? '<label><input type="checkbox" id="coInherit" checked> 继承补充和可复用成果，允许新协作者读取必要交接内容</label>' : ""}
+ <p>只有选中的用户会收到计划。对方不能继续跨子网委托。</p>${btn("start", "发送协作请求")}`)
+  const mode = input("coMode")
+  const choices = () =>
+    Array.from(el("coPeople").querySelectorAll<HTMLInputElement>('input[type="checkbox"]:not(:disabled)'))
+  const adapt = () => {
+    el("coPeople").classList.toggle("co-simple", mode.value === "simple")
+    if (mode.value === "simple")
+      choices()
+        .filter((x) => x.checked)
+        .slice(1)
+        .forEach((x) => (x.checked = false))
+  }
+  mode.onchange = adapt
+  adapt()
+  el("coPeople").onchange = (e) => {
+    const t = e.target as HTMLInputElement
+    if (t.type !== "checkbox" || !t.checked) return
+    const owner = (x: HTMLElement) => x.closest<HTMLElement>("[data-peer]")?.dataset.peer?.split("/")[0]
+    choices().forEach((x) => {
+      if (x !== t && (mode.value === "simple" || owner(x) === owner(t))) x.checked = false
+    })
+  }
+  history()
+}
+function settings() {
+  if (!data) return
+  selected = ""
+  composing = ""
+  const p = data.Profile
+  content(`<h2>子网档案</h2><label>称呼<input id="coName" value="${esc(p.Name)}"></label>
+ <label>手动说明<textarea id="coManual" rows="3">${esc(p.Manual)}</textarea></label>
+ <small>自动概括 · 拓扑变化后，在连接或协作时更新</small><p>${esc(p.Summary || "尚未生成")}</p>
+ <h3>自动接单</h3><p>默认手动确认。选择可信联系人，再分别勾选允许自动接受的任务。重新配对后需再次设置。</p>
+ <select id="coAllow"><option value="">选择联系人…</option>${(data.Peers || []).map((p) => `<option value="${esc(p.Peer)}">${esc(p.Peer)}</option>`).join("")}</select>
+ <div id="coRules"></div>${btn("settings", "保存设置")}`)
+  const add = (r: Rule) => {
+    if (Array.from(el("coRules").children).some((x) => (x as HTMLElement).dataset.peer === r.Peer)) return
+    el("coRules").insertAdjacentHTML(
+      "beforeend",
+      `<div class="co-person" data-peer="${esc(r.Peer)}"><strong>${esc(r.Peer)}</strong><label><input type="checkbox" ${r.Simple ? "checked" : ""}> 委托</label><label><input type="checkbox" ${r.Joint ? "checked" : ""}> 联合计划</label>${btn("remove", "移除")}</div>`,
+    )
+  }
+  data.Auto?.forEach(add)
+  input("coAllow").onchange = () => {
+    const Peer = input("coAllow").value
+    if (Peer) add({ Peer, Simple: true, Joint: false })
+    input("coAllow").value = ""
+  }
+  history()
+}
+
+export function setupCoop(studio: Studio) {
+  const dialog = el("coop") as HTMLDialogElement
+  const station = el("station") as HTMLDialogElement
+  let pending: Promise<void> | undefined
+  async function sync() {
+    if (pending) return pending
+    pending = call<Snapshot | false>("coop.list", { payload: { Text: data?.Key || "" } })
+      .then((next) => {
+        if (!next) {
+          if (dialog.open) history()
+          return
+        }
+        data = next
+        el("coopOpen").hidden = false
+        el("coopOpen").querySelector("i")!.hidden = !list().some((j) => j.Phase === "invited")
+        const key = list()
+          .map((j) => j.Spec.ID + j.Updated + j.Phase)
+          .join()
+        if (key !== last) {
+          last = key
+          document.dispatchEvent(new Event("cooprefresh"))
+        }
+        if (dialog.open) history()
+      })
+      .finally(() => {
+        pending = undefined
+      })
+    return pending
+  }
+  const poll = () => {
+    if (stationView().device?.enabled) void sync().catch(() => {})
+  }
+  setInterval(poll, 1600)
+  async function act(op: string, id: string, target: HTMLElement) {
+    if (op === "close") {
+      dialog.close()
+      return
+    }
+    if (op === "pair") {
+      dialog.close()
+      showStation("pair")
+      return
+    }
+    if (!dialog.open) {
+      if (station.open) station.close()
+      dialog.showModal()
+      await sync()
+    }
+    if (!data) return
+    if (op === "home") {
+      selected = list().find((j) => j.Phase === "invited")?.Spec.ID || list()[0]?.Spec.ID || ""
+      if (!selected) compose()
+      else history()
+      return
+    }
+    if (op === "job") {
+      selected = id
+      notice("")
+      history()
+      return
+    }
+    if (op === "direct" || op === "new") return compose(undefined, id)
+    if (op === "profile") return settings()
+    if (op === "remove") {
+      target.closest(".co-person")?.remove()
+      return
+    }
+    if (op === "card") {
+      const desc = target.parentElement!.querySelector(".co-desc")!
+      desc.textContent = "读取中…"
+      const p = await call<Profile>("coop.profile", { peer: id })
+      desc.textContent = [p.Name, p.Manual, p.Summary].filter(Boolean).join(" · ") || "暂无能力说明"
+      return
+    }
+    if (op === "settings") {
+      const Auto = Array.from(el("coRules").children)
+        .map((r) => {
+          const boxes = r.querySelectorAll("input")
+          return { Peer: (r as HTMLElement).dataset.peer, Simple: boxes[0].checked, Joint: boxes[1].checked }
+        })
+        .filter((r) => r.Simple || r.Joint)
+      await call("coop.settings", {
+        payload: { Auto, Name: input("coName").value, Manual: input("coManual").value },
+      })
+      notice("已保存身份与接单范围")
+      await sync()
+      return
+    }
+    if (op === "start") {
+      const Mode = input("coMode").value
+      const Goal = input("coGoal").value.trim()
+      const Parties = Array.from(el("coPeople").querySelectorAll<HTMLElement>(".co-person")).flatMap((r) => {
+        if (!r.querySelector("input")!.checked || (Mode === "simple" && r.dataset.own)) return []
+        const value = r.querySelector<HTMLInputElement>('input[type="text"]')!.value.trim()
+        const rule = r.querySelector("select")!.value
+        if (Mode !== "simple" && rule !== "auto" && !value) throw Error("请填写指定的职责")
+        return [
+          {
+            Peer: r.dataset.peer,
+            Role: rule === "fixed" ? value : "",
+            Preference: rule === "prefer" ? value : "",
+          },
+        ]
+      })
+      if (!Goal || Parties.length < (Mode === "simple" ? 1 : 2)) throw Error("请输入需求并选择协作者")
+      const payload = {
+        Mode,
+        Goal,
+        Parties,
+        Previous: composing,
+        Inherit: !!composing && input("coInherit").checked,
+      }
+      selected = await call<string>("coop.start", { payload })
+      notice("")
+      await sync()
+      return
+    }
+    const j = data.Jobs[selected]
+    if (!j) return
+    if (op === "reselect") return compose(j)
+    if (op === "attach") {
+      const picker = document.createElement("input")
+      picker.type = "file"
+      const job = selected
+      picker.onchange = async () => {
+        const f = picker.files?.[0]
+        if (!f || !confirm("将 " + f.name + " 提供给 " + j.Spec.Origin + "，有效期 15 分钟？")) return
+        try {
+          const result = await fetch(
+            "/api/station/delivery?" + new URLSearchParams({ id: job, name: f.name }),
+            { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f },
+          )
+          if (!result.ok) throw Error(await result.text())
+          notice("已发送文件领取通知")
+        } catch (e) {
+          notice(String(e))
+        }
+      }
+      picker.click()
+      return
+    }
+    if (op === "fetch") {
+      const job = selected
+      id = await call<string>("coop.fetch", { id: job, payload: { Text: id } })
+      await sync()
+      if (selected !== job) return
+      op = "preview"
+    }
+    if (op === "preview") {
+      const res = await fetch(url(selected, id))
+      if (!res.ok) throw Error("文件已变更或不可用")
+      dialog.close()
+      const blob = await res.blob()
+      const mime = id.endsWith(".png") ? "image/png" : /\.jpe?g$/.test(id) ? "image/jpeg" : blob.type
+      await studio.open(new File([blob], id, { type: mime }), false)
+      return
+    }
+    const Text = op === "add" ? input("coNote").value.trim() : op === "folder" ? id : ""
+    if (op === "add" && !Text) return
+    if (op === "stop" && !confirm("终止本次协作？已交付的成果会保留。")) return
+    if (op === "exit" && !confirm("退出后，发起方的任务将挂起。确定退出？")) return
+    await call("coop." + (op === "folder" ? "open" : op), { id: selected, payload: { Text } })
+    if (op === "add" && document.getElementById("coNote")) input("coNote").value = ""
+    notice("")
+    await sync()
+  }
+  const click = (e: MouseEvent) => {
+    const btn = (e.target as Element).closest<HTMLButtonElement>("button[data-co],#coopOpen")
+    if (!btn) return
+    e.preventDefault()
+    btn.disabled = true
+    void act(btn.dataset.co || "home", btn.dataset.id || "", btn)
+      .catch((err) => notice(String(err)))
+      .finally(() => (btn.disabled = false))
+  }
+  document.addEventListener("click", click)
+}

@@ -23,6 +23,7 @@ import { collaboration } from "./partners"
 import type { Entry } from "./partners"
 import { avatar, baseName, button as btn, bytes, el, empty, nickname, patch, when } from "./ui"
 import { Studio, saveFile } from "./studio"
+import { coopCards } from "./coop"
 
 type Room = { kind: "local" } | { kind: "nodes" | "direct" | "device"; peer: string }
 const tabs = [
@@ -289,7 +290,7 @@ export function createShell(actions: {
         input.value = drafts.get(id) || ""
         input.oninput = () => drafts.set(id, input.value)
       }
-      if (patch("privateMessages", messages("direct", id)))
+      if (patch("privateMessages", messages("direct", id) + coopCards(id)))
         el("privateMessages").scrollTop = el("privateMessages").scrollHeight
     } else el("privateRoom").replaceChildren()
   }
@@ -665,6 +666,7 @@ export function createShell(actions: {
     inspector()
     dock()
   }
+  document.addEventListener("cooprefresh",()=>{if(room.kind==="direct")conversations()})
   async function offer(peer: string) {
     if (!available(peer)) throw Error("请先配对这台设备")
     const input = document.createElement("input")

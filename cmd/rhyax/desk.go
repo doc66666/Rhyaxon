@@ -373,7 +373,7 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 			return nil, c.ErrDisabled
 		}
 		return s.ownerOffers(ctx)
-	case "start", "stopPlan", "resumePlan", "editPlan", "guidePlan", "retire":
+	case "start", "stopPlan", "pausePlan", "resumePlan", "editPlan", "guidePlan", "retire":
 		return s.servePlan(ctx, actor, q)
 	}
 	return nil, c.ErrUnsupported

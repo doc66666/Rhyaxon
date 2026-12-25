@@ -196,6 +196,9 @@ func (s *station) swarmToolHints(holder, task string) []string {
 }
 
 func (s *station) swarmTurn(ctx context.Context, v *voyage, j swarmJob) (string, error) {
+	if err := v.awaitResume(ctx); err != nil {
+		return "", err
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
