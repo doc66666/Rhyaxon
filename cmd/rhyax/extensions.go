@@ -24,8 +24,9 @@ import (
 // A manifest is enabled only by a host launch flag. There is intentionally
 // no HTTP/model method that accepts commands, paths or a Skill body.
 type extensionManifest struct {
-	MCP    []mc.Config
-	Probes []struct {
+	MCP     []mc.Config
+	Sensors []sensorBinding
+	Probes  []struct {
 		Point   string
 		Command devices.Command
 	}
@@ -77,7 +78,7 @@ func readCatalog(manifest string) (extensionManifest, skillSet, error) {
 	}
 	defer root.Close()
 	data, err := readExtension(root, filepath.Base(manifest), 65536)
-	if err != nil || decodeLocal(data, &m) != nil || len(m.Probes) > 2 || len(m.Skills) > 32 {
+	if err != nil || decodeLocal(data, &m) != nil || len(m.Probes) > 2 || len(m.Sensors) > 1 || len(m.Skills) > 32 {
 		return m, nil, c.ErrInvalid
 	}
 	skills := skillSet{}
@@ -169,6 +170,14 @@ func (s *station) mountExtensions(ctx context.Context, manifest string) (func(),
 			return nil, c.ErrInvalid
 		}
 		d, err := s.registerProbe(ctx, p.Point, p.Command)
+		if err != nil {
+			unmount()
+			return nil, err
+		}
+		refs = append(refs, d.Ref)
+	}
+	for _, binding := range m.Sensors {
+		d, err := s.bindSensor(ctx, binding)
 		if err != nil {
 			unmount()
 			return nil, err

@@ -45,7 +45,13 @@ func completedCapabilities(p planProgress) []string {
 		}
 		// Learn from actual typed operations, not role descriptions or model claims.
 		if r.Sample != "" {
-			out = append(out, "sensor.temperature")
+			if spec, physical := bridge.SensorFor(r.Sample); physical {
+				if sampleProof(r.Sample, p.Partial[st.ID]) != "" {
+					out = append(out, spec.Capability)
+				}
+			} else {
+				out = append(out, "sensor.temperature")
+			}
 		}
 		if r.Material != "" {
 			out = append(out, bridge.CapabilityIDs(c.Resources{Material: r.Material})...)

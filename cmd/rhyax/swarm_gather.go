@@ -14,6 +14,11 @@ func equivalentSamples(batch []swarmRequest) bool {
 	if len(batch) < 2 {
 		return false
 	}
+	// Two machines may both call their own sensor "gpu-core". One
+	// machine's reading can never satisfy the other machine's request.
+	if _, physical := bridge.SensorFor(batch[0].Requires.Sample); physical {
+		return false
+	}
 	seen := map[string]bool{}
 	for _, a := range batch {
 		if a.Kind != "consult" || a.Requires.Sample == "" || a.Requires.Sample != batch[0].Requires.Sample || a.Requires.Material != "" || seen[a.Node] {

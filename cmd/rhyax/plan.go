@@ -633,7 +633,11 @@ func eligible(peers []candidate, step c.PlanStep, now time.Time) []candidate {
 	}
 	profiles := make([]c.Resources, 0, len(peers))
 	byID := make(map[string]candidate, len(peers))
+	_, physical := bridge.SensorFor(needs.Sample)
 	for _, p := range peers {
+		if physical && step.Node != "" && p.Node != step.Node {
+			continue
+		}
 		profiles = append(profiles, p.Resources)
 		byID[p.Node] = p
 	}

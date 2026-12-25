@@ -24,7 +24,7 @@ type Probe = {
   lastValidAt?: number
   viewOnly: boolean
 }
-type Sample = { sample_id: string; value: number | null; source: string }
+type Sample = { sample_id?: string; value: number | null; source: string; observedAt?: string }
 type Evaluation = {
   triggers?: { sampleId: string; elapsedSeconds: number }[]
   missing?: string[]
@@ -571,10 +571,13 @@ async function startScreen() {
 }
 const probeStatus = (d: Probe) =>
   !d.online || Date.now() - d.checkedAt > 45000 ? "离线或状态过期" : d.busy ? "忙碌" : "在线"
-const selectedProbe = () =>
-  device?.resources?.devices?.find(
-    (d) => (d.sample ?? "lab07.S3") === "lab07." + sel("probePoint").value,
-  )
+const probeName = (d: Probe) =>
+  d.sample === "gpu-core" ? "显卡核心温度 · NVIDIA" : (d.sample ?? "lab07.S3") + " · 模拟温度"
+const selectedProbe = () => {
+  const point = sel("probePoint").value
+  const alias = point === "gpu-core" ? point : "lab07." + point
+  return device?.resources?.devices?.find((d) => (d.sample ?? "lab07.S3") === alias)
+}
 const shareGuide = () => el("includeGuide") as HTMLInputElement
 const shareDirect = () => el("includeDirect") as HTMLInputElement
 const optIn = () => el("includeProbe") as HTMLInputElement
@@ -582,6 +585,11 @@ let probeBinding = "",
   review: Review | undefined,
   preview: Preview | undefined
 function renderProbe() {
+  const picker = sel("probePoint")
+  const gpu = device?.resources?.devices?.find((d) => d.sample === "gpu-core")
+  const option = picker.querySelector('option[value="gpu-core"]')
+  if (gpu && !option) picker.add(new Option(probeName(gpu), "gpu-core"))
+  if (!gpu) option?.remove()
   const d = selectedProbe()
   const binding = JSON.stringify([d?.ref, sel("recipient").value])
   const material = device?.resources?.material
@@ -598,13 +606,16 @@ function renderProbe() {
   }
   el("labTransfer").hidden = !review?.task || !!review.pending || !sel("recipient").value
   el("toggleProbe").textContent = d ? "移除模拟探头" : "启用模拟温度探头"
+  el("toggleProbe").hidden = d?.sample === "gpu-core"
+  el("probeLabel").textContent = d ? probeName(d) : ""
+  if (!d || probeStatus(d) === "离线或状态过期") el("probeValue").textContent = ""
   for (const id of ["checkProbe", "readProbe", "probeOpt"]) el(id).hidden = !d
   ;(el("readProbe") as HTMLButtonElement).disabled = !d || probeStatus(d) !== "在线"
   ;(el("useProbe") as HTMLButtonElement).disabled =
     !d || probeStatus(d) !== "在线" || sel("probePoint").value !== "S3"
   el("probeInfo").textContent = d
-    ? (d.sample ?? "lab07.S3") +
-      " · 模拟温度 · " +
+    ? probeName(d) +
+      " · " +
       probeStatus(d) +
       " · 检查于 " +
       stamp(d.checkedAt) +
@@ -690,9 +701,10 @@ function bindLab() {
     el("probeValue").textContent = ""
     try {
       const x = await call<Sample>("probe.sample", { id })
-      if (id === selectedProbe()?.ref)
+      if (id && id === selectedProbe()?.ref)
         el("probeValue").textContent =
-          "模拟读数 · " + x.sample_id + " · " + (x.value == null ? "缺测" : x.value + " °C")
+          (x.observedAt ? "显卡核心温度 · " + stamp(Date.parse(x.observedAt)) : "模拟读数 · " + x.sample_id) +
+          " · " + (x.value == null ? "缺测" : x.value + " °C")
     } finally {
       refreshStation()
     }
@@ -744,7 +756,7 @@ function describe(p: Profile) {
     p.devices
       ?.map(
         (d) =>
-          (d.sample ?? "lab07.S3") + " · 模拟温度 · " + probeStatus(d) + (d.viewOnly ? " · 仅查看" : ""),
+          probeName(d) + " · " + probeStatus(d) + (d.viewOnly ? " · 仅查看" : ""),
       )
       .join("，"),
     p.files?.length ? p.files.length + " 份文件" : "",
@@ -1067,7 +1079,7 @@ function drawPlans() {
   el("planHint").textContent = autoSwarm()
     ? "首台设备可以独立完成。需要协作时，按能力查找本人已配对且单独授权蜂群的设备。"
     : swarm
-    ? "请勾选同一用户下彼此配对、已单独授权的设备。首位设备按需咨询、委托或交接。仅支持文本、获准资料和模拟测点。"
+    ? "请勾选同一用户下彼此配对、已单独授权的设备。首位设备按需咨询、委托或交接。仅支持文本、获准资料和授权测点。"
     : autoText()
     ? "直接写目标。先按能力查找，再核验同一用户下已配对设备的授权。邻居只收到查询标识。"
     : "选择已授权的设备。补充要求会同步到依赖该步骤的后续工作。"
@@ -1194,7 +1206,7 @@ function devices() {
     device.shares
       .map(
         (v) =>
-          `<div class="row">${v.kind === "task" ? "任务 " + esc(v.task) : v.kind === "plan" || v.kind === "swarm" ? (v.kind === "swarm" ? "蜂群授权" : v.project ? "工程授权" : "计划授权") + (v.boundTask ? " · 已使用" : "") : title(v.kind)}${v.profile?.profileVersion ? " · 档案 v" + Number(v.profile.profileVersion) : ""} → ${esc(v.peer)}${v.profile?.devices?.length ? (v.kind === "plan" || v.kind === "swarm" ? " · 可读取模拟探头" : " · 仅查看探头状态") : ""}${v.profile?.material ? " · " + esc(v.profile.material) : ""}${v.profile?.peerReads ? " · 可直取" : ""} · 至 ${stamp(Date.parse(v.expires))}<button class="revokeGrant">撤回</button>${(v.profile?.devices ?? []).map((d) => `<button data-withdraw="${esc(v.id)}" data-ref="${esc(d.ref)}">撤回测点 ${esc(d.sample)}</button>`).join("")}</div>`,
+          `<div class="row">${v.kind === "task" ? "任务 " + esc(v.task) : v.kind === "plan" || v.kind === "swarm" ? (v.kind === "swarm" ? "蜂群授权" : v.project ? "工程授权" : "计划授权") + (v.boundTask ? " · 已使用" : "") : title(v.kind)}${v.profile?.profileVersion ? " · 档案 v" + Number(v.profile.profileVersion) : ""} → ${esc(v.peer)}${v.profile?.devices?.length ? (v.kind === "plan" || v.kind === "swarm" ? " · 可读取授权测点" : " · 仅查看探头状态") : ""}${v.profile?.material ? " · " + esc(v.profile.material) : ""}${v.profile?.peerReads ? " · 可直取" : ""} · 至 ${stamp(Date.parse(v.expires))}<button class="revokeGrant">撤回</button>${(v.profile?.devices ?? []).map((d) => `<button data-withdraw="${esc(v.id)}" data-ref="${esc(d.ref)}">撤回测点 ${esc(d.sample)}</button>`).join("")}</div>`,
       )
       .join(""),
   )
@@ -1543,7 +1555,7 @@ export function setupStation() {
         "向 " +
           peer +
           " 共享此设备档案 15 分钟？" +
-          (probeScope(peer).length ? "附带模拟探头状态，仅可查看。" : "不包含外设。") +
+          (probeScope(peer).length ? "附带所选测点状态，仅可查看。" : "不包含外设。") +
           "\n" +
           describe({ ...device.resources, devices: undefined, tags }),
       )
@@ -1562,7 +1574,7 @@ export function setupStation() {
     if (
       !peer ||
       !confirm(
-        `允许 ${peer} 在 15 分钟内发起一次文本计划？\n将替换待用的计划授权，已接单的档案仍可使用。撤权请单独操作。${probeScope(peer).length ? "允许本次计划采集模拟读数并转给参与设备及模型。" : "不包含外设。"}${material ? "允许检索 " + material + " 的现行讲义并将摘录提交模型。" : ""}${peerReads ? "允许同一计划内已配对节点直取步骤结果。" : ""}将共享本机档案和能力标签。最多接收 16 项分工、补充或返工，可能产生模型费用。本机保留本次任务记录，不共享工具和私有历史。\n${describe({ ...device.resources, devices: undefined, tags })}`,
+        `允许 ${peer} 在 15 分钟内发起一次文本计划？\n将替换待用的计划授权，已接单的档案仍可使用。撤权请单独操作。${probeScope(peer).length ? "允许本次计划采集「" + probeName(selectedProbe()!) + "」读数并转给参与设备及模型。" : "不包含外设。"}${material ? "允许检索 " + material + " 的现行讲义并将摘录提交模型。" : ""}${peerReads ? "允许同一计划内已配对节点直取步骤结果。" : ""}将共享本机档案和能力标签。最多接收 16 项分工、补充或返工，可能产生模型费用。本机保留本次任务记录，不共享工具和私有历史。\n${describe({ ...device.resources, devices: undefined, tags })}`,
       )
     )
       return
@@ -1579,7 +1591,7 @@ export function setupStation() {
     const devices = probeScope(peer)
     const material = shareGuide().checked ? device.resources.material : undefined
     const scope = [
-      devices.length ? "允许读取所选模拟测点。" : "",
+      devices.length ? "允许读取「" + probeName(selectedProbe()!) + "」。" : "",
       material ? `允许检索 ${material} 并传递摘录。` : "",
     ].join("")
     if (!confirm(

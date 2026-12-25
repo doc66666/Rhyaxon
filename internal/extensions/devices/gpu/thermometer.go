@@ -48,6 +48,7 @@ func New(executable, uuid string) (*Thermometer, error) {
 	}
 	query := func(ctx context.Context) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, executable, "--id="+uuid, "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits")
+		hideCommand(cmd)
 		cmd.WaitDelay = 250 * time.Millisecond
 		cmd.Dir = filepath.Dir(executable)
 		cmd.Env = []string{"LC_ALL=C"}

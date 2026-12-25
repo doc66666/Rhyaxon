@@ -207,8 +207,8 @@ func supportsNeed(r c.Resources, id string) bool {
 		return false
 	}
 	switch id {
-	case "sensor.temperature":
-		return slices.ContainsFunc(r.Devices, func(d c.Peripheral) bool { return d.Kind == id && d.Online && !d.Busy && !d.ViewOnly })
+	case "sensor.temperature", bridge.GPUTemperature:
+		return bridge.HasDevice(r.Devices, id)
 	}
 	return !documentCapability(id) || r.Material != "" || slices.ContainsFunc(r.MCP, func(h c.ToolHint) bool { return h.Capability == id })
 }

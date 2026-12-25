@@ -10,7 +10,7 @@
 | `gpu.ErrBusy`、空读数 | 同一实例正在读取，并发调用没有启动第二次查询 |
 | `ctx.Err()`、空读数 | 调用取消或查询超时。本次结果作废 |
 
-`observedAt` 是宿主收到查询结果时的 UTC 时间。该接口没有提供芯片采集时刻，映射到宿主时保留 `Reading.sampledAt` 为空。此处只交付本地观察值；`source=nvidia-smi`、`observedAt` 与宿主的字段映射待 P4 确认。GPU 核心温度有独立测点身份，不能用于实验 07 的环境温度更正。注册引用、权限、在途撤权和跨节点共享仍由宿主管理。
+`observedAt` 是宿主收到查询结果时的 UTC 时间。该接口没有提供芯片采集时刻，宿主的 `device.read` v2 保留 `source=nvidia-smi` 和 `observedAt`，省略 `sampledAt`。GPU 核心温度有独立测点身份，不能用于实验 07 的环境温度更正。注册引用、权限、在途撤权和跨节点共享由宿主管理。见[配置与跨节点联测](../../../../docs/hardware-sensors.md)。
 
 ## 验证
 

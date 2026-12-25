@@ -178,11 +178,7 @@ func (s *station) openWithSkills(snapshot skillSet, handles []mc.Handle) bridge.
 				if work.Requires.Material != "" {
 					return s.readMaterial(call, work)
 				}
-				sample, err := s.sampleDevice(call, work.Requires.Devices[0])
-				if err != nil {
-					return "", err
-				}
-				data, err := json.Marshal(sample)
+				data, err := s.readPeripheral(call, work.Requires.Devices[0], false)
 				return string(data), err
 			})
 			if err != nil {

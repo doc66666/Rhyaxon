@@ -45,10 +45,13 @@ func ValidMaterial(id string) bool {
 	labels, err := Labels([]string{id})
 	return err == nil && len(labels) == 1 && labels[0] == id
 }
-func validSample(s string) bool { return s == "lab07.S3" || s == "lab07.S5" }
+func validSample(s string) bool {
+	_, physical := SensorFor(s)
+	return physical || s == "lab07.S3" || s == "lab07.S5"
+}
 func DeviceRef(devices []c.Peripheral, n c.Needs, now time.Time) string {
 	for _, d := range devices {
-		if d.ViewOnly || !d.Online || d.Busy || dStale(d, now) {
+		if !readable(d, now) {
 			continue
 		}
 		if len(n.Devices) == 1 && d.Ref == n.Devices[0] && n.Sample == "" || len(n.Devices) == 0 && validSample(n.Sample) && d.Sample == n.Sample {
@@ -56,6 +59,16 @@ func DeviceRef(devices []c.Peripheral, n c.Needs, now time.Time) string {
 		}
 	}
 	return ""
+}
+func readable(d c.Peripheral, now time.Time) bool {
+	return !d.ViewOnly && d.Online && !d.Busy && !dStale(d, now)
+}
+
+func HasDevice(devices []c.Peripheral, capability string) bool {
+	now := time.Now()
+	return slices.ContainsFunc(devices, func(d c.Peripheral) bool {
+		return readable(d, now) && validRef(d.Ref) && DeviceCapability(d) == capability
+	})
 }
 func validRef(ref string) bool {
 	if len(ref) < 1 || len(ref) > 64 {
@@ -90,14 +103,14 @@ func refreshedDevices(granted, current []c.Peripheral) []c.Peripheral {
 }
 
 // DeviceView validates the remote projection before it reaches the planner.
-// V1 has a single, explicitly typed adapter. Reject unknown shapes.
+// Match the full registered tuple, including simulated versus physical origin.
 func DeviceView(src []c.Peripheral, viewOnly bool) []c.Peripheral {
 	if len(src) > 16 {
 		return nil
 	}
 	var out []c.Peripheral
 	for _, d := range src {
-		if d.Sample != "" && !validSample(d.Sample) || !validRef(d.Ref) || d.Kind != "sensor.temperature" || d.Unit != "°C" || d.Source != "simulated" || slices.ContainsFunc(out, func(x c.Peripheral) bool { return x.Ref == d.Ref }) {
+		if !validRef(d.Ref) || DeviceCapability(d) == "" || slices.ContainsFunc(out, func(x c.Peripheral) bool { return x.Ref == d.Ref }) {
 			return nil
 		}
 		if dStale(d, time.Now()) {

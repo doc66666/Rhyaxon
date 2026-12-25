@@ -25,8 +25,16 @@ type registeredDevice struct {
 	checking chan struct{}
 	info     c.Peripheral
 	provider string
-	probe    *devices.Probe
+	version  uint32
+	probe    managedDevice
 	unmount  func()
+}
+
+type managedDevice interface {
+	c.Provider
+	Reconnect(context.Context) error
+	Disconnect()
+	Revoke()
 }
 
 func (d *deviceRegistry) snapshot() []c.Peripheral {
@@ -58,10 +66,15 @@ func (s *station) registerProbe(ctx context.Context, point string, cmd devices.C
 	if err != nil {
 		return c.Peripheral{}, err
 	}
+	info := c.Peripheral{Sample: "lab07." + point, Kind: "sensor.temperature", Unit: "°C", Source: "simulated", Online: true}
+	return s.mountDevice(id, 1, p, info)
+}
+
+func (s *station) mountDevice(id string, version uint32, p managedDevice, info c.Peripheral) (c.Peripheral, error) {
 	d := &s.peripherals
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	unmount, err := s.catalog.Mount(bridge.ReadGrant{Principal: owner, Provider: id, Capability: "device.read", Version: 1}, p)
+	unmount, err := s.catalog.Mount(bridge.ReadGrant{Principal: s.host.OwnerFor("directory"), Provider: id, Capability: "device.read", Version: version}, p)
 	if err != nil {
 		p.Revoke()
 		return c.Peripheral{}, err
@@ -69,8 +82,8 @@ func (s *station) registerProbe(ctx context.Context, point string, cmd devices.C
 	if d.entries == nil {
 		d.entries = make(map[string]*registeredDevice)
 	}
-	info := c.Peripheral{Sample: "lab07." + point, Ref: rand.Text(), Kind: "sensor.temperature", Unit: "°C", Source: "simulated", Online: true, CheckedAt: time.Now().UnixMilli()}
-	d.entries[info.Ref] = &registeredDevice{info: info, provider: id, probe: p, unmount: unmount}
+	info.Ref, info.CheckedAt = rand.Text(), time.Now().UnixMilli()
+	d.entries[info.Ref] = &registeredDevice{info: info, provider: id, version: version, probe: p, unmount: unmount}
 	return info, nil
 }
 func (d *deviceRegistry) remove(ref string) error {
@@ -146,6 +159,9 @@ func (d *deviceRegistry) acquireRead(ctx context.Context, ref string) (*register
 	}
 }
 func (d *deviceRegistry) release(p *registeredDevice, err error, valid bool) error {
+	return d.releaseAt(p, err, valid, time.Now())
+}
+func (d *deviceRegistry) releaseAt(p *registeredDevice, err error, valid bool, checked time.Time) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.entries[p.info.Ref] != p {
@@ -153,8 +169,8 @@ func (d *deviceRegistry) release(p *registeredDevice, err error, valid bool) err
 	}
 	p.info.Busy = false
 	p.finishCheck()
-	if !errors.Is(err, context.Canceled) {
-		p.info.CheckedAt = time.Now().UnixMilli()
+	if !errors.Is(err, context.Canceled) && !errors.Is(err, c.ErrBusy) {
+		p.info.CheckedAt = checked.UnixMilli()
 		p.info.Online = err == nil
 		if valid && err == nil {
 			p.info.LastValidAt = p.info.CheckedAt
@@ -186,47 +202,82 @@ func (d *deviceRegistry) watch(ctx context.Context) {
 	}
 }
 func (s *station) sampleDevice(ctx context.Context, ref string) (c.Reading, error) {
+	raw, err := s.readPeripheral(ctx, ref, true)
+	var sample c.Reading
+	if err == nil {
+		err = json.Unmarshal(raw, &sample)
+	}
+	return sample, err
+}
+
+func (s *station) readPeripheral(ctx context.Context, ref string, labOnly bool) (json.RawMessage, error) {
+	if labOnly {
+		s.peripherals.mu.Lock()
+		p := s.peripherals.entries[ref]
+		s.peripherals.mu.Unlock()
+		if p == nil || p.version != 1 {
+			return nil, c.ErrDenied
+		}
+	}
 	p, err := s.peripherals.acquireRead(ctx, ref)
 	if err != nil {
-		return c.Reading{}, err
+		return nil, err
 	}
 	args, _ := json.Marshal(c.DeviceQuery{Device: p.provider})
-	res, err := s.localPropose(ctx, localRead{Provider: p.provider, Capability: "device.read", Version: 1, Arguments: args})
-	var sample c.Reading
-	if err == nil && (res.Result == nil || json.Unmarshal(res.Result.Data, &sample) != nil || sample.Device != p.provider || sample.Source != p.info.Source || sample.Unit != p.info.Unit || "lab07."+sample.SampleID != p.info.Sample) {
-		err = c.ErrInvalid
+	res, err := s.localPropose(ctx, localRead{Provider: p.provider, Capability: "device.read", Version: p.version, Arguments: args})
+	checked, valid := time.Now(), false
+	if err == nil {
+		if res.Result == nil {
+			err = c.ErrInvalid
+		} else if p.version == 1 {
+			var sample c.Reading
+			if json.Unmarshal(res.Result.Data, &sample) != nil || sample.Device != p.provider || sample.Source != p.info.Source || sample.Unit != p.info.Unit || "lab07."+sample.SampleID != p.info.Sample {
+				err = c.ErrInvalid
+			}
+			valid = sample.Quality == "valid" && sample.Value != nil
+		} else {
+			var obs c.Observation
+			spec, ok := bridge.SensorFor(p.provider)
+			if !ok || decodeLocal(res.Result.Data, &obs) != nil || !spec.Valid(obs) {
+				err = c.ErrInvalid
+			} else {
+				checked, valid = obs.ObservedAt, obs.Value != nil
+			}
+		}
 	}
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	if err = s.peripherals.release(p, err, sample.Quality == "valid" && sample.Value != nil); err != nil {
-		return c.Reading{}, err
+	if err = s.peripherals.releaseAt(p, err, valid, checked); err != nil {
+		return nil, err
 	}
-	return sample, nil
+	return res.Result.Data, nil
 }
 func (s *station) read(ctx context.Context, q localRead) (c.Proposal, error) {
 	if q.Capability == "device.read" {
 		s.peripherals.mu.Lock()
 		var ref string
+		var version uint32
 		for id, p := range s.peripherals.entries {
 			if p.provider == q.Provider {
 				ref = id
+				version = p.version
 				break
 			}
 		}
 		s.peripherals.mu.Unlock()
 		if ref != "" {
 			var args c.DeviceQuery
-			if q.Version != 1 || decodeLocal(q.Arguments, &args) != nil || args.Device != q.Provider {
+			if q.Version != version || decodeLocal(q.Arguments, &args) != nil || args.Device != q.Provider {
 				return c.Proposal{}, c.ErrInvalid
 			}
-			sample, err := s.sampleDevice(ctx, ref)
+			body, err := s.readPeripheral(ctx, ref, false)
 			if err != nil {
 				return c.Proposal{}, err
 			}
-			body, _ := json.Marshal(sample)
 			return c.Proposal{Result: &c.Result{Data: body}}, nil
 		}
+		return c.Proposal{}, c.ErrDenied
 	}
 	return s.localPropose(ctx, q)
 }

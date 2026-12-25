@@ -57,7 +57,7 @@ func (s *station) agentCapability(ctx context.Context, op string, args json.RawM
 			return "", c.ErrInvalid
 		}
 		if op == "invoke_capability" {
-			return encode(s.sampleDevice(ctx, q.Ref))
+			return encode(s.readPeripheral(ctx, q.Ref, false))
 		}
 		for _, p := range s.peripherals.snapshot() {
 			if p.Ref == q.Ref {

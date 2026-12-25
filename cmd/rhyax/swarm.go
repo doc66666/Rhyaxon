@@ -395,6 +395,13 @@ func lookupKey(a swarmRequest) swarmLookup {
 }
 
 func sampleProof(key, raw string) string {
+	if spec, physical := bridge.SensorFor(key); physical {
+		var obs c.Observation
+		if decodeLocal([]byte(raw), &obs) != nil || !spec.Valid(obs) || obs.Value == nil {
+			return ""
+		}
+		return fmt.Sprintf("%s/%s/%g", key, obs.ObservedAt.Format(time.RFC3339Nano), *obs.Value)
+	}
 	var sample c.Reading
 	if json.Unmarshal([]byte(raw), &sample) != nil || sample.Value == nil || sample.Quality != "valid" || "lab07."+sample.SampleID != key || sample.Source != "simulated" || sample.Unit != "°C" || sample.Revision == 0 || sample.Device == "" {
 		return ""

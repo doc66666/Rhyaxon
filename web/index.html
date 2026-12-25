@@ -276,8 +276,8 @@
           <div id="planHistory"></div>
         </details>
         <details id="labPanel"><summary>本机外设 · 实验 07</summary>
-          <p>教学模拟数据，仅供复核。启用后本机会话与本机工作任务可以按需读取。重启后需重新启用。</p>
-          <div class="row"><select id="probePoint" aria-label="模拟测点"><option value="S3">S3 · 20 秒</option><option value="S5">S5 · 40 秒</option></select><button id="toggleProbe">启用模拟温度探头</button><button id="checkProbe" hidden>重新检测</button><button id="readProbe" hidden>读取一次</button></div>
+          <p>本机任务可读取已启用的测点。S3、S5 是教学模拟数据，重启后需重新启用。真实测点由本机配置载入，不能用于实验补测。</p>
+          <div class="row"><select id="probePoint" aria-label="温度测点"><option value="S3">S3 · 20 秒</option><option value="S5">S5 · 40 秒</option></select><button id="toggleProbe">启用模拟温度探头</button><button id="checkProbe" hidden>重新检测</button><button id="readProbe" hidden>读取一次</button></div>
           <p id="probeInfo"></p><output id="probeValue" aria-live="polite"></output>
           <div class="row"><button id="reviewStart">按 G2 复核实验 07</button><button id="reviewRefresh">刷新报告</button></div>
           <p id="labBasis"></p>
@@ -295,7 +295,7 @@
         </section>
         <details id="profileTools"><summary>能力档案与委托候选</summary>
           <p>仅向所选节点展示本机身份、系统、逻辑处理器数、可用执行槽、已检测工具与能力标签。文件另行授权。</p>
-          <label id="probeOpt" hidden><input type="checkbox" id="includeProbe"> 附带模拟探头 · 档案仅展示状态，文本计划及蜂群可采样并向参与设备与模型传递读数，工程计划不包含外设。</label>
+          <label id="probeOpt" hidden><input type="checkbox" id="includeProbe"> 附带<span id="probeLabel"></span> · 档案仅展示状态，文本计划及蜂群可采样并向参与设备与模型传递读数，工程计划不包含外设。</label>
           <label id="guideOpt" hidden><input type="checkbox" id="includeGuide"> 允许本次文本计划或蜂群检索 <span id="materialName"></span>，摘录可交给模型处理。</label>
           <label><input type="checkbox" id="includeDirect"> 允许已配对的参与设备直接读取本次文本计划的步骤结果，收发双方均需勾选。</label>
           <div class="row"><input id="profileTags" placeholder="标签，如 开发、编译" aria-label="本机能力标签"/><button id="publishProfile">共享档案 15 分钟</button><button id="allowIntro">允许介绍本机</button></div>

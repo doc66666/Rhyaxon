@@ -208,7 +208,7 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		case "probe.check":
 			return true, s.peripherals.check(ctx, a.ID)
 		case "probe.sample":
-			return s.sampleDevice(ctx, a.ID)
+			return s.readPeripheral(ctx, a.ID, false)
 		case "probe.devices":
 			return s.peripherals.snapshot(), nil
 		}

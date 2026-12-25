@@ -22,6 +22,7 @@ var vocabulary = []capabilityTerm{
 	{"time.convert", "世界时钟与时区换算", []string{"时区换算", "时差换算", "时区转换", "世界时间"}},
 	{"version.history", "版本历史", []string{"提交记录", "版本记录", "变更历史"}},
 	{"sensor.temperature", "温度测量", []string{"温度补测", "测温", "温度读数", "温度采集", "测温探头", "模拟测温", "温度数据模拟测试", "模拟温度读数支持", "温度传感器"}},
+	{GPUTemperature, "显卡核心温度", []string{"显卡温度", "gpu温度", "gpu核心温度", "gpu-temperature", GPUCore}},
 	{"warehouse.intake.rules", "入库规程", []string{"仓储验收手册", "入库验收规范", "到货验收标准", "入库规程资料检索", "收货规程", "验收手册", "入仓规则"}},
 	{"quality.incoming", "来料检验", []string{"值班质检", "来料检验与验收判定", "到货质检", "进货检验", "进料检验", "收货质检", "来料质检", "入库质检", "到货质量把关", "验收判定", "iqc"}},
 	{"warehouse.lot", "批次明细", []string{"批次清单", "批次台账", "批次查询"}},
@@ -80,6 +81,9 @@ func CapabilityIDs(r c.Resources) []string {
 	var ids []string
 	add := func(tag string) {
 		if id := CapabilityID(tag); id != "" && !slices.Contains(ids, id) {
+			if id == GPUTemperature && !HasDevice(r.Devices, id) {
+				return
+			}
 			ids = append(ids, id)
 		}
 	}
@@ -97,7 +101,7 @@ func CapabilityIDs(r c.Resources) []string {
 	}
 	for _, d := range r.Devices {
 		if d.Online && !d.Busy && !d.ViewOnly {
-			add(d.Kind)
+			add(DeviceCapability(d))
 		}
 	}
 	slices.Sort(ids)
@@ -113,6 +117,11 @@ func HasCapabilities(r c.Resources, need []string) bool {
 		return true
 	}
 	// Derive from scoped fields, never a claimed ID from a remote peer.
+	for _, tag := range need {
+		if CapabilityID(tag) == GPUTemperature && !HasDevice(r.Devices, GPUTemperature) {
+			return false
+		}
+	}
 	have := append(slices.Clone(r.Tags), CapabilityIDs(r)...)
 	return HasLabels(have, need)
 }

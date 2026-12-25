@@ -309,6 +309,8 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 				t.receipt.Code = "invalid_output"
 			case errors.Is(err, c.ErrOffline):
 				t.receipt.Code = "resource_offline"
+			case errors.Is(err, c.ErrBusy):
+				t.receipt.Code = "resource_busy"
 			case err == nil:
 				t.receipt.Code = "invalid_output"
 			}
