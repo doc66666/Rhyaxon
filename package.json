@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p web --noEmit && esbuild web/src/app.ts --bundle --loader:.svg=text --platform=browser --target=es2022 --minify --outfile=web/dist/app.js",
+    "build:clients": "npm run build && node scripts/build-clients.mjs",
     "dev": "npm run build && go run ./cmd/rhyax",
     "test": "npm run build && go test ./...",
-    "test:ui": "npm run build && node scripts/ui-eval.mjs"
+    "test:ui": "npm run build && node scripts/ui-eval.mjs",
+    "test:clients": "npm run build:clients && node scripts/client-eval.mjs && node scripts/station-eval.mjs --client"
   },
   "devDependencies": {
     "@types/markdown-it": "14.1.2",

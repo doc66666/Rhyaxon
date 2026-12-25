@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#050505" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content" />
     <title>Rhyaxon · 潮生</title>
     <link rel="icon" href="/beacons.svg" />
     <link rel="stylesheet" href="/style.css" />
@@ -158,10 +158,12 @@
           <button data-ui="expand" aria-label="展开全局面板" title="展开全局面板" data-icon="expand"></button>
           <button data-ui="collapse" aria-label="收起全局面板" title="收起全局面板" data-icon="down"></button>
         </div>
+        <div id="handTitle"></div>
         <div id="dockBody"></div>
       </section>
       <section id="studio" aria-label="文件预览" hidden></section>
     </div>
+    <nav id="handNav" aria-label="管理台"></nav>
     <input type="file" multiple id="inspectFiles" hidden>
     <dialog id="bigScreen" aria-label="放大画面"><header><strong></strong><span class="spacer"></span><small>只读</small><button data-ui="exitScreen" data-icon="close" aria-label="关闭预览"></button></header><div></div></dialog>
     <dialog id="panel" aria-labelledby="heading">

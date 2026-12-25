@@ -50,6 +50,39 @@ export function createShell(actions: {
 }) {
   const port = collaboration()
   const shell = el("shell")
+  const handset = matchMedia("(max-width: 650px)")
+  const sections = [
+    ["network", "nodes", "设备"],
+    ["chat", "chat", "对话"],
+    ["tasks", "graph", "任务"],
+    ["inbox", "bell", "通知"],
+    ["more", "more", "更多"],
+  ]
+  const navigation = el("handNav")
+  navigation.innerHTML = sections.map(([id, glyph, name]) =>
+    btn("mobile", id, icon(glyph) + "<span>" + name + "</span>"),
+  ).join("")
+  function syncNavigation() {
+    const page = shell.classList.contains("expanded") ? tab : "chat"
+    const active = sections.some(([id]) => id === page) ? page : "more"
+    for (const button of navigation.querySelectorAll("button")) {
+      if (button.dataset.value === active) button.setAttribute("aria-current", "page")
+      else button.removeAttribute("aria-current")
+    }
+  }
+  function morePanel() {
+    return '<div class="handMenu">' + [
+      ["nav", "", "对话与联系人", "chat"],
+      ["aside", "", "桌面与日程", "clock"],
+      ["tab", "results", "任务成果", "folder"],
+      ["tab", "transfers", "文件传输", "transfer"],
+      ["tab", "memory", "群体记忆", "pool"],
+      ["pair", "", "连接与授权", "lock"],
+      ["settings", "", "本机设置", "settings"],
+    ].map(([action, id, name, glyph]) =>
+      btn(action, id, icon(glyph) + name + line + icon("right")),
+    ).join("") + "</div>"
+  }
   let state: State | undefined
   let scope = "own",
     room: Room = { kind: "local" },
@@ -490,14 +523,14 @@ export function createShell(actions: {
       : "尚未共享能力档案"
     const tools = [...(profile?.tools ?? []), ...(profile?.tags ?? [])].join(" · ")
     return `<div class="netMap">${chooser}<div class="netBody"><div class="networkLines">${hub}<div>${points || btn("pair", "", icon("nodes") + "配对设备", "hub")}</div></div>
-    <div class="profileText"><div class="row"><b>${esc(target)}</b>${line}${btn("profile", target, "设备资源" + icon("right"))}</div><small>${esc(desc)}</small>${tools ? `<small class="toolList" title="${esc(tools)}">${esc(tools)}</small>` : ""}<div class="row">${cur ? btn("nodes", target, "打开对话") : btn("rights", "", "管理授权")}</div></div></div></div>`
+    <div class="profileText"><div class="row"><b>${esc(label(target))}</b>${line}${btn("profile", target, "设备资源" + icon("right"))}</div><small>${esc(desc)}</small>${tools ? `<small class="toolList" title="${esc(tools)}">${esc(tools)}</small>` : ""}<div class="row">${cur ? (desk.canUse(target) ? btn("desk", target, "进入设备") : "") + btn("nodes", target, "查看交接") : btn("rights", "", "管理授权")}</div></div></div></div>`
   }
-  function pending() {
+  function pending(history = false) {
     const items = state?.messages?.filter((m) => m.card) ?? []
     const jobs = state?.tasks?.filter((x) => x.approval) ?? []
     const failed = views().filter((v) => ["paused", "failed", "conflict"].includes(v.flow.phase))
     return (
-      desk.notices(true) + jobs
+      desk.notices(!history) + jobs
         .map((x) => row("approval", x.approval!.id, x.goal, "待确认 · " + x.approval!.tool, "shield"))
         .join("") +
       items.map((x) => row("message", x.id, x.text, "需要回复 · " + when(x.at), "bell")).join("") +
@@ -575,12 +608,16 @@ export function createShell(actions: {
   }
   function dock() {
     const waiting = pending()
-    if (!dockTouched) shell.classList.toggle("collapsed", !views().length)
+    if (!dockTouched) shell.classList.toggle("collapsed", handset.matches || !views().length)
     const folded = shell.classList.contains("collapsed")
     const fold = el("dock").querySelector<HTMLButtonElement>('[data-ui="collapse"]')!
     fold.ariaExpanded = String(!folded)
     fold.title = fold.ariaLabel = folded ? "打开全局面板" : "收起全局面板"
     el("alerts").classList.toggle("unread", !!waiting)
+    navigation.querySelector('[data-value="inbox"]')!.classList.toggle("unread", !!waiting)
+    syncNavigation()
+    const heading = sections.find(([id]) => id === tab)?.[2] ?? tabs.find(([id]) => id === tab)?.[2]
+    el("handTitle").textContent = heading || ""
     patch(
       "dockTabs",
       tabs
@@ -609,16 +646,18 @@ export function createShell(actions: {
         )
         .join(""),
     )
-    if (shell.classList.contains("collapsed")) return
+    if (folded) return
     const html =
-      tab === "tasks"
+      tab === "more"
+        ? morePanel()
+        : tab === "tasks"
         ? taskPanel()
         : tab === "network"
           ? network()
           : tab === "memory"
             ? memory()
             : tab === "inbox"
-              ? `<div class="sheet">${waiting || empty("暂无待处理事项", "check")}</div>`
+              ? `<div class="sheet">${(handset.matches ? pending(true) : waiting) || empty(handset.matches ? "暂无通知" : "暂无待处理事项", "check")}</div>`
               : tab === "results"
                 ? desk.notices(false)+results()
                 : transfers()
@@ -639,10 +678,22 @@ export function createShell(actions: {
     dockTouched = true
     tab = id
     shell.classList.remove("collapsed")
-    if (innerHeight <= 550) shell.classList.add("expanded")
+    if (handset.matches || innerHeight <= 550) shell.classList.add("expanded")
     dismiss()
     dock()
   }
+  function returnToChat() {
+    shell.classList.remove("expanded")
+    if (handset.matches) shell.classList.add("collapsed")
+    syncNavigation()
+  }
+  handset.addEventListener("change", () => {
+    if (tab === "more") tab = "tasks"
+    dismiss()
+    returnToChat()
+    dockTouched = false
+    dock()
+  })
   function dismiss() {
     shell.removeAttribute("data-drawer")
     el("veil").hidden = true
@@ -653,7 +704,7 @@ export function createShell(actions: {
     room = next
     second = ""
     if (next.kind !== "local") scope = own(available(next.peer)!) ? "own" : "people"
-    shell.classList.remove("expanded")
+    returnToChat()
     dismiss()
     render()
     if (next.kind === "local") el("thread").scrollTop = el("thread").scrollHeight
@@ -693,7 +744,7 @@ export function createShell(actions: {
     const f = await receivedFile(blob, g.share.artifact.sha256.slice(0, 10))
     if (save) saveFile(f)
     else {
-      shell.classList.remove("expanded")
+      returnToChat()
       await studio.open(f, room.kind !== "nodes")
     }
   }
@@ -701,6 +752,16 @@ export function createShell(actions: {
   async function act(op: string, id: string) {
     if(op.startsWith("desk")||op==="unquote")return desk.act(op,id)
     switch (op) {
+      case "mobile":
+        dismiss()
+        if (id === "chat") {
+          if (studio.visible && !studio.close()) return
+          returnToChat()
+          dock()
+        } else {
+          chooseTab(id)
+        }
+        return
       case "aside":
       case "nav":
         if (op === "aside" && !matchMedia("(max-width: 1000px)").matches) {
@@ -851,7 +912,7 @@ export function createShell(actions: {
         el("inspectFiles").click()
         return
       case "output": {
-        shell.classList.remove("expanded")
+        returnToChat()
         const item = state?.deliveries?.find((f) => f.id === id)
         if (!item) return
         const r = await fetch("/api/outputs/" + encodeURIComponent(id))
@@ -938,7 +999,7 @@ export function createShell(actions: {
     const f = picker.files?.[0]
     picker.value = ""
     if (f) {
-      shell.classList.remove("expanded")
+      returnToChat()
       void studio.open(f).catch(actions.notify)
     }
   }
@@ -960,7 +1021,7 @@ export function createShell(actions: {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
       dismiss()
-      shell.classList.remove("expanded")
+      returnToChat()
     }
   })
   window.addEventListener("pagehide", () => {
@@ -983,7 +1044,7 @@ export function createShell(actions: {
       state = next
       render()
     },
-    local: () => room.kind === "local" && !studio.visible && !document.querySelector("dialog[open]"),
+    local: () => room.kind === "local" && !shell.classList.contains("expanded") && !shell.dataset.drawer && !studio.visible && !document.querySelector("dialog[open]"),
     special: desk.special,
     goHome: () => select({ kind: "local" }),
   }

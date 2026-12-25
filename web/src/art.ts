@@ -12,6 +12,8 @@ const strokes: Record<string, string> = {
   plus: "M5 12h14M12 5v14",
   transfer: "M7 3v16m-4-4 4 4 4-4m6 6V5m-4 4 4-4 4 4",
   bookmark:"M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4z",
+  chat: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8M8 13h5",
+  more: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   menu: "M3 5h18M3 12h18M3 19h18",
   side: "M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1M15 4v16",
   bell: "M4 17h16c-1.3-2-2-3.4-2-8a6 6 0 1 0-12 0c0 4.6-.7 6-2 8ZM10 20q2 2.6 4 0",

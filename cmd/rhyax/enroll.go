@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	clientassets "github.com/doc66666/Rhyaxon"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
@@ -56,9 +57,13 @@ func (b *stationBoot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer b.mu.Unlock()
 	if r.Method == "GET" {
+		if r.URL.Path == "/api/console/status" {
+			respond(w, consoleStatus{Setup: true}, nil)
+			return
+		}
 		file := map[string]string{"/": "web/enroll.html", "/enroll.js": "web/enroll.js", "/station.css": "web/station.css", "/beacons.svg": "assets/beacons.svg"}[r.URL.Path]
 		if file != "" {
-			http.ServeFile(w, r, file)
+			http.ServeFileFS(w, r, clientassets.Files, file)
 			return
 		}
 	}

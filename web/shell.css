@@ -1689,3 +1689,88 @@ body:not(.reading) #input {
     animation: none;
   }
 }
+
+/* A phone has one reading surface. Keep the conversation mounted while
+   switching to a full-height device, task or notification view. */
+#handNav, #handTitle { display: none; }
+@media (max-width: 650px) {
+  body {
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    padding-top: env(safe-area-inset-top);
+  }
+  #shell, #shell.collapsed, #shell:not(.expanded):not(.collapsed) {
+    grid-template-rows: minmax(0,1fr) 0;
+  }
+  #shell:not(.expanded) #dock, #dock .dockHead,
+  body:has(#shell.expanded) #roomHead, body > header #alerts { display: none; }
+  #shell.expanded #dock { background: var(--ink); border: 0; }
+  #handTitle {
+    display: block;
+    padding: 12px 18px 14px;
+    font-size: 21px;
+    font-weight: 550;
+    letter-spacing: .02em;
+    color: var(--bright);
+    border-bottom: 1px solid var(--fine);
+  }
+  #handNav {
+    display: grid;
+    grid-template-columns: repeat(5,minmax(0,1fr));
+    flex: none;
+    padding: 0 5px env(safe-area-inset-bottom);
+    background: #0d0e10;
+    border-top: 1px solid var(--edge);
+  }
+  #handNav button {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 60px;
+    font-size: 11px;
+    line-height: 1.25;
+    background: none;
+    color: #93989f;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #handNav button:active { color: white; }
+  #handNav .glyph { width: 20px; height: 20px; }
+  #handNav button[aria-current] { color: #f2f4f7; }
+  #handNav button[aria-current]::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    width: 26px;
+    border-top: 1px solid var(--signal);
+  }
+  #handNav .unread::after { top: 9px; right: calc(50% - 15px); }
+  .handMenu { padding: 0 18px; }
+  #shell .handMenu button {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--fine);
+    border-radius: 0;
+    gap: 14px;
+    font-size: 15px;
+    color: var(--bright);
+  }
+  .handMenu .glyph { color: var(--muted); }
+  .handMenu .glyph:last-child { color: var(--quiet); }
+  #shell .deskNotice, .netMap .segments button, #shell .taskRail button { min-height: 44px; }
+  #shell .taskRail { max-height: 55px; }
+  .netBody { grid-template-rows: minmax(160px,1fr) auto; }
+  #shell .profileText { padding: 14px 17px; gap: 8px; }
+  #shell .profileText b { overflow-wrap: anywhere; }
+  #shell .profileText button { min-height: 40px; }
+  .netMap .segments button { padding: 6px 8px; font-size: 12px; }
+}
+@media (max-width: 650px) and (max-height: 550px) {
+  #handNav button { height: 44px; }
+  #handNav .glyph { width: 17px; height: 17px; }
+  #handTitle { padding: 4px 14px; font-size: 16px; }
+}
