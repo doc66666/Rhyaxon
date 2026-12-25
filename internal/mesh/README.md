@@ -194,9 +194,7 @@ go test -count=1 -timeout=0 -run '^TestMeshWallClockSoak$' ./internal/mesh
 - 两个独立身份目录的真实回环节点配对后，先提交一个请求并**故意丢弃首次回复**（`Attempts=1`，`ReplyFault=dropFirstReply(kindSend)`）；随后只按原 `operationId` `Query`，持续核对 executor `writes/receipts` 保持 `1/1`，不重复执行。
 - 整个运行期间保持一条独立认证 mux 会话；每 10 分钟在持久会话上发一次 control 心跳，并用 `Node.Query` 建立**新的真实 TLS 握手**（同时触发到期前 6 小时窗口的证书续期观察）。记录每次探测的证书序列号、`NotBefore/NotAfter`、`certRotations`、双方固定身份公钥指纹、`TrustedPeers`、持久会话是否存活、心跳/查询耗时、操作号、原始回执与计数。
 - 报告每个探测周期原子写入 JSON（`state: running|passed|failed`、`probes[]`、`initialCertA/B`、`finalCertA/B`、`renewalObserved`、`identityUnchanged`、`peersUnchanged`、`persistentSessionKept`、`writes/receipts` 等）。计划时长 ≥25h 时，只有结束时双方 `certRotations` 都真实增长、身份/信任关系未变、持久会话未断且计数仍为 `1/1` 才标记 `passed`；短时长仅用于烟测，不宣称长稳。
-- **第一次真实运行（被运行器中断，不计通过）**：`2026-12-23 19:16:06 +08:00` 启动的进程在 `23:16:06` 完成第 24 号探测（累计 25 个周期、约 4h）后被 DSH 后台 job runner 清理；报告 `.local/soak-real-20261223/report.json` 停留在 `state=running`，期间心跳/查询 25/25、`writes/receipts=1/1`、固定身份/信任未变、持久会话存活，证书尚未到 18h 续期窗口所以 `certRotations=1/1`。这是运行器生命周期中断，不是长稳失败或成功证据；脚本本身没有写 `passed`。
-- **第二次运行（1h 后被 console Ctrl+C 中断，不计通过）**：`2026-12-24 12:31:46 +08:00` 以 `CREATE_BREAKAWAY_FROM_JOB` 启动 `25h10m`，在 `13:31:46` 完成 7 个探测周期后被 console Ctrl+C 终止（日志 `^CEXIT:-1073741510`；只经过 1h，尚未到 18h 续期窗口）；报告 `.local/soak-real-20261224/report.json` 停留在 `state=running`，期间计数 `1/1`、身份/信任/持久会话正常。该段同样只作中断前片段，不写 `passed`。
-- **当前真实运行（第三次，无 console + 忽略 Ctrl+C）**：`2026-12-24 22:34:39 +08:00` 以 `CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP` 启动，并在启动器/子进程忽略 Ctrl+C/Ctrl+Break；PID `29888`，计划 `25h10m`（每 10 分钟探测），预计完成 `2026-12-25 23:44:39 +08:00`。报告写在 `.local/soak-real-20261224c/report.json`（被忽略的本地运行目录，不提交）。启动后首个探测通过：`state=running`、`writes/receipts=1/1`、`certRotations=1/1`、初始证书 A/B `NotAfter=2026-12-25T14:34:39Z`。**当前未到完成时间，不得宣称 #13 已通过或关闭**；需待报告 `state=passed` 后由 P4 核对宿主记录。该压测是同进程两身份回环的真实墙钟 TLS，不等同物理双机或宿主运行记录。在 Windows 上不要用受 4h 上限的后台 job 或共享 console 启动长跑；`go test` 命令应在持久服务/无 console 独立会话中运行，并保留报告。
+- **本环境无法完成连续 25h 墙钟长稳运行**：此前本机启动的实跑均被外部中断，报告停留在 `state=running`、未写 `passed`，不计作通过证据。角色 2 不再在本机继续启动长跑；上述入口保留给具备持续运行条件的正式长稳环境使用。只有报告 `state=passed`（真实续期、身份/信任、持久会话与 `writes/receipts=1/1` 均满足）后，才能提请 P4 对照宿主记录；当前 #13 保持打开，不宣称真实 25h 已通过。该入口是同进程两身份回环的真实墙钟 TLS，不等同物理双机或宿主运行记录。
 
 ## 公共接口接线点（交给角色 4）
 
@@ -250,7 +248,7 @@ go test -count=1 ./internal/contracts/... ./internal/bridge/...
 - 每次 v1 RPC 仍新建一次 TLS 连接；多路复用走独立持久 `Session`。本切片的 mux 层未做应用层定时重传（TLS/TCP 保序可靠，断线走新会话 + `nextOffset` 续传），没有拥塞窗口/BBR、跨进程 outbox、流持久化或宿主 UI；没有接入真实物理网络/Android/媒体采集。
 - 发现仅实现可选的局域网签名组播首片：没有 mDNS 兼容、可信设备介绍、多接口/多播路径选择、跨网会合/灯塔/中继；地址过期后不主动清除旧缓存，由宿主重新配对或后续发现更新处理。撤销是本机墓碑，不跨设备传播。
 - 生命周期事件是进程内 best-effort 通知（满缓冲丢弃）；P4 已在 `character4` 的 `f2f6604` 中接入 `Subscribe/Snapshot/Reserve/CloseIfIdle` 到宿主目录与连接池（后续以宿主测试为准）。未执行真实双机换址/断流/撤权重启和真实 25h 长稳；上述仅为回环模拟与回环多进程证据。
-- 真实墙钟长稳由可选 `TestMeshWallClockSoak` 采集；已启动的 25h10m 运行在完成前不构成证据。它使用真实 TLS/TCP 回环与真实时钟，但仍是单进程内两身份节点，不是物理双机或 P4 宿主运行记录。
+- 真实墙钟长稳由可选 `TestMeshWallClockSoak` 采集；本环境无法完成连续 25h 实跑，未得到 `passed`，不构成 #13 证据；入口保留给具备持续运行条件的正式长稳环境。它使用真实 TLS/TCP 回环与真实时钟，但仍是单进程内两身份节点，不是物理双机或 P4 宿主运行记录。
 - TLS 只使用 TLS 1.3 + Ed25519 临时证书；没有 OCSP/CRL/PKI。证书续期不等于信任撤销/轮换：后者属于后续角色 4 权限版本与角色 2 的邀请撤销流程。续期依赖节点时钟；严重时钟异常会按证书有效期拒绝并表现为离线，需要校时后由下一次握手恢复。
 - 回环地址之外的暴露、NAT 可达性、防火墙、真实网络延迟和丢包未实测。
 - `mesh.peers` 的在线探测是读取时短期探测，不是持续心跳；高延迟下可能短暂显示离线。
