@@ -49,6 +49,9 @@ func AssessProject(command, out string, code int, err error) ProjectCheck {
 		}
 	}
 	if code == 0 {
+		if result, ok := nativeTestReport(command, out); ok {
+			return result
+		}
 		if !isTest {
 			return ProjectCheck{Passed: true, Brief: shortLog(out, 1000)}
 		}

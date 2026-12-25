@@ -63,6 +63,7 @@ func imageEstimate(src string) int {
 func messageEstimate(msgs []wireMessage) int {
 	n := 0
 	for _, m := range msgs {
+		n += estimatedText(string(m.additionalTools))
 		n += m.reasoningTokens + 6 + estimatedText(m.Content) + estimatedText(m.Reasoning) + estimatedText(m.ToolID)
 		for _, call := range m.Calls {
 			n += 10 + estimatedText(call.ID) + estimatedText(call.Function.Name) + estimatedText(call.Function.Arguments)

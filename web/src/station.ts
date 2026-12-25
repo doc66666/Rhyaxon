@@ -79,7 +79,7 @@ type Share = {
 export type DeskNotice = { source: string; id: string; timer: string; title: string; at: number; read?: boolean; failed?: boolean }
 type GPUDevice = { uuid:string; index:number; name:string; total:number; free:number; busy:number }
 type VectorStatus = { enabled:boolean; gpu:boolean; supported:boolean; selected?:string; installing?:boolean; free?:number; batch?:number; device?:string; providers:number; indexed:number; pending:number; total:number; info?:string }
-type DeskIndex = { vectors?:VectorStatus; node: string; peers: { node: string; name?: string; online: boolean; allowed: boolean; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
+type DeskIndex = { experience?:string[]; vectors?:VectorStatus; node: string; peers: { node: string; name?: string; online: boolean; allowed: boolean; routes?:boolean; hints?:string[]; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
 type Plan = {
   home?: string
   former?: string
@@ -931,10 +931,14 @@ let leaderOffers: typeof offers = [], offerOwner = "", nextOfferCheck = 0
 function deskSettings(){
   const d = device.desk
   el("deskSettings").hidden = !device.managed || !d
+  el("routeSettings").hidden = !device.managed || !d
   el("vectorSettings").hidden = !device.managed || !d?.vectors
   el("execScope").hidden = !device.enabled
   if(!d || !device.managed) return
   const list = d.peers ?? []
+  el("routeSummary").textContent = d.experience?.join("、") || "本机还没有可分享的经验"
+  ;(el("clearRoutes") as HTMLButtonElement).disabled = !d.experience?.length
+  replace("routePermissions",list.map(p=>`<div class="row"><span>${esc(deskName(p.node))} · ${esc(p.routes ? p.hints?.join("、") || "本端已开启，暂无可用经验" : "未共享")}</span><button data-route-peer="${esc(p.node)}" data-enable="${!p.routes}">${p.routes ? "撤回共享" : "开启共享"}</button></div>`).join("") || "<p>先添加自己的设备</p>")
   const v = d.vectors
   if(v) {
     const summary = v.providers ? `${v.indexed && !v.pending ? "语义检索" : "基础检索"} · ${v.providers} 台 GPU 可用` : "基础检索"
@@ -995,9 +999,10 @@ export function stagePlan(goal:string,mode:string){
 const projectMode = () => (el("planProject") as HTMLInputElement).checked
 const autoProject = () => projectMode() && (el("projectPool") as HTMLInputElement).checked
 function projectEligible(peer: string, grant: Share) {
-  return !!grant.profile?.tools?.includes("node") && (grant.profile?.subject === device.resources.subject || peers.some(p => p.node === peer && p.subject === device.resources.subject))
+  return !!grant.profile?.tools?.some(x=>["python","node","go"].includes(x)) && (grant.profile?.subject === device.resources.subject || peers.some(p => p.node === peer && p.subject === device.resources.subject))
 }
 const swarmMode = () => (el("planSwarm") as HTMLInputElement).checked
+const autoSwarm = () => swarmMode() && (el("swarmFind") as HTMLInputElement).checked
 const autoText = () => !swarmMode() && !projectMode() && (el("findByGoal") as HTMLInputElement).checked
 function chosenPeers() {
   return Array.from(
@@ -1041,6 +1046,7 @@ function drawPlans() {
   if (!device.enabled) return
   const swarm = swarmMode()
   el("swarmEntryRow").hidden = !swarm
+  el("swarmFindOption").hidden = !swarm
   el("projectHint").hidden = !projectMode()
   el("poolOption").hidden = !projectMode()
   const remote = !!device.desk?.choice.node && device.desk.choice.node !== device.node
@@ -1058,7 +1064,9 @@ function drawPlans() {
       : "如需离线接管，请先与自己的另一台设备互相开启工作台。"
   el("findOption").hidden = swarm || projectMode()
   el("planChoices").hidden = autoText()
-  el("planHint").textContent = swarm
+  el("planHint").textContent = autoSwarm()
+    ? "首台设备可以独立完成。需要协作时，按能力查找本人已配对且单独授权蜂群的设备。"
+    : swarm
     ? "请勾选同一用户下彼此配对、已单独授权的设备。首位设备按需咨询、委托或交接。仅支持文本、获准资料和模拟测点。"
     : autoText()
     ? "直接写目标。先按能力查找，再核验同一用户下已配对设备的授权。邻居只收到查询标识。"
@@ -1394,6 +1402,17 @@ export function setupStation() {
     try{await call(v.gpu?"embedding.stop":"embedding.start",v.gpu?{}:{id:sel("gpuDevice").value});refreshStation()}
     catch(err){note(String(err))}
   }
+  el("clearRoutes").onclick=async()=>{
+    if(!confirm("清除本机积累的能力发现经验？其他设备在同步后会移除这些提示。"))return
+    try{await call("routes.clear");refreshStation();note("已清除本机经验")}catch(err){note(String(err))}
+  }
+  el("routePermissions").onclick=async e=>{
+    const b=(e.target as Element).closest<HTMLButtonElement>("[data-route-peer]")
+    if(!b)return
+    const enable=b.dataset.enable==="true",peer=b.dataset.routePeer
+    if(enable&&!confirm("与这台自有设备共享最近七天找到的能力名称和时间？双方开启后生效。"))return
+    try{await call(enable?"routes.allow":"routes.revoke",{peer});refreshStation();note(enable?"本端已开启，请确认对端也已开启":"已撤回共享")}catch(err){note(String(err))}
+  }
   el("vectorPermissions").onclick=async e=>{
     const b=(e.target as Element).closest<HTMLButtonElement>("[data-vector-peer]")
     if(!b)return
@@ -1573,6 +1592,7 @@ export function setupStation() {
   })
   el("planChoices").addEventListener("change", syncSwarmEntry)
   el("findByGoal").addEventListener("change", drawPlans)
+  el("swarmFind").addEventListener("change", drawPlans)
   el("projectPool").addEventListener("change", () => {
     replace("planChoices", "")
     drawPlans()
@@ -1582,6 +1602,7 @@ export function setupStation() {
       if ((el(id) as HTMLInputElement).checked) (el(other) as HTMLInputElement).checked = false
       ;(el("projectPool") as HTMLInputElement).checked = false
       ;(el("findByGoal") as HTMLInputElement).checked = false
+      ;(el("swarmFind") as HTMLInputElement).checked = false
       replace("planChoices", "")
       drawPlans()
     })
@@ -1592,7 +1613,7 @@ export function setupStation() {
     if (
       !peer ||
       !confirm(
-        `允许 ${peer} 在 15 分钟内发起一次工程计划？\n将替换待用的计划授权，已接单的档案仍可使用。分享本机档案，接收源码并在沙箱中运行 Node.js。本机模型可读取本项目需求与依赖。产出交回对方，已配对的下游设备可按需直取。最多 16 项分工、补充或返工，可能产生模型费用。\n${describe({ ...device.resources, devices:undefined,tags })}`,
+        `允许 ${peer} 在 15 分钟内发起一次工程计划？\n将替换待用的计划授权，已接单的档案仍可使用。分享本机档案，接收源码并在沙箱中运行已授权的 Python、Go 或 Node.js。本机模型可读取本项目需求与依赖。产出交回对方，已配对的下游设备可按需直取。最多 16 项分工、补充或返工，可能产生模型费用。\n${describe({ ...device.resources, devices:undefined,tags })}`,
       )
     )
       return
@@ -1605,7 +1626,7 @@ export function setupStation() {
     const byGoal = autoText()
     const checked = byGoal ? [] : chosenPeers()
     const goal = box("planGoal").value.trim()
-    const discover = autoProject() || byGoal
+    const discover = autoProject() || byGoal || autoSwarm()
     if (autoProject() && !checked.length) throw Error("当前没有可用的本用户工程授权")
     if (discover && checked.length > 16) throw Error("超过单次计划的 16 台设备范围，请手动勾选")
     if (!goal) throw Error("请填写计划目标")
@@ -1616,10 +1637,13 @@ export function setupStation() {
     const swarm = swarmMode()
     const entry = swarm ? sel("swarmEntry").value : undefined
     if (swarm && (!entry || !checked.includes(entry))) throw Error("请选择首位接单设备")
+    if (autoSwarm() && checked.length !== 1) throw Error("按需查找时只需勾选首台设备")
     if (
       !confirm(
         (byGoal
           ? "允许司南从目标提取能力，向同一用户的邻居查询并向匹配的已授权设备派发任务？本机及参与设备的模型可能处理任务内容和相关结果，可能产生费用。"
+          : autoSwarm()
+          ? "允许首台设备按需查找本人已配对、已授权蜂群协作的设备？邻居只收到能力标识。参与设备及其模型可接收相关任务和结果，可能产生费用。\n首台设备　"
           : swarm
           ? `交给 ${entry} 先处理？以下设备可按需咨询、委托和交接。相关任务内容、结果和授权资源摘要可传给参与设备及其模型。发起端保留回执，可能产生模型费用。\n`
           : project
@@ -1780,7 +1804,7 @@ export const stationView = () => ({
   capture: capture?.stream,
 })
 export function showStation(
-  section: "tasks" | "lab" | "devices" | "pair" | "files" | "profile" | "plans",
+  section: "tasks" | "lab" | "devices" | "pair" | "files" | "profile" | "plans" | "routes",
   peer = "",
 ) {
   if (!dlg().open) dlg().showModal()
@@ -1790,6 +1814,7 @@ export function showStation(
   const target = {
     tasks: "taskBoard",
     devices: "deviceBoard",
+    routes: "routeSettings",
     profile: "profileTools",
     lab: "labPanel",
     plans: "planBoard",

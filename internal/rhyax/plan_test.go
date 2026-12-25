@@ -65,6 +65,47 @@ func runPlanLane(t *testing.T, l *PlanLane, role, body string) PlanReply {
 	return PlanReply{}
 }
 
+func TestPlanDeliveryCurrentEvidence(t *testing.T) {
+	m, err := NewChatModel("https://api.openai.com/v1", "gpt-6.2-sol", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []planWire
+	m.client.Transport = countFixture(func(req *http.Request) (*http.Response, error) {
+		var p planWire
+		if err := json.NewDecoder(req.Body).Decode(&p); err != nil {
+			return nil, err
+		}
+		sent = append(sent, p)
+		return syntheticPlanResponse("old-draft"), nil
+	})
+	e, err := New("", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	lane := e.NewPlanLane()
+	defer lane.Close()
+	runPlanLane(t, lane, "navigator", `{"stage":"navigator","devices":["old-roster"]}`)
+	for _, value := range []string{"earlier", "latest"} {
+		body := `{"goal":"original","changes":["updated"],"results":{"A":"` + value + `"}}`
+		ch, err := lane.StartDelivery(t.Context(), "fixed local policy", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := <-ch; r.Err != nil {
+			t.Fatal(r.Err)
+		}
+		items := sent[len(sent)-1].Input
+		if len(items) != 2 || items[1].Content != body {
+			t.Fatal("stale planning or review input", items)
+		}
+	}
+	if len(sent) != 3 || len(lane.session.Axons) != 1 || len(e.pool.Runs(lane.session.ID)) != 3 {
+		t.Fatal("delivery must use the same coordinator without another verification pass")
+	}
+}
+
 func TestPlanWireContinuity(t *testing.T) {
 	for _, tc := range []struct{ base, model string }{
 		{"https://api.openai.com/v1", "gpt-6.2-sol"},

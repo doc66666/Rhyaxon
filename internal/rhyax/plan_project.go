@@ -19,6 +19,7 @@ import (
 type ProjectFiles = workspace.ProjectFiles
 
 type ProjectTurn struct {
+	Tool     string
 	ReadTask func(context.Context) (string, error)
 	goal     string
 	Own      ProjectFiles
@@ -59,8 +60,11 @@ type cachedProjectCheck struct {
 // nondeterministic, so it always runs. Coordinator verification is separate.
 func (p *ProjectTurn) run(ctx context.Context, all ProjectFiles, cmd string) (string, error) {
 	args := strings.Fields(cmd)
-	check := len(args) >= 2 && args[0] == "node" && (args[1] == "--test" || args[1] == "--check")
-	if check && len(args) == 3 {
+	if len(args) < 2 || p.Tool != "" && args[0] != p.Tool && !(p.Tool == "python" && args[0] == "python3") {
+		return "", errors.New("命令与本次工程工具授权不符")
+	}
+	check := (args[0] == "node" && (args[1] == "--test" || args[1] == "--check")) || args[0] == "go" && args[1] == "test" || strings.HasPrefix(cmd, "python -m unittest")
+	if check && args[0] == "node" && len(args) == 3 {
 		args[2] = strings.TrimPrefix(args[2], "./")
 	}
 	command := strings.Join(args, " ")
@@ -99,7 +103,7 @@ func (p *ProjectTurn) run(ctx context.Context, all ProjectFiles, cmd string) (st
 		p.checks[command] = cachedProjectCheck{reply: reply, failed: !report.Passed}
 		if report.Kind == "child" || report.Kind == "timeout" {
 			p.repairHint = clip(report.Brief, 180)
-		} else if report.Passed && command == "node --test" {
+		} else if report.Passed && command == workspace.ProjectTest(args[0]) {
 			p.repairHint = ""
 		}
 	}
@@ -178,7 +182,7 @@ func (p *ProjectTurn) invoke(ctx context.Context, call functionCall) (string, er
 			}
 			text = body[:first] + text + body[first+len(a.Old):]
 		}
-		if strings.TrimSpace(text) == "" {
+		if strings.TrimSpace(text) == "" && name != "__init__.py" && !strings.HasSuffix(name, "/__init__.py") {
 			return "", errors.New("需要完整文件内容")
 		}
 		if p.Own[name] == text {
@@ -216,7 +220,7 @@ func projectTools() []any {
 		{"write_file", "创建或替换自己负责的完整文件，text 为全文。不能改动上游。", []string{"path", "text"}},
 		{"edit_file", "局部修订自己的文件，将唯一匹配的 old 片段替换为 text，无需重写全文。", []string{"path", "old", "text"}},
 		{"remove_file", "移除本步骤生成的临时文件，不影响上游或本机其他目录。", []string{"path"}},
-		{"run_command", "在隔离的工程副本中运行 node --test，node --test 文件名，node --check 文件名 或 node 文件名。", []string{"command"}},
+		{"run_command", "在隔离副本运行本工程的命令。支持 node --test、node --check 文件、node 文件、python -m unittest discover、python 文件、go test ./... 或 go run .。", []string{"command"}},
 	} {
 		props := map[string]any{}
 		for _, key := range spec.keys {

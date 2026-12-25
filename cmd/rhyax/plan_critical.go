@@ -97,21 +97,22 @@ func prioritize(ready []int, steps []c.PlanStep, levels map[string]int) {
 // Same node does not imply same model conversation. File hints are matched
 // against current ancestors only and are never proof of authorization.
 type projectDevice struct {
-	DisplayName string   `json:"displayName,omitempty"`
-	Role        string   `json:"role,omitempty"`
-	Description string   `json:"description,omitempty"`
-	Node        string   `json:"node"`
-	Subject     string   `json:"subject,omitempty"`
-	OS          string   `json:"os"`
-	Arch        string   `json:"arch"`
-	CPU         int      `json:"cpu"`
-	Slots       int      `json:"slots"`
-	Tools       []string `json:"tools"`
-	Tags        []string `json:"tags"`
-	Eligible    bool     `json:"eligible,omitempty"`
-	Occupied    bool     `json:"occupied,omitempty"`
-	Warm        []string `json:"warmSteps,omitempty"`
-	Local       int      `json:"localBytes,omitempty"`
+	DisplayName   string   `json:"displayName,omitempty"`
+	Role          string   `json:"role,omitempty"`
+	Description   string   `json:"description,omitempty"`
+	Node          string   `json:"node"`
+	Subject       string   `json:"subject,omitempty"`
+	OS            string   `json:"os"`
+	Arch          string   `json:"arch"`
+	CPU           int      `json:"cpu"`
+	Slots         int      `json:"slots"`
+	Tools         []string `json:"tools"`
+	Tags          []string `json:"tags"`
+	CapabilityIDs []string `json:"capabilityIds,omitempty"`
+	Eligible      bool     `json:"eligible,omitempty"`
+	Occupied      bool     `json:"occupied,omitempty"`
+	Warm          []string `json:"warmSteps,omitempty"`
+	Local         int      `json:"localBytes,omitempty"`
 }
 
 func (v *voyage) projectDevices(roster []deviceStatus, step string) ([]projectDevice, int) {
@@ -134,7 +135,10 @@ func (v *voyage) projectDevices(roster []deviceStatus, step string) ([]projectDe
 	}
 	out := make([]projectDevice, 0, len(roster))
 	for _, d := range roster {
-		p := projectDevice{DisplayName: d.DisplayName, Role: d.Role, Description: d.Description, Node: d.Node, Subject: d.Subject, OS: d.OS, Arch: d.Arch, CPU: d.CPU, Slots: d.Slots, Tools: d.Tools, Tags: d.Tags, Eligible: d.Eligible, Occupied: d.Occupied}
+		p := projectDevice{DisplayName: d.DisplayName, Role: d.Role, Description: d.Description, Node: d.Node, Subject: d.Subject, OS: d.OS, Arch: d.Arch, CPU: d.CPU, Slots: d.Slots, Tools: d.Tools, Tags: planningTags(d.Tags), Eligible: d.Eligible, Occupied: d.Occupied}
+		if len(d.MCP) > 0 {
+			p.CapabilityIDs = bridge.CapabilityIDs(d.Resources)
+		}
 		if r := d.reuse; r != nil && len(r.Files) <= 96 && len(r.Steps) <= planStepLimit {
 			for _, st := range v.view.Steps {
 				if (step == "" || step == st.ID) && slices.Contains(r.Steps, st.ID) {

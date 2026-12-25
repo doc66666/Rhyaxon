@@ -25,7 +25,7 @@ func (h *Host) WithdrawDevice(grant, ref string) error {
 	p.Devices = slices.Delete(slices.Clone(p.Devices), pos, pos+1)
 	v.Profile = &p
 	for _, t := range v.turns {
-		if t.device == ref {
+		if t.device == ref || t.usedDevices[ref] {
 			t.cancel()
 			// Keep the operation identity so replay cannot rebind to another
 			// sensor. A late callback sees a terminal receipt and is discarded.

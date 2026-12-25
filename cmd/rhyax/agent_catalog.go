@@ -41,7 +41,8 @@ func (s *station) agentCapability(ctx context.Context, op string, args json.RawM
 				names = append(names, cap.Name)
 			}
 		}
-		return encode(map[string]any{"capabilities": names, "devices": s.peripherals.snapshot(), "skills": []string{"lab07-review"}}, nil)
+		skills := s.skillSnapshot()
+		return encode(map[string]any{"capabilities": names, "devices": s.peripherals.snapshot(), "skills": append([]string{"lab07-review"}, skills.names()...), "localSkills": skills.catalog(nil, "")}, nil)
 	case "list_peers":
 		if decodeLocal(args, &struct{}{}) != nil {
 			return "", c.ErrInvalid
@@ -64,29 +65,45 @@ func (s *station) agentCapability(ctx context.Context, op string, args json.RawM
 			}
 		}
 		return "", c.ErrDenied
+	case "search_experience":
+		var q struct{ Text string }
+		if decodeLocal(args, &q) != nil {
+			return "", c.ErrInvalid
+		}
+		return encode(s.searchExperience(ctx, q.Text))
 	case "search_guides":
 		var q struct{ Text string }
 		if decodeLocal(args, &q) != nil || strings.TrimSpace(q.Text) == "" {
 			return "", c.ErrInvalid
 		}
-		if s.guides == nil {
-			return "", c.ErrDisabled
-		}
-		raw, _ := json.Marshal(c.SearchQuery{Collection: s.guides["collection"], Current: s.guides["current"], Text: q.Text})
-		res, err := s.localPropose(ctx, localRead{Provider: learning.ProviderName, Capability: learning.CapabilityName, Version: 1, Arguments: raw})
-		if err != nil {
-			return "", err
-		}
-		if res.Result == nil {
-			return "", c.ErrDenied
-		}
-		return encode(res.Result.Sources, nil)
+		return encode(s.guideMatches(ctx, q.Text, false))
 	case "load_skill":
 		var q struct{ ID string }
-		if decodeLocal(args, &q) != nil || q.ID != "lab07-review" {
+		if decodeLocal(args, &q) != nil || q.ID == "" {
 			return "", c.ErrDenied
 		}
-		return learning.ReviewSkill07(), nil
+		if q.ID == "lab07-review" {
+			return learning.ReviewSkill07(), nil
+		}
+		if sk, ok := s.skillSnapshot()[q.ID]; ok {
+			return sk.body, nil
+		}
+		return "", c.ErrDenied
 	}
 	return "", c.ErrDenied
+}
+
+func (s *station) guideMatches(ctx context.Context, text string, passage bool) ([]c.Citation, error) {
+	if s.guides == nil {
+		return nil, c.ErrDisabled
+	}
+	raw, _ := json.Marshal(c.SearchQuery{Collection: s.guides["collection"], Current: s.guides["current"], Text: text, Passage: passage})
+	res, err := s.localPropose(ctx, localRead{Provider: learning.ProviderName, Capability: learning.CapabilityName, Version: 1, Arguments: raw})
+	if err != nil {
+		return nil, err
+	}
+	if res.Result == nil {
+		return nil, c.ErrDenied
+	}
+	return res.Result.Sources, nil
 }

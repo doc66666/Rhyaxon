@@ -20,7 +20,7 @@ func TestFloodRecoveryTransport(t *testing.T) {
 		if name == "sinan" {
 			return modelFunc(func(_ context.Context, in rhyax.Input) (string, error) {
 				if in.Role == "navigator" {
-					if strings.Contains(in.Goal, "lab/spring") || strings.Contains(in.Goal, "lab/busy") {
+					if strings.Contains(in.Goal, "lab/spring") || strings.Contains(in.Goal, "lab/busy") || strings.Contains(in.Goal, "lab/bare") {
 						return "", errors.New("unavailable workers shown")
 					}
 					return `{"steps":[{"id":"a","node":"lab/route","check":"时间窗寻路"},{"id":"b","node":"lab/lake","check":"安置"},{"id":"test","node":"lab/tally","check":"verify","depends":["a","b"]}]}`, nil

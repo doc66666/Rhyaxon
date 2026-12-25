@@ -18,10 +18,14 @@ import (
 // Session stays out of the resident chat and restart queue. Git checkpoints
 // use the normal pool, but only this handle can select their head.
 type PlanLane struct {
-	e       *Engine
-	session Session
-	active  *job
-	closed  bool
+	mcp       mcpSession
+	e         *Engine
+	session   Session
+	active    *job
+	pending   *delegation
+	preparing *delegation
+	reading   bool
+	closed    bool
 }
 
 func (e *Engine) NewPlanLane() *PlanLane {
@@ -35,6 +39,7 @@ func (l *PlanLane) Close() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	l.closed = true
+	e.drainDelegations()
 	if l.active != nil {
 		l.active.cancel()
 	}
@@ -99,6 +104,24 @@ func (l *PlanLane) Guide(text string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	j := l.active
+	q := l.pending
+	if q == nil {
+		q = l.preparing
+	}
+	if q != nil && !l.closed && !e.stopped && q.operation == nil && q.ctx.Err() == nil {
+		text = strings.TrimSpace(text)
+		if text == "" || len(text) > 4096 || workspace.Redact(text) != text {
+			return c.ErrInvalid
+		}
+		if len(q.updates) >= 16 {
+			return c.ErrConflict
+		}
+		q.updates = append(q.updates, text)
+		return nil
+	}
+	if l.reading {
+		return c.ErrConflict
+	}
 	if l.closed || e.stopped || j == nil || j.finishing || j.ctx.Err() != nil {
 		return c.ErrConflict
 	}
@@ -125,19 +148,50 @@ func (l *PlanLane) Guide(text string) error {
 func (l *PlanLane) Start(ctx context.Context, role, system, body string) (<-chan PlanReply, error) {
 	return l.start(ctx, role, system, body, nil)
 }
+
+// StartDelivery uses the same coordinator, queue and Git lineage. The caller
+// supplies a complete snapshot, so stale drafts and planning instructions
+// are not authoritative inputs to this decision.
+func (l *PlanLane) StartDelivery(ctx context.Context, system, body string) (<-chan PlanReply, error) {
+	if system == "" || body == "" || workspace.Redact(body) != body {
+		return nil, c.ErrInvalid
+	}
+	return l.submit(&delegation{ctx: ctx, role: "reconcile", system: system, body: body, delivery: true})
+}
+
+// JSON-only model adapters retain the separate discovery request.
+func (l *PlanLane) SupportsPlanTools() bool {
+	_, ok := l.e.model.(*ChatModel)
+	return ok
+}
+
+func (l *PlanLane) StartNavigator(ctx context.Context, system, body string, search ExternalTool) (<-chan PlanReply, error) {
+	if search.Name != "find_nodes" || search.Run == nil {
+		return nil, c.ErrInvalid
+	}
+	return l.startWithTools(ctx, "navigator", system, body, nil, &DelegatedTools{
+		External: []ExternalTool{search},
+		Call:     func(context.Context, string, json.RawMessage) (string, error) { return "", c.ErrDenied },
+	})
+}
 func (l *PlanLane) start(ctx context.Context, role, system, body string, project *ProjectTurn) (<-chan PlanReply, error) {
+	return l.startWithTools(ctx, role, system, body, project, nil)
+}
+func (l *PlanLane) StartDelegated(ctx context.Context, system, body string, project *ProjectTurn, tools *DelegatedTools) (<-chan PlanReply, error) {
+	if project != nil && (project.Load == nil || project.Own == nil) {
+		return nil, c.ErrInvalid
+	}
+	return l.startWithTools(ctx, "delegate", system, body, project, tools)
+}
+func (l *PlanLane) startWithTools(ctx context.Context, role, system, body string, project *ProjectTurn, tools *DelegatedTools) (<-chan PlanReply, error) {
 	if (role != "delegate" && role != "navigator" && role != "reschedule" && role != "reconcile" && role != "profile" && role != "discovery") || system == "" || body == "" || workspace.Redact(body) != body {
 		return nil, c.ErrInvalid
 	}
+	return l.submit(&delegation{ctx: ctx, role: role, system: system, body: body, project: project, tools: tools})
+}
+func (l *PlanLane) launchLocked(q *delegation) error {
 	e := l.e
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if l.closed || l.active != nil || e.freeLocked() < 1 {
-		return nil, c.ErrConflict
-	}
+	ctx, role, system, body, project := q.ctx, q.role, q.system, q.body, q.project
 	x := &l.session
 	var choices []pool.Version
 	if len(x.Axons) > 0 {
@@ -146,26 +200,60 @@ func (l *PlanLane) start(ctx context.Context, role, system, body string, project
 			choices = []pool.Version{{ID: prev.Revision, Actor: prev.ID}}
 		}
 	}
-	// The step itself is the scene. User text cannot redirect assignment.
-	d, err := (Manager{}).assign(e.slots(x), choices, "")
-	if err != nil {
-		return nil, err
+	scene := role
+	if project != nil {
+		scene = "project/" + project.Tool
+	} else if q.operation != nil {
+		scene = "evidence"
+	} else if role == "delegate" {
+		switch kind := sceneFor(body); kind {
+		case "数据处理", "写作", "开发":
+			scene = kind
+		}
 	}
+	d, err := (Manager{}).reserve(e, x, choices, scene)
+	if err != nil {
+		return err
+	}
+	l.pending = nil
+	q.stop()
+	l.reading = q.operation != nil
 	d.Tags = pool.Tags(body)
 	a := e.enqueue(x, d, e.state.id("M"), body)
 	a.Status = "running"
 	x.Messages = nil
+	for _, text := range q.updates {
+		m := e.state.message(x, "user", text)
+		m.UpdateFor = a.Request
+		a.Inbox = append(a.Inbox, m.ID)
+	}
 	in := Input{Role: role, planPrompt: system, projectTurn: project, Simple: true, TaskID: x.ID, Output: a.ID, Goal: body}
+	in.delegatedTools = q.tools
+	if q.tools != nil {
+		in.mcpSession = &l.mcp
+		in.Capabilities = q.tools.Call
+		in.external = q.tools.External
+	}
+	// Only the local coordinator uses confirmed planning preferences.
+	// Never attach them to peer instructions or evidence operations.
+	if role == "navigator" || role == "reconcile" || role == "reschedule" {
+		in.Preference = e.preference("coordination")
+	}
 	if m, ok := e.model.(*ChatModel); ok {
 		in.contextOverride = e.state.ContextWindows[m.windowKey()]
 	}
 	run, cancel := context.WithCancel(ctx)
 	j := &job{plan: l, session: x.ID, key: a.ID, epoch: a.Epoch, input: in, parents: d.Parents, tags: d.Tags, ctx: run, cancel: cancel}
-	e.takeTranscript(j)
+	j.delivery = q.delivery
+	if j.delivery {
+		delete(e.rounds, j.roundKey())
+	} else {
+		e.takeTranscript(j)
+	}
 	l.active = j
 	e.planSlots++
 	e.wg.Add(1)
-	ch := make(chan PlanReply, 1)
+	ch := q.reply
 	go func() {
 		defer e.wg.Done()
 		defer cancel()
@@ -184,7 +272,11 @@ func (l *PlanLane) start(ctx context.Context, role, system, body string, project
 					r.Err = errors.New("协作处理异常")
 				}
 			}()
-			r.Text, r.Err = e.infer(j, in)
+			if q.operation != nil {
+				r.Text, r.Err = q.operation(run)
+			} else {
+				r.Text, r.Err = e.infer(j, in)
+			}
 		}()
 		e.mu.Lock()
 		if run.Err() != nil {
@@ -201,19 +293,24 @@ func (l *PlanLane) start(ctx context.Context, role, system, body string, project
 			}
 		} else {
 			a.Status = "completed"
-			a.Revision = j.turn.Head()
-			e.keepTranscript(j, a.Revision, r.Text)
+			if q.operation == nil {
+				a.Revision = j.turn.Head()
+				e.keepTranscript(j, a.Revision, r.Text)
+			}
 		}
 		a.LastActive = time.Now().UnixMilli()
 		x.Usage.merge(r.Usage)
 		l.active = nil
+		l.reading = false
+		e.releaseDelegate(a.ID, r.Err)
 		e.planSlots--
 		if !e.stopped {
+			e.drainDelegations()
 			_ = e.schedule()
 		}
 		e.mu.Unlock()
 		ch <- r
 		close(ch)
 	}()
-	return ch, nil
+	return nil
 }

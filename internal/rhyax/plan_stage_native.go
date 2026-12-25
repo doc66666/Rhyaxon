@@ -1,0 +1,137 @@
+package rhyax
+
+import (
+	"context"
+	"go/parser"
+	"go/token"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var pyImport = regexp.MustCompile(`(?m)^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import[ \t]+|import[ \t]+)([\w., \t]+)`)
+var goModule = regexp.MustCompile(`(?m)^\s*module\s+([^\s]+)`)
+
+// Materialize static imports reachable from the requested entrypoints.
+// The full Go suite covers all packages. Data files remain explicit reads.
+func (p *ProjectTurn) stageNative(ctx context.Context, all ProjectFiles, args []string) error {
+	seen := map[string]bool{}
+	var visit func(string) error
+	var module string
+	visit = func(name string) error {
+		body, ok := all[name]
+		if seen[name] || !ok {
+			return nil
+		}
+		seen[name] = true
+		if _, ok := p.upstream[name]; ok {
+			var err error
+			body, err = p.fetch(ctx, name)
+			if err != nil {
+				return err
+			}
+			all[name] = body
+		}
+		if name == "go.mod" {
+			if m := goModule.FindStringSubmatch(body); m != nil {
+				module = m[1]
+			}
+			return nil
+		}
+		if path.Ext(name) == ".go" && module != "" {
+			file, _ := parser.ParseFile(token.NewFileSet(), name, body, parser.ImportsOnly|parser.SkipObjectResolution)
+			if file == nil {
+				return nil
+			}
+			for _, spec := range file.Imports {
+				imp, err := strconv.Unquote(spec.Path.Value)
+				if err != nil || imp != module && !strings.HasPrefix(imp, module+"/") {
+					continue
+				}
+				dir := path.Clean(strings.TrimPrefix(strings.TrimPrefix(imp, module), "/"))
+				for file := range all {
+					if path.Dir(file) == dir && path.Ext(file) == ".go" && !strings.HasSuffix(file, "_test.go") {
+						if err := visit(file); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
+		if path.Ext(name) != ".py" {
+			return nil
+		}
+		load := func(pkg string) error {
+			if pkg == "" {
+				return nil
+			}
+			base := ""
+			if strings.HasPrefix(pkg, ".") {
+				base = path.Dir(name)
+				pkg = pkg[1:]
+				for strings.HasPrefix(pkg, ".") {
+					base = path.Dir(base)
+					pkg = pkg[1:]
+				}
+			}
+			for _, part := range strings.Split(pkg, ".") {
+				base = path.Join(base, part)
+				if err := visit(path.Join(base, "__init__.py")); err != nil {
+					return err
+				}
+			}
+			return visit(base + ".py")
+		}
+		for _, m := range pyImport.FindAllStringSubmatch(body, -1) {
+			if err := load(m[1]); err != nil {
+				return err
+			}
+			for _, part := range strings.Split(m[2], ",") {
+				fields := strings.Fields(part)
+				if len(fields) == 0 {
+					continue
+				}
+				pkg := fields[0]
+				if m[1] != "" {
+					pkg = strings.TrimSuffix(m[1], ".") + "." + pkg
+				}
+				if err := load(pkg); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if args[0] == "go" {
+		if err := visit("go.mod"); err != nil {
+			return err
+		}
+	}
+	for _, name := range all.Names() {
+		entry := name == strings.TrimPrefix(args[len(args)-1], "./")
+		if args[0] == "go" {
+			if path.Ext(name) == ".go" && (args[1] == "test" && (args[len(args)-1] == "./..." || path.Dir(name) == ".") || args[1] == "run" && args[len(args)-1] == "." && path.Dir(name) == "." && !strings.HasSuffix(name, "_test.go")) {
+				entry = true
+			}
+		} else if args[1] == "-m" && strings.HasPrefix(path.Base(name), "test") && path.Ext(name) == ".py" {
+			entry = true
+		}
+		if entry {
+			for dir := path.Dir(name); dir != "." && dir != "/"; dir = path.Dir(dir) {
+				if err := visit(path.Join(dir, "__init__.py")); err != nil {
+					return err
+				}
+			}
+			if err := visit(name); err != nil {
+				return err
+			}
+		}
+	}
+	for name := range p.upstream {
+		if !p.loaded[name] {
+			delete(all, name)
+		}
+	}
+	return nil
+}

@@ -1,0 +1,794 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Rhyaxon · 潮生 | 多端工作台原型</title>
+<style>
+:root{color-scheme:dark;background:#07080a;color:#e6e8ec;font:14px/1.5 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+body{margin:0 auto;max-width:1120px;padding:clamp(8px,2vw,26px)}
+.nav{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.nav::after{content:"交互原型 · 演示数据";margin-left:auto;font-size:12px;color:#9196a3}
+.nav-link{font:inherit;color:#a8adb8;border:0;background:transparent;border-radius:10px;padding:9px 13px;cursor:pointer}
+.nav-link:is(.active,:hover){color:#edeef1;background:#1b1d21}
+.viz-dotted-background{background:radial-gradient(#282b32 0.7px,transparent .9px) 0 0/17px 17px}
+@media(max-width:540px){.nav-link{font-size:12px;padding:9px 6px}.nav::after{display:none}}
+</style>
+</head>
+<body>
+<div id="rx-studio" lang="zh-CN" aria-label="潮生 · 多端工作台预览">
+<div class="nav nav-pills" role="tablist" aria-label="客户端预览">
+<button class="nav-link active" type="button" id="rxa-desktop" aria-selected="true" role="tab" aria-controls="rx-desktop">桌面端</button>
+<button class="nav-link" type="button" id="rxa-mobile" aria-selected="false" role="tab" aria-controls="rx-mobile">Android 管理台</button>
+<button class="nav-link" type="button" id="rxa-server" aria-selected="false" role="tab" aria-controls="rx-server">Linux Server</button>
+</div>
+<div role="tabpanel" id="rx-desktop" aria-labelledby="rxa-desktop"><div class="rx" aria-label="潮生桌面工作台" id="rx-d"></div></div>
+<div role="tabpanel" id="rx-mobile" aria-labelledby="rxa-mobile" hidden><div class="viz-dotted-background"><div class="rx handset" aria-label="潮生移动管理台" id="rx-m"></div></div></div>
+<div role="tabpanel" id="rx-server" aria-labelledby="rxa-server" hidden><div class="rx console" aria-label="云仓终端" id="rx-s"></div></div>
+</div>
+<style>
+#rx-studio{min-width:0;container-type:inline-size}
+#rx-studio [role=tabpanel]{padding-top:12px}
+#rx-studio .viz-dotted-background{padding:16px 0}
+#rx-studio .rx{--ink:#e6e8ec;--sub:#9a9da7;--quiet:#858892;--wire:#25272d;--base:#0b0c0e;--panel:#101113;--hover:#1a1c20;--wash:#141619;--acc:#9cbaf5;--ok:#8fcaad;--r:17px;--mono:"Cascadia Mono",Consolas,monospace;--mix:color-mix(in srgb,var(--acc) 14%,var(--base));--wave:color-mix(in srgb,var(--acc) 72%,#888);background:var(--base);color:var(--ink);font:13px/1.55 "Inter","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:0;isolation:isolate;position:relative;color-scheme:dark;min-width:0;border:1px solid #292b30;border-radius:15px;overflow:clip;container-type:inline-size;text-align:left;user-select:none}
+#rx-studio .rx *{box-sizing:border-box;min-width:0}
+#rx-studio .rx :is(button,input,textarea,select){font:inherit;color:inherit;letter-spacing:inherit;border:0;background:none;outline-offset:2px;border-radius:7px;min-height:0;min-width:0;margin:0;appearance:none;box-shadow:none}
+#rx-studio .rx button{display:inline-flex;align-items:center;justify-content:center;gap:7px;line-height:1.35;padding:7px 9px;cursor:pointer;text-align:inherit;transition:background .15s,color .15s}
+#rx-studio .rx button:hover{background:var(--hover);color:var(--ink)}
+#rx-studio .rx :is(input,textarea){user-select:text;padding:0;width:100%;resize:none}
+#rx-studio .rx ::placeholder{color:var(--quiet)}
+#rx-studio .rx :is(h1,h2,h3,p,pre,ul){margin:0;padding:0;line-height:inherit;letter-spacing:inherit;color:inherit}
+#rx-studio .rx :is(h1,h2,h3,strong,b){font-weight:550}
+#rx-studio .rx h1{font-size:20px;line-height:1.4;letter-spacing:-.7px}
+#rx-studio .rx h2{font-size:15px;letter-spacing:-.2px}
+#rx-studio .rx h3{font-size:13px}
+#rx-studio .rx svg{display:block;flex-shrink:0}
+#rx-studio .rx .i{width:17px;height:17px;vertical-align:middle;stroke-width:1.55}
+#rx-studio .rx .row{display:flex;align-items:center;gap:9px}
+#rx-studio .rx .wrap{flex-wrap:wrap}
+#rx-studio .rx .grow{flex:1}
+#rx-studio .rx .col{display:flex;flex-direction:column}
+#rx-studio .rx .dim{color:var(--sub)}
+#rx-studio .rx .mut{color:var(--quiet)}
+#rx-studio .rx .xs{font-size:11.5px}
+#rx-studio .rx .sm{font-size:12px}
+#rx-studio .rx .mono{font:11.5px/1.5 var(--mono);font-variant-numeric:tabular-nums}
+#rx-studio .rx .hi{color:var(--acc)}
+#rx-studio .rx .success{color:var(--ok)}
+#rx-studio .rx .point{display:inline-block;width:6px;height:6px;background:var(--ok);border-radius:50%;flex:none}
+#rx-studio .rx .point.rest{background:#777c86}
+#rx-studio .rx .point.busy{background:var(--acc)}
+#rx-studio .rx .square{width:30px;height:30px;color:var(--sub);padding:0;flex:none;position:relative}
+#rx-studio .rx .on{background:var(--hover);color:var(--ink)}
+#rx-studio .rx .solid{background:#e5e7eb;color:#17181c;font-weight:550;padding:9px 14px;font-size:12px}
+#rx-studio .rx .solid:hover{background:#fff;color:#111}
+#rx-studio .rx .outline{background:var(--wash);border:1px solid #303238;font-size:12px}
+#rx-studio .rx .link{color:var(--acc);padding:4px 0}
+#rx-studio .rx .link:hover{text-decoration:underline;background:transparent;color:var(--acc)}
+#rx-studio .rx .line{border-bottom:1px solid var(--wire)}
+#rx-studio .rx .frame{display:grid;grid-template-columns:174px minmax(0,1fr);min-height:632px}
+#rx-studio .rx .side{background:#0e0f11;padding:0 10px 13px;border-right:1px solid var(--wire);display:flex;flex-direction:column;gap:3px}
+#rx-studio .rx .brand{height:60px;padding:0 8px;display:flex;align-items:center;gap:10px;font-size:18px;letter-spacing:-.6px;font-weight:600}
+#rx-studio .rx .logo{width:36px;height:31px;overflow:visible}
+#rx-studio .rx .beams{animation:rxbreath 4.3s ease-in-out infinite}
+@keyframes rxbreath{0%,100%{opacity:.54}45%{opacity:1}}
+#rx-studio .rx .side .navitem{height:37px;justify-content:flex-start;color:#aaacb5;font-size:13px;gap:11px;padding:0 12px}
+#rx-studio .rx .navitem.selected{color:var(--ink);background:#202227}
+#rx-studio .rx .navitem.selected .i{color:var(--acc)}
+#rx-studio .rx .navitem:hover{background:#191a1e;color:var(--ink)}
+#rx-studio .rx .groupLabel{font-size:11px;color:#878993;margin:16px 12px 6px;letter-spacing:1px}
+#rx-studio .rx .choose{width:100%;justify-content:flex-start;gap:9px;padding:10px;background:#151619;border:1px solid #26282e;text-align:left}
+#rx-studio .rx .choose .i:last-child{color:var(--sub);width:14px}
+#rx-studio .rx .tiny{display:block;font-size:11px;color:var(--quiet);margin-top:2px}
+#rx-studio .rx .badge{font:11px var(--mono);margin-left:auto;color:var(--sub)}
+#rx-studio .rx .owner{display:flex;gap:9px;text-align:left;justify-content:flex-start;padding:11px 10px 5px;margin-top:14px;border-top:1px solid var(--wire);border-radius:0}
+#rx-studio .rx .pf{width:30px;height:30px;border-radius:50%;background:#23262c;color:#d9dce3;display:grid;place-content:center;flex:none;font-size:12px}
+#rx-studio .rx .surface{display:flex;flex-direction:column;position:relative}
+#rx-studio .rx .bar{height:56px;padding:0 20px;border-bottom:1px solid var(--wire);flex:none}
+#rx-studio .rx .bar .barname{font-weight:550;white-space:nowrap}
+#rx-studio .rx .bar .ct{border-radius:5px;height:25px;width:1px;background:var(--wire);margin:0 1px}
+#rx-studio .rx .bar .dotmark{width:6px;height:6px;border-radius:8px;position:absolute;right:5px;top:4px;background:var(--acc)}
+#rx-studio .rx .mobileMenu{display:none}
+#rx-studio .rx .screen{display:flex;flex-direction:column;flex:1;position:relative;container-type:inline-size}
+#rx-studio .rx .pad{padding:24px 26px}
+#rx-studio .rx .title{display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap}
+#rx-studio .rx .title .smallTitle{margin-top:5px;color:var(--sub);font-size:12px}
+#rx-studio .rx .mapBox{flex:1;position:relative;display:flex;flex-direction:column;isolation:isolate;overflow:hidden;background:#0a0b0d}
+#rx-studio .rx .mapTop{display:flex;gap:12px;align-items:center;padding:23px 24px 0;z-index:1}
+#rx-studio .rx .mapTop .solid{padding:8px 11px}
+#rx-studio .rx .mapField{position:relative;flex:1;min-height:354px;margin:4px 7px 0}
+#rx-studio .rx .geo{position:absolute;inset:0;pointer-events:none;z-index:-1;opacity:var(--grid,.6);background-image:linear-gradient(27deg,transparent 48.8%,#1d2026 49.65%,#1d2026 50.35%,transparent 51.2%),linear-gradient(-27deg,transparent 48.8%,#1d2026 49.65%,#1d2026 50.35%,transparent 51.2%);background-size:64px 32.6px;mask-image:radial-gradient(ellipse 71% 58% at 50% 55%,black 17%,#000b 60%,transparent)}
+#rx-studio .rx .wiring{width:100%;height:100%;position:absolute;inset:0;pointer-events:none}
+#rx-studio .rx .machine{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;padding:0;gap:0;align-items:center;overflow:visible;border-radius:0;height:0;width:0}
+#rx-studio .rx .machine:hover{background:none}
+#rx-studio .rx .machine .rig{position:absolute;transform:translateY(-14%);width:clamp(99px,18.5cqw,154px);overflow:visible;transition:filter .28s,transform .28s}
+#rx-studio .rx .machine:hover .rig{transform:translateY(-19%);filter:brightness(1.24)}
+#rx-studio .rx .machine .caption{position:absolute;top:clamp(30px,5.4cqw,46px);white-space:nowrap;display:flex;flex-direction:column;align-items:center;gap:4px;padding:3px 8px;font-size:13px;color:#e2e3e7}
+#rx-studio .rx .machine.chosen .caption{color:var(--acc)}
+#rx-studio .rx .machine .caption .mono{font-size:11px;color:#9b9ea7}
+#rx-studio .rx .machine .tag{background:var(--mix);color:var(--acc);border-radius:4px;font-size:10px;line-height:18px;padding:0 5px}
+#rx-studio .rx .signals{display:flex;align-items:center;gap:16px;padding:10px 24px 17px;color:var(--sub);font-size:11.5px}
+#rx-studio .rx .legend{display:flex;align-items:center;gap:6px}
+#rx-studio .rx .seg{display:block;border-top:1.5px solid #858994;width:20px}
+#rx-studio .rx .seg.work{border-color:var(--acc)}
+#rx-studio .rx .seg.cold{border-top-style:dashed}
+#rx-studio .rx .machineFoot{display:flex;align-items:center;padding:21px 24px;gap:14px;border-top:1px solid var(--wire);background:#101113;min-height:108px;flex-wrap:wrap}
+#rx-studio .rx .machineFoot .partition{width:1px;background:var(--wire);height:40px;margin:0 5px}
+#rx-studio .rx .deviceStats{display:flex;align-items:center;gap:18px}
+#rx-studio .rx .deviceStats .value{font:15px/1.7 var(--mono);color:var(--ink)}
+#rx-studio .rx .ringIcon{width:38px;height:38px;display:grid;place-items:center;border:1px solid #34373e;border-radius:11px;background:#181a1f;flex:none}
+#rx-studio .rx .ringIcon .i{width:20px;height:20px}
+#rx-studio .rx .flowLine{stroke-dasharray:4 29;animation:rxflow 4.5s linear infinite}
+@keyframes rxflow{to{stroke-dashoffset:-132}}
+#rx-studio .rx .veil{position:absolute;inset:0;background:#0008;z-index:5;cursor:default}
+#rx-studio .rx .sheet{position:absolute;right:0;top:0;bottom:0;z-index:6;background:#111215;padding:18px 20px;width:min(324px,98%);box-shadow:-14px 0 30px #0003;border-left:1px solid #2a2b30;display:flex;flex-direction:column;gap:12px}
+#rx-studio .rx .sheet .head{justify-content:space-between;margin-bottom:2px}
+#rx-studio .rx .sheet .pick{width:100%;text-align:left;display:flex;align-items:center;justify-content:flex-start;padding:10px 8px;gap:11px}
+#rx-studio .rx .sheet .pick.current{background:var(--hover)}
+#rx-studio .rx .sheet.menu{left:0;width:min(245px,96%);right:auto;padding:0}
+#rx-studio .rx .sheet.menu .side{display:flex;height:100%;overflow:visible}
+#rx-studio .rx .note{background:#191b1f;border-radius:10px;padding:14px;line-height:1.75;color:#bac0c9}
+#rx-studio .rx .split{display:grid;grid-template-columns:minmax(0,1fr) 206px;flex:1}
+#rx-studio .rx .aside{border-left:1px solid var(--wire);padding:19px 15px;background:#0e0f11}
+#rx-studio .rx .aside .dim{font-size:11.5px}
+#rx-studio .rx .blockhead{display:flex;align-items:center;gap:7px;font-weight:550;margin-bottom:12px}
+#rx-studio .rx .thread{padding:22px 22px 17px;display:flex;flex-direction:column;gap:19px;position:relative}
+#rx-studio .rx .msg{display:flex;align-items:flex-start;gap:9px;max-width:93%;align-self:flex-start}
+#rx-studio .rx .msg.self{align-self:flex-end;flex-direction:row-reverse}
+#rx-studio .rx .msg.self .author{justify-content:flex-end}
+#rx-studio .rx .author{font-size:11.5px;color:#a8abb5;display:flex;align-items:center;gap:7px;margin:0 3px 6px}
+#rx-studio .rx .author .mono{font-size:10.5px;color:var(--quiet)}
+#rx-studio .rx .bubble{line-height:1.8;overflow-wrap:anywhere;user-select:text;background:#191b1f;color:#e1e3e7;border-radius:5px var(--r) var(--r) var(--r);padding:10px 14px}
+#rx-studio .rx .self .bubble{background:#202630;color:#e6edfc;border-radius:var(--r) 5px var(--r) var(--r)}
+#rx-studio .rx .orb{width:31px;height:31px;flex:none;border-radius:50%;display:grid;place-content:center;background:#10151c;border:1px solid #30343d}
+#rx-studio .rx .orb svg{width:26px;height:26px}
+#rx-studio .rx .orb .spin{transform-origin:center;animation:rxspin 19s linear infinite}
+@keyframes rxspin{to{transform:rotate(360deg)}}
+#rx-studio .rx .composer{border:1px solid #34373e;border-radius:15px;padding:13px 12px 9px;background:#151619;display:flex;flex-direction:column;gap:10px}
+#rx-studio .rx .composer:focus-within{border-color:#586679}
+#rx-studio .rx .composer button{font-size:12px}
+#rx-studio .rx .composer input{padding:3px 4px;line-height:1.5}
+#rx-studio .rx .send{background:#e3e8ef;color:#151619;border-radius:50%;width:30px;height:30px;padding:0;flex:none}
+#rx-studio .rx .send:hover{background:white;color:#111}
+#rx-studio .rx .smallFile{border:1px solid #333741;background:#13151a;gap:10px;width:100%;padding:11px;text-align:left;justify-content:flex-start;margin:7px 0 2px}
+#rx-studio .rx .tray{padding:12px 14px;border:1px solid #2c3036;border-radius:11px;background:#121417;text-align:left;width:100%;display:block}
+#rx-studio .rx .tray .row{gap:7px}
+#rx-studio .rx .divider{display:flex;align-items:center;color:var(--quiet);gap:13px;justify-content:center;font-size:11px}
+#rx-studio .rx .divider:before,#rx-studio .rx .divider:after{content:"";height:1px;flex:1;background:var(--wire)}
+#rx-studio .rx .viewThumb{aspect-ratio:16/10;position:relative;display:block;width:100%;overflow:hidden;border:1px solid #313338;padding:0;color:var(--ink);background:#181b21}
+#rx-studio .rx .viewThumb svg{width:100%;height:100%}
+#rx-studio .rx .viewThumb .corner{position:absolute;right:6px;bottom:6px;display:grid;place-items:center;width:23px;height:23px;border-radius:6px;background:#0a0b0ddd}
+#rx-studio .rx .listentry{display:flex;align-items:center;padding:15px 1px;gap:13px;text-align:left;width:100%;border-bottom:1px solid var(--wire);border-radius:0;justify-content:flex-start;line-height:1.55}
+#rx-studio .rx .listentry b{font-weight:500}
+#rx-studio .rx .listentry small{display:block;font-size:12px;line-height:1.55;color:var(--sub);margin-top:4px}
+#rx-studio .rx .listentry .i{color:var(--sub)}
+#rx-studio .rx .listentry:hover{background:var(--wash)}
+#rx-studio .rx .compact{font-size:12px;padding:10px 1px;gap:8px;flex-wrap:wrap}
+#rx-studio .rx .compact small{font-size:11px}
+#rx-studio .rx .switcher{display:flex;gap:3px;flex-wrap:wrap;align-items:center}
+#rx-studio .rx .switcher button{font-size:12px;padding:7px 11px;color:var(--sub)}
+#rx-studio .rx .switcher button.on{color:var(--ink);background:#23252a}
+#rx-studio .rx .blind{display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--sub);gap:8px;padding:12px;background:#141518;border-radius:9px}
+#rx-studio .rx .shortbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid var(--wire)}
+#rx-studio .rx .tideSheet{flex:1;display:flex;flex-direction:column;background:#0d1014;border-radius:10px;border:1px solid #2a2e35;overflow:hidden;position:relative;min-height:344px;justify-content:space-between}
+#rx-studio .rx .pageart{width:100%;position:absolute;bottom:0;left:0;pointer-events:none}
+#rx-studio .rx .tideSheet .type{font-size:clamp(27px,5cqw,41px);letter-spacing:1px;line-height:1.3;font-family:Georgia,"Songti SC","SimSun",serif}
+#rx-studio .rx .code{font:12px/2.12 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;background:#101114;padding:17px 18px;border:1px solid var(--wire);border-radius:10px;flex:1}
+#rx-studio .rx .code em{font-style:normal;color:#91b6de}
+#rx-studio .rx .code b{color:#b9d4bd}
+#rx-studio .rx .code span{color:#676a73;display:inline-block;width:28px}
+#rx-studio .rx .flowspace{position:relative;min-height:291px;border-block:1px solid var(--wire);background-image:radial-gradient(#2a2d34 0.7px,transparent .8px);background-size:17px 17px;isolation:isolate}
+#rx-studio .rx .step{position:absolute;transform:translate(-50%,-50%);width:22%;display:flex;flex-direction:column;border:1px solid #373a40;align-items:flex-start;text-align:left;padding:11px 12px;gap:6px;border-radius:10px;background:#141619;box-shadow:0 0 0 5px var(--base)}
+#rx-studio .rx .step.pickstep{background:#151b25;border-color:var(--acc)}
+#rx-studio .rx .step .i{width:14px;height:14px}
+#rx-studio .rx .marker{font-size:11px;color:var(--acc)}
+#rx-studio .rx .underTask{padding:17px 24px;gap:12px;display:flex;flex-direction:column}
+#rx-studio .rx .handnav{display:flex;align-items:center;padding:7px 4px;border-top:1px solid var(--wire);background:#101114}
+#rx-studio .rx .handnav button{font-size:11px;display:flex;flex-direction:column;flex:1;color:var(--sub);gap:4px;padding:7px 0}
+#rx-studio .rx .handnav button.sel{color:var(--acc)}
+#rx-studio .rx .handnav button .i{width:19px;height:19px}
+#rx-studio .rx.handset{max-width:381px;margin:0 auto;border-radius:28px;min-height:659px;display:flex;flex-direction:column;border:1px solid #3b3d42}
+#rx-studio .rx .mobileTop{display:flex;align-items:center;justify-content:space-between;padding:13px 19px 6px;font-size:12px}
+#rx-studio .rx .mheading{padding:16px 17px;display:flex;align-items:center;gap:12px}
+#rx-studio .rx .term{padding:24px 26px;font:13px/1.8 var(--mono),"Microsoft YaHei",monospace;display:flex;flex-direction:column;gap:14px;min-height:489px;user-select:text}
+#rx-studio .rx .term .cmd{display:flex;gap:12px;align-items:center;font-size:12px;flex-wrap:wrap}
+#rx-studio .rx .term .kv{display:grid;grid-template-columns:92px 1fr;gap:14px;align-items:baseline}
+#rx-studio .rx .term .kv>span:last-child{overflow-wrap:anywhere}
+#rx-studio .rx .cursor{animation:rxbreath 1.6s ease-in-out infinite}
+#rx-studio .rx .toast{position:absolute;z-index:9;bottom:15px;left:50%;transform:translateX(-50%);background:#2c3036;padding:10px 17px;max-width:92%;border:1px solid #41454c;box-shadow:0 5px 25px #0005;border-radius:9px;font-size:12px;width:max-content;pointer-events:none}
+#rx-studio .rx.stop *{animation-play-state:paused!important;transition:none!important}
+@container (max-width:855px){
+#rx-studio .rx .frame{grid-template-columns:149px minmax(0,1fr)}
+#rx-studio .rx .side{padding-inline:8px}
+#rx-studio .rx .brand{font-size:16px;padding-inline:5px}
+#rx-studio .rx .side .navitem{gap:9px;padding:0 9px}
+#rx-studio .rx .bar{padding:0 14px;gap:7px}
+}
+
+@container (max-width:700px){
+#rx-studio .rx .frame{grid-template-columns:minmax(0,1fr)}
+#rx-studio .rx .frame>.side{display:none}
+#rx-studio .rx .mobileMenu{display:inline-flex}
+#rx-studio .rx .split{grid-template-columns:minmax(0,1fr) 171px}
+#rx-studio .rx .thread{padding:18px 14px}
+#rx-studio .rx .machineFoot{padding:16px 18px;gap:10px}
+#rx-studio .rx .pad{padding:19px 17px}
+#rx-studio .rx .step{font-size:12px;padding:10px 7px}
+#rx-studio .rx .aside{padding:16px 10px}
+#rx-studio .rx .deviceStats{gap:15px}
+#rx-studio .rx .machineFoot .partition{display:none}
+}
+@container (max-width:539px){
+#rx-studio .rx .split{display:flex;flex-direction:column}
+#rx-studio .rx .aside{display:none}
+#rx-studio .rx .bar{padding:0 10px;gap:6px}
+#rx-studio .rx .hideSmall{display:none}
+#rx-studio .rx .mapTop{padding:18px 16px 0;gap:9px}
+#rx-studio .rx .signals{padding:14px 16px;gap:15px}
+#rx-studio .rx .mapField{min-height:365px}
+#rx-studio .rx .machineFoot{padding:15px 16px;gap:9px}
+#rx-studio .rx .machineFoot .deviceStats{order:3;width:100%;justify-content:space-between;flex-wrap:wrap;gap:7px}
+#rx-studio .rx .machineFoot .deviceStats>div{display:flex;align-items:center;gap:5px}
+#rx-studio .rx .deviceStats .value{font-size:12px}
+#rx-studio .rx .machine .rig{width:91px}
+#rx-studio .rx .machine .caption{font-size:12px;top:29px}
+#rx-studio .rx .machine .caption .mono{font-size:10.5px}
+#rx-studio .rx .machine .tag{display:none}
+#rx-studio .rx .shortbar{padding:12px 15px}
+#rx-studio .rx .thread{padding:17px 15px;gap:16px}
+#rx-studio .rx .msg{max-width:99%}
+#rx-studio .rx .flowspace{min-height:400px}
+#rx-studio .rx .step{width:41%;padding:9px 10px}
+#rx-studio .rx .underTask{padding:15px}
+#rx-studio .rx .msg .orb,#rx-studio .rx .msg .pf{width:27px;height:27px}
+#rx-studio .rx .pad{padding:17px 15px}
+#rx-studio .rx .title{gap:9px}
+#rx-studio .rx .term{font-size:12px;padding:15px;gap:12px}
+#rx-studio .rx .term .kv{grid-template-columns:74px 1fr;gap:8px}
+#rx-studio .rx .mobileOnly{display:flex}
+}
+@container (min-width:540px){#rx-studio .rx .mobileOnly{display:none}}
+@media(pointer:coarse){#rx-studio .rx button{min-height:42px}#rx-studio .rx .square{min-width:40px;height:42px}#rx-studio .rx .composer input{font-size:16px}#rx-studio .rx .machine{min-height:0}}
+@media(prefers-reduced-motion:reduce){#rx-studio .rx *{animation:none!important;transition:none!important}}
+</style>
+<script>
+(()=>{
+const root=document.getElementById('rx-studio')
+const D=root.querySelector('#rx-d'),M=root.querySelector('#rx-m'),S=root.querySelector('#rx-s')
+const devices=[
+ {name:'北辰',os:'Windows 11',kind:'工作站',icon:'monitor',cpu:28,ram:'12.6 / 32 GB',lat:'本机',role:'渲染 · 项目统筹',chip:'RTX 4060'},
+ {name:'星舟',os:'Ubuntu 24.04',kind:'笔记本',icon:'laptop',cpu:42,ram:'7.1 / 16 GB',lat:'8 ms',role:'页面开发 · 视觉设计',chip:'Ryzen 7'},
+ {name:'云仓',os:'Debian 12',kind:'服务器',icon:'server',cpu:16,ram:'5.2 / 32 GB',lat:'12 ms',role:'数据处理 · 自动构建',chip:'8 vCPU'},
+ {name:'望潮',os:'Android 15',kind:'手机',icon:'phone',cpu:6,ram:'3.4 / 12 GB',lat:'待连接',role:'移动管理 · 接收通知',chip:'移动终端'}
+]
+const nav=[['chat','设备对话','chat'],['relay','节点交接','arrows'],['people','用户网络','people'],['task','任务流程','flow'],['map','网络拓扑','nodes'],['preview','成果预览','files'],['timer','定时任务','clock'],['memory','群体记忆','layers'],['alerts','通知中心','bell']]
+const cfg={radius:17,accent:'#9cbaf5',motion:true,grid:true}
+const gap='<span class="grow"></span>',dot='<i class="point"></i>'
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const seq=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('')
+const paths={
+monitor:'M4 4h16a1 1 0 0 1 1 1v11H3V5a1 1 0 0 1 1-1M12 16v4m-5 0h10',
+laptop:'M5 16V5h14v11M2 18h20l-1 2H3Z',
+server:'M3 4h18v6H3zM3 14h18v6H3zM6 7h.3M6 17h.3M15 7h3m-3 10h3',
+phone:'M7 2.5h10a1 1 0 0 1 1 1v17a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-17a1 1 0 0 1 1-1M11 18.5h2',
+chat:'M8 19 3 21l1-5a9 9 0 1 1 4 3M8 10h8m-8 4h5',
+arrows:'M3 7h17m-4-4 4 4-4 4m5 6H4m4 4-4-4 4-4',
+people:'M14 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M8 4a3.5 3.5 0 1 1 0 7 3.5 3.5 0 1 1 0-7Zm8 0a3.5 3.5 0 0 1 0 7m2 3a4.5 4.5 0 0 1 4 4v2',
+flow:'M3 3h6v5H3zM15 4h6v5h-6zM15 16h6v5h-6zM6 8v8q0 2.5 2.5 2.5H15M6 13q0-6.5 5-6.5h4',
+nodes:'M12 2a3 3 0 1 1 0 6 3 3 0 1 1 0-6ZM5 15a3 3 0 1 1 0 6 3 3 0 1 1 0-6ZM19 15a3 3 0 1 1 0 6 3 3 0 1 1 0-6ZM10 7 6 15m8-8 4 8M8 18h8',
+files:'M3 6V3h7l2 3h9v14H3zM3 10h18',
+clock:'M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20M12 6v6l4 2',
+layers:'m2 7 10-5 10 5-10 5zm0 5 10 5 10-5M2 17l10 5 10-5',
+bell:'M4 17h16l-2-3V9a6 6 0 1 0-12 0v5Zm6 3q2 3 4 0',
+chev:'m9 6 6 6-6 6',down:'m6 9 6 6 6-6',switch:'m7 9 5-5 5 5m-10 6 5 5 5-5',
+gear:'M9 4 10 2h4l1 2 3 1 2 1 2 4-2 2 2 2-2 4-2 1-3 1-1 2h-4l-1-2-3-1-2-1-2-4 2-2-2-2 2-4 2-1ZM12 8a4 4 0 1 1 0 8 4 4 0 1 1 0-8',
+nav:'M3 6h18M3 12h18M3 18h18',panel:'M3 4h18v16H3Zm11 0v16',
+plus:'M5 12h14M12 5v14',close:'M5 5l14 14M19 5 5 19',up:'M12 20V4m-7 7 7-7 7 7',arrow:'M4 12h16m-7-7 7 7-7 7',
+compass:'M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20ZM8 16l2-6 6-2-2 6Z',
+play:'M6 4l13 8-13 8Z',pause:'M8 5v14M16 5v14',expand:'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5',
+lock:'M5 10h14v11H5Zm3 0V7a4 4 0 0 1 8 0v3m-4 5v2',
+check:'m4 12 5 5L20 6',ok:'M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20Zm-4 10 3 3 5-6',
+clip:'m21 10-9.5 9.5a5.3 5.3 0 0 1-7.5-7.5l10-10a3.7 3.7 0 0 1 5 5L9.5 16.5a2 2 0 0 1-3-3L15 5',
+wave:'M3 12h3l3-8 5 16 3-8h4',code:'m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16',
+globe:'M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20Zm0 0q-9 10 0 20 9-10 0-20M2 12h20',
+paper:'M5 2h9l5 5v15H5ZM14 2v6h5m-10 5h6m-6 4h5',
+eye:'M2 12Q12-3 22 12 12 27 2 12Zm10-3a3 3 0 1 1 0 6 3 3 0 1 1 0-6',
+speed:'M3 17a10 10 0 1 1 18 0H3Zm9-4 5-5',battery:'M2 7h18v10H2zM5 10h11v4H5zM22 11v2',
+radio:'M3 9q9-8 18 0M6 12q6-5 12 0m-9 3q3-2 6 0m-3 3h.1',folder:'M2 6h8l2 2h10v12H2Z',
+time:'M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20Z',back:'m15 5-7 7 7 7',
+share:'M12 16V2M7 7l5-5 5 5M5 12H3v9h18v-9h-2'
+}
+const I=k=>`<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[k]||paths.wave}"/></svg>`
+const btn=(a,body,cls='',label='')=>`<button type="button" class="${cls}" data-do="${a}" ${label?'aria-label="'+esc(label)+'"':''}>${body}</button>`
+const ic=(a,k,label)=>btn(a,I(k),'square',label)
+const logo=`<svg class="logo" viewBox="0 0 72 50" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 30 16 12H25L28 30M14 12H27M16 11V6L20.5 3 25 6V11M46 30 48 19H55L57 30M46 19H57M48 18V14L51.5 12 55 14V18"/><g stroke="var(--acc)" class="beams"><path d="M4 8h7M7 3l5 2m18 3h7m-8-3 5-2M38 16h5m17 0h6"/><circle cx="20.5" cy="8" r="1"/><circle cx="51.5" cy="16" r=".65"/></g><path d="M2 34c8 0 10-6 18-6s16 11 24 11 8-6 15-6 7 6 11 6M70 34c-8 0-10-6-18-6-7 0-12 6-14 7M33 38c-8 5-11-5-19-5-6 0-8 6-12 6M2 44c8 0 10-5 18-5s10 7 16 7 10-7 16-7 10 5 18 5"/></svg>`
+const orb=i=>`<span class="orb"><svg viewBox="0 0 30 30" fill="none" stroke="${['#b3c9e8','#c8bce1','#afd4c9','#d6c59f'][i]}" stroke-width=".8"><g class="spin" style="animation-delay:-${i*4}s">${seq(8,j=>`<ellipse cx="15" cy="15" rx="${4+i*.6}" ry="12.5" transform="rotate(${j*22.5} 15 15)"/>`)}</g></svg></span>`
+const person=name=>`<span class="pf">${name.slice(-1)}</span>`
+const named=i=>devices[i].name
+const devIcon=i=>`<span class="ringIcon">${I(devices[i].icon)}</span>`
+const mark=(i=0)=>`<i class="point ${i===3?'rest':''}"></i>`
+const label=(text,cap='')=>`<div class="grow"><b>${text}</b>${cap?`<small class="tiny">${cap}</small>`:''}</div>`
+const fileBtn=(a,k,name,detail)=>btn(a,I(k)+label(name,detail)+I('chev'),'smallFile')
+const opts=(key,names,pick)=>`<div class="switcher">${names.map((t,i)=>btn(key+':'+i,t,pick===i?'on':'')).join('')}</div>`
+const tracks=['需求确认','整理观测数据','调整页面','联合预览','交付成果']
+const owners=[0,2,1,0,0]
+const phases=['已完成','已完成','进行中','等待中','等待中']
+const timers=[['潮位数据同步','每天 06:00',2,'已更新 24 条观测记录'],['站点健康检查','每 30 分钟',0,'3 个页面均可访问'],['工作区归档','每天 23:30',1,'已保留最近 7 个版本']]
+const mem=[['温度测量','云仓','12 分钟前','曾协助读取实验室 S5 测点'],['电子表格检索','北辰','今天 09:16','曾查找展馆价目表'],['文档检索','星舟','昨天 16:40','曾查找潮位站界面规范']]
+const notices=[['定时任务已完成','潮位数据同步 · 云仓','06:00'],['站点预览已生成','潮汐观测站 · 星舟','14:32'],['新设备已配对','望潮 · Android','昨天']]
+const stepInfo=['确定展示 24 小时的潮位变化，支持桌面和手机。','已去重并校验 24 条潮位数据，交给北辰用于联合预览。','星舟正在调整移动端的曲线和时间刻度。','等页面调整完成后，北辰会合并数据并检查两种尺寸。','生成站点文件与更新说明，发送到通知中心。']
+const project='潮汐观测站改版'
+const initial={view:'map',mv:'map',node:0,sel:0,boss:0,step:2,term:0,peer:0,who:0,preview:0,mode:1,stopped:[],read:false,ref:-1,memOff:[],net:0}
+let state={...initial},sheet='',which=0,inputs={},messages={},guide={},attached={},screenNode=0,clockId
+const say=(host,t)=>{root.querySelectorAll('.toast').forEach(n=>n.remove());const div=document.createElement('div');div.className='toast';div.role='status';div.textContent=t;host.append(div);clearTimeout(clockId);clockId=setTimeout(()=>div.remove(),2300)}
+
+const modes=['单设备','计划协作','蜂群']
+const optic=(n=14,w=91)=>seq(n,j=>`<path d="M0 ${24+j*.98} C${w*.33} ${42-j*1.5} ${w*.5} ${-7+j*2.7} ${w} ${15+j*1.12}" stroke="${j%3===1?'#c0cfe3':'var(--wave)'}" stroke-width=".58" fill="none" opacity="${.53+j*.022}"/>`)
+function rig(i,id) {
+ const t=id+'-rig'+i,G=x=>'url(#'+t+x+')'
+ const selected=i===state.sel
+ const face=(x,y,w,h,lean)=>`<g transform="matrix(1 ${lean} 0 1 ${x} ${y})">
+ <rect x="0" width="${w}" height="${h}" rx="3" fill="${G('b')}" stroke="#a1a5ab"/>
+ <rect x="3" y="3" width="${w-6}" height="${h-7}" rx="1" fill="#0b1018" stroke="#464f60" stroke-width=".7"/>
+ <g transform="translate(3 ${(h-47)/2})">${optic(15,w-6)}</g>
+ <circle cx="${w-6}" cy="${h-1.9}" r=".68" fill="#c6d4ea" stroke="none"/></g>`
+ const machines=[
+ `<path d="M42 101 62 91 89 104 68 115 42 103Z" fill="${G('f')}"/>
+ <path d="M57 80 67 85V106L57 101Z" fill="#79818c"/><path d="M67 85 72 82V103L67 106Z" fill="#373e48"/>
+ <g transform="translate(4 -2)">
+ <path d="M85 50 115 35 137 46 107 61Z" fill="${G('f')}"/>
+ <path d="M85 50 107 61V112L85 101Z" fill="#3b424d"/>
+ <path d="M107 61 137 46V97L107 112Z" fill="${G('b')}"/>
+ <g transform="matrix(1 -.5 0 1 111 65)">${seq(7,j=>`<path d="M0 ${j*3}h22" stroke="#59616e" stroke-width=".8"/>`)}<circle cx="17" cy="35" r="1.55" fill="var(--acc)"/></g></g>
+ <path d="M14 12 20 9 113 54 113 112 107 115Z" fill="#575e69" stroke="#949ca9"/>
+ ${face(14,12,94,59,.48)}
+ <path d="M18 99 30 93 73 114 61 121Z" fill="#272d35"/><path d="m24 99 37 18m-34-20 37 18" stroke="#747f91" stroke-width="1.5"/>`,
+ `<path d="M42 13 47 11 136 55 134 109 131 111Z" fill="#535862"/>
+ ${face(42,13,90,54,.49)}
+ <path d="M42 67 132 111 92 132 3 88V84Z" fill="#333943"/>
+ <path d="M42 66 132 110 93 128 3 84Z" fill="${G('f')}"/>
+ <g transform="matrix(1 .49 -1 .49 44 70)">${seq(4,j=>seq(13,k=>`<rect x="${k*6}" y="${j*5}" width="5" height="4" rx=".8" fill="#1a1f27" stroke="none"/>`))}<rect x="29" y="23" width="22" height="9" rx="1.3" stroke="#282f39" fill="none"/></g>`,
+ seq(3,j=>`<g transform="translate(0 ${43-21*j})">
+ <path d="M21 43 75 16 136 46 81 74Z" fill="${G('f')}"/>
+ <path d="M21 43 81 74V92L21 61Z" fill="${G('b')}"/>
+ <path d="M81 74 136 46V64L81 92Z" fill="#20252d"/>
+ <g transform="matrix(1 .51 0 1 25 50)">
+ <rect x="0" width="52" height="10" rx="2" fill="#101319" stroke="#545b67"/>
+ <circle cx="5" cy="5" r="1.25" fill="#a0c6cc" stroke="none"/>
+ ${seq(12,k=>`<path d="M${16+k*2.85} 2.6v5" stroke="#505663"/>`)}</g>
+ <g transform="matrix(1 -.51 0 1 87 75)">${seq(3,k=>`<path d="M0 ${k*3}h42" stroke="#434b57"/>`)}</g></g>`),
+ `<g transform="matrix(.79 .395 -.88 .44 104 72)"><rect x="4" y="4" width="55" height="96" rx="9" stroke="#77808a" fill="${G('f')}"/><rect x="0" y="0" width="55" height="96" rx="9" stroke="#969fa9" fill="#222932"/>
+ <rect x="3" y="3" width="49" height="90" rx="8" fill="#080c11" stroke="#464d55"/><path d="M22 7h11m-14 81h17" stroke="#7e8794" stroke-width="2"/><g transform="translate(3 17) scale(1 1.2)">${optic(11,49)}</g></g>`]
+ return `<svg viewBox="0 0 160 153" class="rig" aria-hidden="true"><defs>${[['f','#676d77','#323742'],['b','#282e39','#101317']].map(([k,a,b])=>`<linearGradient id="${t+k}" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`).join('')}</defs>
+ <g stroke-linejoin="round" stroke-linecap="round" stroke="#6b717d" stroke-width=".95">
+ <path d="M1 111 79 72 158 111 80 150Z" stroke="${selected?'var(--acc)':'#414752'}" fill="${selected?'#18212e':'#101216'}"/>
+ <path d="M1 116 80 155 158 116" stroke="${selected?'#546784':'#272b32'}" fill="none"/>
+ <g transform="translate(${i===1?16:7} ${i===1?9:i===0?8:2}) scale(.93)">${machines[i]}</g></g></svg>`
+}
+function mapView(id) {
+ const u=state.sel,d=devices[u]
+ const big=[[50,47],[17.5,70],[81,29],[20,19]],small=[[50,45],[19,73],[81,18],[19,11]]
+ const net=(list,kind)=>`<div class="${kind} graph"><svg class="wiring" viewBox="0 0 800 380" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke-width="1.35" stroke-linecap="round">${list.slice(1).map(([x,y],j)=>{
+ const d=`M${x*8+(kind==='mobileOnly'?[0,-65,65][j]:0)} ${y*3.8+(kind==='mobileOnly'?12:21)} L${kind==='mobileOnly'&&j===0?335:400} ${list[0][1]*3.8+21}`
+ return `<path d="${d}" stroke="${['#69707d','#748db7','#636a74'][j]}" stroke-dasharray="${j===2?'4 6':'none'}" vector-effect="non-scaling-stroke"/>${j===1?`<path class="flowLine" stroke="var(--acc)" stroke-width="2.7" d="${d}"/>`:''}`
+ }).join('')}</g></svg>
+ ${list.map(([x,y],i)=>`<button type="button" class="machine ${i===u?'chosen':''}" data-do="select:${i}" aria-pressed="${u===i}" aria-label="查看${named(i)}设备" style="left:${x}%;top:${y}%">
+ ${rig(i,id+kind)}<span class="caption"><span class="row">${mark(i)}<b>${named(i)}</b>${i===state.boss?'<span class="tag">司南</span>':''}</span><span class="mono">${devices[i].os}</span></span></button>`).join('')}</div>`
+ return `<div class="mapBox"><div class="geo"></div><div class="mapTop"><div class="grow"><h1>我的子网</h1><div class="row dim sm" style="margin-top:5px">${dot}3 台在线 · 1 台待机</div></div>${btn('sheet:add',I('plus')+'接入设备','outline')}</div>
+ <div class="mapField">${net(big,'hideSmall')}${net(small,'mobileOnly')}</div>
+ <div class="signals"><div class="legend"><i class="seg work"></i>传输中</div><div class="legend"><i class="seg"></i>已连接</div><div class="legend"><i class="seg cold"></i>按需连接</div>${gap}${btn('go:task','查看任务'+I('arrow'),'link hideSmall')}</div></div>
+ <div class="machineFoot" aria-live="polite">${btn('sheet:info',devIcon(u)+`<span class="meta"><span><b>${d.name}</b> <span class="dim xs">/ ${d.kind}</span></span><span class="dim xs">${d.role}</span></span>`+I('chev'),'inspector','设备详情与能力')}
+ <div class="deviceStats dim">${[['CPU',d.cpu+'%'],['内存',d.ram],['连接',d.lat]].map(([t,v])=>`<div><div class="xs">${t}</div><div class="value">${v}</div></div>`).join('')}</div><div class="partition"></div>
+ ${btn(u===3?'sheet:phone':'enter:'+u,(u===3?'设备信息':'进入设备')+I('arrow'),'solid')}</div>`
+}
+const wire=(narrow)=>{
+ const pos=narrow?[[50,12],[26,38],[74,38],[50,64],[50,88]]:[[12.5,50],[37.5,26],[37.5,74],[62.5,50],[87.5,50]]
+ const path=narrow?'M50 12 V25 H26 V51 H50 V88 M50 25 H74 V51 H50':'M12.5 50 H25 V26 H50 V50 H87.5 M25 50 V74 H50 V50'
+ return `<div class="${narrow?'mobileOnly':'hideSmall'} graph"><svg class="wiring" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 100 100"><path d="${path}" stroke="#5c6573" fill="none" stroke-width="1.4" vector-effect="non-scaling-stroke"/><path d="${narrow?'M50 25 H74 V38':'M25 50 V74 H37.5'}" stroke="var(--acc)" class="flowLine" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+ ${pos.map(([x,y],j)=>`<button type="button" class="step ${j===state.step?'pickstep':''}" style="left:${x}%;top:${y}%" data-do="step:${j}" aria-pressed="${j===state.step}"><span class="row xs ${j<2?'success':j===2?'hi':'mut'}">${I(j<2?'ok':j===2?'wave':'time')}${phases[j]}</span><b>${tracks[j]}</b><span class="row xs dim">${named(owners[j])}${guide[j]?'<span class="marker">已批注</span>':''}</span></button>`).join('')}</div>`
+}
+function flow(){
+ const s=state.step
+ return `<div class="pad row wrap"><div class="grow"><h1>${project}</h1><div class="sm dim" style="margin-top:5px">司南 · 北辰　 /　 已完成 2 / 5</div></div>${btn('file:0',I('globe')+'查看预览','outline')}</div>
+ <div class="flowspace grow">${wire(false)}${wire(true)}</div>
+ <div class="underTask"><div class="row">${orb(owners[s])}<b>${tracks[s]} · ${named(owners[s])}</b>${gap}${btn('handoff:'+s,'交接记录'+I('chev'),'link sm')}</div>
+ <p class="dim">${stepInfo[s]}</p>${guide[s]?`<div class="note sm">我的批注　${esc(guide[s])}</div>`:''}
+ <form class="composer" data-send="guide${s}"><div class="row">${input('guide'+s,'给「'+tracks[s]+'」补充要求…')}${send}</div></form></div>`
+}
+const pageTitle=(n,desc,action='')=>`<div class="title"><div class="grow"><h1>${n}</h1><div class="smallTitle">${desc}</div></div>${action}</div>`
+const codeLines=[
+ '<em>import</em> { line, curveMonotoneX } <em>from</em> <b>"d3-shape"</b>',
+ '',
+ '<em>type</em> Point = { hour: number, height: number }',
+ '',
+ '<em>export function</em> tideCurve(points: Point[], width: number) {',
+ '  <em>const</em> scale = width / 23',
+ '  <em>return</em> line&lt;Point&gt;()',
+ '    .x(p =&gt; p.hour * scale)',
+ '    .y(p =&gt; 240 - p.height * 60)',
+ '    .curve(curveMonotoneX)(points)',
+ '}',
+ '',
+ '<em>export const</em> station = <b>"大连站"</b>'
+]
+const stamp=j=>String(j).padStart(2,'0')+':00'
+const water=[1.34,1.01,.76,.88,1.28,1.79,2.32,2.72,2.91,2.71,2.27,1.82,1.38,1.17,1.26,1.63,2.24,2.77,3.08,3.31,3.17,2.71,2.1,1.64]
+function preview(){
+ const p=state.preview
+ const data=`<div class="dataTable">${water.map((h,j)=>`<div class="row mono line" style="padding:9px 0"><span class="dim">${stamp(j)}</span>${gap}${h.toFixed(2)} m</div>`).join('')}</div>`
+ const site=`<div class="tideSheet">${art()}<div class="pad row" style="z-index:1">${logo}<b style="letter-spacing:3px">潮汐观测站</b>${gap}<span class="mono">DALIAN</span></div>
+ <div class="pad" style="position:relative;margin-bottom:auto"><div class="xs dim" style="letter-spacing:1.4px">今日最高潮位　/　19:00</div><div class="type" style="font-size:clamp(49px,10cqw,80px);margin:12px 0">3.31 <span style="font-size:.45em">m</span></div><span class="sm dim">大连站　·　24 小时观测</span></div>
+ <div class="pad row" style="background:#0d1014df;position:relative"><span class="mono">00:00</span>${gap}<span class="dim sm">北京时间</span>${gap}<span class="mono">23:00</span></div></div>`
+ const pic=`<div class="pad tideSheet"><div><div class="dim">大连站　/　潮位（m）</div><h1 style="margin-top:6px">24 小时曲线</h1></div><svg viewBox="0 0 460 210" preserveAspectRatio="none" style="width:100%;height:216px" aria-label="潮位高峰在 08 点和 19 点"><g stroke="#313641">${seq(5,j=>`<path d="M0 ${j*48+9}h460"/>`)}</g><polyline points="${water.map((v,i)=>[20*i,201-v*48].join(',')).join(' ')}" stroke="var(--acc)" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="row mono dim" style="justify-content:space-between"><span>00:00</span><span>08:00</span><span>16:00</span><span>23:00</span></div></div>`
+ return `<div class="shortbar">${opts('preview',['网页','代码','数据','图片'],p)}${gap}${btn('go:task',I('flow')+'任务流程','sm dim')}</div><div class="pad grow col">${pageTitle(['潮汐观测站','chart.ts','tides.csv','潮位曲线.png'][p],['星舟 · 网页预览','星舟 · src / chart.ts','云仓 · 大连站 / 北京时间','星舟 · 图片预览'][p],btn('go:chat',I('chat')+'讨论','outline'))}
+ ${[site,'<pre class="code">'+codeLines.map((l,j)=>'<span>'+String(j+1).padStart(2,'0')+'</span>'+l).join(String.fromCharCode(10))+'</pre>',data,pic][p]}</div>`
+}
+function indexView(v){
+ const i=v==='timer'?0:v==='memory'?1:2
+ const head=[['全部定时任务',3-state.stopped.length+' 项运行中 · 来自 3 台设备'],['群体记忆','已在我的子网中共享 '+(3-state.memOff.length)+' 条经验'],['通知中心',state.read?'已全部查看':'2 条新通知']][i]
+ const rows=[
+ seq(3,j=>timerRow(j)),
+ mem.map(([t,n,time,desc],j)=>btn('memory:'+j,orb([2,0,1][j])+label(t,desc+' · '+n)+`<span class="dim xs">${state.memOff.includes(j)?'仅本机':time}</span>`+I('chev'),'listentry')).join(''),
+ notices.map(([t,d,time],j)=>btn('notice:'+j,`<span class="ringIcon">${I(['clock','globe','phone'][j])}</span>`+label(t,d)+(!state.read&&j!==2?'<i class="point busy"></i>':'')+`<span class="mono dim">${time}</span>`+I('chev'),'listentry')).join('')]
+ return `<div class="pad">${pageTitle(...head,i===2&&!state.read?btn('read','全部已读','outline'):'')}${rows[i]}${i===2?'<div style="margin-top:24px">'+tray()+'</div>':''}</div>`
+}
+function content(v,id){
+ if(v==='map')return mapView(id)
+ if(['chat','relay','people'].includes(v))return chat(v)
+ if(v==='task')return flow()
+ if(v==='preview')return preview()
+ return indexView(v)
+}
+
+const art=()=>`<svg class="pageart" viewBox="0 0 710 270" fill="none" aria-hidden="true">${seq(31,i=>`<path d="M-5 ${96+i*4} C153 ${32+i*6} 213 ${272-i*3} 379 ${141+i*3} S539 ${-14+i*9} 721 ${75+i*5}" stroke="${i%4===0?'#bbcde6':'#7b99bf'}" stroke-width=".94" opacity="${.9-i*.018}"/>`)}</svg>`
+function desk(i) {
+ return `<svg viewBox="0 0 460 285" aria-hidden="true">
+ <rect width="460" height="285" fill="#151b25"/><g transform="translate(-100 78) scale(6 5)">${optic(16,96)}</g>
+ <g fill="#111215" stroke="#464a55"><rect x="26" y="20" width="339" height="218" rx="6"/><path d="M26 38H365M100 39v199"/></g>
+ <g stroke="#707b89" stroke-width="3" stroke-linecap="round">${seq(9,k=>`<path d="M39 ${52+k*11}h${24+k*7%26}"/>`)}</g>
+ <g stroke-width="3.5" stroke-linecap="round">${seq(17,k=>`<path d="M${118+k%3*10} ${52+k*10}h${30+k*23%109}" stroke="${['#94b4dc','#8f9dab','#c0c7cf','#8bb6a2'][k%4]}"/>`)}</g>
+ ${i===2?'':`<rect x="211" y="54" width="228" height="191" rx="6" stroke="#454855" fill="#0d1014"/><path d="M211 72H439" stroke="#363d47"/>
+ <path d="M225 63h2m6 0h2m6 0h2" stroke="#697684" stroke-linecap="round" stroke-width="3"/>
+ <path d="M232 101h75m-75 14h42" stroke="#bac7dc" stroke-width="5"/><g transform="translate(212 125) scale(2.5 2.6)">${optic(20,90)}</g>`}
+ <rect y="265" width="460" height="20" fill="#0d1016"/><g fill="#707988">${seq(7,j=>`<rect x="${177+j*15}" y="270" width="10" height="10" rx="2"/>`)}</g></svg>`
+}
+const live=i=>btn('desktop:'+i,desk(i)+'<span class="corner">'+I('expand')+'</span>','viewThumb','展开'+named(i)+'的桌面')
+const tray=()=>btn('go:task',`<div class="row">${I('flow')}<b>${project}</b>${gap}${I('chev')}</div>
+ <div class="row xs dim" style="margin-top:9px">${seq(5,j=>`<i style="height:3px;flex:1;background:${j<=1?'#768ba5':j===2?'var(--acc)':'#30333a'};border-radius:3px"></i>`)}<span>2 / 5</span></div>
+ <div class="row xs dim" style="margin-top:8px">${mark()}星舟正在调整页面</div>`,'tray')
+const timerRow=(i,compact=false)=>btn('timer:'+i,(compact?'':devIcon(timers[i][2]))+label(timers[i][0],(compact?'':named(timers[i][2])+' · ')+timers[i][1])+(state.stopped.includes(i)?'<span class="dim xs">已暂停</span>':I('chev')),'listentry'+(compact?' compact':''))
+function aside(i) {
+ const server=i===2
+ return `<aside class="aside"><div class="blockhead">${I(server?'server':'monitor')}${named(i)} · ${server?'服务器':'桌面'}</div>${server?btn('desktop:2','查看运行状态'+I('chev'),'outline'):live(i)}
+ <div class="row dim" style="margin:9px 0 26px">${mark(i)}${server?'运行中':'仅查看'}${gap}${devices[i].lat}</div>
+ <div class="blockhead" style="margin-bottom:3px">${I('clock')}定时任务${gap}${ic('go:timer','chev','全部定时任务')}</div>${timerRow(timers.findIndex(t=>t[2]===i),true)}
+ <div class="blockhead" style="margin:26px 0 3px">${I('files')}最近文件</div>${fileBtn('file:0','globe','潮汐观测站','网页预览')}</aside>`
+}
+const msg=(i,content,time,self=false,tag='')=>`<div class="msg ${self?'self':''}">${typeof i==='number'?orb(i):person(i)}<div><div class="author">${typeof i==='number'?named(i):i}${tag?'<span class="hi">'+tag+'</span>':''}<span class="mono">${time}</span></div><div class="bubble">${content}</div></div></div>`
+const input=(k,placeholder)=>`<input name="draft" autocomplete="off" value="${esc(inputs[k]||'')}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}">`
+const send=`<button type="submit" class="send" aria-label="发送">${I('up')}</button>`
+const attachment=i=>fileBtn('file:'+i,['globe','code','paper','files'][i],['潮汐观测站','chart.ts','tides.csv','潮位曲线.png'][i],['网页','源代码','24 条记录','图片预览'][i])
+function chat(v) {
+ const i=state.node,isDM=v==='people'&&state.who===0,other=v==='people',readOnly=v==='relay'||(other&&!isDM)
+ const key=isDM?'dm':'chat'+i
+ const top=other?opts('who',['林遥','北辰 ⇄ 海岬'],state.who):v==='relay'?opts('peer',['北辰 ⇄ 星舟','云仓 ⇄ 北辰'],state.peer):btn('sheet:devices',orb(i)+named(i)+mark(i)+I('down'),'')+gap+btn('go:task',I('flow')+'任务进度','sm dim')
+ let body=''
+ if (other) body=isDM?msg('林遥','移动版的图可以先发我一张吗？想看看小屏的效果。','14:24')+msg('我','先看下这版曲线，刻度间隔还在调。'+attachment(3),'14:25',true)+msg('林遥','收到，底部的时间再大一点会更好。','14:27'):
+ msg(0,'我需要一份大连站今天的潮位数据。','14:11',false,'潮汐观测站')+msg('海岬','已授权读取今天的 24 条记录，有效期到今晚。'+attachment(2),'14:12',true,'远岸工作室')+msg(0,'收到，已转交云仓校验。','14:13')
+ else if (readOnly) body=state.peer===0?
+ msg(0,'手机上只显示整点，避免刻度重叠。','14:28',false,'潮汐观测站')+msg(1,'已更新，先看这一版。'+attachment(0),'14:32',true,'调整页面')+msg(0,'收到了，等你调完小屏字号，我来合并。','14:33',false,'联合预览'):
+ msg(2,'24 条观测值已经校验完，时间统一为北京时间。'+attachment(2),'14:18',false,'整理数据')+msg(0,'记录齐全。预览站将沿用这个时间格式。','14:19',true,'联合预览')
+ else body=msg('我',['把今天的潮位做成一个网页，手机上也要看得清。','手机上把曲线的时间刻度再放大一点。','帮我看一下今天同步的潮位数据。'][i],'14:08',true)+msg(i,['潮位数据已经校验好了。网页可以先看，手机上的时间刻度还在调整。','已经有了第一版预览，正在调整窄屏下的字号。','已同步大连站的 24 条记录，没有缺失或重复。'][i]+attachment(i===2?2:0),'14:32')+tray()
+ const reference=state.ref>=0&&timers[state.ref][2]===i&&!isDM
+ const composition=`<form class="composer" data-send="${key}">${reference?`<div class="row xs dim">${I('clock')}${timers[state.ref][3]}${gap}${ic('unref','close','取消引用')}</div>`:''}${attached[key]!=null?`<div class="row">${attachment(Number(attached[key]))}${ic('detach','close','移除附件')}</div>`:''}${input(key,isDM?'给林遥发消息':'给'+named(i)+'发消息，或补充要求…')}<div class="row">${ic('sheet:attach','clip','添加附件')}${isDM?'':btn('sheet:mode',I(['monitor','flow','nodes'][state.mode])+modes[state.mode]+I('down'),'dim')}${gap}${send}</div></form>`
+ const sideNode=readOnly?state.peer===1?2:1:i
+ return `<div class="shortbar">${top}${other?gap+'<span class="dim sm">远岸工作室</span>':''}${!other?btn('sheet:side',I('panel'),'square mobileOnly','设备侧栏'):''}</div>
+ <div class="${other?'col grow':'split'}"><div class="thread grow"><div class="divider">今天</div>${body}${!readOnly?(messages[key]||[]).join(''):''}${gap}${readOnly?`<div class="blind">${I('eye')}交接记录 · 仅查看 ${btn('go:task','前往任务'+I('chev'),'link')}</div>`:composition}</div>${other?'':aside(sideNode)}</div>`
+}
+
+
+const viewName=v=>nav.find(a=>a[0]===v)?.[1]||'设备'
+const heading=(v,m=false)=>`<span class="barname">${viewName(v)}</span>${gap}${btn('sheet:boss',I('compass')+'司南 · '+named(state.boss)+I('down'),'sm dim '+(m?'':'hideSmall'))}${!m?`<span class="ct hideSmall"></span>${btn('go:alerts',I('bell')+(state.read?'':'<i class="dotmark"></i>'),'square','通知中心')}`:''}${ic('sheet:global','panel','打开全局面板')}`
+const side=v=>{
+ const rows=(a,b)=>nav.slice(a,b).map(([key,t,k])=>btn('go:'+key,I(k)+t+(key==='alerts'&&!state.read?'<span class="badge hi">2</span>':key==='task'?'<span class="badge">1</span>':''),'navitem '+(v===key?'selected':''))).join('')
+ return `<aside class="side"><div class="brand">${logo}Rhyaxon</div>${btn('sheet:devices',I(devices[state.node].icon)+label(named(state.node),state.node===0?'本机 · 在线':'远程 · 在线')+I('switch'),'choose')}
+ <div class="groupLabel">交流</div>${rows(0,3)}<div class="groupLabel">工作台</div>${rows(3,6)}<div class="groupLabel">管理</div>${rows(6,9)}${gap}
+ ${btn('sheet:account',person('江')+label('江澈','我的子网')+I('gear'),'owner')}</aside>`
+}
+const pick=(action,ico,t,cap='',active=false)=>btn(action,ico+label(t,cap)+(active?I('check'):I('chev')),'pick '+(active?'current':''))
+let sheetHost=null
+function panel(host,v){
+ if(!sheet||host!==sheetHost)return ''
+ const cover='<div class="veil" data-do="close"></div>'
+ if(sheet==='menu')return cover+'<div role="dialog" aria-label="导航" class="sheet menu">'+side(v)+'</div>'
+ let head='',body='',size=''
+ const note=t=>`<div class="note">${t}</div>`
+ const option=i=>pick('go:'+nav[i][0],I(nav[i][2]),nav[i][1],i===8&&!state.read?'2 条未读':'',v===nav[i][0])
+ const item=which
+ switch(sheet){
+ case 'global':
+ head='全局面板'
+ body=tray()+`<div class="col">${[4,5,6,7,8].map(option).join('')}</div><div class="line"></div>${pick('sheet:boss',I('compass'),'司南 · '+named(state.boss),'分派新任务')}`
+ break
+ case 'boss':case 'devices':
+ {const boss=sheet==='boss'
+ head=boss?'指定司南':'进入设备'
+ body=seq(3,i=>pick((boss?'boss:':'enter:')+i,devIcon(i),named(i),devices[i].role,i===(boss?state.boss:state.node)))+(boss?note('切换后，新任务交给新的司南。进行中的「潮汐观测站改版」仍由北辰负责。'):pick('sheet:add',I('plus'),'接入新设备'))}
+ break
+ case 'mode':
+ head='执行方式'
+ body=seq(3,i=>pick('mode:'+i,I(['monitor','flow','nodes'][i]),modes[i],['交给'+named(state.node)+'独立执行','由'+named(state.boss)+'安排多台设备协作','由附近的设备按需接力'][i],state.mode===i))
+ break
+ case 'account':
+ head='个人与设备'
+ body=`<div class="row">${person('江')}${label('江澈','我的子网 · 所有者')}</div>${pick('sheet:devices',I('monitor'),'切换设备',named(state.node))}${pick('sheet:boss',I('compass'),'指定司南',named(state.boss))}${pick('go:people',I('people'),'已连接的用户','林遥 · 远岸工作室')}`
+ break
+ case 'add':
+ head='接入设备'
+ body=note('在另一台设备打开潮生，选择「加入已有子网」，输入下方配对码。')+`<div class="mono" style="font-size:27px;letter-spacing:4px;text-align:center;padding:22px 0">${state.net?'349 817':'581 264'}</div><div class="dim sm" style="text-align:center">演示配对码 · 仅用于预览</div>${btn('rotate','换一个配对码','outline')}`
+ break
+case 'info':{
+ const u=state.sel,d=devices[u]
+ head='设备详情'
+ body=`<div class="row">${devIcon(u)}${label(d.name,d.os+' · 江澈')}</div><div class="line"></div><div class="row">${mark(u)}${u===3?'待机':'在线'}${gap}<span class="dim">${d.lat}</span></div><div class="row">${I('speed')}${d.chip}${gap}<span class="mono dim">${d.ram}</span></div><div class="sm dim">可用能力</div>${note(d.role+'<br>'+['本地渲染、构建与联合预览','网页预览、响应式布局调试','数据校验、定时同步与归档','发布任务、查看设备和接收通知'][u])}${u<3?btn('enter:'+u,'进入设备对话','solid')+btn('desktop:'+u,u===2?'查看运行状态':'查看屏幕','outline'):btn('mobile','查看手机管理台','solid')}`
+ break}
+ case 'phone':
+ head='望潮'
+ body=`<div class="row">${devIcon(3)}${label('Android 15','江澈 · 管理设备')}</div>${note('待机中，按需接收任务和通知。')}${btn('mobile','查看手机管理台','solid')}`
+ break
+ case 'attach':
+ head='添加示例附件'
+ body=seq(3,j=>pick('attach:'+(j+1),I(['code','paper','files'][j]),['chart.ts','tides.csv','潮位曲线.png'][j],['源代码','观测数据','图片'][j]))
+ break
+ case 'side':
+ {const i=v==='relay'?(state.peer===1?2:1):state.node
+ head=named(i)+' · 设备面板'
+ body=(i===2?pick('desktop:2',I('server'),'运行状态'):live(i))+timerRow(timers.findIndex(t=>t[2]===i))+attachment(0)}
+ break
+ case 'desktop':
+ head=named(screenNode)+' · '+(screenNode===2?'服务器':'共享桌面')
+ size=' broad'
+ body=(screenNode===2?`<div class="term" style="min-height:0">${termRows(0)}</div>`:`<div class="viewThumb">${desk(screenNode)}</div>`)+`<div class="row sm dim">${dot}在线　·　仅查看${gap}${devices[screenNode].lat}</div>${btn('enter:'+screenNode,'进入设备对话'+I('arrow'),'outline')}`
+ break
+ case 'timer':
+ {const [t,r,n,result]=timers[item],paused=state.stopped.includes(item)
+ head='定时任务'
+ body=`<div class="row">${devIcon(n)}${label(t,named(n)+' · '+r)}</div><div class="sm dim">最近一次执行</div>${note(result)}${btn('quote:'+item,'引用结果，继续对话'+I('arrow'),'solid')}${btn('pause:'+item,I(paused?'play':'pause')+(paused?'恢复任务':'暂停任务'),'outline')}`}
+ break
+ case 'memory':
+ {const [t,n,time,desc]=mem[item],off=state.memOff.includes(item)
+ head='记忆详情'
+ body=`<h1>${t}</h1><div class="dim sm">${n} · ${time}</div>${note(desc+'。'+['读取前先核对测点编号和最近校准时间。','同名工作表按展馆和版本日期区分。','查找设计规范时，优先读取项目目录下的最新版本。'][item])}<div class="row">${I(off?'lock':'share')}${off?'仅保留在来源设备':'共享范围 · 我的子网'}</div>${btn('mem:'+item,off?'恢复共享':'停止共享','outline')}`}
+ break
+ }
+ return cover+`<div role="dialog" aria-label="${head}" class="sheet${size}"><div class="row head"><h2>${head}</h2>${ic('close','close','关闭面板')}</div>${body}</div>`
+}
+const termRows=tab=>{
+ const rows=[
+ [['节点','云仓  /  Debian 12'],['状态',dot+' 在线　·　已配对'],['资源','8 vCPU  /  32 GB'],['负载','CPU 16%  /  RAM 5.2 GB'],['通道','北辰  ·  直连  ·  12 ms'],['能力','数据处理、自动构建'],['定时任务',state.stopped.includes(0)?'潮位数据同步已暂停':'每天 06:00 同步潮位数据']],
+ [['所属项目',project],['司南','北辰'],['本机环节','整理观测数据'],['进度','24 / 24 条记录，已校验'],['交接','tides.csv → 北辰'],['状态',dot+' 已完成本机工作']],
+ [['06:00:00','开始同步观测数据'],['06:00:03','同步完成，新增 24 条记录'],['14:10:26','北辰分派数据整理任务'],['14:11:20','已收到大连站资料'],['14:17:40','数据校验通过'],['14:18:02','已直传 tides.csv 至北辰']]
+ ][tab]
+ return rows.map(([k,v])=>`<div class="kv"><span class="dim">${k}</span><span>${v}</span></div>`).join('')
+}
+function render(){
+ const {view:v,mv,term}=state
+ D.innerHTML=`<div class="frame">${side(v)}<main class="surface"><div class="bar row">${btn('sheet:menu',I('nav'),'mobileMenu square','导航')}${heading(v)}</div><section class="screen">${content(v,'d')}</section></main></div>${panel(D,v)}`
+ M.innerHTML=`<div class="mobileTop"><b>14:36</b><div class="row">${I('radio')}${I('battery')}</div></div><div class="mheading line">${btn('sheet:menu',I('nav'),'square','全部功能')}${heading(mv,true)}</div>
+ <section class="screen">${content(mv,'m')}</section><div class="handnav">${[['map','nodes','设备'],['chat','chat','对话'],['task','flow','任务'],['alerts','bell','通知'],['sheet:menu','nav','更多']].map(([k,o,t],j)=>btn(j===4?k:'go:'+k,I(o)+t,(mv===k||j===4&&!['map','chat','task','alerts'].includes(mv))?'sel':'')).join('')}</div>${panel(M,mv)}`
+ S.innerHTML=`<div class="bar row">${I('server')}<b>云仓</b><span class="dim mono">~/rhyaxon</span>${gap}${mark()}<span class="sm">在线</span></div>
+ <div class="term"><div class="cmd">${opts('term',['节点状态','任务','日志'],term)}</div><div class="line" style="padding-bottom:15px"><span class="success">yun@cang</span> <span class="dim">~ $</span> rhyaxon ${['status','tasks','logs'][term]}</div>${termRows(term)}<div class="grow"></div><div><span class="success">yun@cang</span> <span class="dim">~ $</span> <span class="cursor">▌</span></div></div>`
+}
+const flip=(arr,i)=>arr.includes(i)?arr.filter(x=>x!==i):[...arr,i]
+root.addEventListener('click',e=>{
+ const b=e.target.closest('[data-do]')
+ if(!b)return
+ const host=b.closest('.rx'),mobile=host===M,view=mobile?'mv':'view'
+ const [k,v]=b.dataset.do.split(':'),i=Number(v)
+ const go=n=>{state[view]=n}
+ const show=s=>{sheet=s;sheetHost=host}
+ const enter=j=>{state.node=j;state.sel=j;go('chat')}
+ let toast='',focusDraft=false
+ const old=sheet
+ sheet=''
+ switch(k){
+ case 'close':break
+ case 'sheet':show(v);break
+ case 'go':go(v);break
+ case 'mobile':root.querySelector('#rxa-mobile').click();break
+ case 'enter':enter(i);break
+ case 'select':state.sel=i;break
+ case 'boss':state.boss=i;toast='新任务将由'+named(i)+'负责';break
+ case 'step':case 'peer':case 'who':case 'preview':case 'term':case 'mode':state[k]=i;break
+ case 'rotate':state.net=1-state.net;show('add');break
+ case 'file':state.preview=i;go('preview');break
+ case 'desktop':screenNode=i;show('desktop');break
+ case 'timer':case 'memory':which=i;show(k);break
+ case 'pause':state.stopped=flip(state.stopped,i);show('timer');break
+ case 'mem':state.memOff=flip(state.memOff,i);show('memory');break
+ case 'read':state.read=true;break
+ case 'notice':
+ if(i===0){which=0;show('timer')}else if(i===1){state.preview=0;go('preview')}else{state.sel=3;go('map')}
+ break
+ case 'handoff':state.peer=i===1?1:0;go('relay');break
+case 'attach':attached[state[view]==='people'?'dm':'chat'+state.node]=v;focusDraft=true;break
+case 'detach':delete attached[state[view]==='people'?'dm':'chat'+state.node];break
+ case 'quote':state.ref=i;state.mode=0;enter(timers[i][2]);focusDraft=true;break
+ case 'unref':state.ref=-1;break
+ }
+ render()
+ if(focusDraft)host.querySelector('.composer input')?.focus({preventScroll:true})
+ else if(sheet&&sheet!==old)host.querySelector('.sheet button')?.focus({preventScroll:true})
+ else if(!e.detail)Array.from(host.querySelectorAll('button[data-do]')).find(n=>n.dataset.do===b.dataset.do&&n.getClientRects().length)?.focus({preventScroll:true})
+ if(toast)say(host,toast)
+})
+root.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet){sheet='';render()}})
+root.addEventListener('input',e=>{
+ const key=e.target.closest('form')?.dataset.send
+ if(key)inputs[key]=e.target.value
+})
+root.addEventListener('submit',e=>{
+ e.preventDefault()
+ const f=e.target,host=f.closest('.rx'),key=f.dataset.send,s=f.elements.draft.value.trim(),isGuide=key.startsWith('guide')
+ if(!s&&(isGuide||attached[key]==null)){f.elements.draft.focus();return}
+ if(isGuide)guide[state.step]=s
+ else {
+ const quoting=key!=='dm'&&state.ref>=0&&timers[state.ref][2]===state.node
+ const quote=quoting?'<div class="xs dim">↳ '+timers[state.ref][3]+'</div>':''
+ const m=quote+esc(s)+(attached[key]!=null?attachment(Number(attached[key])):'')
+ messages[key]=[...(messages[key]||[]),msg('我',m,'14:36',true,key==='dm'?'':modes[state.mode])]
+ if(quoting)state.ref=-1
+ delete attached[key]
+ }
+ inputs[key]=''
+ render()
+ say(host,isGuide?'已添加批注 · 仅预览':'已添加到演示对话')
+})
+function skin(){
+ for(const host of [D,M,S]){
+ host.style.setProperty('--r',cfg.radius+'px')
+ host.style.setProperty('--acc',cfg.accent)
+ host.style.setProperty('--grid',cfg.grid?'.62':'0')
+ host.classList.toggle('stop',!cfg.motion)
+ }
+}
+render()
+skin()
+})()
+</script>
+<style>
+#rx-studio .rx .graph{position:absolute;inset:0}
+#rx-studio .rx .machine{width:90px;height:74px}
+#rx-studio .rx .machine .caption{top:calc(50% + clamp(35px,6cqw,49px))}
+#rx-studio .rx .machine .rig{height:auto;max-width:none}
+#rx-studio .rx .machine .caption{top:calc(50% + clamp(37px,6.6cqw,53px))}
+#rx-studio .rx .machine.chosen .rig{filter:brightness(1.12)}
+#rx-studio .rx .step{box-shadow:none;width:20.3%}
+#rx-studio .rx .step:not(:first-of-type):before{content:"";position:absolute;top:50%;left:-5px;transform:translate(-50%,-50%);border:4px solid transparent;border-left:6px solid #798598}
+#rx-studio .rx .pageart{bottom:-38px}
+#rx-studio .rx .type{font-variant-numeric:lining-nums tabular-nums}
+#rx-studio .rx .machineFoot .value{white-space:nowrap}
+#rx-studio .rx .smallFile{font-size:12px}
+#rx-studio .rx .mobileOnly .step{width:41%}
+#rx-studio .rx .mobileOnly .step:not(:first-of-type):before{left:50%;top:-4px;border:4px solid transparent;border-top:6px solid #798598}
+#rx-studio .rx .mobileOnly .step .row{gap:5px}
+#rx-studio .rx .step .marker{white-space:nowrap}
+#rx-studio .rx .mobileOnly .machine .tag{display:none}
+#rx-studio .rx .step.pickstep .row:last-child{gap:5px}
+#rx-studio .rx .inspector{gap:10px;display:flex;align-items:center;justify-content:flex-start;padding:3px 0;text-align:left;flex:1}
+#rx-studio .rx .inspector:hover{background:transparent;color:var(--acc)}
+#rx-studio .rx .inspector .i:last-child{width:15px;height:15px;color:var(--sub)}
+#rx-studio .rx .inspector .ringIcon .i{width:20px;height:20px;color:var(--ink)}
+#rx-studio .rx .inspector .meta{font-size:14px;line-height:1.8}
+#rx-studio .rx .inspector .meta .xs{font-size:11px}
+#rx-studio .rx .inspector .meta>span{display:block}
+#rx-studio .rx .navitem.selected{font-weight:500}
+#rx-studio .rx .sheet.broad{width:min(740px,100%)}
+#rx-studio .rx .sheet.broad .viewThumb{max-height:420px}
+#rx-studio .rx .dataTable{display:grid;grid-template-columns:repeat(3,1fr);column-gap:28px}
+#rx-studio .rx .term .cmd{display:flex}
+#rx-studio .rx .note{overflow-wrap:anywhere}
+#rx-studio .rx .sheet .pick{min-height:47px}
+#rx-studio .rx .step.pickstep b:before{display:inline-block;content:"";width:3px;height:10px;border-radius:2px;margin-right:5px;background:var(--acc)}
+#rx-studio .rx .thread .author{flex-wrap:wrap}
+#rx-studio .rx .sheet.menu .side{gap:2px}
+#rx-studio .rx .sheet.menu .groupLabel{margin-top:11px}
+@container(max-width:539px){
+ #rx-studio .rx .machine .caption{top:calc(50% + 32px)}
+ #rx-studio .rx .pageart{bottom:20px}
+ #rx-studio .rx .inspector{gap:5px}
+ #rx-studio .rx .dataTable{grid-template-columns:repeat(2,1fr);column-gap:15px}
+ #rx-studio .rx .signals{gap:11px}
+ #rx-studio .rx .legend{gap:4px}
+ #rx-studio .rx .seg{width:15px}
+ #rx-studio .rx .pad .title .grow{flex-basis:158px}
+ #rx-studio .rx .switcher button{padding:7px 9px}
+ #rx-studio .rx .mheading{gap:6px;padding:11px 13px}
+ #rx-studio .rx .sheet{gap:9px}
+}
+@container(max-width:370px){
+ #rx-studio .rx .mheading .sm{font-size:11px;gap:4px;padding:6px 2px}
+ #rx-studio .rx .machineFoot .solid{padding:9px 10px}
+ #rx-studio .rx .machineFoot .ringIcon{display:none}
+ #rx-studio .rx .machineFoot .deviceStats{font-size:11px}
+ #rx-studio .rx .machineFoot .deviceStats .value{font-size:11px}
+ #rx-studio .rx .machineFoot .deviceStats>div{display:block}
+ #rx-studio .rx .machine .rig{width:82px}
+ #rx-studio .rx .mheading .square{width:25px;min-width:25px}
+ #rx-studio .rx .bar .barname{font-size:12px}
+ #rx-studio .rx .step{padding:9px 6px}
+ #rx-studio .rx .shortbar{gap:5px}
+ #rx-studio .rx .shortbar button{padding-inline:5px}
+}
+</style>
+<script id="studio-tabs">
+(() => {
+  const selector = '.nav[role="tablist"] [role="tab"]';
+  const disabled = ':disabled,[aria-disabled="true"]';
+  const selectTab = (selected) => {
+    const panelId = selected.getAttribute("aria-controls");
+    for (const tab of selected.closest('[role="tablist"]').querySelectorAll('[role="tab"]')) {
+      const active = tab === selected;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", String(active));
+      const id = tab.getAttribute("aria-controls");
+      const panel = id && document.getElementById(id);
+      if (panel != null) {
+        panel.hidden = id !== panelId;
+        if (!panel.hidden && selected.id) {
+          panel.setAttribute("aria-labelledby", selected.id);
+        }
+      }
+    }
+  };
+  const interact = (event) => {
+    const tab = event.target?.closest?.(selector);
+    if (event.defaultPrevented || tab == null || tab.matches(disabled)) {
+      return;
+    }
+    if (event.type === "click") {
+      selectTab(tab);
+      return;
+    }
+    const tabs = Array.from(
+      tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]'),
+    ).filter((candidate) => !candidate.matches(disabled));
+    const current = tabs.indexOf(tab);
+    let next;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      next = (current + 1) % tabs.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      next = (current + tabs.length - 1) % tabs.length;
+    } else if (event.key === "Home") {
+      next = 0;
+    } else if (event.key === "End") {
+      next = tabs.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    tabs[next].focus();
+    selectTab(tabs[next]);
+  };
+
+  for (const list of document.querySelectorAll('.nav[role="tablist"]')) {
+    const selected =
+      list.querySelector('[role="tab"][aria-selected="true"]') ??
+      list.querySelector('[role="tab"].active') ??
+      list.querySelector('[role="tab"]');
+    if (selected != null) {
+      selectTab(selected);
+    }
+  }
+  document.addEventListener("click", interact);
+  document.addEventListener("keydown", interact);
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return;
+    document.removeEventListener("click", interact);
+    document.removeEventListener("keydown", interact);
+  });
+})();
+</script>
+</body>
+</html>

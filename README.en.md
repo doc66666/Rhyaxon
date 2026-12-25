@@ -8,6 +8,8 @@
 
 > This checkout includes integration code and regression tests. For the reviewed snapshot, use [source](https://github.com/doc66666/Rhyaxon/tree/source).
 
+[Try the offline prototype](./docs/prototypes/) to explore the desktop, Android and Linux Server views with shared sample data.
+
 ## See a task change while it runs
 
 An editor changed the subtitle gap from 400 to 250 milliseconds while another device was building search. **Sinan**, the device coordinating this project, reran captions and search. It kept the timeline, transcript and chapters. When the editor asked for a listening tool after delivery, Sinan added four steps and kept all nine original files intact.

@@ -28,7 +28,7 @@ func workerTools(in Input, compact bool) []any {
 		}})
 	}
 	if in.Capabilities != nil {
-		specs = append(specs, capabilitySpecs()...)
+		specs = append(specs, in.withExternal(localReadSpecs(in.delegatedTools))...)
 	}
 	if in.Coordinate == nil {
 		return specs

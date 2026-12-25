@@ -13,16 +13,17 @@ import (
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	mc "github.com/doc66666/Rhyaxon/internal/extensions/mcp"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
+	"github.com/doc66666/Rhyaxon/internal/sandbox"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
-const projectPolicy = `
-本次是离线 Node.js 工程。按最新消息的 stage 操作。所有回复只给一个 JSON 对象。
-navigator 按设备身份、可用资源和能力分工，输出 {"steps":[{"id":"步骤名","node":"设备全名","check":"该设备收到的任务","depends":[],"requires":{"tags":[]}}]}。最多八步，depends 是直接依赖。不同步骤不能写同名文件。有并行下游时上游可见分工摘要，依赖文件按需读取。司南在合并后运行 node --test。
-reschedule 收到连接或执行权变化时，由你决定 affected 步骤的接手设备。currentDevices 是最新授权与负载快照，优先于初始 devices。仅从 eligible 为真的设备中选择，输出 {"node":"完整设备名","reason":"简短理由"}，需等待时输出 {"wait":true,"reason":"原因"}。保留原步骤、依赖和需求版本，上游资料自动按需直传。
-runtimeTakeovers 是你已生效的改派，deliveredRevision 表示接手设备交付的版本。返工意见只发给步骤的当前执行者。
-reconcile 根据目标、changes、results 和 integration 返回 {"answer":"交付说明"}，需要返工则返回 {"redo":"责任步骤名","feedback":"具体差异"}。默认重做责任步骤及下游。已通过集成且仅纠正文档、不影响行为时可附 "docsOnly":true 保留下游。workerBlock 是节点报告的工作阻碍，需要从该步或其上游选出责任步骤并给出缺失信息。路径冲突从 pathConflict.owners 选一方。受阻返回 {"blocked":"原因"}。`
+var projectStages = map[string]string{
+	"navigator":  `本次是离线 Node.js 工程。按最新消息的 stage 操作。所有回复只给一个 JSON 对象。navigator 按设备身份、可用资源和能力分工，输出 {"steps":[{"id":"步骤名","node":"设备全名","check":"该设备收到的任务","depends":[],"requires":{"tags":[]}}]}。最多八步，depends 是直接依赖。不同步骤不能写同名文件。有并行下游时上游可见分工摘要，依赖文件按需读取。司南在合并后运行 node --test。`,
+	"reschedule": `reschedule 收到连接或执行权变化时，由你决定 affected 步骤的接手设备。currentDevices 是最新授权与负载快照，优先于初始 devices。仅从 eligible 为真的设备中选择，输出 {"node":"完整设备名","reason":"简短理由"}，需等待时输出 {"wait":true,"reason":"原因"}。保留原步骤、依赖和需求版本，上游资料自动按需直传。`,
+	"reconcile":  `本次是离线 Node.js 工程。按最新消息的 stage 操作。所有回复只给一个 JSON 对象。runtimeTakeovers 是你已生效的改派，deliveredRevision 表示接手设备交付的版本。返工意见只发给步骤的当前执行者。reconcile 根据目标、changes、results 和 integration 返回 {"answer":"交付说明"}，需要返工则返回 {"redo":"责任步骤名","feedback":"具体差异"}。默认重做责任步骤及下游。已通过集成且仅纠正文档、不影响行为时可附 "docsOnly":true 保留下游。workerBlock 是节点报告的工作阻碍，需要从该步或其上游选出责任步骤并给出缺失信息。路径冲突从 pathConflict.owners 选一方。受阻返回 {"blocked":"原因"}。`,
+}
 
 const developerPolicy = `你在离线 Node.js 沙箱中执行 instruction，用工具交付自己的文件。changes 和本次补充优先于旧要求，feedback 是返工意见，inputs 为上游摘要，files 是只读目录。consumers 是依赖本步的并行分工摘要，仅供接口对齐。只用内置模块，禁用子进程。读文件时按需获取，运行时自动加载静态本地依赖，动态路径先用 read_file。全局验收命令是 node --test。分工不含全部需求，共用接口或业务信息不完整时可用 read_task 查本项目原始要求。依赖阻塞时返回 BLOCKED: 和具体差异。交接给下游时简述用法、结果或阻碍。`
 
@@ -38,7 +39,11 @@ func probeProject(ctx context.Context) error {
 	return nil
 }
 func (s *station) allowProject(ctx context.Context, peer string, tags []string) (bridge.Share, error) {
-	if err := probeProject(ctx); err != nil {
+	tools := s.localResources().Tools
+	if !supportsProjects(tools) {
+		return bridge.Share{}, c.ErrUnsupported
+	}
+	if err := sandbox.Probe(ctx); err != nil {
 		return bridge.Share{}, err
 	}
 	return s.host.AllowProject(ctx, peer, tags)
@@ -97,27 +102,118 @@ func (s *station) receiveSource(ctx context.Context, node string, share *bridge.
 // This closure belongs to one authenticated grant, task and step. A retry
 // reuses only its own files. Incoming sources can never become writable.
 func (s *station) openText() bridge.TextWorker {
+	return s.openWithSkills(s.skillSnapshot(), nil)
+}
+
+func externalTools(handles []mc.Handle) []rhyax.ExternalTool {
+	var methods []rhyax.ExternalTool
+	for _, h := range handles {
+		if h.Current() {
+			run := h.Call
+			if h.Capability == "time.convert" {
+				// Keep the clock's value distinct from the receiving node's wall time.
+				run = func(ctx context.Context, args json.RawMessage) (string, error) {
+					text, err := h.Call(ctx, args)
+					if err != nil {
+						return "", err
+					}
+					var value any = text
+					if json.Valid([]byte(text)) {
+						value = json.RawMessage(text)
+					}
+					b, err := json.Marshal(map[string]any{"source": h.Tag, "receivedAtUTC": time.Now().UTC(), "result": value})
+					return string(b), err
+				}
+			}
+			methods = append(methods, rhyax.ExternalTool{Version: h.Version(), Name: h.Name, Description: h.Description, Parameters: h.Schema, Available: h.Current, Run: run})
+		}
+	}
+	return methods
+}
+
+func (s *station) bindText(tags []string) (bridge.TextBinding, error) {
+	current := s.skillSnapshot()
+	if !current.acceptsTags(tags) {
+		return bridge.TextBinding{}, c.ErrDenied
+	}
+	handles, err := s.mcp.Bind(tags, false)
+	if err != nil {
+		return bridge.TextBinding{}, c.ErrDenied
+	}
+	pinned := current.approved(tags)
+	var hints []c.SkillHint
+	for _, id := range pinned.names() {
+		sk := pinned[id]
+		if !sk.shareDescription {
+			continue
+		}
+		if desc := skillDescription(sk.body); desc != "" && validCardText("", "", desc) {
+			hints = append(hints, c.SkillHint{Tag: "skill." + id + "." + sk.revision, Description: desc})
+		}
+	}
+	binding := bridge.TextBinding{Open: func() bridge.TextWorker { return s.openWithSkills(pinned, handles) }, Skills: hints}
+	if len(handles) > 0 {
+		binding.MCP = func() []c.ToolHint {
+			var out []c.ToolHint
+			for _, h := range handles {
+				if h.Current() {
+					out = append(out, c.ToolHint{Tag: h.Tag, Description: h.Description, Capability: bridge.CapabilityID(h.Capability)})
+				}
+			}
+			return out
+		}
+	}
+	return binding, nil
+}
+
+func (s *station) openWithSkills(snapshot skillSet, handles []mc.Handle) bridge.TextWorker {
 	lane := s.engine.NewPlanLane()
 	own := rhyax.ProjectFiles{}
 	start := func(ctx context.Context, peer string, work bridge.TextWork, finish func(string, *bridge.Share, error)) error {
-		if len(work.Requires.Devices) > 0 {
-			if work.Project || len(work.Requires.Devices) != 1 {
+		if len(work.Requires.Devices) > 0 || work.Requires.Material != "" {
+			if work.Project || len(work.Requires.Devices) > 1 || work.Requires.Material != "" && len(work.Requires.Devices) > 0 {
 				return c.ErrDenied
 			}
-			go func() {
-				sample, err := s.sampleDevice(ctx, work.Requires.Devices[0])
+			ch, err := lane.StartRead(ctx, func(call context.Context) (string, error) {
+				if work.Requires.Material != "" {
+					return s.readMaterial(call, work)
+				}
+				sample, err := s.sampleDevice(call, work.Requires.Devices[0])
 				if err != nil {
-					finish("", nil, err)
-					return
+					return "", err
 				}
 				data, err := json.Marshal(sample)
-				finish(string(data), nil, err)
-			}()
+				return string(data), err
+			})
+			if err != nil {
+				return err
+			}
+			go func() { r := <-ch; finish(r.Text, nil, r.Err) }()
 			return nil
 		}
 		source, idx := work.Source, work.Index
 		work.Source, work.Index = nil, nil // do not forward transport grants to a provider
-		raw, _ := json.Marshal(work)
+		// Role and capability requirements select a worker. Only the local
+		// grant and its live approvals decide which tools it may load.
+		methods := externalTools(handles)
+		tools, bind := s.delegatedResources(snapshot, work, methods...)
+		// A routing fallback may contain every role on a legacy device. It
+		// must not become a set of unrelated lookup requests in the worker.
+		if len(methods) > 0 {
+			work.Requires.Tags = slices.DeleteFunc(slices.Clone(work.Requires.Tags), func(tag string) bool {
+				return !strings.HasPrefix(tag, "skill.") && !strings.HasPrefix(tag, "mcp.")
+			})
+		}
+		// A date from the receiving device travels with the work, not in the
+		// system prompt. This also anchors follow-ups after a clock handoff.
+		var nodeDate string
+		if work.Swarm != nil || len(methods) > 0 {
+			nodeDate = time.Now().UTC().Format(time.DateOnly)
+		}
+		raw, _ := json.Marshal(struct {
+			bridge.TextWork
+			NodeDateUTC string `json:"nodeDateUTC,omitempty"`
+		}{work, nodeDate})
 		var project *rhyax.ProjectTurn
 		var ch <-chan rhyax.PlanReply
 		var err error
@@ -156,13 +252,18 @@ func (s *station) openText() bridge.TextWorker {
 					return s.pullProject(ctx, peer, idx, name, work.Cache)
 				}
 			}
-			ch, err = lane.StartProject(ctx, developerPolicy, string(raw), project)
+			project.Tool = projectTool(work.Requires.Tools)
+			ch, err = lane.StartDelegated(ctx, projectPrompt(developerPolicy, project.Tool), bind(raw), project, tools)
 		} else {
 			policy := workerInstruction
 			if work.Swarm != nil && work.Swarm.Kind == "worker" {
 				policy = swarmInstruction
+				if work.Swarm.Discover {
+					catalog, _ := json.Marshal(bridge.CapabilityCatalog())
+					policy += "\n查找协作者用 " + `{"action":"find","text":"工作摘要","needs":["标准标识"],"question":"要咨询的问题"}` + "。question 可省略，填写时仅查一项能力，唯一匹配时直接咨询。swarm.findHints 是近期线索。查询词表" + string(catalog)
+				}
 			}
-			ch, err = lane.Start(ctx, "delegate", policy, string(raw))
+			ch, err = lane.StartDelegated(ctx, policy, bind(raw), nil, tools)
 		}
 		if err != nil {
 			return err
@@ -206,20 +307,20 @@ func (s *station) openText() bridge.TextWorker {
 		return nil
 	}
 	return bridge.TextWorker{Guide: lane.Guide, Close: lane.Close, Start: func(ctx context.Context, peer string, work bridge.TextWork, finish func(string, *bridge.Share, error)) error {
-		if len(work.Reads) == 0 && work.Requires.Material == "" {
+		if len(work.Reads) == 0 {
 			return start(ctx, peer, work, finish)
 		}
 		// Host.Start runs under the grant lock. Do all remote reads outside it.
+		end, err := lane.BeginInputs(ctx)
+		if err != nil {
+			return err
+		}
 		go func() {
-			if work.Requires.Material != "" {
-				result, err := s.readMaterial(ctx, work)
-				finish(result, nil, err)
-				return
-			}
 			err := s.loadEvidence(ctx, &work)
 			if err == nil {
 				err = start(ctx, peer, work, finish)
 			}
+			end()
 			if err != nil {
 				finish("", nil, err)
 			}
@@ -345,6 +446,7 @@ func (k *docRepair) restore(v *voyage, results map[string]string) {
 }
 
 type integration struct {
+	command  string
 	files    rhyax.ProjectFiles
 	check    workspace.ProjectCheck
 	repeated bool
@@ -355,7 +457,7 @@ func (v *voyage) integrate(ctx context.Context, last integration) (integration, 
 	if err != nil {
 		return integration{}, err
 	}
-	cur := integration{files: files}
+	cur := integration{files: files, command: workspace.ProjectTest(projectLanguage(v.view.Goal))}
 	var report string
 	if !last.check.Passed && last.files != nil && maps.Equal(files, last.files) {
 		cur.check = last.check
@@ -363,15 +465,15 @@ func (v *voyage) integrate(ctx context.Context, last integration) (integration, 
 		report = "文件与上轮失败版本相同，未重复执行。\n" + last.check.Brief
 	} else {
 		start := time.Now()
-		output, code, err := files.Run(ctx, "node --test")
+		output, code, err := files.Run(ctx, cur.command)
 		if err != nil && !errors.Is(err, workspace.ErrProjectTimeout) {
 			return integration{}, fmt.Errorf("集成沙箱未能运行：%w", err)
 		}
-		cur.check = workspace.AssessProject("node --test", output, code, err)
+		cur.check = workspace.AssessProject(cur.command, output, code, err)
 		if err != nil {
 			output = err.Error()
 		}
-		report = fmt.Sprintf("node --test exit %d · %d ms\n%s", code, time.Since(start).Milliseconds(), output)
+		report = fmt.Sprintf("%s exit %d · %d ms\n%s", cur.command, code, time.Since(start).Milliseconds(), output)
 	}
 	v.mu.Lock()
 	v.view.Checks = append(v.view.Checks, report)
@@ -417,9 +519,9 @@ func (i integration) summary() string {
 		return "文件与失败版本相同，前次修订未解决问题。请重新归因，勿重复同一修订。\n" + i.check.Brief
 	}
 	if i.check.Passed {
-		return "本轮合并后已实际运行 node --test，exit 0。" + i.check.Brief
+		return "本轮合并后已实际运行 " + i.command + "，exit 0。" + i.check.Brief
 	}
-	return "node --test 未通过。" + i.check.Brief
+	return i.command + " 未通过。" + i.check.Brief
 }
 
 var errNotIntegrated = errors.New("集成测试没有通过，保留分项结果，未标记完成")

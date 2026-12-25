@@ -26,6 +26,11 @@ type Model interface {
 type Input struct {
 	projectTurn     *ProjectTurn
 	planPrompt      string
+	delegatedTools  *DelegatedTools
+	external        []ExternalTool
+	selection       *mcpSelection
+	mcpSession      *mcpSession
+	mcpScope        [32]byte
 	contextOverride int
 	patrol          *operationPatrol
 	Simple          bool
@@ -46,6 +51,8 @@ type Input struct {
 	PlanningTeam                           bool
 	ReportFirst                            bool
 	Capabilities                           CapabilityPort
+	desk                                   CapabilityPort
+	amending                               bool
 	Coordinate                             func(context.Context, functionCall) error
 	ReadyToVerify                          func() bool
 	MultiProject                           bool
@@ -68,6 +75,7 @@ type Input struct {
 
 type job struct {
 	plan                  *PlanLane
+	delivery              bool
 	debugFailed           bool
 	debugReceipt          string
 	reworkMerge           bool
@@ -121,6 +129,7 @@ type job struct {
 // Only a bounded number of actual inference calls exist, regardless of how many
 // sessions, pending messages and suspended actors the manager is tracking.
 type Engine struct {
+	chatMCP         mcpSession
 	rounds          map[roundKey]roundTranscript
 	network, health string
 	patrol          time.Time
@@ -128,6 +137,8 @@ type Engine struct {
 	retriever       c.MemoryRetriever
 	vectorQuery     VectorQuery
 	capabilities    CapabilityPort
+	externalTools   func() []ExternalTool
+	taskDesk        func(string) CapabilityPort
 	ranking         bool
 	prepared        *rankedMemory
 	reclaiming      bool
@@ -148,6 +159,7 @@ type Engine struct {
 	path            string
 	model           Model
 	planSlots       int
+	delegates       delegationPool
 	running         map[string]*job
 	stopped         bool
 	wg              sync.WaitGroup
@@ -369,6 +381,7 @@ func (e *Engine) Close() {
 		close(e.quit)
 	}
 	e.stopped = true
+	e.drainDelegations()
 	clear(e.rounds)
 	for _, j := range e.running {
 		j.cancel()
@@ -714,6 +727,7 @@ func (e *Engine) schedule() error {
 		e.wg.Add(1)
 		go e.run(j)
 	}
+	e.drainDelegations()
 	return nil
 }
 
@@ -785,6 +799,16 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		e.mu.Lock()
 		if j.session == e.owner().ID {
 			in.Capabilities = e.capabilities
+			if j.message != "" {
+				in.mcpSession = &e.chatMCP
+			}
+			if e.externalTools != nil {
+				in.external = e.externalTools()
+			}
+			if j.message != "" && e.taskDesk != nil && len(in.Images) == 0 {
+				in.amending = correction(in.Goal) && len(in.Targets) == 0 && !anyText(in.Goal, "不要发送", "别发", "不用发", "只问", "先别", "先不要")
+				in.desk = e.taskDesk(in.Goal)
+			}
 		}
 		e.mu.Unlock()
 	}

@@ -49,7 +49,7 @@ func (p *Provider) List(ctx context.Context, who contracts.Principal) ([]contrac
 		Kind:        "read",
 		Scope:       "project",
 		Online:      true,
-		InputSchema: json.RawMessage(`{"type":"object","required":["collection","current","text"],"properties":{"collection":{"type":"string"},"current":{"type":"string"},"compare":{"type":"array","items":{"type":"string"}},"text":{"type":"string"}},"additionalProperties":false}`),
+		InputSchema: json.RawMessage(`{"type":"object","required":["collection","current","text"],"properties":{"collection":{"type":"string"},"current":{"type":"string"},"compare":{"type":"array","items":{"type":"string"}},"text":{"type":"string"},"passage":{"type":"boolean"}},"additionalProperties":false}`),
 	}}, nil
 }
 

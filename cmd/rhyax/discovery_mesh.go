@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"slices"
 	"strings"
@@ -56,6 +55,12 @@ func matchGrant(peer localPeer, q searchSpec) (bridge.Share, bool) {
 // number of unobserved peers. No dialing just to score or sort neighbors.
 func (l *meshLink) priority(q searchSpec) []localPeer {
 	peers := l.localPeers().Peers
+	if q.Kind == "intro" {
+		l.preferHints(peers, routeKey(q.Tags), time.Now())
+		l.pool.mu.Lock()
+		preferRoutes(peers, l.pool.history, routeKey(q.Tags), time.Now())
+		l.pool.mu.Unlock()
+	}
 	var first, warm, other []localPeer
 	for _, peer := range peers {
 		if peer.Tier == "cooldown" || q.automatic && peer.Subject != l.station.host.Owner {
@@ -142,15 +147,7 @@ func (l *meshLink) lookup(ctx context.Context, q searchSpec) (discoveryResult, e
 		// Only explicit searches send labels beyond a directly paired device.
 		// Search the usual two hops first. Expand only an unresolved
 		// frontier, with the same deadline. Do not walk past a valid hit.
-		ask := relayQuery{rand.Text(), tags, 2, q.Limit, time.Now().Add(relayBudget).UnixMilli()}
-		reply := l.forward(ctx, "", ask)
-		if reply.Status == "deeper" && ctx.Err() == nil {
-			ask.ID, ask.Hops = rand.Text(), relayDepth
-			reply = l.forward(ctx, "", ask)
-			if reply.Status == "deeper" {
-				reply.Status = "not_found"
-			}
-		}
+		reply := l.findRoutes(ctx, q)
 		if reply.Status != "not_found" && reply.Status != "found" {
 			out.Status = reply.Status
 		}
@@ -241,7 +238,7 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 	seen := map[string]bool{h.Node: true, from: true}
 	n := 0
 	deeper := false
-	for _, peer := range l.priority(searchSpec{Kind: "intro", Tags: q.Tags}) {
+	for _, peer := range l.relayOrder(q, from) {
 		if peer.Subject != h.Owner || seen[peer.Node] {
 			continue
 		}
@@ -284,9 +281,13 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 		if ans.Status == "denied" || ans.Status == "unreachable" || ans.Status == "expired" {
 			out.Status = ans.Status
 		}
+		if ans.Status == "not_found" || ans.Status == "denied" {
+			l.rememberRoute(peer.Node, q.Tags, false)
+		}
 		if ans.Status != "found" || len(ans.Matches) > q.Limit {
 			continue
 		}
+		before := len(out.Matches)
 		for _, item := range ans.Matches {
 			owner, name, ok := strings.Cut(item.Node, "/")
 			if seen[item.Node] || !ok || owner != h.Owner || name == "" || len(name) > 128 || strings.ContainsAny(name, "/\r\n\t") || q.Hops == 1 && item.Node != peer.Node || managedOwner(owner) && !validManagedNode(item.Node, owner) {
@@ -303,6 +304,9 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 			if len(out.Matches) == q.Limit {
 				break
 			}
+		}
+		if len(out.Matches) > before {
+			l.rememberRoute(peer.Node, q.Tags, true)
 		}
 		if len(out.Matches) == q.Limit {
 			break

@@ -53,7 +53,7 @@ func (s *station) importProject(ctx context.Context, j projectJournal, check boo
 		return nil, c.ErrConflict
 	}
 	if check {
-		if err := probeProject(ctx); err != nil {
+		if err := probeLanguage(ctx, projectLanguage(p.Goal)); err != nil {
 			return nil, err
 		}
 	}
@@ -71,10 +71,7 @@ func (s *station) importProject(ctx context.Context, j projectJournal, check boo
 	if r.Pending == nil || p.State == nil || r.Grants == nil {
 		return nil, c.ErrInvalid
 	}
-	v := &voyage{station: s, view: p, recovery: r, root: s.engine.PlanRoot(), files: map[string]rhyax.ProjectFiles{}, origins: map[string]bridge.Share{}, active: map[string]*guideRoute{}, changes: map[string][]string{}, next: p.Revision, path: s.plans.checkpointPath(p.ID)}
-	for _, a := range p.Changes {
-		v.changes[a.Origin] = append(v.changes[a.Origin], a.Text)
-	}
+	v := &voyage{station: s, view: p, recovery: r, root: s.engine.PlanRoot(), files: map[string]rhyax.ProjectFiles{}, origins: map[string]bridge.Share{}, active: map[string]*guideRoute{}, next: p.Revision, path: s.plans.checkpointPath(p.ID)}
 	// Reauthorize only assigned workers. A spare device going offline must
 	// not block the takeover. Prioritize the workers with unexpired leases.
 	var nodes []string
@@ -99,7 +96,9 @@ func (s *station) importProject(ctx context.Context, j projectJournal, check boo
 	v.recovery.Pins = pins
 	v.recovery.Grants = map[string]string{}
 	for _, id := range nodes {
-		i := slices.IndexFunc(candidates, func(a candidate) bool { return a.Node == id && a.project && slices.Contains(a.Tools, "node") })
+		i := slices.IndexFunc(candidates, func(a candidate) bool {
+			return a.Node == id && a.project && slices.Contains(a.Tools, projectLanguage(p.Goal))
+		})
 		if i < 0 {
 			return nil, fmt.Errorf("%s 尚未向新司南开放工程授权：%w", id, c.ErrDenied)
 		}

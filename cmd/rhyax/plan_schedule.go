@@ -192,6 +192,14 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 		work := bridge.TextWork{Revision: revision, Project: v.view.Project, Instruction: st.Check, Feedback: v.recovery.Fixes[st.ID], Changes: changes, Inputs: map[string]string{}}
 		if work.Project {
 			work.Consumers = parallelConsumers(steps, st.ID)
+		} else if !evidenceStep(st) {
+			// A user edit may mention several jobs. Show only the immediate
+			// handoff labels, not another executor's prompt, resources or data.
+			for _, next := range steps {
+				if slices.Contains(next.Depends, st.ID) {
+					work.Downstream = append(work.Downstream, next.ID)
+				}
+			}
 		}
 		// An isolated lookup consumes no upstream payload. Its dependency
 		// edges can still impose an ordering constraint.
@@ -570,7 +578,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			}
 			// A missing business contract is shared by every alternative
 			// executor. Let the coordinator resolve the owner, not the scheduler.
-			if b, ok := d.err.(workerBlock); ok && (v.view.Project || evidenceStep(steps[d.index])) {
+			if b, ok := d.err.(workerBlock); ok {
 				if issue == nil {
 					issue = &projectBlock{Step: id, Reason: b.reason}
 				}
@@ -607,10 +615,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				}
 			} else {
 				rejected[id][d.node] = true
-				if b, ok := d.err.(workerBlock); ok {
-					blocked = fmt.Errorf("%s %s。当前没有可接替的设备。", id, b.Error())
-					why = b.Error() + "，重新匹配"
-				} else if errors.Is(d.err, c.ErrDenied) {
+				if errors.Is(d.err, c.ErrDenied) {
 					why = "授权已变化，重新匹配"
 				}
 			}

@@ -122,16 +122,13 @@ func (s *station) restorePlans(dir string) error {
 			continue
 		}
 		v := &voyage{station: s, view: d.View, path: name, recovery: d.Resume, root: d.Root, files: d.Files, next: d.View.Revision,
-			changes: map[string][]string{}, active: map[string]*guideRoute{}, done: make(chan struct{}), cancel: func() {}}
+			active: map[string]*guideRoute{}, done: make(chan struct{}), cancel: func() {}}
 		// Partial is omitted from JSON until the first successful handoff.
 		if v.view.Partial == nil {
 			v.view.Partial = map[string]string{}
 		}
 		if !v.validRecord(s.host.Node) {
 			continue
-		}
-		for _, a := range v.view.Changes {
-			v.changes[a.Origin] = append(v.changes[a.Origin], a.Text)
 		}
 		if v.view.Phase == "completed" {
 			// A new user edit is required. No watcher grants, worker sessions,
@@ -144,6 +141,7 @@ func (s *station) restorePlans(dir string) error {
 			continue
 		}
 		v.view.Phase = "blocked"
+		v.restored = true
 		v.view.Resumable = true
 		if v.view.AwaitingAccess {
 			v.autoText = true
@@ -153,7 +151,7 @@ func (s *station) restorePlans(dir string) error {
 		for _, st := range v.view.Steps {
 			if _, ok := v.recovery.Pending[st.ID]; ok {
 				v.view.State[st.ID] = "uncertain"
-			} else if v.view.Partial[st.ID] == "" {
+			} else if v.view.Partial[st.ID] == "" && !v.skippedSampleLocked(st) {
 				v.view.State[st.ID] = "blocked"
 			}
 		}
@@ -212,6 +210,9 @@ func (v *voyage) validRecord(node string) bool {
 			return false
 		}
 		req, pending := r.Pending[id]
+		if p.Swarm && p.State[id] == "cancelled" && (!v.skippedSampleLocked(st) || pending || p.Partial[id] != "" || p.Applied[id] != 0) {
+			return false
+		}
 		if pending {
 			count++
 			if req.TaskID != p.ID || req.StepID != id || req.From != node || req.To != st.Node || req.GrantRef != r.Grants[st.Node] || req.Capability != st.Capability || req.AttemptID == "" || !strings.HasPrefix(req.OperationID, bridge.PlanPrefix) || req.PlanVersion > p.Required[id] || p.Partial[id] != "" {
@@ -236,6 +237,9 @@ func (v *voyage) validRecord(node string) bool {
 }
 
 func (s *station) resumePlan(id string) error {
+	return s.resumeIf(id, nil, "")
+}
+func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
 	if v := s.plans.get(id); v != nil {
 		if err := s.checkProjectOwner(context.Background(), v.snapshot()); err != nil {
 			return err
@@ -254,6 +258,9 @@ func (s *station) resumePlan(id string) error {
 	if !v.view.Resumable || v.view.Phase != "blocked" {
 		return c.ErrConflict
 	}
+	if expected != nil && (v != expected || !s.canProbeLocked(v, time.Now()) || pendingKey(v) != tickets || v.recovered == tickets) {
+		return c.ErrConflict
+	}
 	if !time.Now().Before(v.recovery.Until) || s.fingerprint != v.recovery.Local ||
 		(v.view.Project && s.engine.PlanRoot() != v.root) {
 		return c.ErrDenied
@@ -264,10 +271,16 @@ func (s *station) resumePlan(id string) error {
 		}
 	}
 	v.view.Resumable = false
+	v.restored = false
+	if expected != nil {
+		v.recovered = tickets
+	}
+	v.probeDelay = 0
+	v.probeNext = time.Time{}
 	v.view.Phase = "running"
 	v.view.Answer = ""
 	for _, st := range v.view.Steps {
-		if v.view.Partial[st.ID] == "" {
+		if v.view.Partial[st.ID] == "" && !v.skippedSampleLocked(st) {
 			v.view.State[st.ID] = "queued"
 		}
 	}

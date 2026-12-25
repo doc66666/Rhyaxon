@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +35,9 @@ func discoverTools() []string {
 		if _, err := exec.LookPath(name); err == nil {
 			tools = append(tools, name)
 		}
+	}
+	if runtime.GOOS != "windows" && slices.Contains(tools, "python3") && !slices.Contains(tools, "python") {
+		tools = append(tools, "python")
 	}
 	return tools
 }

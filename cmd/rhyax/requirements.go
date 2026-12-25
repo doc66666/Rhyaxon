@@ -52,7 +52,6 @@ func (v *voyage) applyChange(rev uint64, step, text string) {
 	v.view.Revision = max(v.view.Revision, rev)
 	v.view.Changes = append(v.view.Changes, a)
 	slices.SortFunc(v.view.Changes, func(a, b amendment) int { return cmp.Compare(a.Revision, b.Revision) })
-	v.changes[step] = append(v.changes[step], text)
 }
 
 func (v *voyage) requirements(step string) ([]string, uint64) {
@@ -69,6 +68,9 @@ func (v *voyage) aligned() bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	for _, s := range v.view.Steps {
+		if v.skippedSampleLocked(s) {
+			continue
+		}
 		if v.view.Required[s.ID] == 0 || v.view.Required[s.ID] != v.view.Applied[s.ID] {
 			return false
 		}

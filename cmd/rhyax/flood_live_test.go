@@ -16,6 +16,17 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
 
+func useTrialProxy(t *testing.T) {
+	t.Helper()
+	// Go's HTTP transport does not consult ALL_PROXY. Honor an existing
+	// loopback HTTP proxy for this test only, never override HTTPS_PROXY.
+	if os.Getenv("HTTPS_PROXY") == "" && os.Getenv("https_proxy") == "" {
+		if u, err := url.Parse(os.Getenv("ALL_PROXY")); err == nil && u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback() && u.Port() != "" {
+			t.Setenv("HTTPS_PROXY", u.String())
+		}
+	}
+}
+
 // Opt-in only. Use the same paired nodes, UI operations and real runtime as
 // the offline regression. The user supplies no task graph, code or tests.
 func TestLiveSparseFlood(t *testing.T) {
@@ -27,13 +38,7 @@ func TestLiveSparseFlood(t *testing.T) {
 	if key == "" {
 		t.Fatal("missing credential")
 	}
-	// Go's HTTP transport does not consult ALL_PROXY. Honor an existing
-	// loopback HTTP proxy for this test only, never override HTTPS_PROXY.
-	if os.Getenv("HTTPS_PROXY") == "" && os.Getenv("https_proxy") == "" {
-		if u, err := url.Parse(os.Getenv("ALL_PROXY")); err == nil && u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback() && u.Port() != "" {
-			t.Setenv("HTTPS_PROXY", u.String())
-		}
-	}
+	useTrialProxy(t)
 	var mu sync.Mutex
 	var attempts, reported, input, output, cached int
 	defer func() {

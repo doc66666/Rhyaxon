@@ -45,7 +45,7 @@ func grantProject(t *testing.T, a, b *station, tags ...string) {
 	mustPlan(t, err)
 }
 func TestPlanRevisions(t *testing.T) {
-	v := voyage{view: planProgress{Steps: []c.PlanStep{{ID: "join", Depends: []string{"b", "c"}}, {ID: "b", Depends: []string{"a"}}, {ID: "c", Depends: []string{"a"}}, {ID: "a"}, {ID: "d"}}, Required: map[string]uint64{"d": 1}}, changes: map[string][]string{}}
+	v := voyage{view: planProgress{Steps: []c.PlanStep{{ID: "join", Depends: []string{"b", "c"}}, {ID: "b", Depends: []string{"a"}}, {ID: "c", Depends: []string{"a"}}, {ID: "a"}, {ID: "d"}}, Required: map[string]uint64{"d": 1}}}
 	v.applyChange(3, "b", "second")
 	v.applyChange(2, "a", "first")
 	for k, x := range map[string]string{"a": "first", "b": "first,second", "c": "first", "join": "first,second", "d": ""} {

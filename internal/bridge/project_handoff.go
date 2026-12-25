@@ -41,7 +41,7 @@ func (h *Host) handoffProject(ctx context.Context, p c.Principal, r c.Request) (
 	}
 	h.prune()
 	dest := h.live[r.GrantRef]
-	if dest == nil || dest.Peer != p.Node || !dest.Project || dest.Kind != "plan" || dest.Profile == nil || !slices.Contains(dest.Profile.Tools, "node") {
+	if dest == nil || dest.Peer != p.Node || !dest.Project || dest.Kind != "plan" || dest.Profile == nil || !slices.ContainsFunc(dest.Profile.Tools, func(t string) bool { return t == "node" || t == "go" || t == "python" }) {
 		return c.Receipt{}, c.ErrDenied
 	}
 	source := h.live[a.Grant]

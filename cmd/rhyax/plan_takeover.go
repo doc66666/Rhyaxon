@@ -128,6 +128,7 @@ func (v *voyage) reassign(ctx context.Context, i int, st c.PlanStep, devices []d
 				continue
 			}
 			x.Tools = nil
+			x.Resources = planningResources(x.Resources)
 			relevant = append(relevant, x)
 		}
 		data = map[string]any{"event": data["event"], "cause": cause, "affected": st, "revision": d.revision, "currentDevices": relevant, "eligibleCount": len(d.available)}

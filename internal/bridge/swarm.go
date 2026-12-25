@@ -23,23 +23,28 @@ func (h *Host) AllowSwarm(ctx context.Context, peer string, tags []string, mater
 }
 
 type SwarmPeer struct {
-	Role     string   `json:"role,omitempty"`
-	Node     string   `json:"node"`
-	Tags     []string `json:"tags,omitempty"`
-	Slots    int      `json:"slots"`
-	CPU      int      `json:"cpu"`
-	Samples  []string `json:"samples,omitempty"`
-	Material string   `json:"material,omitempty"`
+	MCP      []c.ToolHint  `json:"mcp,omitempty"`
+	Skills   []c.SkillHint `json:"skills,omitempty"`
+	Role     string        `json:"role,omitempty"`
+	Node     string        `json:"node"`
+	Tags     []string      `json:"tags,omitempty"`
+	Slots    int           `json:"slots"`
+	CPU      int           `json:"cpu"`
+	Samples  []string      `json:"samples,omitempty"`
+	Material string        `json:"material,omitempty"`
 }
 type SwarmTurn struct {
-	Self     string      `json:"self"`
-	Roles    []string    `json:"roles,omitempty"`
-	Material string      `json:"material,omitempty"`
-	Samples  []string    `json:"samples,omitempty"`
-	Kind     string      `json:"kind"`
-	Peers    []SwarmPeer `json:"peers,omitempty"`
-	Local    []string    `json:"local,omitempty"`
-	Ticket   string      `json:"ticket,omitempty"`
+	FindHints []string    `json:"findHints,omitempty"`
+	Discover  bool        `json:"discover,omitempty"`
+	Missing   []string    `json:"missing,omitempty"`
+	Self      string      `json:"self"`
+	Roles     []string    `json:"roles,omitempty"`
+	Material  string      `json:"material,omitempty"`
+	Samples   []string    `json:"samples,omitempty"`
+	Kind      string      `json:"kind"`
+	Peers     []SwarmPeer `json:"peers,omitempty"`
+	Local     []string    `json:"local,omitempty"`
+	Ticket    string      `json:"ticket,omitempty"`
 }
 type SwarmOffer struct {
 	Task, Step, Kind string

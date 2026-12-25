@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -141,6 +142,7 @@ func (l *meshLink) localPeers() localNetwork {
 
 type syncQuery struct{ Digest string }
 type syncAnswer struct {
+	Routes uint64 `json:",omitempty"`
 	Digest string
 	Shares []bridge.Share `json:",omitempty"`
 }
@@ -157,6 +159,11 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		return nil, c.ErrDenied
 	}
 	switch r.Capability {
+	case "directory.experience":
+		if len(r.Arguments) != 0 || p.Subject != l.station.host.Owner || p.Audience != "own-device" {
+			return nil, c.ErrDenied
+		}
+		return l.capabilitySnapshot(p.Node)
 	case "directory.desk":
 		if p.Subject != l.station.host.Owner || p.Audience != "own-device" {
 			return nil, c.ErrDenied
@@ -179,6 +186,9 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		}
 		record.retry = time.Time{} // an authenticated inbound notice supersedes backoff
 		l.pool.mu.Unlock()
+		if r.Capability == "directory.changed" {
+			l.invalidateHints(p.Node)
+		}
 		return true, nil
 	case "directory.sync":
 		var q syncQuery
@@ -187,6 +197,9 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		}
 		grants := userShares(l.station.host.List(p.Node))
 		ans := syncAnswer{Digest: directoryDigest(grants)}
+		if p.Subject == l.station.host.Owner && p.Audience == "own-device" {
+			ans.Routes = l.routeVersions()[p.Node]
+		}
 		if ans.Digest != q.Digest {
 			ans.Shares = grants
 		}
@@ -285,8 +298,12 @@ func (l *meshLink) refresh(ctx context.Context, id string) error {
 	if err == nil && (reply.Digest == "" || len(reply.Digest) > 64 || len(reply.Shares) > 64 || l.Pin(id) != pin) {
 		err = c.ErrDenied
 	}
+	if err != nil {
+		reply.Routes = 0
+	}
+	l.syncHints(probe, id, reply.Routes)
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	stale := r.dirty != version
 	if err == nil {
 		if reply.Digest != digest || reply.Shares != nil {
 			r.shares = reply.Shares
@@ -306,6 +323,10 @@ func (l *meshLink) refresh(ctx context.Context, id string) error {
 	r.syncErr = err
 	close(r.syncing)
 	r.syncing = nil
+	p.mu.Unlock()
+	if stale {
+		l.invalidateHints(id)
+	}
 	return err
 }
 
@@ -324,8 +345,12 @@ func (l *meshLink) maintain(ctx context.Context) {
 	now := time.Now()
 	var jobs []func()
 	trusted := l.TrustedPeers()
+	versions := l.routeVersions()
 	for _, peer := range trusted {
 		id, pin := peer.Node, mesh.Fingerprint(peer.PublicKey)
+		if versions[id] != 0 {
+			local[id] = append(local[id], "routes/"+strconv.FormatUint(versions[id], 10))
+		}
 		key := ""
 		if len(local[id]) > 0 {
 			key = directoryDigest(local[id])
@@ -357,7 +382,7 @@ func (l *meshLink) maintain(ctx context.Context) {
 					}
 				})
 			}
-			if r.syncing == nil && (r.dirty != 0 || len(r.shares) > 0 && now.Sub(r.synced) >= 24*time.Second) {
+			if r.syncing == nil && (r.dirty != 0 || (len(r.shares) > 0 || versions[id] != 0) && now.Sub(r.synced) >= 24*time.Second) {
 				jobs = append(jobs, func() { _ = l.refresh(ctx, id) })
 			}
 		}

@@ -1,0 +1,142 @@
+trial,receipt,node,http,ms,input,cached,output,mcp_definitions,parameter_bytes,available_functions,requested_tools
+wide-dispatch-eager-1,1,issuer,200,3379,282,0,107,0,0,,
+wide-dispatch-eager-1,2,issuer,200,7774,1112,0,507,0,0,,
+wide-dispatch-eager-1,3,archive,0,485,0,0,0,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-dispatch-eager-1,4,history,200,1800,1550,0,86,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,mcp__history__log mcp__history__status mcp__history__branches list_capabilities
+wide-dispatch-eager-1,5,archive,200,1260,1094,1042,26,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__archive__tree
+wide-dispatch-eager-1,6,archive,200,1429,1196,1091,26,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__archive__read
+wide-dispatch-eager-1,7,archive,200,2492,1322,1193,131,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,list_capabilities mcp__ledger__tables
+wide-dispatch-eager-1,8,history,200,3636,2088,1547,148,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,mcp__history__show mcp__history__show mcp__contacts__search mcp__contacts__search
+wide-dispatch-eager-1,9,archive,200,1188,1663,1319,27,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__archive__read
+wide-dispatch-eager-1,10,history,200,2679,2507,2085,147,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,mcp__history__show mcp__history__show mcp__history__diff mcp__contacts__graph
+wide-dispatch-eager-1,11,archive,200,4045,1751,1660,271,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-dispatch-eager-1,12,history,200,1939,2816,2504,30,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,mcp__contacts__open
+wide-dispatch-eager-1,13,history,200,7284,2927,2813,560,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,
+wide-dispatch-eager-1,14,history,200,3323,2328,1410,210,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,
+wide-dispatch-eager-1,15,issuer,200,3420,2930,1109,226,0,0,,
+wide-dispatch-lazy-1,1,issuer,200,2852,282,0,105,0,0,,
+wide-dispatch-lazy-1,2,issuer,200,7183,1112,1109,497,0,0,,
+wide-dispatch-lazy-1,3,archive,0,437,0,0,0,3,992,mcp__archive__list mcp__ledger__columns mcp__archive__read,
+wide-dispatch-lazy-1,4,history,200,1125,871,0,23,2,1820,mcp__history__log mcp__contacts__search,mcp__history__log
+wide-dispatch-lazy-1,5,archive,200,1118,668,0,15,3,992,mcp__archive__list mcp__ledger__columns mcp__archive__read,list_capabilities
+wide-dispatch-lazy-1,6,history,200,1165,1111,0,29,2,1820,mcp__history__log mcp__contacts__search,load_mcp_tools
+wide-dispatch-lazy-1,7,archive,200,1239,696,0,22,3,992,mcp__archive__list mcp__ledger__columns mcp__archive__read,mcp__archive__list
+wide-dispatch-lazy-1,8,archive,200,1161,757,0,26,3,992,mcp__archive__list mcp__ledger__columns mcp__archive__read,mcp__archive__read
+wide-dispatch-lazy-1,9,history,200,2318,1379,0,138,5,2749,mcp__history__log mcp__contacts__search mcp__history__show mcp__history__branches mcp__history__status,mcp__history__show mcp__history__show mcp__history__branches mcp__history__status
+wide-dispatch-lazy-1,10,archive,200,2522,883,0,142,3,992,mcp__archive__list mcp__ledger__columns mcp__archive__read,mcp__archive__read
+wide-dispatch-lazy-1,11,history,200,936,1789,1376,15,5,2749,mcp__history__log mcp__contacts__search mcp__history__show mcp__history__branches mcp__history__status,list_capabilities
+wide-dispatch-lazy-1,12,history,200,1749,1817,1786,84,5,2749,mcp__history__log mcp__contacts__search mcp__history__show mcp__history__branches mcp__history__status,mcp__history__show mcp__contacts__search mcp__contacts__search
+wide-dispatch-lazy-1,13,history,200,2846,1956,1814,130,5,2749,mcp__history__log mcp__contacts__search mcp__history__show mcp__history__branches mcp__history__status,mcp__contacts__search mcp__contacts__search
+wide-dispatch-lazy-1,14,archive,200,4960,1086,0,314,3,992,mcp__archive__list mcp__ledger__columns mcp__archive__read,
+wide-dispatch-lazy-1,15,history,200,5509,2128,1953,413,5,2749,mcp__history__log mcp__contacts__search mcp__history__show mcp__history__branches mcp__history__status,
+wide-dispatch-lazy-1,16,issuer,200,3400,2476,1109,229,0,0,,
+wide-window-lazy-1,1,archive,0,476,0,0,0,3,1080,mcp__archive__list mcp__archive__read mcp__archive__stat,
+wide-window-lazy-1,2,archive,200,1058,1383,0,22,3,1080,mcp__archive__list mcp__archive__read mcp__archive__stat,mcp__archive__list
+wide-window-lazy-1,3,archive,200,1024,1444,1380,27,3,1080,mcp__archive__list mcp__archive__read mcp__archive__stat,mcp__archive__read
+wide-window-lazy-1,4,archive,200,973,1532,1441,15,3,1080,mcp__archive__list mcp__archive__read mcp__archive__stat,list_capabilities
+wide-window-lazy-1,5,archive,200,3337,1560,1529,217,3,1080,mcp__archive__list mcp__archive__read mcp__archive__stat,
+wide-window-lazy-1,6,archive,200,6476,2358,1557,496,3,1080,mcp__archive__list mcp__archive__read mcp__archive__stat,
+wide-window-lazy-1,7,clock,200,1129,1123,0,25,1,408,mcp__clock__now,mcp__clock__now
+wide-window-lazy-1,8,clock,200,1153,1201,1120,42,1,408,mcp__clock__now,
+wide-window-lazy-1,9,archive,200,2752,2747,2355,181,3,1080,mcp__archive__list mcp__archive__read mcp__archive__stat,
+wide-window-eager-1,1,archive,0,496,0,0,0,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-window-eager-1,2,archive,200,1046,1786,0,26,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__archive__tree
+wide-window-eager-1,3,archive,200,1238,1888,1783,27,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__archive__read
+wide-window-eager-1,4,archive,200,936,1976,1885,15,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,list_capabilities
+wide-window-eager-1,5,archive,200,5857,2179,1973,378,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-window-eager-1,6,archive,200,8304,2993,2176,598,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-window-eager-1,7,clock,200,1133,1621,0,25,8,2833,mcp__clock__convert mcp__clock__now mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace,mcp__clock__now
+wide-window-eager-1,8,clock,200,1606,1699,1618,50,8,2833,mcp__clock__convert mcp__clock__now mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace,
+wide-window-eager-1,9,archive,200,2700,3435,2990,179,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-admission-eager-1,1,issuer,200,5072,308,0,279,0,0,,
+wide-admission-eager-1,2,issuer,200,12148,1138,0,809,0,0,,
+wide-admission-eager-1,3,archive,0,424,0,0,0,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-admission-eager-1,4,history,200,1173,1522,1410,15,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,list_capabilities
+wide-admission-eager-1,5,archive,200,1311,1082,1025,18,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__ledger__tables
+wide-admission-eager-1,6,archive,200,1240,1124,1079,24,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__ledger__columns
+wide-admission-eager-1,7,history,200,2344,1733,1519,116,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,mcp__history__status mcp__history__log mcp__history__branches mcp__contacts__search mcp__history__show
+wide-admission-eager-1,8,archive,200,1995,1354,1121,98,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__ledger__query mcp__archive__list
+wide-admission-eager-1,9,archive,200,1088,1609,1351,15,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,list_capabilities
+wide-admission-eager-1,10,history,200,2350,2140,1730,127,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,mcp__history__show mcp__history__show mcp__contacts__search mcp__contacts__search mcp__contacts__search
+wide-admission-eager-1,11,archive,200,5148,1812,1606,340,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-admission-eager-1,12,history,200,4191,2593,1730,257,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,
+wide-admission-eager-1,13,history,200,1242,1487,1410,25,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,mcp__contacts__search
+wide-admission-eager-1,14,history,200,1170,1569,1484,26,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,mcp__contacts__open
+wide-admission-eager-1,15,history,200,1716,1652,1566,60,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,
+wide-admission-eager-1,16,issuer,200,6511,2551,1135,427,0,0,,
+wide-admission-eager-1,17,history,200,2574,2976,2590,139,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,list_capabilities mcp__history__branches mcp__history__show mcp__history__show mcp__contacts__search mcp__contacts__search
+wide-admission-eager-1,18,history,200,2496,3425,2973,132,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,mcp__history__show mcp__contacts__search mcp__contacts__search
+wide-admission-eager-1,19,history,200,4314,3629,3422,279,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,
+wide-admission-eager-1,20,issuer,200,3587,3049,2548,223,0,0,,
+wide-admission-lazy-1,1,issuer,200,2734,339,0,91,0,0,,
+wide-admission-lazy-1,2,issuer,200,10682,1353,0,752,0,0,,
+wide-admission-lazy-1,3,archive,0,487,0,0,0,3,450,mcp__ledger__query mcp__ledger__columns mcp__ledger__tables,
+wide-admission-lazy-1,4,history,200,1212,567,0,25,1,984,mcp__contacts__search,mcp__contacts__search
+wide-admission-lazy-1,5,archive,200,951,592,0,18,3,450,mcp__ledger__query mcp__ledger__columns mcp__ledger__tables,mcp__ledger__tables
+wide-admission-lazy-1,6,archive,200,1028,634,0,24,3,450,mcp__ledger__query mcp__ledger__columns mcp__ledger__tables,mcp__ledger__columns
+wide-admission-lazy-1,7,history,200,1907,649,0,98,1,984,mcp__contacts__search,
+wide-admission-lazy-1,8,archive,200,2395,864,0,146,3,450,mcp__ledger__query mcp__ledger__columns mcp__ledger__tables,mcp__ledger__query
+wide-admission-lazy-1,9,archive,200,2940,1214,0,178,3,450,mcp__ledger__query mcp__ledger__columns mcp__ledger__tables,mcp__ledger__query
+wide-admission-lazy-1,10,archive,200,2714,1417,1211,160,3,450,mcp__ledger__query mcp__ledger__columns mcp__ledger__tables,mcp__ledger__query
+wide-admission-lazy-1,11,archive,200,3237,1618,1414,178,3,450,mcp__ledger__query mcp__ledger__columns mcp__ledger__tables,mcp__ledger__query
+wide-admission-lazy-1,12,archive,200,6210,1829,1615,447,3,450,mcp__ledger__query mcp__ledger__columns mcp__ledger__tables,
+wide-admission-lazy-1,13,clock,200,1302,1034,0,35,3,834,mcp__excel__sheets mcp__excel__books mcp__excel__find,load_mcp_tools
+wide-admission-lazy-1,14,clock,200,1427,1256,0,52,5,1296,mcp__excel__sheets mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read,mcp__excel__books mcp__excel__sheets
+wide-admission-lazy-1,15,clock,200,1263,1391,1253,32,5,1296,mcp__excel__sheets mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read,mcp__excel__read
+wide-admission-lazy-1,16,clock,200,9312,1483,1388,759,5,1296,mcp__excel__sheets mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read,
+wide-admission-lazy-1,17,issuer,200,4571,3318,1350,321,0,0,,
+wide-admission-eager-2,1,issuer,200,2443,339,0,71,0,0,,
+wide-admission-eager-2,2,issuer,200,9159,1353,1350,659,0,0,,
+wide-admission-eager-2,3,archive,0,475,0,0,0,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-admission-eager-2,4,history,200,1331,1485,1410,25,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,mcp__contacts__search
+wide-admission-eager-2,5,archive,200,1499,1126,1069,53,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__ledger__tables mcp__archive__list
+wide-admission-eager-2,6,history,200,1839,1567,1482,88,11,5198,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__branches mcp__history__diff mcp__history__log mcp__history__show mcp__history__staged mcp__history__status mcp__history__summary mcp__history__unstaged,
+wide-admission-eager-2,7,archive,200,1302,1240,1123,24,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__ledger__columns
+wide-admission-eager-2,8,archive,200,1816,1470,1237,88,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__ledger__query list_capabilities
+wide-admission-eager-2,9,archive,200,1610,1821,1467,67,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__ledger__query
+wide-admission-eager-2,10,archive,200,4610,1958,1818,288,10,3498,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__search mcp__archive__sizes mcp__archive__stat mcp__archive__tree mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-admission-eager-2,11,clock,200,1479,1243,0,55,8,2833,mcp__clock__convert mcp__clock__now mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace,mcp__excel__books mcp__excel__sheets
+wide-admission-eager-2,12,clock,200,1146,1381,1240,32,8,2833,mcp__clock__convert mcp__clock__now mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace,mcp__excel__read
+wide-admission-eager-2,13,clock,200,6449,1473,1378,502,8,2833,mcp__clock__convert mcp__clock__now mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace,
+wide-admission-eager-2,14,issuer,200,6717,2962,1350,504,0,0,,
+wide-admission-lazy-2,1,issuer,200,3848,339,0,94,0,0,,
+wide-admission-lazy-2,2,issuer,200,10510,1353,1350,739,0,0,,
+wide-admission-lazy-2,3,archive,0,443,0,0,0,3,450,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,
+wide-admission-lazy-2,4,history,200,1158,567,0,25,1,984,mcp__contacts__search,mcp__contacts__search
+wide-admission-lazy-2,5,clock,200,1510,784,0,52,6,1756,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace,mcp__excel__books mcp__excel__sheets
+wide-admission-lazy-2,6,archive,200,1003,559,0,18,3,450,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__ledger__tables
+wide-admission-lazy-2,7,archive,200,1058,601,0,24,3,450,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__ledger__columns
+wide-admission-lazy-2,8,clock,200,1119,919,0,25,6,1756,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace,mcp__excel__read
+wide-admission-lazy-2,9,history,200,2285,649,0,138,1,984,mcp__contacts__search,
+wide-admission-lazy-2,10,clock,200,1360,1004,0,40,6,1756,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace,mcp__excel__layout
+wide-admission-lazy-2,11,archive,200,2726,831,0,174,3,450,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,mcp__ledger__query mcp__ledger__query list_capabilities
+wide-admission-lazy-2,12,archive,200,1503,1243,0,44,3,450,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables,load_mcp_tools
+wide-admission-lazy-2,13,clock,200,3384,1074,0,213,6,1756,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace,
+wide-admission-lazy-2,14,archive,200,1159,1342,0,22,4,661,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__list,mcp__archive__list
+wide-admission-lazy-2,15,archive,200,5473,1403,1339,402,4,661,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__list,
+wide-admission-lazy-2,16,issuer,200,4963,2893,1350,335,0,0,,
+wide-dispatch-lazy-2,1,issuer,200,2277,313,0,75,0,0,,
+wide-dispatch-lazy-2,2,issuer,200,9869,1112,0,716,0,0,,
+wide-dispatch-lazy-2,3,archive,0,456,0,0,0,5,1645,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__sizes mcp__archive__stat,
+wide-dispatch-lazy-2,4,history,200,1022,666,0,23,1,995,mcp__history__log,mcp__history__log
+wide-dispatch-lazy-2,5,archive,200,994,799,0,22,5,1645,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__sizes mcp__archive__stat,mcp__archive__list
+wide-dispatch-lazy-2,6,history,200,1133,906,0,29,1,995,mcp__history__log,load_mcp_tools
+wide-dispatch-lazy-2,7,archive,200,997,860,0,26,5,1645,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__sizes mcp__archive__stat,mcp__archive__read
+wide-dispatch-lazy-2,8,archive,200,1089,986,0,27,5,1645,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__sizes mcp__archive__stat,mcp__archive__read
+wide-dispatch-lazy-2,9,history,200,2354,1174,0,138,4,1924,mcp__history__log mcp__history__show mcp__history__branches mcp__history__status,mcp__history__show mcp__history__show mcp__history__branches mcp__history__status
+wide-dispatch-lazy-2,10,history,200,1063,1584,1171,23,4,1924,mcp__history__log mcp__history__show mcp__history__branches mcp__history__status,mcp__history__show
+wide-dispatch-lazy-2,11,archive,200,4663,1074,0,300,5,1645,mcp__archive__batch mcp__archive__list mcp__archive__read mcp__archive__sizes mcp__archive__stat,
+wide-dispatch-lazy-2,12,history,200,1435,1622,1581,35,4,1924,mcp__history__log mcp__history__show mcp__history__branches mcp__history__status,list_capabilities
+wide-dispatch-lazy-2,13,history,200,4025,1670,1581,221,4,1924,mcp__history__log mcp__history__show mcp__history__branches mcp__history__status,mcp__history__show mcp__history__show
+wide-dispatch-lazy-2,14,history,200,8095,2122,1667,530,4,1924,mcp__history__log mcp__history__show mcp__history__branches mcp__history__status,
+wide-dispatch-lazy-2,15,history,200,2290,1419,0,125,2,1412,mcp__history__diff mcp__history__log,load_mcp_tools
+wide-dispatch-lazy-2,16,history,200,1100,1530,0,27,3,1694,mcp__history__diff mcp__history__log mcp__history__show,mcp__history__show
+wide-dispatch-lazy-2,17,history,200,2716,1694,1527,113,3,1694,mcp__history__diff mcp__history__log mcp__history__show,mcp__history__show
+wide-dispatch-lazy-2,18,history,200,5363,1822,1691,366,3,1694,mcp__history__diff mcp__history__log mcp__history__show,
+wide-dispatch-lazy-2,19,issuer,200,5688,2915,1109,376,0,0,,
+wide-dispatch-lazy-2,20,history,200,1913,2242,1691,48,3,1694,mcp__history__diff mcp__history__log mcp__history__show,mcp__history__show
+wide-dispatch-lazy-2,21,history,200,1264,2427,2239,40,3,1694,mcp__history__diff mcp__history__log mcp__history__show,mcp__history__diff
+wide-dispatch-lazy-2,22,history,200,1282,2500,2424,15,3,1694,mcp__history__diff mcp__history__log mcp__history__show,list_capabilities
+wide-dispatch-lazy-2,23,history,200,2220,2528,2497,61,3,1694,mcp__history__diff mcp__history__log mcp__history__show,mcp__history__show
+wide-dispatch-lazy-2,24,history,200,4220,2604,2525,286,3,1694,mcp__history__diff mcp__history__log mcp__history__show,
+wide-dispatch-lazy-2,25,issuer,200,2346,3424,2912,127,0,0,,

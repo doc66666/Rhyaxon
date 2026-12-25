@@ -71,6 +71,9 @@ func UnresolvedExamples(files ProjectFiles) map[string][]string {
 // Stage static local imports from the selected entry points. The sandbox
 // has no ambient network access. Dynamic resources can be opened explicitly.
 func (p *ProjectTurn) stage(ctx context.Context, all ProjectFiles, args []string) error {
+	if len(args) > 1 && (args[0] == "python" || args[0] == "python3" || args[0] == "go") {
+		return p.stageNative(ctx, all, args)
+	}
 	if len(args) < 2 || len(args) > 3 || args[0] != "node" {
 		return nil
 	}

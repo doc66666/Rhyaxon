@@ -257,8 +257,11 @@ func TestPlanSteerRecovery(t *testing.T) {
 		if in.Role == "navigator" {
 			return `{"steps":[{"id":"east","node":"lab/primary","check":"核账"}]}`, nil
 		}
-		if !strings.Contains(in.Goal, correction) || !strings.Contains(in.Goal, "corrected-result") {
+		if strings.Count(in.Goal, correction) != 1 || !strings.Contains(in.Goal, "corrected-result") {
 			return "", errors.New("lost user amendment at review")
+		}
+		if in.Context != "" || strings.Contains(in.Goal, `"steps"`) || strings.Contains(in.Goal, `"requirements"`) {
+			return "", errors.New("draft plan leaked into the delivery snapshot")
 		}
 		return `{"answer":"ok"}`, nil
 	}))
