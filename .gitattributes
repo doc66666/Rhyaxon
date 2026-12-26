@@ -1,0 +1,5 @@
+*.exe binary
+*.cmd -text
+*.ps1 -text
+*.txt -text
+*.md text eol=lf
