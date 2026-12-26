@@ -213,6 +213,8 @@ func TestRouteMemorySearchCost(t *testing.T) {
 	deskDo(t, source, request{Op: "allowIntro", Peer: relay.host.Node, Tags: []string{"测温"}}, nil)
 	mustPlan(t, relay.link.refresh(t.Context(), source.host.Node))
 	mustPlan(t, relay.rememberCapabilities([]string{"sensor.temperature"}))
+	// Own-device pairing enables sharing. Isolate the cold pass explicitly.
+	deskDo(t, a, request{Op: "routes.revoke", Peer: relay.host.Node}, nil)
 	l := a.link.(*meshLink)
 	for _, p := range []*station{leaf, relay} {
 		mustPlan(t, l.refresh(t.Context(), p.host.Node))
@@ -229,9 +231,10 @@ func TestRouteMemorySearchCost(t *testing.T) {
 		}
 		p.mu.Unlock()
 		before := l.localPeers().Stats.FindQueries
-		res, err := l.lookup(t.Context(), searchSpec{Kind: "swarm", Tags: []string{"温度传感器"}, Limit: 1, automatic: true})
+		// A manual lookup leaves the target unpaired for both measurements.
+		res, err := l.lookup(t.Context(), searchSpec{Kind: "swarm", Tags: []string{"温度传感器"}, Limit: 1})
 		mustPlan(t, err)
-		if len(res.Hints) != 1 || res.Hints[0].Node != source.host.Node || res.Hints[0].Status != "needs_pairing" {
+		if len(res.Hints) != 1 || res.Hints[0].Node != source.host.Node || res.Hints[0].Status != "needs_pairing" || l.Pin(source.host.Node) != "" {
 			t.Fatal("wrong authority", res)
 		}
 		return int(l.localPeers().Stats.FindQueries - before)
@@ -263,6 +266,7 @@ func TestRouteMemoryConsent(t *testing.T) {
 		return choices[0].Node == peer
 	}
 	mustPlan(t, b.rememberCapabilities([]string{"sensor.temperature", "warehouse.intake.rules", "private information"}))
+	deskDo(t, b, request{Op: "routes.revoke", Peer: a.host.Node}, nil)
 	deskDo(t, a, request{Op: "routes.allow", Peer: peer}, nil)
 	if _, err := b.link.(*meshLink).capabilitySnapshot(a.host.Node); err == nil {
 		t.Fatal("unilateral disclosure")

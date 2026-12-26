@@ -35,6 +35,9 @@ type profileWire struct {
 	trace *profileTraffic
 }
 
+// Counting reads must preserve the paired device's owner checks.
+func (w *profileWire) ownerEpochs() map[string]string { return w.link.(deskLink).ownerEpochs() }
+
 func (w *profileWire) Send(ctx context.Context, p c.Principal, r c.Request) (c.Receipt, error) {
 	rec, err := w.link.Send(ctx, p, r)
 	if err == nil && r.Capability == "project.chunk" && rec.Result != nil {

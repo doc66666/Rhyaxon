@@ -90,7 +90,7 @@ func TestAutoPlanIntroductionNeedsAuthority(t *testing.T) {
 	mustPlan(t, err)
 	mustPlan(t, b.link.refresh(ctx, cold.host.Node))
 	mustPlan(t, a.link.refresh(ctx, b.host.Node))
-	check := func() {
+	check := func(awaiting bool) {
 		t.Helper()
 		id, err := a.startPlan(planInput{Discover: true, Goal: "请人验货"})
 		mustPlan(t, err)
@@ -101,16 +101,23 @@ func TestAutoPlanIntroductionNeedsAuthority(t *testing.T) {
 			t.Fatal("no answer")
 		}
 		p := v.snapshot()
-		if p.Phase != "blocked" || !strings.Contains(p.Answer, "未找到") || len(v.recovery.Pins) != 0 {
+		if p.Phase != "blocked" || p.AwaitingAccess != awaiting || p.Resumable != awaiting || len(v.recovery.Pins) != 0 {
+			t.Fatal(p)
+		}
+		if awaiting {
+			if !v.recovery.Search.valid(a.host.Node) || !strings.Contains(p.Answer, errAwaitAccess.Error()) {
+				t.Fatal(p)
+			}
+		} else if v.recovery.Search != nil || !strings.Contains(p.Answer, "没有空闲设备") {
 			t.Fatal(p)
 		}
 	}
-	check()
+	check(true)
 	if a.link.Pin(cold.host.Node) != "" || cold.link.localPeers().Stats.Introductions == 0 {
 		t.Fatal("introduction scope")
 	}
 	pairPlan(t, a, cold)
-	check()
+	check(true)
 	foreign := enrolledStation(t, "other/peer", offline{})
 	grantPlan(t, a, foreign, "来料检验")
 	mustPlan(t, a.link.refresh(ctx, foreign.host.Node))
@@ -118,7 +125,7 @@ func TestAutoPlanIntroductionNeedsAuthority(t *testing.T) {
 	mustPlan(t, err)
 	mustPlan(t, a.link.refresh(ctx, cold.host.Node))
 	cold.host.Revoke(grant.(bridge.Share).ID)
-	check()
+	check(false)
 }
 
 func TestDraftStandardTag(t *testing.T) {
