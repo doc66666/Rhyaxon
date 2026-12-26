@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,24 @@ import (
 
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
+
+func TestClientLaunchArguments(t *testing.T) {
+	old := flag.CommandLine
+	defer func() { flag.CommandLine = old }()
+	flags := flag.NewFlagSet("test-launch", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flag.CommandLine = flags
+	// Stop before listening or creating a profile.
+	err := runClient([]string{"-port", "47871", "-node", "auto", "-state", "study.json", "-workspace", "study", "unexpected"})
+	if err == nil || flags.Arg(0) != "unexpected" {
+		t.Fatalf("launch arguments were not parsed: %v", err)
+	}
+	for k, want := range map[string]string{"port": "47871", "node": "auto", "state": "study.json", "workspace": "study"} {
+		if got := flags.Lookup(k).Value.String(); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+}
 
 func TestInstalledClientPaths(t *testing.T) {
 	profile := t.TempDir()

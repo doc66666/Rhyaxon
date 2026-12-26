@@ -391,6 +391,7 @@ func (s *Session) OpenStream(ctx context.Context, open c.StreamOpen) (*Stream, e
 		st.fail(c.ErrInvalid)
 		return nil, err
 	}
+	watch := watchPath(s.conn)
 	if err := s.enqueue(priorityControl, open.Kind, muxFrame{Type: frameOpen, StreamID: open.StreamID, Payload: payload}); err != nil {
 		s.removeStream(open.StreamID, st)
 		st.fail(err)
@@ -408,6 +409,7 @@ func (s *Session) OpenStream(ctx context.Context, open c.StreamOpen) (*Stream, e
 		s.removeStream(open.StreamID, st)
 		st.fail(ctx.Err())
 		_ = s.enqueue(priorityControl, open.Kind, muxFrame{Type: frameReset, StreamID: open.StreamID, Payload: []byte("open-cancelled")})
+		watch.retireSilent(ctx.Err(), 0)
 		return nil, ctx.Err()
 	case <-s.done:
 		return nil, s.Err()

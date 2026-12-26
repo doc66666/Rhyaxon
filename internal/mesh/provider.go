@@ -91,7 +91,7 @@ func (n *Node) probe(ctx context.Context, peer TrustedPeer) bool {
 	frame := wireFrame{Version: uint32(c.Version), RPCID: rpcID, Kind: kindPing}
 	// A dead UDP mapping can still accept local writes. Give a liveness
 	// probe time to retire it and try the relay. Never duplicate user RPCs.
-	if w := n.publicNet(); w != nil && w.light != nil && w.light.current() != nil && n.HasDirectPath(peer.Node) {
+	if w := n.publicNet(); w != nil && w.hasRelay() && n.HasDirectPath(peer.Node) {
 		limit := 700 * time.Millisecond
 		if deadline, ok := ctx.Deadline(); ok {
 			limit = min(limit, time.Until(deadline)/2)

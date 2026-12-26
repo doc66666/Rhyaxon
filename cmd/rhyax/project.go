@@ -38,12 +38,37 @@ func probeProject(ctx context.Context) error {
 	}
 	return nil
 }
-func (s *station) allowProject(ctx context.Context, peer string, tags []string) (bridge.Share, error) {
-	tools := s.localResources().Tools
-	if !supportsProjects(tools) {
-		return bridge.Share{}, c.ErrUnsupported
+var errProjectTools = fmt.Errorf("project tools: %w", c.ErrUnsupported)
+
+func projectDiagnostic(err error) string {
+	if errors.Is(err, errProjectTools) {
+		return "工程工具未就绪。请在本机档案中确认至少一种可用工具（Python、Go 或 Node.js）。"
 	}
-	if err := sandbox.Probe(ctx); err != nil {
+	if !errors.Is(err, sandbox.ErrUnavailable) {
+		return ""
+	}
+	var hr sandbox.AppContainerError
+	if errors.As(err, &hr) {
+		if hr == 0x80070005 {
+			return "工程沙箱不可用。Windows 拒绝创建隔离环境（" + hr.Error() + "）。请从本人桌面正常启动客户端后重试。仍失败时请改用其他设备执行工程。"
+		}
+		return "工程沙箱不可用。Windows 未能创建隔离环境（" + hr.Error() + "）。请改用其他设备执行工程。"
+	}
+	if detail := sandbox.Diagnostic(err); detail != "" {
+		return "工程沙箱不可用。自检失败于" + detail + "。修复后将自动恢复工程接单。"
+	}
+	return "工程沙箱不可用。请在支持隔离执行的环境中重试，或改用其他设备执行工程。"
+}
+
+func (s *station) checkProject(ctx context.Context) error {
+	if !supportsProjects(s.localResources().Tools) {
+		return errProjectTools
+	}
+	return sandbox.Probe(ctx)
+}
+
+func (s *station) allowProject(ctx context.Context, peer string, tags []string) (bridge.Share, error) {
+	if err := s.checkProject(ctx); err != nil {
 		return bridge.Share{}, err
 	}
 	return s.host.AllowProject(ctx, peer, tags)

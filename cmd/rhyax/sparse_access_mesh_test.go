@@ -81,7 +81,8 @@ func TestSparseThreeHopAccess(t *testing.T) {
 		return v.snapshot()
 	}
 	pending := wait()
-	if !pending.AwaitingAccess || !pending.Resumable || !strings.Contains(pending.Answer, f.host.Node) ||
+	if !pending.AwaitingAccess || !pending.Resumable || strings.Contains(pending.Answer, f.host.Node) ||
+		s.plans.get(id).recovery.Search == nil || len(s.plans.get(id).recovery.Search.Targets[f.host.Node]) == 0 ||
 		s.link.Pin(f.host.Node) != "" || len(s.link.localPeers().Peers) != 2 || jobs.Load() != 0 || s.link.localPeers().Stats.Dials != 0 {
 		t.Fatal("untrusted hint granted access or was discarded", pending)
 	}

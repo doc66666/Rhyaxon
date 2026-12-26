@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -40,12 +41,13 @@ func runClient(args []string) error {
 	if len(args) > 0 && (args[0] == "status" || args[0] == "tasks" || args[0] == "logs") {
 		return readConsole(args, os.Stdout)
 	}
-	return run()
+	return run(args)
 }
 
-func run() error {
+func run(args []string) error {
 	embedding := flag.String("embedding", "", "local NVIDIA encoder: devices, setup or check (no chat or network service)")
 	port := flag.Int("port", 47831, "loopback port")
+	mobile := mobileFlags()
 	defaultState, defaultWorkspace, defaultNode := ".local/state.json", ".", ""
 	if clientassets.Bundled {
 		defaultState, defaultWorkspace, defaultNode = "", "", "auto"
@@ -59,8 +61,16 @@ func run() error {
 	extensions := flag.String("extensions", "", "trusted Skill, MCP server and hardware probe manifest (may start approved programs)")
 	listen := flag.String("mesh-listen", "127.0.0.1:0", "paired mesh TCP endpoint (loopback by default)")
 	udp := flag.String("mesh-udp", "", "optional UDP4 bind address for QUIC, e.g. 0.0.0.0:0")
-	publicUDP := flag.String("mesh-udp-advertise", "", "static reachable UDP IPv4:port independent of the TCP endpoint")
-	lighthouseFile := flag.String("mesh-lighthouse", "", "private lighthouse access file for coordinated direct connections and encrypted relay")
+	publicUDP := flag.String("mesh-udp-advertise", "", "reachable UDP IPv4:port (binds the same UDP port unless -mesh-udp is set)")
+	var lighthouseFiles []string
+	flag.Func("mesh-lighthouse", "private lighthouse access file (repeat in preference order for failover)", func(path string) error {
+		if path == "" {
+			return errors.New("empty lighthouse access file")
+		}
+		lighthouseFiles = append(lighthouseFiles, path)
+		return nil
+	})
+	udp6 := flag.String("mesh-udp6", "", "optional paired-device IPv6 QUIC listener, e.g. [::]:0")
 	stunServer := flag.String("mesh-stun", "", "optional STUN host:port to discover the public candidate on the same UDP socket")
 	advertise := flag.String("mesh-advertise", "", "reachable TCP host:port for signed invitations (e.g. a public IP with a forwarded port)")
 	discovery := flag.String("mesh-discovery", "", "optional IPv4 multicast group:port for paired address changes")
@@ -70,7 +80,9 @@ func run() error {
 		fmt.Fprintln(flag.CommandLine.Output(), "潮生  rhyaxon [启动选项]\n本机查询  rhyaxon status | tasks | logs  [-port 47831] [-json]")
 		flag.PrintDefaults()
 	}
-	flag.Parse()
+	if err := flag.CommandLine.Parse(args); err != nil {
+		return err
+	}
 	if flag.NArg() != 0 {
 		return errors.New("未知命令，请使用 -help 查看启动选项与本机查询命令")
 	}
@@ -123,30 +135,61 @@ func run() error {
 	}
 	os.Unsetenv("DEEPSEEK_API_KEY")
 	os.Unsetenv("RHYAX_API_KEY")
-	bundled := base == ""
-	if base == "" {
-		if *llama == "" || *gguf == "" {
-			return errors.New("请通过 dev.ps1 启动本地模型，或配置 RHYAX_BASE_URL 和 RHYAX_MODEL，详见 docs/development.md")
+	var model rhyax.Model = gatewayModel{}
+	provider := &localProvider{path: *db + ".provider", source: "未配置"}
+	if _, statErr := os.Stat(provider.path); statErr == nil {
+		provider.saved = true
+	}
+	if !mobile.gateway && base == "" && *llama == "" && *gguf == "" && (clientassets.Bundled || provider.saved) {
+		if provider.saved {
+			if m, loadErr := provider.restore(); loadErr == nil {
+				m.DiscoverContext(ctx)
+				model = m
+			} else {
+				provider.source = "本机加密配置无法读取，请重新设置"
+			}
 		}
-		var stop func()
-		base, key, stop, err = startModel(ctx, *llama, *gguf)
+		name = model.Name()
+	} else if mobile.gateway {
+		name = model.Name()
+		if *node == "" {
+			*node = "auto"
+		}
+	} else {
+		bundled := base == ""
+		if base == "" {
+			if *llama == "" || *gguf == "" {
+				return errors.New("请通过 dev.ps1 启动本地模型，或配置 RHYAX_BASE_URL 和 RHYAX_MODEL，详见 docs/development.md")
+			}
+			var stop func()
+			base, key, stop, err = startModel(ctx, *llama, *gguf)
+			if err != nil {
+				return err
+			}
+			defer stop()
+			name = "Qwen2.5-0.5B"
+		}
+		m, err := rhyax.NewChatModel(base, name, key)
 		if err != nil {
 			return err
 		}
-		defer stop()
-		name = "Qwen2.5-0.5B"
+		if err = m.Configure(os.Getenv("RHYAX_WORKER_MODEL"), os.Getenv("RHYAX_EFFORT"), bundled); err != nil {
+			return err
+		}
+		if !bundled && strings.EqualFold(os.Getenv("RHYAX_API"), "responses") {
+			m.UseResponses(true)
+		}
+		m.DiscoverContext(ctx)
+		model = m
+		provider.source = "启动配置"
+		if !bundled {
+			protocol := "chat"
+			if strings.EqualFold(os.Getenv("RHYAX_API"), "responses") {
+				protocol = "responses"
+			}
+			provider.active = providerConfig{Base: base, Name: name, Protocol: protocol, Worker: os.Getenv("RHYAX_WORKER_MODEL"), Effort: os.Getenv("RHYAX_EFFORT")}
+		}
 	}
-	m, err := rhyax.NewChatModel(base, name, key)
-	if err != nil {
-		return err
-	}
-	if err = m.Configure(os.Getenv("RHYAX_WORKER_MODEL"), os.Getenv("RHYAX_EFFORT"), bundled); err != nil {
-		return err
-	}
-	if !bundled && strings.EqualFold(os.Getenv("RHYAX_API"), "responses") {
-		m.UseResponses(true)
-	}
-	m.DiscoverContext(ctx)
 	w, err := workspace.Open(*dir)
 	if err != nil {
 		return err
@@ -158,7 +201,7 @@ func run() error {
 			explicit = true
 		}
 	})
-	e, err := rhyax.NewAt(*db, m, w, explicit)
+	e, err := rhyax.NewAt(*db, model, w, explicit)
 	if err != nil {
 		return err
 	}
@@ -175,7 +218,11 @@ func run() error {
 		if err := station.lesson.open(*db + ".lab07.json"); err != nil {
 			return nil, nil, nil, err
 		}
-		station.lighthouseFile, station.publicUDP = *lighthouseFile, *publicUDP
+		station.publicUDP = *publicUDP
+		if len(lighthouseFiles) > 0 {
+			station.lighthouseFile, station.lighthouseBackups = lighthouseFiles[0], lighthouseFiles[1:]
+		}
+		station.udp6Addr = *udp6
 		station.advertise, station.udpAddr, station.stunServer = *advertise, *udp, *stunServer
 		station.discoveryAddr, station.discoveryInterface = *discovery, *discoveryInterface
 		unmount := func() {}
@@ -207,6 +254,13 @@ func run() error {
 				unmount()
 				return nil, nil, nil, err
 			}
+			if clientassets.Bundled {
+				if err := station.defaultCard(); err != nil {
+					station.link.Close()
+					unmount()
+					return nil, nil, nil, err
+				}
+			}
 			if len(invitation) > 0 {
 				acc, err := station.action(ctx, request{Op: "accept", Payload: invitation})
 				if err != nil {
@@ -222,6 +276,7 @@ func run() error {
 		if id != "" {
 			go station.watch(watchCtx)
 		}
+		mobile.station.Store(station)
 		return station.handler(e, addr), reply, func() {
 			done()
 			if station.link != nil {
@@ -234,9 +289,22 @@ func run() error {
 		return err
 	}
 	defer boot.close()
-	srv := http.Server{Handler: localOnly(addr, boot), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	mobile.phoneFile = *db + ".phones"
+	if err := mobile.start(); err != nil {
+		return err
+	}
+	defer mobile.close()
+	handler := mobile.local(boot, addr)
+	if !mobile.gateway {
+		handler = provider.handler(e, addr, handler)
+	}
+	srv := http.Server{Handler: localOnly(addr, handler), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	log.Printf("Rhyaxon · 潮生  http://%s  ·  %s", addr, name)
+	if clientassets.Bundled && os.Getenv("RHYAXON_WINDOW") == "1" {
+		fmt.Fprintln(os.Stdout, "READY http://"+addr+"/")
+		go func() { _, _ = io.Copy(io.Discard, os.Stdin); cancel() }()
+	}
 	err = srv.Serve(l)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -303,6 +371,7 @@ func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 	mux.HandleFunc("GET /api/console/{view}", s.consoleView)
 	mountFiles(mux, e)
 	for route, file := range map[string]string{
+		"/noto-sans-sc.woff2": "assets/noto-sans-sc.woff2", "/noto-sans-sc-OFL.txt": "assets/noto-sans-sc-OFL.txt",
 		"/jetbrains-mono.woff2": "assets/jetbrains-mono.woff2", "/jetbrains-mono-OFL.txt": "assets/jetbrains-mono-OFL.txt",
 		"/{$}": "web/index.html", "/app.js": "web/dist/app.js", "/shell.css": "web/shell.css", "/station.css": "web/station.css", "/style.css": "web/style.css", "/beacons.svg": "assets/beacons.svg",
 	} {
@@ -378,7 +447,11 @@ func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 func localOnly(addr string, mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if r.Host != addr || origin != "" && origin != "http://"+addr || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		// Opening a shared workbench link is a navigation, not an API call.
+		home := r.Method == http.MethodGet && r.URL.Path == "/" && r.URL.RawQuery == "" &&
+			r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" &&
+			r.Header.Get("Sec-Fetch-User") == "?1" && origin == ""
+		if r.Host != addr || origin != "" && origin != "http://"+addr || r.Header.Get("Sec-Fetch-Site") == "cross-site" && !home {
 			http.Error(w, "仅允许本机同源访问", 403)
 			return
 		}

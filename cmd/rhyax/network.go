@@ -35,6 +35,7 @@ type link interface {
 	Close() error
 }
 type station struct {
+	workGate           ownWorkGate
 	chat               chatBook
 	addons             extensionBook
 	coop               coopBook
@@ -53,8 +54,10 @@ type station struct {
 	lesson             reviewLedger
 	advertise          string
 	lighthouseFile     string
+	lighthouseBackups  []string
 	publicUDP          string
 	udpAddr            string
+	udp6Addr           string
 	stunServer         string
 	discoveryAddr      string
 	discoveryInterface string
@@ -78,6 +81,9 @@ func localStation(e *rhyax.Engine, node string) *station {
 	e.SetExternalTools(func() []rhyax.ExternalTool { handles, _ := s.allMCP().Bind(nil, true); return externalTools(handles) })
 	e.SetTaskDesk(s.taskDesk)
 	s.host.Profile = s.localResources
+	s.host.OwnExtensions = s.subnetExtensions
+	s.host.OwnOffers = s.ensureOwnWork
+	s.host.OwnEpoch = s.workEpoch
 	s.host.Inventory = s.card.inventory
 	s.host.OpenText = s.openText
 	s.host.BindText = s.bindText
@@ -125,15 +131,18 @@ func (s *station) watch(ctx context.Context) {
 }
 func respond(w http.ResponseWriter, result any, err error) {
 	if err != nil {
-		code := "操作未完成，请核对授权和连接"
+		code := "操作未完成，请检查设备连接"
 		for _, p := range []struct {
 			err error
 			msg string
-		}{{c.ErrConflict, "步骤或回执已变化，请刷新后核对"}, {c.ErrDenied, "没有有效授权"}, {c.ErrOffline, "对方离线或结果未知，请核对原操作"}, {c.ErrDisabled, "请先启用设备网络"}, {c.ErrInvalid, "参数或摘要无效"}, {c.ErrUnsupported, "当前端不支持此操作"}} {
+		}{{c.ErrConflict, "步骤或回执已变化，请刷新后核对"}, {c.ErrDenied, "设备关系或任务范围不匹配"}, {c.ErrOffline, "对方离线或结果未知，请核对原操作"}, {c.ErrDisabled, "请先启用设备网络"}, {c.ErrInvalid, "参数或摘要无效"}, {c.ErrUnsupported, "当前端不支持此操作"}} {
 			if errors.Is(err, p.err) {
 				code = p.msg
 				break
 			}
+		}
+		if diagnostic := projectDiagnostic(err); diagnostic != "" {
+			code = diagnostic
 		}
 		http.Error(w, code, 400)
 		return
@@ -168,6 +177,21 @@ type request struct {
 }
 
 func (s *station) action(ctx context.Context, a request) (any, error) {
+	if a.Op == "work.pause" || a.Op == "work.resume" {
+		if a.Peer != "" || a.Task != "" || a.ID != "" || len(a.Payload) != 0 || !managedOwner(s.host.Owner) {
+			return nil, c.ErrDenied
+		}
+		return true, s.pauseOwnWork(a.Op == "work.pause")
+	}
+	if a.Op == "project.check" {
+		if a.Peer != "" || a.Task != "" || a.ID != "" || len(a.Payload) != 0 {
+			return nil, c.ErrDenied
+		}
+		if err := s.checkProject(ctx); err != nil {
+			return nil, err
+		}
+		return true, nil
+	}
 	if strings.HasPrefix(a.Op, "coop.") {
 		return s.coopAction(ctx, a)
 	}
@@ -176,20 +200,8 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		if a.Peer != "" || a.Task != "" || a.ID != "" || len(a.Payload) != 0 {
 			return nil, c.ErrDenied
 		}
-		options := []string{}
-		handles, _ := s.allMCP().Bind(nil, true)
-		for _, h := range handles {
-			if h.Delegatable() {
-				options = append(options, h.Tag)
-			}
-		}
-		skills := s.skillSnapshot()
-		for _, id := range skills.names() {
-			if sk := skills[id]; sk.delegated {
-				options = append(options, "skill."+id+"."+sk.revision)
-			}
-		}
-		return options, nil
+		return s.subnetExtensions(), nil
+
 	}
 	if op, ok := strings.CutPrefix(a.Op, "mcp."); ok {
 		if a.Peer != "" || a.Task != "" || len(a.Payload) > 0 {
@@ -283,6 +295,9 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	if s.link == nil {
 		return nil, c.ErrDisabled
 	}
+	if strings.HasPrefix(a.Op, "methods.") {
+		return s.methodAction(ctx, a)
+	}
 	if s.vectors != nil && strings.HasPrefix(a.Op, "embedding.") {
 		return s.vectors.action(ctx, a)
 	}
@@ -296,6 +311,11 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		return true, s.routeAction(a)
 	case "network":
 		net := s.link.localPeers()
+		if a.ID == "visible" {
+			if viewer, ok := s.link.(interface{ projectMap(*localNetwork) }); ok {
+				viewer.projectMap(&net)
+			}
+		}
 		net.Transfers = s.transfers.list()
 		for _, r := range s.mirrorRooms() {
 			t := r.thread
@@ -350,6 +370,9 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		result, err := s.link.Pair(a.Op, a.Payload)
 		if err == nil && (a.Op == "accept" || a.Op == "complete") {
 			s.rescan()
+			if err = s.syncOwnDevices(); err != nil {
+				return nil, err
+			}
 			s.refreshOnPair()
 			if a.Op == "accept" {
 				err = s.joinDesk(a.Payload)
@@ -384,8 +407,14 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	if !ok {
 		return nil, c.ErrDenied
 	}
+	if managedOwner(h.Owner) && (a.Op == "share" || a.Op == "sharePlan") {
+		a.Guide = s.ownerEpochs()[a.Peer] != ""
+	}
 	switch a.Op {
 	case "allowIntro", "profile", "allowPlan", "allowSwarm", "allowProject":
+		if managedOwner(h.Owner) && a.Op != "profile" && s.ownerEpochs()[a.Peer] == "" {
+			return nil, c.ErrDenied
+		}
 		if managedOwner(h.Owner) && s.card.version() == 0 {
 			return nil, c.ErrConflict
 		}
@@ -489,7 +518,7 @@ func (s *station) mount(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/extensions", s.extensionAPI)
 	mux.HandleFunc("GET /api/delivery", s.coopDownload)
 	mux.HandleFunc("GET /api/flows", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, map[string]any{"desk": s.deskIndex(), "guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.allPlans(), "node": s.host.Node, "managed": managedOwner(s.host.Owner), "enabled": s.link != nil, "shares": userShares(s.host.List(""))}, nil)
+		respond(w, map[string]any{"desk": s.deskIndex(), "guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.allPlans(), "node": s.host.Node, "managed": managedOwner(s.host.Owner), "enabled": s.link != nil, "workPaused": s.ownWorkPaused(), "shares": slices.DeleteFunc(userShares(s.host.List("")), func(g bridge.Share) bool { return g.Automatic })}, nil)
 	})
 	mux.HandleFunc("POST /api/station", func(w http.ResponseWriter, r *http.Request) {
 		if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
@@ -562,4 +591,21 @@ func (s *station) mount(mux *http.ServeMux) {
 			respond(w, nil, c.ErrUnsupported)
 		}
 	})
+}
+
+func (s *station) subnetExtensions() []string {
+	options := []string{}
+	handles, _ := s.allMCP().Bind(nil, true)
+	for _, h := range handles {
+		if h.Delegatable() {
+			options = append(options, h.Tag)
+		}
+	}
+	skills := s.skillSnapshot()
+	for _, id := range skills.names() {
+		if sk := skills[id]; sk.delegated {
+			options = append(options, "skill."+id+"."+sk.revision)
+		}
+	}
+	return options
 }

@@ -6,7 +6,7 @@ import { call, chooseLeader, esc, peerState, probeName, probeStatus, refreshStat
 import { avatar, button as btn, bytes, when } from "./ui"
 
 const pages = {
-  devices: ["设备中心", "pc", ["设备档案","外设","共享与授权"],"设备与资源"],
+  devices: ["设备中心", "pc", ["设备档案","外设","设备互通"],"设备与资源"],
   abilities: ["能力中心","interlink",["模型与用量","MCP","Skill","工具目录"],"工具与模型"],
   memory: ["记忆中心","pool",["群体记忆","版本树","暂存与偏好"],"上下文与经验"],
 } as const
@@ -139,7 +139,7 @@ export class Centers {
     this.pending=!background
     const load=op==="capabilities"?Promise.all([call<Tool[]>("capabilities"),call<Service[]>("mcp.status")])
       .then(([catalog,services])=>[...(catalog??[]),...(services??[]).flatMap(s=>(s.available??[]).map(tag=>({
-        name:tag,provider:"MCP · "+s.id,version:s.version,kind:s.delegated?.includes(tag)?"可授权委托":"本机调用",online:s.online,viewOnly:false
+        name:tag,provider:"MCP · "+s.id,version:s.version,kind:s.delegated?.includes(tag)?"子网可用":"本机调用",online:s.online,viewOnly:false
       })))]) : call(op)
     void load.then(data=>{
       if (seq!==this.stamp) return
@@ -180,6 +180,15 @@ export class Centers {
       return
     }
     if(op==="hubReload") {
+      if(this.active) return
+      const sync=this.shared && stationView().device?.managed
+      if(sync) {
+        this.active="methods"
+        this.render()
+        try { await call("methods.refresh") }
+        catch { this.notify("有设备未能同步，请检查连接后重试。") }
+        finally { this.active="" }
+      }
       refreshStation()
       this.reload()
       this.render()
@@ -263,9 +272,10 @@ export class Centers {
 
   private devices() {
     const {device:d,peers,offers,snapshotStale}=stationView()
-    if(!d || snapshotStale) return empty("sync","设备状态暂不可用","重新同步后可查看设备和授权。")
+    if(!d || snapshotStale) return empty("sync","设备状态暂不可用","重新同步后可查看设备。")
     const desk=d.managed?d.desk:undefined
     const own=desk?.peers??[]
+    const phone=`<a class="hubAction hubPhone" href="/mobile" target="_blank" rel="noreferrer">${icon("phone")}连接手机</a>`
     const incoming=offers.filter(o=>Date.parse(o.share.expires)>Date.now() && !o.share.boundTask)
     const choices=new Set([d.node,...own.map(p=>p.node),...peers.map(p=>p.node)])
     const resolve=(id:string) => {
@@ -285,7 +295,7 @@ export class Centers {
         const sample=reading ? (reading.value == null ? "缺测" : reading.value+" "+(p.unit||"")) : ""
         const canRead=probeStatus(p)==="在线"
         return `<article class="hubSensor">${icon(p.sample==="gpu-core"?"gpu":"thermometer")}<div><b>${esc(probeName(p))}</b>
-        <small>${esc(probeStatus(p))}　·　${p.viewOnly?"仅查看":"按授权使用"}${p.checkedAt?"　·　检查于 "+when(p.checkedAt):""}</small></div>
+        <small>${esc(probeStatus(p))}　·　${p.viewOnly?"仅查看":"子网可用"}${p.checkedAt?"　·　检查于 "+when(p.checkedAt):""}</small></div>
         <div><b>${this.active===p.ref?"读取中…":esc(sample)}</b>${reading?.observedAt?`<small>${when(Date.parse(reading.observedAt))}</small>`:""}</div>
         <div class="hubButtons">${action("hubCheck",p.ref,"检查") + (canRead?action("hubSample",p.ref,"读取","pulse"):"")}</div></article>`
       }).join("")
@@ -301,9 +311,9 @@ export class Centers {
       const grants=shares.map(g=>`<div class="hubLine grantLine"><span>${esc(resolve(g.peer).name)} · ${esc(kindName[g.kind]||g.kind)}
         <small>${when(Date.parse(g.expires))} 到期</small></span>${action("revoke",g.id,"撤回")}</div>`).join("")
       return `<section>${title("我的设备",desk?action("deskManage","","管理工作台","settings"):"")}
-      ${own.map(p=>`<div class="hubLine grantLine"><span>${esc(resolve(p.node).name)}<small>${p.online?"在线":"未确认在线"}</small></span>${tokens([p.allowed?"工作台已授权":"工作台未授权",p.chat?"私聊同步已开启":"私聊同步已关闭",p.routes?"能力共享已开启":"能力共享已关闭",p.embedding?"GPU 共享已开启":"GPU 共享已关闭"])}</div>`).join("") || note("尚无已配对的同用户设备。")}
-      <div class="hubButtons">${desk?action("routes","","能力共享")+action("hubOpen","deskSettings","私聊同步")+action("hubOpen","vectorSettings","GPU 共享"):""}${action("pair","","配对设备","plus")}</div></section>
-      <section>${title("本机发出的有效授权 · "+shares.length,action("rights","","共享资源","transfer"))}${grants||note("暂无有效授权。")}</section>`
+      ${own.map(p=>`<div class="hubLine grantLine"><span>${esc(resolve(p.node).name)}<small>${p.online?"在线":"暂离"}</small></span>${tokens([p.slots?"可接单":"暂无空闲任务位","自动同步"])}</div>`).join("") || note("添加自己的设备后，工作台与消息将自动同步。")}
+      <div class="hubButtons">${desk?action("routes","","能力发现")+action("hubOpen","deskSettings","默认司南")+action("hubOpen","vectorSettings","GPU 服务"):""}${action("pair","","配对设备","plus")}${phone}</div></section>
+      <section>${title("正在共享 · "+shares.length,action("rights","","共享资源","transfer"))}${grants||note("暂无共享内容。")}</section>`
     }
     const all=Array.from(choices,resolve)
     const current=all.find(p=>p.id===this.selected)??all[0]
@@ -319,7 +329,7 @@ export class Centers {
     <article class="hubFocus"><div class="hubDevice">${avatar(id,current.online,true)}<div><h3>${esc(current.name)}</h3>
       <small>${esc([current.status,id===leader?"默认司南":"",p?.role].filter(Boolean).join("　·　"))}</small></div></div>
       ${p?this.profile(p):note("尚未收到这台设备的有效资源档案。")}
-      <div class="hubButtons">${buttons}</div>
+      <div class="hubButtons">${buttons}${here?phone:""}</div>
       ${desk?note("更换司南只影响新任务。进行中的任务继续由原司南负责。"):""}</article></div>`
   }
 
@@ -367,7 +377,7 @@ export class Centers {
         <div class="hubButtons">${m.paused?ctl("resume","恢复","play"):ctl("refresh","重新发现","sync")+ctl("pause","暂停","pause")}
         ${m.version?action("hubEdit",key,"配置","settings")+action("hubRemove",key,"卸载"):""}</div>
         ${title("可用工具 · "+active.length)}${names(active)}
-        ${m.delegated?.length?title("可单独授权委托")+names(m.delegated):""}
+        ${m.delegated?.length?title("子网可用")+names(m.delegated):""}
         ${pending.length?title("尚不可用 · "+pending.length)+names(pending)+note("工具未加载或定义变化时暂不可用。"+(m.version?"可在配置中重新发现和确认。":"")):""}
         </article></div>`
     }
@@ -377,7 +387,7 @@ export class Centers {
       return title("本机技能 · "+skills.length,`<div class="hubButtons">${buttons}</div>`)+skills.map(k=>{
         const key=JSON.stringify({kind:"skill",id:k.id,version:k.version})
         return `<article class="hubSkill">${icon("notebook")}<div><b>${k.builtin&&k.id==="lab07-review"?"实验 07 · 数据复核":esc(k.id)}</b>
-          ${note(k.description||"未提供说明")}</div><small>${k.builtin?"内置":esc(k.revision)+" · "+(k.disabled?"已停用":k.delegated?"可授权委托":"仅本机")+(k.version?"":" · 启动清单")}</small>
+          ${note(k.description||"未提供说明")}</div><small>${k.builtin?"内置":esc(k.revision)+" · "+(k.disabled?"已停用":k.delegated?"子网可用":"仅本机")+(k.version?"":" · 启动清单")}</small>
           ${k.version?`<div class="hubButtons">${action("hubEdit",key,"配置","settings")+action("hubToggle",key,k.disabled?"启用":"停用")+action("hubRemove",key,"卸载")}</div>`:""}</article>`
       }).join("")
     }

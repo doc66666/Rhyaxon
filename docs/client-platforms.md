@@ -1,6 +1,8 @@
+> 新版安装和协作流程见[桌面版与子网协作](./client-access.md)。下文保留旧版联调与源码运行记录。
+
 # 潮生多端客户端 · 第一阶段
 
-[交互原型](prototypes/README.md)里的桌面工作台、手机导航和服务器查询现在共用同一套任务与设备记录。桌面通过本机浏览器打开，服务器可以在终端查询。手机布局已接入工作台，Android 独立应用和手机配对传输仍待接入。
+[交互原型](prototypes/README.md)里的桌面工作台、手机导航和服务器查询现在共用同一套任务与设备记录。桌面通过本机浏览器打开，服务器可以在终端查询。Android 使用[原生应用](android.md)或[浏览器管理台](mobile.md)接入，网关通过已授权的设备通道转接请求。异网联调见[四台电脑与手机操作单](night-control.md)。
 
 ## 构建与启动
 
@@ -16,16 +18,17 @@ npm run build:clients
 | 平台 | 产物 | 本轮验证范围 |
 | --- | --- | --- |
 | Windows x64 | `windows-amd64/rhyaxon.exe` | 独立目录启动、配对、重启、桌面与手机尺寸浏览器联测 |
-| Linux x64 | `linux-amd64/rhyaxon` | Windows 上交叉编译 |
+| Linux x64 | `linux-amd64/rhyaxon` | Ubuntu 真机，公网灯塔、网关、配对与授权收发 |
 | Linux ARM64 | `linux-arm64/rhyaxon` | Windows 上交叉编译 |
-| Android | 手机浏览器布局 | Chromium 模拟触屏。尚无 APK 或真机接入 |
+| Android 10+ | [原生客户端](android.md) · `android/Rhyaxon-Android.apk` | Redmi Note 14 Pro 真机安装、配对、工作台对话、任务进度与撤权 |
+| 手机浏览器 | [HTTPS 手机管理台](mobile.md) | Chromium 触屏模拟、公网接口。自签证书需独立核对。 |
 
 按[开发指南](development.md)设置 `RHYAX_BASE_URL`、`RHYAX_MODEL` 和服务所需的凭据，或使用已有本地模型的 `-llama` 和 `-gguf` 参数。启动云端模型可能产生费用。在 Windows 运行 `.\.local\clients\windows-amd64\rhyaxon.exe`。在 Linux 上为复制后的文件赋予执行权限，运行 `./rhyaxon`。默认从本机浏览器访问 `http://127.0.0.1:47831/`，按界面创建子网或加入已有设备。显式传入 `-node=` 可独立运行。
 
 - 首次运行按当前操作系统用户保存身份、配对和历史。Windows 默认状态文件为 `%APPDATA%\Rhyaxon\state.json`，Linux 为 `$XDG_CONFIG_HOME/Rhyaxon/state.json` 或 `~/.config/Rhyaxon/state.json`。状态文件旁还包括设备身份与版本库，迁移时需要一并保留。
 - 默认工作目录为用户主目录下的 `Rhyaxon/Workspace`。已有开发版不会自动迁移。可用 `-state` 指向原状态文件，用 `-workspace` 指向已有目录。多个进程应各用独立状态和端口。
 - 工作台 HTTP 仅监听本机回环地址。无图形服务器首次注册可通过 SSH 本地转发访问服务器的回环端口。P2P 监听、地址发现和 Windows 授权按[组网说明](sparse-network.md)分别配置。测试构建不会安装防火墙规则。开发版授权绑定原程序路径。
-- 手机调试在同机浏览器设备模拟器中进行。不要将工作台 HTTP 暴露到局域网。后续手机独立接入需要经配对和授权访问工作台能力。
+- 工作台 HTTP 仅在本机开放。手机通过独立 HTTPS 入口配对，授权范围按手机及目标设备区分。
 
 ## 服务器查询
 

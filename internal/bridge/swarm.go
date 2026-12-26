@@ -65,6 +65,9 @@ func (h *Host) offerSwarm(v *live, q SwarmOffer) (string, error) {
 	if h.live[v.ID] != v || v.Profile == nil || !v.Profile.PeerReads || v.bound != "" && v.bound != q.Task {
 		return "", c.ErrDenied
 	}
+	if v.Automatic && v.bound == "" && h.full() {
+		return "", c.ErrConflict
+	}
 	key := fingerprint(q)
 	if accepted, ok := v.offers[q.Step]; ok {
 		if accepted.digest != key {

@@ -6,6 +6,13 @@ import { mountBrand } from "./src/brand"
 mountBrand(document.querySelector(".enrollment header"))
 
 const el = id => document.getElementById(id)
+if(window.chrome?.webview){
+ const network=document.createElement("button")
+ network.id="networkEntry"
+ network.textContent="网络入口"
+ network.onclick=()=>window.chrome.webview.postMessage("network")
+ el("choices").append(network)
+}
 pairing("invitation")
 const receiptReady=pairing("receipt",true)
 const enter = () => location.replace("/?setup=complete#my-device")

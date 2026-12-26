@@ -32,6 +32,7 @@
 ## 复测
 
 - Go 用例覆盖 HTTP 分页、定义变化、禁用、过期更新、旧授权、私密正文、写入失败和浏览器来源检查，见 [extension_center_test.go](../cmd/rhyax/extension_center_test.go)。
+- 运行 `go test -race -tags mesh ./cmd/rhyax -run '^TestCenterDelegatedExtensions$'` 可离线验证组合委托。用例从本机配置接口安装 Skill 和 HTTP MCP，通过配对节点下发同一任务，核对执行端收到两份工具结果、服务只被调用一次，司南未收到私有规则或服务地址。
 - npm run test:clients 从临时用户配置启动打包程序，使用本地确定性模型响应。通过页面配置真实 stdio 服务和技能，重启、恢复、调用、卸载。配对测试从页面勾选单项授权，并检查对端无法读到私有规则，撤权后旧标签消失。
 - 设置环境变量 RHYAX_TEST_NPM 为 @modelcontextprotocol/server-everything@2.5.0 再运行客户端测试，可额外验证真实 npm 安装和 echo 回执。此项需要可用的 npm 网络。默认测试不安装第三方服务。
 - npm run test:ui 覆盖日常界面、版本树、上下文继续及记忆图。本轮手机使用 Chrome 触控模拟，未使用 Android 真机。

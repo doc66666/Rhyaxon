@@ -24,6 +24,8 @@ export async function checkTaskMap(browser, node, root) {
     ["交付日结",0,"queued",["生成报表","差额复核"]]
   ],stamp)
   Object.assign(order,{round:2,revision:2,required:{"计算运费":2},applied:{"计算运费":1},
+    changes:[{revision:2,action:"delivery",text:"列出汇总差异",affected:null},
+      {revision:2,action:"redo",text:"重算运费",affected:["计算运费"]}],
     takeovers:[{step:"计算运费",from:"lab/edge",to:"lab/worker",at:stamp,revision:2,reason:"望潮断开，长桥接手"}]})
   const swarm = plan("demo-swarm","核对冷链仓库温度异常",[
     ["1",0,"completed",[]],["1.h",1,"completed",["1"]],
@@ -77,6 +79,9 @@ export async function checkTaskMap(browser, node, root) {
   }
   await page.goto(base.url)
   await graph.locator(".step").first().waitFor()
+  const history = await page.locator('#planHistory [data-plan="demo-plan"]').textContent()
+  assert.match(history,/同步范围\s*仅最终汇总/)
+  assert.match(history,/同步范围\s*计算运费/)
   await page.evaluate(()=>document.fonts.ready)
   await capture("compact")
   await checkFit()

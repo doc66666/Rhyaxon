@@ -97,7 +97,7 @@ func (e *Engine) takeTranscript(j *job) {
 // Keep complete exchanges only. The provider's tool protocol stays in RAM
 // for this active task; Git, the console and telemetry never see that protocol.
 func (e *Engine) keepTranscript(j *job, head, result string) {
-	if m, ok := e.model.(*ChatModel); j.plan == nil && (!ok || m.bundled) {
+	if m, ok := e.currentModel().(*ChatModel); j.plan == nil && (!ok || m.bundled) {
 		return
 	}
 	if !j.reusable() || head == "" || result == "" || len(result) > maxRoundBytes {

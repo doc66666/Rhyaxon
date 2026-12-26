@@ -1,7 +1,9 @@
+import { receivedFile } from "./received-file"
 import { taskTitle, actionTitle, summary, prose } from "./presentation"
 import { ask } from "./confirm"
 import { Centers, centerLinks, centerName, isCenter } from "./centers"
 import { MemoryFlow } from "./memory-flow"
+import { WorkMethods } from "./work-methods"
 import { mapCanvas } from "./map-canvas"
 import { createDesk } from "./desk"
 import { topology, mapState, subnetKey } from "./topology"
@@ -94,7 +96,7 @@ export function createShell(actions: {
       ["tab", "devices", "设备中心", "pc"],
       ["tab", "abilities", "能力中心", "interlink"],
       ["tab", "memory", "记忆中心", "pool"],
-      ["pair", "", "连接与授权", "lock"],
+      ["pair", "", "连接设备", "lock"],
       ["settings", "", "本机设置", "settings"],
     ].map(([action, id, name, glyph]) =>
       btn(action, id, icon(glyph) + name + line + icon("right")),
@@ -134,7 +136,7 @@ export function createShell(actions: {
     if (node === "local") return "本机"
     const name = node === localName() ? stationView().device?.resources.displayName :
       offers().find(o => o.peer === node && o.share.profile?.displayName && !o.share.boundTask)?.share.profile?.displayName
-    return name || fallbackName(node)
+    return stationView().peers.find(p=>p.node===node)?.displayName || name || stationView().device?.desk?.peers?.find(p=>p.node===node)?.name || fallbackName(node)
   }
   const desk = createDesk(label,peer=>select(peer?{kind:"device",peer}:{kind:"local"}),render,actions.notify)
   const own = (p: Peer) => !!p.subject && p.subject === stationView().device?.resources.subject
@@ -193,7 +195,7 @@ export function createShell(actions: {
           "nodes",
           n,
           avatar(n, p.online || p.connected === true) +
-            `<span class="caption"><b>${esc(home)} ${icon("sync")} ${esc(names.get(n) || fallbackName(n))}</b><small>${live(p.online)}${p.online ? (busy ? busy + " 项共享任务" : peerState(p)) : peerState(p)}</small></span>`,
+            `<span class="caption"><b>${esc(home)} ${icon("sync")} ${esc(p.displayName || names.get(n) || label(n))}</b><small>${live(p.online)}${p.online ? (busy ? busy + " 项共享任务" : peerState(p)) : peerState(p)}</small></span>`,
           "channel" +
             (room.kind === "nodes" && n === room.peer ? " current" : second === n ? " secondary" : ""),
           here + " ↔ " + n,
@@ -222,7 +224,7 @@ export function createShell(actions: {
         `<div class="railLabel">${ownGroup ? "节点对话" : "跨网节点"}${line}<small>${peers.length}</small></div>` +
         (list ||
           note(!device ? "正在获取设备…" : device.enabled ? "暂无已配对设备" : "当前为本机独立运行")) +
-        btn("pair", "", icon("plus") + "连接与授权", "connect") +
+        btn("pair", "", icon("plus") + "连接设备", "connect") +
         (device?.enabled ? btn("plans", "", icon("graph") + "司南计划", "connect") : ""),
     )
     patch(
@@ -343,7 +345,7 @@ export function createShell(actions: {
         .join("") ||
       empty(
         kind === "nodes"
-          ? "暂无可见交接。任务委托、结果和授权批注会显示在这里。"
+          ? "暂无可见交接。任务委托、结果和批注会显示在这里。"
           : history.loading ? "正在获取消息…" : chatQuery?"未找到匹配的消息或附件":"还没有消息",
 
         kind === "nodes" ? "sync" : "people",
@@ -510,7 +512,7 @@ export function createShell(actions: {
     const n = showPeer(),
       localRoom = !n,
       ids = localRoom ? [localName()] : room.kind==="device"?[n]:[localName(), n]
-    const grantsHere = offers().filter((o) => o.peer === n)
+    const grantsHere = offers().filter((o) => o.peer === n && !o.share.automatic)
     const direct = room.kind === "direct"
     patch(
       "screenTitle",
@@ -567,8 +569,8 @@ export function createShell(actions: {
 
               .join("") || btn("timer", "", icon("plus") + "新建提醒", "createTimer"))
         : room.kind==="device"?desk.sidebar()
-        : direct && available(n)?.route==="synced" ? note("消息与附件已保存到本机。回复会由已授权的设备转交，离线时自动排队。") : (direct ? "" : sharedSchedule(n)) +
-            `<div class="railLabel">${icon("lock")}授权范围</div>` +
+        : direct && available(n)?.route==="synced" ? note("消息与附件已保存到本机。回复会由已配对的设备转交，离线时自动排队。") : (direct ? "" : sharedSchedule(n)) +
+            `<div class="railLabel">${icon("lock")}共享内容</div>` +
             (grantsHere
               .map((g) =>
                 row(
@@ -582,7 +584,7 @@ export function createShell(actions: {
                           ? "plans"
                           : "transfers",
                   (g.share.kind === "task" || g.share.kind === "sinan") ? JSON.stringify([g.peer, g.share.task]) : g.peer,
-                  g.share.kind === "plan" ? (g.share.project ? "工程授权" : "计划授权") : title(g.share.kind),
+                  g.share.kind === "plan" ? (g.share.project ? "工程协作" : "计划协作") : title(g.share.kind),
                   when(Date.parse(g.share.expires)) + " 到期",
                 ),
               )
@@ -594,7 +596,7 @@ export function createShell(actions: {
         ? btn("lab", "", icon("pc") + "外设与实验报告" + line + icon("right")) +
           btn("results", "", icon("folder") + "任务成果" + line + icon("right")) +
             btn("transfers", "", icon("transfer") + "文件与传输" + line + icon("right"))
-        : direct && available(n)?.route==="synced" ? btn("pair","",icon("lock")+"管理设备授权") : btn("rights", n, icon("lock") + "管理授权") + btn("profile", n, icon("pc") + "设备资源"),
+        : direct && available(n)?.route==="synced" ? btn("pair","",icon("lock")+"管理设备") : btn("rights", n, icon("lock") + "设备互通") + btn("profile", n, icon("pc") + "设备资源"),
     )
   }
 
@@ -674,6 +676,7 @@ export function createShell(actions: {
       device: stationView().device,
       ownCount: 1 + allowedPeers("own").length,
       navigation: map,
+      rows: stationView().subnetRows,
       peers, profiles,
       localName: label(localName()),
       canUse: desk.canUse,
@@ -789,10 +792,11 @@ export function createShell(actions: {
         )
         .join("")
     return `<div class="sheet library">${sheetHead("文件传输",btn("preview", "", icon("file") + "本地预览") + btn("rights", showPeer(), icon("transfer") + "发送文件"))}
-      ${wire ? `<h3>设备间传输</h3>${wire}` : ""}${content ? `<h3>共享中</h3>${content}` : ""}${log ? `<h3>传输记录</h3>${log}` : ""}
+      ${content ? `<h3>共享中</h3>${content}` : ""}${log ? `<h3>传输记录</h3>${log}` : ""}${wire ? `<h3>设备间传输</h3>${wire}` : ""}
       ${content || log || wire ? "" : vacant("transfer", "还没有传输记录", "配对后可向指定设备共享文件。")}</div>`
   }
   const memoryFlow = new MemoryFlow()
+  const methods = new WorkMethods(actions.notify)
   let visibleMemory: Knowledge[] = []
   let memoryExpiry = 0
   function memory() {
@@ -803,16 +807,18 @@ export function createShell(actions: {
     if (expiry < Infinity) memoryExpiry = window.setTimeout(dock, Math.min(2147483647, expiry - now))
     const guide = capabilities.includes("learning.search")
     const source = stationView().device?.guides
-    const desk = stationView().device?.managed && stationView().device?.desk
-    return `<div class="knowledge"><div class="hubButtons hubShare">${
-      desk ? btn("routes", "", icon("nodes") + "管理共享","hubAction") : ""}</div>
-    <section id="memoryFlow" aria-label="记忆传播拓扑"></section>
+    const { device,snapshotStale } = stationView()
+    const desk = !snapshotStale && device?.managed && device.desk
+    return `<div class="knowledge">${desk ? methods.view(desk) : ""}
+    ${desk ? `<div class="hubLine methodLinks"><span>能力经验<small>在需要时优先询问有经验的设备</small></span>${btn("routes", "", icon("nodes") + "管理共享","hubAction")}</div>` : ""}
+    ${snapshotStale ? `<p class="hubNote" role="status">暂时无法同步群体记忆。请检查本机连接后刷新。</p>` : `<section id="memoryFlow" aria-label="记忆传播拓扑"></section>`}
     ${guide ? `<div class="guideSearch">
       <div class="guideQuery">${icon("search")}<input id="guideText" aria-label="检索内容" placeholder="查找本机资料">${btn("search", "", "检索资料")}</div>
       <div class="guideSource"><label>资料集<input id="guideCollection" value="${esc(source?.collection)}" placeholder="名称"></label><label>版本<input id="guideVersion" value="${esc(source?.current)}" placeholder="版本号"></label></div><div id="citations"></div></div>` : ""}
     ${state ? `<div class="localVault"><h3>${icon("lock")}本机存储</h3><small id="memoryUsage"></small><progress id="memoryMeter" aria-labelledby="memoryUsage"></progress><div>${btn("settings", "history", "历史记录") + btn("review", "", "查看清理建议")}</div></div>` : ""}</div>`
   }
   function dock() {
+    methods.sync()
     const waiting = pending()
     if (!dockTouched) shell.classList.toggle("collapsed", handset.matches || (!views().length && !coopTasks().length))
     const folded = shell.classList.contains("collapsed")
@@ -925,7 +931,8 @@ export function createShell(actions: {
     }
     if (centers.shared && state) {
       const {device, snapshotStale} = stationView()
-      memoryFlow.sync(el("memoryFlow"),visibleMemory,!snapshotStale && device?.managed ? device.desk : undefined,
+      if (snapshotStale) memoryFlow.clear()
+      else memoryFlow.sync(el("memoryFlow"),visibleMemory,device?.managed ? device.desk : undefined,
         localName(),device?.resources.displayName || "本机",!!port.forget)
     }
     if (centers.shared && state) {
@@ -1012,8 +1019,7 @@ export function createShell(actions: {
     input.type = "file"
     input.onchange = async () => {
       const f = input.files?.[0]
-      if (!f || !await ask("向 " + label(peer) + " 共享 " + f.name + "（" + bytes(f.size) + "）15 分钟？"))
-        return
+      if (!f) return
       try {
         if (!available(peer)?.online) await refreshPeer(peer)
         await offerFile(peer, f)
@@ -1027,11 +1033,19 @@ export function createShell(actions: {
   async function receive(key: string, save: boolean) {
     const [peer, id] = JSON.parse(key)
     const g = offers().find((o) => o.peer === peer && o.share.id === id && o.share.kind === "file")
-    if (!g?.share.artifact) throw Error("文件授权已失效")
+    if (!g?.share.artifact) throw Error("文件已撤回或已过期")
     const blob = await receiveFile(peer, g.share)
-    const f = await receivedFile(blob, new Date().toTimeString().slice(0,8).replaceAll(":",""))
-    if (save) saveFile(f)
-    else {
+    const f = await receivedFile(blob, "收件-" + new Date().toTimeString().slice(0,8).replaceAll(":",""), !save)
+    if (save) {
+      saveFile(f)
+      const record = stationView().transfers.find(r => r.incoming === id && r.peer === peer)
+      if (record) {
+        record.name = f.name
+        record.status = "已请求保存 · 查看下载记录"
+        dock()
+      }
+      actions.notify("已请求保存 " + f.name + "，可在下载记录中查看")
+    } else {
       returnToChat()
       await studio.open(f, room.kind !== "nodes")
     }
@@ -1237,7 +1251,7 @@ export function createShell(actions: {
         inspector()
         return
       case "enlarge":
-        if (!screenData(id)) throw Error("正在等待已授权的画面，请稍后再试")
+        if (!screenData(id)) throw Error("正在等待共享画面，请稍后再试")
         enlarged = id
         screenDialog.querySelector("strong")!.textContent = label(id)
         screenDialog.showModal()
@@ -1350,8 +1364,11 @@ export function createShell(actions: {
         return
       }
 
+      case "methodView":
+      case "methodNew":
+        return methods.open(op==="methodView" ? id : undefined)
       case "forgetMemory":
-        if (port.forget && await ask("移除本机的这条经验？获授权的设备下次同步时将撤回对应提示。")) await port.forget(id)
+        if (port.forget && await ask("移除本机的这条经验？子网设备下次同步时将撤回对应提示。")) await port.forget(id)
         dock()
         return
       case "search": {
@@ -1456,33 +1473,4 @@ export function createShell(actions: {
     special: desk.special,
     goHome: () => select({ kind: "local" }),
   }
-}
-
-// The transport currently carries a digest and size, not a trusted filename.
-// Identify common media locally and leave unknown formats as downloads.
-async function receivedFile(blob: Blob, id: string) {
-  const data = new Uint8Array(await blob.slice(0, 512).arrayBuffer())
-  const h = String.fromCharCode(...data)
-  let type = "application/octet-stream",
-    ext = "bin"
-  if (h.startsWith("\x89PNG")) {
-    type = "image/png"
-    ext = "png"
-  } else if (h.startsWith("\xff\xd8\xff")) {
-    type = "image/jpeg"
-    ext = "jpg"
-  } else if (h.startsWith("GIF8")) {
-    type = "image/gif"
-    ext = "gif"
-  } else if (h.startsWith("RIFF") && h.slice(8, 12) === "WEBP") {
-    type = "image/webp"
-    ext = "webp"
-  } else if (h.slice(4, 8) === "ftyp") {
-    type = "video/mp4"
-    ext = "mp4"
-  } else if (h.startsWith("\x1a\x45\xdf\xa3")) {
-    type = "video/webm"
-    ext = "webm"
-  } else if (/^\s*<(?:!doctype html|html|main|body)\b/i.test(h)) ext = "html"
-  return new File([blob], "收件-" + id + "." + ext, { type })
 }

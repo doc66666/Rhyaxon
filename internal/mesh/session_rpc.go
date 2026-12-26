@@ -253,8 +253,9 @@ func (s *Session) serveRPC(ctx context.Context, in, out *Stream) {
 		return
 	}
 	var reply wireReply
-	if s.readOnly && (f.Kind != kindSend || f.Request == nil || f.Request.Capability != "project.chunk" ||
+	if s.readOnly && (f.Kind != kindSend || f.Request == nil || f.Request.Provider != "host" || f.Request.Capability != "project.chunk" ||
 		f.Request.GrantRef == "" || s.node.cfg.ProjectReader == nil ||
+		!s.node.AllowsProjectEdge(s.peer.Node, s.peer.PublicKey) ||
 		s.node.cfg.ProjectReader(s.peer.PublicKey, f.Request.GrantRef) != s.peer.Node) {
 		reply = wireReply{Version: uint32(c.Version), RPCID: f.RPCID, Error: errorCode(c.ErrDenied)}
 	} else {

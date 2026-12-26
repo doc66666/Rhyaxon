@@ -41,6 +41,7 @@ type peerConn struct {
 	pin          string
 	route        *dependencyRoute
 	retire       chan struct{}
+	draining     bool          // no new leases, last release closes the transport
 	reaping      chan struct{} // only this peer waits while CloseIfIdle does I/O
 }
 
@@ -168,10 +169,15 @@ retry:
 		p.retireLocked(peer, v)
 		v = nil
 	}
-	// Upgrade on the next acquisition, only after all previous callers
-	// released the relayed session. Never replay a write or reset a transfer.
-	if v != nil && v.route == nil && v.session != nil && v.users == 0 && v.session.Relayed() && l.HasDirectPath(peer) {
-		p.retireLocked(peer, v)
+	// Switch new calls immediately while preserving any existing transfer.
+	if v != nil && v.route == nil && v.session != nil && (v.session.Draining() || v.session.Relayed() && l.HasDirectPath(peer)) {
+		if v.users == 0 {
+			p.retireLocked(peer, v)
+		} else {
+			delete(p.peers, peer)
+			v.draining = true
+			p.stats.Evictions++
+		}
 		v = nil
 	}
 	if v != nil && v.session != nil {
@@ -192,7 +198,14 @@ retry:
 	}
 	v.users++
 	p.mu.Unlock()
-	release := sync.OnceFunc(func() { p.mu.Lock(); v.users--; p.mu.Unlock() })
+	release := sync.OnceFunc(func() {
+		p.mu.Lock()
+		v.users--
+		if v.draining && v.users == 0 {
+			close(v.retire)
+		}
+		p.mu.Unlock()
+	})
 	var err error
 	select {
 	case <-ctx.Done():

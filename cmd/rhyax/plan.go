@@ -221,7 +221,11 @@ func (s *station) startPlan(in planInput) (string, error) {
 		return "", c.ErrInvalid
 	}
 	pins := map[string]string{}
+	own := s.ownerEpochs()
 	for _, id := range in.Peers {
+		if managedOwner(s.host.Owner) && own[id] == "" {
+			return "", c.ErrDenied
+		}
 		if owner, _, ok := strings.Cut(id, "/"); in.Swarm && (!ok || owner != s.host.Owner) {
 			return "", c.ErrDenied
 		}
@@ -516,7 +520,7 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 		return c.ErrInvalid
 	}
 	if v.view.Project {
-		format = projectPrompt(projectStages[role], projectLanguage(v.view.Goal))
+		format = projectStagePrompt(role, projectLanguage(v.view.Goal))
 	}
 	if data["continueFrom"] != nil {
 		format += "根据 request 续做当前项目，保留 existing 的已交付结果。修改原环节只返回 {\"redo\":\"所选步骤名\"}；需要新增工作只输出新增 steps，每个新步骤必须直接或间接依赖所选环节，可再依赖其他旧步骤。每次最多新增八步，按 remainingSteps 保留原步骤。"
@@ -557,11 +561,18 @@ type candidate struct {
 	c.Resources
 	reuse         *bridge.ProjectReuse
 	localReceipts bool
+	automatic     bool
 	grant         string
 	project       bool
 }
 
 func (s *station) available(ctx context.Context, task string, pins map[string]string) []candidate {
+	return s.availableFor(ctx, task, pins, false)
+}
+func (s *station) availableFor(ctx context.Context, task string, pins map[string]string, project bool) []candidate {
+	if project {
+		return s.availableKind(ctx, task, pins, "project")
+	}
 	return s.availableKind(ctx, task, pins, "plan")
 }
 func (s *station) availableKind(ctx context.Context, task string, pins map[string]string, kind string) []candidate {
@@ -577,8 +588,12 @@ func (s *station) availableKind(ctx context.Context, task string, pins map[strin
 				return
 			}
 			var shares []bridge.Share
-			filter := bridge.DirectoryFilter{Kind: kind}
-			if kind == "plan" {
+			want := kind
+			if kind == "project" {
+				want = "plan"
+			}
+			filter := bridge.DirectoryFilter{Kind: want}
+			if want == "plan" {
 				filter.ProjectTask = task
 			}
 			if s.host.Call(ctx, s.link, id, bridge.Share{Task: "directory"}, "share.list", filter, &shares) != nil {
@@ -592,7 +607,7 @@ func (s *station) availableKind(ctx context.Context, task string, pins map[strin
 				}
 			}
 			for _, g := range shares {
-				if g.Kind != kind || g.ID == "" || g.Peer != s.host.Node || g.Profile == nil || !g.Expires.After(time.Now()) || g.BoundTask != "" && g.BoundTask != task {
+				if g.Kind != want || g.Project != (kind == "project") || g.ID == "" || g.Peer != s.host.Node || g.Profile == nil || !g.Expires.After(time.Now()) || g.BoundTask != "" && g.BoundTask != task {
 					continue
 				}
 				r := *g.Profile
@@ -626,7 +641,7 @@ func (s *station) availableKind(ctx context.Context, task string, pins map[strin
 					return !strings.HasPrefix(h.Tag, "skill.") || !slices.Contains(tags, h.Tag) || !validCardText("", "", h.Description)
 				})
 				r.CapabilityIDs = bridge.CapabilityIDs(r)
-				pick := candidate{Resources: r, grant: g.ID, project: g.Project, localReceipts: g.LocalReceipts}
+				pick := candidate{Resources: r, grant: g.ID, project: g.Project, localReceipts: g.LocalReceipts, automatic: g.Automatic}
 				if g.Project && task != "" && g.BoundTask == task {
 					pick.reuse = g.Reuse
 				}
@@ -707,7 +722,7 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 		if extension != nil {
 			return nil, errAwaitPeer
 		}
-		return nil, errors.New("没有空闲且授权本次计划的设备。")
+		return nil, errors.New("没有可用的空闲设备，请检查设备连接和模型状态。")
 	}
 	data := map[string]any{"goal": v.view.Goal, "devices": planningDevices(roster)}
 	skillGoal := v.view.Goal
@@ -928,6 +943,14 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 		return "", err
 	}
 	resuming := request.OperationID != ""
+	var leaseLag time.Duration
+	if work.Project {
+		if clock, ok := s.link.(interface {
+			projectLeaseLag(string, string) time.Duration
+		}); ok {
+			leaseLag = clock.projectLeaseLag(p.Node, p.Fingerprint)
+		}
+	}
 	issued := time.Now() // upper bound even when resuming a saved ticket
 	if !resuming {
 		attempt := rand.Text()
@@ -942,7 +965,7 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 			}
 			work.Index = idx
 			issued = time.Now()
-			work.LeaseUntil = issued.Add(bridge.ProjectLease).UnixMilli()
+			work.LeaseUntil = issued.Add(bridge.ProjectLease - leaseLag).UnixMilli()
 			if len(src) > 0 {
 				v.mark(step.ID, p.Node, "running", fmt.Sprintf("提供 %d 个依赖文件的目录 · 需求 v%d", len(src), work.Revision))
 			}
@@ -958,6 +981,13 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 		if work.Project {
 			request.CapabilityVersion = bridge.LeasedProject
 			request.ExpiresAt = time.Now().Add(6 * time.Minute)
+		} else if work.Swarm != nil && work.Swarm.Kind == "worker" {
+			// A holder can need several model/tool exchanges. Keep the grant
+			// and the parent voyage as hard limits, including on old workers.
+			request.ExpiresAt = time.Now().Add(6 * time.Minute)
+			if deadline, ok := ctx.Deadline(); ok && deadline.Before(request.ExpiresAt) {
+				request.ExpiresAt = deadline
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -980,7 +1010,9 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 	// A committed result may still be available after its execution deadline.
 	if !resuming || time.Now().Before(request.ExpiresAt) {
 		var stop context.CancelFunc
-		ctx, stop = context.WithDeadline(ctx, request.ExpiresAt)
+		// Leave a short read-only interval to collect the terminal receipt.
+		// The worker stops at ExpiresAt; only Query can run after that.
+		ctx, stop = context.WithDeadline(ctx, request.ExpiresAt.Add(5*time.Second))
 		defer stop()
 	}
 	route := &guideRoute{request: request}
@@ -997,7 +1029,9 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 		v.mark(step.ID, p.Node, "recovering", "仅查询原操作，未重复派发")
 		receipt, err = s.link.Query(ctx, who, request.Operation())
 	} else {
-		receipt, err = s.link.Send(ctx, who, request)
+		sendCtx, cancel := context.WithDeadline(ctx, request.ExpiresAt)
+		receipt, err = s.link.Send(sendCtx, who, request)
+		cancel()
 		if errors.Is(err, c.ErrConflict) || errors.Is(err, c.ErrDenied) || errors.Is(err, c.ErrUnsupported) || errors.Is(err, c.ErrInvalid) {
 			return "", err
 		}
@@ -1026,7 +1060,7 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 						if work.Swarm != nil {
 							return "", errReadLost
 						}
-						if evidenceGone(step, s.available(ctx, v.view.ID, map[string]string{p.Node: v.recovery.Pins[p.Node]})) {
+						if evidenceGone(step, s.availableFor(ctx, v.view.ID, map[string]string{p.Node: v.recovery.Pins[p.Node]}, v.view.Project)) {
 							return "", errReadLost
 						}
 					}
@@ -1128,6 +1162,9 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				case "invalid_output":
 					return "", workerBlock{"执行结果为空、超长或未通过输出校验"}
 				case "operation_cancelled":
+					if !time.Now().Before(request.ExpiresAt) {
+						return "", errors.New("执行节点已确认本轮超时，未返回结果")
+					}
 					return "", errors.New("本轮执行已取消或到期")
 				}
 				if work.Requires.Evidence() {
@@ -1138,7 +1175,10 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				return "", c.ErrDenied
 			case c.Accepted, c.Received:
 				if !time.Now().Before(request.ExpiresAt) {
-					return "", errUncertain
+					if time.Since(request.ExpiresAt) >= 5*time.Second {
+						return "", errUncertain
+					}
+					break // The terminal receipt may still be in flight. Do not renew.
 				}
 				v.mu.Lock()
 				if v.view.Swarm && !v.ownsAttemptLocked(request) {
@@ -1149,7 +1189,7 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				v.mu.Unlock()
 				if work.Project && request.CapabilityVersion == bridge.LeasedProject && time.Since(issued) >= bridge.ProjectLease/4 {
 					issued = time.Now()
-					s.renewProject(ctx, who, request, issued)
+					s.renewProject(ctx, who, request, issued, leaseLag)
 				}
 			default:
 				return "", errUncertain
@@ -1200,7 +1240,7 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 				return "", err
 			}
 		} else {
-			roster = slices.DeleteFunc(s.available(ctx, v.view.ID, initial), func(p candidate) bool {
+			roster = slices.DeleteFunc(s.availableFor(ctx, v.view.ID, initial, v.view.Project), func(p candidate) bool {
 				return p.project != v.view.Project || v.recovery.Discover && p.grant != v.recovery.Grants[p.Node]
 			})
 		}

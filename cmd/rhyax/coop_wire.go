@@ -97,11 +97,6 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 			}
 		}
 		state := "invited"
-		if slices.ContainsFunc(b.state.Auto, func(a coopRule) bool {
-			return a.Peer == p.Node && a.Epoch == pin && (spec.Mode == "simple" && a.Simple || spec.Mode == "joint" && (!spec.Project && a.Joint || spec.Project && a.Project))
-		}) {
-			state = "accepted"
-		}
 		j = &coopJob{Spec: *spec, Notes: m.Notes, Index: i, Phase: state, OriginPin: pin, Reports: make([]coopReport, len(spec.Parties))}
 		if spec.Project {
 			j.Build = newCoopBuild(len(spec.Parties))

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"slices"
 	"strconv"
 	"sync"
@@ -121,6 +122,7 @@ func (l *meshLink) localPeers() localNetwork {
 	ranked := p.rankLocked(ids, now)
 	add := func(id, tier string) {
 		peer := localPeer{VisiblePeer: c.VisiblePeer{Node: id, Route: "unknown"}, Subject: current[id].Subject, Tier: tier, Connected: connected[id]}
+		peer.DirectFamily, peer.PunchAttempts, peer.PunchTimeouts = wan.DirectEvidence(current[id])
 		peer.ChatEpoch = l.station.chatEpoch(id, pairingPin(current[id]))
 		if v, ok := l.station.chat.threads.Load(peer.ChatEpoch); ok {
 			t := v.(*chatThread)
@@ -172,9 +174,11 @@ func (l *meshLink) localPeers() localNetwork {
 
 type syncQuery struct{ Digest string }
 type syncAnswer struct {
-	Routes uint64 `json:",omitempty"`
-	Digest string
-	Shares []bridge.Share `json:",omitempty"`
+	WorkerTime int64  `json:",omitempty"`
+	Methods    uint64 `json:",omitempty"`
+	Routes     uint64 `json:",omitempty"`
+	Digest     string
+	Shares     []bridge.Share `json:",omitempty"`
 }
 
 func directoryDigest(v any) string {
@@ -183,12 +187,54 @@ func directoryDigest(v any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (l *meshLink) iceNotify(id, epoch string) mesh.ICENotify {
+	return func(ctx context.Context, report mesh.ICEReport) {
+		if l.coopPin(id) == epoch {
+			_ = l.control(ctx, id, "directory.ice.report", report, nil)
+		}
+	}
+}
+
 func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request) (any, error) {
 	pin := l.Pin(p.Node)
 	if pin == "" {
 		return nil, c.ErrDenied
 	}
 	switch r.Capability {
+	case "directory.ice", "directory.ice.report":
+		if p.Subject != l.station.host.Owner || p.Audience != "own-device" || !managedOwner(p.Subject) || l.ownerEpochs()[p.Node] == "" || len(r.Arguments) > 3072 {
+			return nil, c.ErrDenied
+		}
+		if r.Capability == "directory.ice.report" {
+			var report mesh.ICEReport
+			if decodeLocal(r.Arguments, &report) != nil {
+				return nil, c.ErrInvalid
+			}
+			return true, l.RecordICE(p.Node, report)
+		}
+		var offer mesh.ICEExchange
+		if decodeLocal(r.Arguments, &offer) != nil {
+			return nil, c.ErrInvalid
+		}
+		return l.AnswerICE(p.Node, offer, l.iceNotify(p.Node, l.coopPin(p.Node)))
+	case "directory.ipv6":
+		if p.Subject != l.station.host.Owner || p.Audience != "own-device" || !managedOwner(p.Subject) || l.ownerEpochs()[p.Node] == "" {
+			return nil, c.ErrDenied
+		}
+		var candidates []netip.AddrPort
+		if len(r.Arguments) > 256 || decodeLocal(r.Arguments, &candidates) != nil || len(candidates) == 0 || len(candidates) > 2 {
+			return nil, c.ErrInvalid
+		}
+		return l.BeginIPv6(p.Node, candidates, nil), nil
+	case "directory.topology.v2":
+		return l.exchangeMap(p, r.Arguments, true)
+	case "directory.topology":
+		return l.topologyRPC(p, r.Arguments)
+	case "directory.methods", "directory.method.fetch":
+		if p.Subject != l.station.host.Owner || p.Audience != "own-device" {
+			return nil, c.ErrDenied
+		}
+		return l.methodRPC(p.Node, r)
 	case "directory.chat", "directory.chat.read", "directory.chat.deliver", "directory.chat.owner.rooms", "directory.chat.owner.page", "directory.chat.owner.file", "directory.chat.owner.submit", "directory.chat.owner.read":
 		return l.station.chatRPC(ctx, p, r)
 	case "directory.experience":
@@ -203,6 +249,9 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		var q deskRequest
 		if decodeLocal(r.Arguments, &q) != nil {
 			return nil, c.ErrInvalid
+		}
+		if q.Action == "own.refer" || q.Action == "own.accept" {
+			return l.serveIntroduction(ctx, p.Node, q)
 		}
 		return l.station.serveDesk(ctx, p.Node, q)
 	case "directory.changed", "directory.pulse":
@@ -220,6 +269,8 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		l.pool.mu.Unlock()
 		if r.Capability == "directory.changed" {
 			l.invalidateHints(p.Node)
+			// A change may concern a different resource. Method reads still
+			// check the actual grant at the publisher on every preview/adoption.
 		}
 		return true, nil
 	case "directory.sync":
@@ -230,7 +281,9 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		grants := userShares(l.station.host.List(p.Node))
 		ans := syncAnswer{Digest: directoryDigest(grants)}
 		if p.Subject == l.station.host.Owner && p.Audience == "own-device" {
+			ans.WorkerTime = time.Now().UnixMilli()
 			ans.Routes = l.routeVersions()[p.Node]
+			ans.Methods = l.methodVersions()[p.Node]
 		}
 		if ans.Digest != q.Digest {
 			ans.Shares = grants
@@ -328,7 +381,9 @@ func (l *meshLink) refresh(ctx context.Context, id string) error {
 	var reply syncAnswer
 	probe, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
+	started := time.Now()
 	err := l.control(probe, id, "directory.sync", syncQuery{digest}, &reply)
+	finished := time.Now()
 	if errors.Is(err, c.ErrUnsupported) || errors.Is(err, c.ErrDenied) {
 		// Existing V1 hosts authorize share.list independently, per caller.
 		err = l.control(probe, id, "share.list", nil, &reply.Shares)
@@ -342,6 +397,9 @@ func (l *meshLink) refresh(ctx context.Context, id string) error {
 		reply.Routes = 0
 	}
 	l.syncHints(probe, id, reply.Routes)
+	if err == nil {
+		l.syncMethods(ctx, id, reply.Methods)
+	}
 	p.mu.Lock()
 	stale := r.dirty != version
 	if err == nil {
@@ -349,7 +407,8 @@ func (l *meshLink) refresh(ctx context.Context, id string) error {
 			r.shares = reply.Shares
 		}
 		r.digest = reply.Digest
-		r.synced = time.Now()
+		r.synced = finished
+		r.leaseLag = projectClockLag(started, finished, reply.WorkerTime)
 		if r.dirty == version {
 			r.dirty = 0
 		}
@@ -368,6 +427,18 @@ func (l *meshLink) refresh(ctx context.Context, id string) error {
 		l.invalidateHints(id)
 	}
 	return err
+}
+
+// Account for a slow worker clock without extending any local takeover
+// deadline. Missing, stale or high-latency samples use the original protocol.
+func (l *meshLink) projectLeaseLag(id, pin string) time.Duration {
+	l.pool.mu.Lock()
+	defer l.pool.mu.Unlock()
+	r := l.pool.history[id]
+	if pin == "" || r == nil || r.pin != pin || r.syncErr != nil || time.Since(r.synced) >= directoryTTL {
+		return 0
+	}
+	return r.leaseLag
 }
 
 // A grant can lose a single peripheral without changing its ID. Include the
@@ -393,6 +464,7 @@ func directoryGrantKey(g bridge.Share) string {
 // Notify only the recipient of changed grants. Periodic reconciliation is
 // limited to live grants, so a restarted recipient catches up without a scan.
 func (l *meshLink) maintain(ctx context.Context) {
+	l.maintainMap(ctx)
 	p, h := l.pool, l.station.host
 	local := map[string][]string{}
 	for _, g := range userShares(h.List("")) {
@@ -402,10 +474,14 @@ func (l *meshLink) maintain(ctx context.Context) {
 	var jobs []func()
 	trusted := l.TrustedPeers()
 	versions := l.routeVersions()
+	methodVersions := l.methodVersions()
 	for _, peer := range trusted {
 		id, pin := peer.Node, mesh.Fingerprint(peer.PublicKey)
 		if versions[id] != 0 {
 			local[id] = append(local[id], "routes/"+strconv.FormatUint(versions[id], 10))
+		}
+		if methodVersions[id] != 0 {
+			local[id] = append(local[id], "methods/"+strconv.FormatUint(methodVersions[id], 10))
 		}
 		key := ""
 		if len(local[id]) > 0 {
@@ -438,7 +514,7 @@ func (l *meshLink) maintain(ctx context.Context) {
 					}
 				})
 			}
-			if r.syncing == nil && (r.dirty != 0 || (len(r.shares) > 0 || versions[id] != 0) && now.Sub(r.synced) >= 24*time.Second) {
+			if r.syncing == nil && (r.dirty != 0 || (len(r.shares) > 0 || versions[id] != 0 || methodVersions[id] != 0) && now.Sub(r.synced) >= 24*time.Second) {
 				jobs = append(jobs, func() { _ = l.refresh(ctx, id) })
 			}
 		}

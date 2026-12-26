@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -16,23 +17,66 @@ import (
 // malformed requests, cancellation and timeouts do not grant host execution.
 var ErrUnavailable = errors.New("沙箱启动失败")
 
+// AppContainerError preserves only the HRESULT from CreateAppContainerProfile.
+// The rest of a bootstrap error can include private paths or process output.
+type AppContainerError uint32
+
+func (e AppContainerError) Error() string { return fmt.Sprintf("AppContainer SID: 0x%08X", uint32(e)) }
+
+// Keep raw errors local. Only constant stage names and numeric codes may be
+// shown by a workstation or a support report, never the process output.
+type startFailure struct {
+	stage string
+	cause error
+}
+
+func (e *startFailure) Error() string { return e.stage + ": " + e.cause.Error() }
+func (e *startFailure) Unwrap() error { return e.cause }
+
+type probeExit uint32
+
+func (e probeExit) Error() string { return fmt.Sprintf("自检进程退出 0x%08X", uint32(e)) }
+
+func Diagnostic(err error) string {
+	if !errors.Is(err, ErrUnavailable) {
+		return ""
+	}
+	var hr AppContainerError
+	if errors.As(err, &hr) {
+		return hr.Error()
+	}
+	var exit probeExit
+	if errors.As(err, &exit) {
+		return exit.Error()
+	}
+	var step *startFailure
+	if !errors.As(err, &step) {
+		return ""
+	}
+	var code syscall.Errno
+	if errors.As(err, &code) {
+		return fmt.Sprintf("%s，系统错误 %d（0x%08X）", step.stage, uint32(code), uint32(code))
+	}
+	return step.stage
+}
+
 func unavailable(err error) error { return fmt.Errorf("%w: %w", ErrUnavailable, err) }
 func Probe(ctx context.Context) error {
 	tmp, err := os.MkdirTemp("", "rhyax-probe-")
 	if err != nil {
-		return unavailable(err)
+		return unavailable(&startFailure{"创建临时目录", err})
 	}
 	defer os.RemoveAll(tmp)
 	v := View{Root: tmp, Home: "probe", probe: true}
 	if err = os.MkdirAll(v.work(), 0700); err != nil {
-		return unavailable(err)
+		return unavailable(&startFailure{"创建隔离工作目录", err})
 	}
 	_, code, err := v.Run(ctx, "exit 0")
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return unavailable(fmt.Errorf("启动自检 exit %d", code))
+		return unavailable(probeExit(code))
 	}
 	return nil
 }
@@ -63,7 +107,7 @@ func (v View) Run(ctx context.Context, command string) (string, int, error) {
 		return "", -1, errors.New("无效的沙箱命令或任务目录")
 	}
 	if err := os.MkdirAll(v.temp(), 0700); err != nil {
-		return "", -1, unavailable(err)
+		return "", -1, unavailable(&startFailure{"创建临时工作目录", err})
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()

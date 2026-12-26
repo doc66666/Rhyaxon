@@ -41,6 +41,7 @@ type peerRecord struct {
 	shares                           []bridge.Share
 	digest                           string
 	synced                           time.Time
+	leaseLag                         time.Duration
 	dirty                            uint64
 	advertised                       string
 	lastPlan                         <-chan struct{}

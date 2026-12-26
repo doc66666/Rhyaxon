@@ -266,6 +266,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			// A fallback must not issue another query to an owner already
 			// checked in this dispatch pass. Never carry load across passes.
 			checked := map[string]bool{}
+			changedGrant := map[string]bool{}
 			var observed []candidate
 			fetch := func(nodes map[string]string) []candidate {
 				pending := map[string]string{}
@@ -275,9 +276,14 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 						checked[id] = true
 					}
 				}
-				for _, p := range s.available(ctx, v.view.ID, pending) {
+				for _, p := range s.availableFor(ctx, v.view.ID, pending, v.view.Project) {
 					if v.recovery.Grants[p.Node] == p.grant && p.project == v.view.Project {
 						observed = append(observed, v.assignedProfile(p))
+					} else if v.view.Project && p.project && p.grant != "" && v.recovery.Grants[p.Node] != "" {
+						// An online worker has a new admission window but the
+						// plan is pinned to the previous one. Never substitute
+						// a new grant or mistake this for a busy slot.
+						changedGrant[p.Node] = true
 					}
 				}
 				return observed
@@ -381,9 +387,12 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				if v.view.Project && !occupied[st.Node] && !slices.ContainsFunc(peers, func(p candidate) bool { return p.Node == st.Node }) {
 					// Planned but never admitted. A prior loss may have retired this peer.
 					req := c.Request{To: st.Node, StepID: st.ID, TaskID: v.view.ID, Capability: bridge.ProjectCapability}
-					if pins[st.Node] == "" || s.offlineProjectPeer(ctx, v, req) {
+					if changedGrant[st.Node] || pins[st.Node] == "" || s.offlineProjectPeer(ctx, v, req) {
 						missing[st.ID] = req
 						causes[st.ID] = "原定设备在接单前离线或已退出本计划"
+						if changedGrant[st.Node] {
+							causes[st.ID] = "原设备在线，但本计划的执行许可已失效"
+						}
 						v.mark(st.ID, st.Node, "recovering", "原定设备不可用，已通知司南")
 						continue
 					}

@@ -18,7 +18,7 @@
   --inset: clamp(18px, 2.8vw, 52px);
   font-family: var(--sans);
   font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
+  font-kerning: normal;
 }
 body > header {
   min-height: 65px;
@@ -78,7 +78,7 @@ header [data-act="settings"] svg {
   height: 18px;
 }
 #activity {
-  font-size: 12px;
+  font-size: 13px;
   gap: 8px;
 }
 #activity .glyph {
@@ -86,7 +86,7 @@ header [data-act="settings"] svg {
   height: 14px;
 }
 #screenStop {
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
 body > header > .spacer {
@@ -112,7 +112,7 @@ body > header > .spacer {
   overflow: hidden;
 }
 #roomHead small {
-  font-size: 12px;
+  font-size: 13px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -147,7 +147,7 @@ body > header > .spacer {
   grid-template-columns: var(--rail) minmax(0, 1fr) var(--side);
   grid-template-rows: minmax(0, 1fr) clamp(184px, 25dvh, 285px);
   font-size: 14px;
-  line-height: 1.62;
+  line-height: 1.65;
 }
 #shell > * {
   min-width: 0;
@@ -295,7 +295,7 @@ body > header > .spacer {
 #channelsList .railLabel {
   margin: 30px 10px 10px;
   color: var(--quiet);
-  font-size: 12px;
+  font-size: 13px;
 }
 #channelsList .railLabel:first-child {
   margin-top: 0;
@@ -627,13 +627,13 @@ body:not(.reading) #input {
 #deskCompose:focus-within { border-color: #474d53 }
 #deskText { background: transparent; border: none; resize: vertical; width: 100%; color: var(--bright); font: inherit; outline: none }
 #deskCompose .row, #runBody .row, #deskQuote, #localQuote { display:flex; align-items:center; gap: 8px; flex-wrap: wrap }
-#deskQuote, #localQuote { color:var(--signal); font-size: 12px; justify-content: space-between; border-bottom: 1px solid var(--edge); margin-bottom: 8px; padding: 4px 8px }
+#deskQuote, #localQuote { color:var(--signal); font-size: 13px; justify-content: space-between; border-bottom: 1px solid var(--edge); margin-bottom: 8px; padding: 4px 8px }
 #deskQuote span, #localQuote span { overflow-wrap: anywhere; flex: 1 }
-#execScope, #deskMode { background: var(--card); border: 1px solid var(--fine); border-radius: 8px; color: var(--muted); padding: 5px 3px; font-size: 12px; max-width: 84px }
+#execScope, #deskMode { background: var(--card); border: 1px solid var(--fine); border-radius: 8px; color: var(--muted); padding: 5px 3px; font-size: 13px; max-width: 84px }
 #runResult { width: min(560px, 94vw); padding: 0; border: 1px solid var(--edge); border-radius: 18px; background: var(--panel); color:var(--bright) }
 #runBody { padding: 22px; overflow: auto; max-height: 75vh; overflow-wrap: anywhere }
 #runBody pre { white-space: pre-wrap; font: inherit; line-height:1.75; padding: 14px 0; border-block: 1px solid var(--fine) }
-#deskRoom small,#runBody small { color: var(--quiet); font-size:12px }
+#deskRoom small,#runBody small { color: var(--quiet); font-size: 13px }
 #runBody button,#deskRoom button,#schedule button[data-ui="deskFile"] { color:var(--signal); padding:7px 10px; border-radius: 9px; font-size:13px; background:var(--raised); margin-right:4px; overflow-wrap:anywhere }
 #runBody [data-ui="deskQuote"],#deskRoom #deskSubmit { background:var(--bright);color:var(--ink) }
 #shell .deskNotice { display:flex; text-align:left; padding:12px; gap:10px; align-items:center; min-width:0; max-width:100%; width:100%; border-bottom:1px solid var(--fine) }
@@ -713,7 +713,7 @@ body:not(.reading) #input {
   border-bottom: 1px solid var(--edge);
   border-radius: 0;
   color: var(--signal);
-  font-size: 12px;
+  font-size: 13px;
 }
 .directComposer {
   margin: 12px 20px;
@@ -746,7 +746,7 @@ body:not(.reading) #input {
 }
 #inspector .railName {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   min-height: 27px;
   margin-bottom: 4px;
 }
@@ -767,7 +767,7 @@ body:not(.reading) #input {
   flex-direction: column;
   gap: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .windowStack {
   width: 51%;
@@ -943,7 +943,7 @@ body:not(.reading) #input {
 }
 .subtle {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.8;
 }
 .boards {
@@ -971,7 +971,7 @@ body:not(.reading) #input {
 }
 #shell .listing b {
   font-weight: 450;
-  font-size: 12px;
+  font-size: 13px;
 }
 .mapBody {
   min-width: 0;
@@ -982,7 +982,7 @@ body:not(.reading) #input {
 .mapLabel {
   min-height: 37px;
   padding-inline: 22px;
-  font-size: 12px;
+  font-size: 13px;
   background: var(--ink);
 }
 .mapLabel b {
@@ -992,7 +992,7 @@ body:not(.reading) #input {
 #taskHeader { padding-inline:clamp(14px,2.2vw,36px); flex:none; }
 #taskHeader .mapLabel { gap:12px; padding:0; white-space:nowrap; }
 #taskHeader .mapLabel button {
-  font-size:12px;
+  font-size: 13px;
   flex:none;
   padding:5px 0;
   color:var(--muted);
@@ -1000,7 +1000,7 @@ body:not(.reading) #input {
 #taskHeader .mapLabel button:hover { color:var(--bright); }
 .taskMode { display:flex; align-items:center; gap:7px; color:var(--signal); font-weight:500; }
 #taskHeader .glyph { width:15px; height:15px; }
-#taskHeader small { color:var(--quiet); font-size:12px; }
+#taskHeader small { color:var(--quiet); font-size: 13px; }
 #taskHeader small, .taskHero b {
   min-width:0;
   overflow:hidden;
@@ -1031,7 +1031,7 @@ body:not(.reading) #input {
   border-top:1px solid var(--fine);
   pointer-events:none;
   color:var(--muted);
-  font-size:12px;
+  font-size: 13px;
 }
 #taskFooter span:before {
   content:"";
@@ -1045,21 +1045,21 @@ body:not(.reading) #input {
 }
 #taskFooter span:nth-child(2):before { background:var(--signal); }
 #taskFooter span:nth-child(3):before { background:none; border:1px dashed var(--quiet); }
-#taskFooter small { color:var(--quiet); margin-left:auto; font-size:12px; }
+#taskFooter small { color:var(--quiet); margin-left:auto; font-size: 13px; }
 .co-step[aria-current=step] { border-color:#859db9; background:#171b21; }
 @media(max-width:1040px) {
   #taskFooter small { display:none; }
 }
 @media(max-width:740px), (max-height:570px) {
-  #taskHeader .mapLabel { gap:8px; font-size:12px; }
+  #taskHeader .mapLabel { gap:8px; font-size: 13px; }
   #taskHeader .mapLabel small { display:none; }
   #taskHeader .mapLabel .spacer { display:block; }
   #taskHeader .mapLabel button { font-size:11.5px; gap:2px; }
   #taskHeader .mapLabel button .glyph { display:none; }
   .expanded #taskHeader { padding-block:5px 12px; }
-  .taskHero .taskStats { min-width:60px; font-size:11px; }
+  .taskHero .taskStats { min-width:60px; font-size: 13px; }
   .taskHero > div { gap:6px; }
-  .expanded #taskFooter { gap:9px; font-size:11px; padding-left:12px; padding-right:110px; }
+  .expanded #taskFooter { gap:9px; font-size: 13px; padding-left:12px; padding-right:110px; }
   #miniGraph .taskZoom { right:6px; }
 }
 .sheet {
@@ -1163,7 +1163,7 @@ body:not(.reading) #input {
 }
 @media (max-width: 1120px) {
   #shell .tab {
-    font-size: 12px;
+    font-size: 13px;
     gap: 4px;
   }
   #dockTabs {
@@ -1216,7 +1216,7 @@ body:not(.reading) #input {
     gap: 8px;
   }
   #scope button {
-    font-size: 12px;
+    font-size: 13px;
   }
   body > header .brand {
     padding-inline: 13px;
@@ -1268,7 +1268,7 @@ body:not(.reading) #input {
     font-size: 13px;
   }
   #roomHead button {
-    font-size: 12px;
+    font-size: 13px;
   }
   #roomHead button:last-child:after {
     display: none;
@@ -1302,7 +1302,7 @@ body:not(.reading) #input {
   }
   #shell .tab {
     flex-direction: column;
-    font-size: 12px;
+    font-size: 13px;
     gap: 2px;
     flex: 1;
     padding: 3px 0;
@@ -1370,12 +1370,12 @@ body:not(.reading) #input {
     padding: 6px 10px;
   }
   #shell .sheet .railLabel {
-    font-size: 12px;
+    font-size: 13px;
     flex-wrap: wrap;
   }
   #shell .sheet button {
     padding: 6px;
-    font-size: 12px;
+    font-size: 13px;
   }
   #activity .glyph,
   #mast {
@@ -1384,7 +1384,7 @@ body:not(.reading) #input {
   #activity {
     min-width: 20px;
     padding: 4px;
-    font-size: 12px;
+    font-size: 13px;
     gap: 5px;
   }
   #connection {
@@ -1407,7 +1407,7 @@ body:not(.reading) #input {
   }
   #shell .studioModes button {
     padding: 7px;
-    font-size: 12px;
+    font-size: 13px;
   }
   .studioBody {
     flex-direction: column;
@@ -1417,7 +1417,7 @@ body:not(.reading) #input {
     padding: 10px;
   }
   .studioHint {
-    font-size: 12px;
+    font-size: 13px;
   }
   #channelsView.split {
     flex-direction: column;
@@ -1436,7 +1436,7 @@ body:not(.reading) #input {
   }
   #shell .tab small {
     display: block;
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.2;
     color: inherit;
   }
@@ -1499,7 +1499,7 @@ body:not(.reading) #input {
     font-size: 23px;
   }
   #welcome time {
-    font-size: 12px;
+    font-size: 13px;
   }
   #welcome #loom {
     width: 68%;
@@ -1515,7 +1515,7 @@ body:not(.reading) #input {
     padding-bottom: 13px;
   }
   #local #modelName {
-    font-size: 12px;
+    font-size: 13px;
     min-width: 0;
     max-width: 22%;
   }
@@ -1594,7 +1594,7 @@ body:not(.reading) #input {
     justify-content: center;
     gap: 4px;
     height: 60px;
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.25;
     background: none;
     color: #93989f;
@@ -1780,6 +1780,10 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 .netWires > path { stroke: #607288; stroke-width: 1.3; }
 .netWires > path.connected { stroke: #69839a; stroke-width: 1.26; }
 .netWires .available { stroke: #57616e; stroke-dasharray: 3 6; }
+.netWires .reported { stroke: #899798; stroke-width: 1.3; stroke-dasharray: 9 5; }
+.netWires .reported.relay { stroke-dasharray: 7 4 1.5 4; }
+.netLegend .reportedKey { color: #abbebc; }
+.netLegend .reportedKey::before { border-top: 1px dashed #899798; }
 .netVertex {
   position: absolute;
   width: var(--unit);
@@ -1916,7 +1920,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 .netLabel i { background: #686f79; width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .netMachine:is(.local, .connected) i { background: var(--mint); }
 .netMachine.available i { background: #9faec2; }
-.netLabel em { font-size: 12px; font-style: normal; flex: none; background: #222a37; color: #c8d8ed; padding: 1px 5px; border-radius: 4px; }
+.netLabel em { font-size: 13px; font-style: normal; flex: none; background: #222a37; color: #c8d8ed; padding: 1px 5px; border-radius: 4px; }
 .netLabel b, .netIdentity b, .netIdentity small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #shell .netLabel b { font-size: 15px; }
 #shell .netLabel small { font-size: 13px; color: #a4acb7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1925,7 +1929,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 #shell .netLabel small .glyph { height: 14px; width: 14px; display: inline-block; vertical-align: -2px; margin-right: 5px; }
 .netLabel small span:last-child { display: none; }
 .netLabel > span { max-width: 100%; }
-.netLegend { padding: 5px var(--inset) 13px; gap: 18px; color: #999fa8; font-size: 12px; }
+.netLegend { padding: 5px var(--inset) 13px; gap: 18px; color: #999fa8; font-size: 13px; }
 .netLegend > span { display: inline-flex; gap: 7px; align-items: center; }
 .netLegend > span:before { content: ""; width: 20px; border-top: 1px solid #828ea0; }
 .netLegend > span:nth-child(2):before { border-top-style: dashed; }
@@ -1999,15 +2003,15 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
   .netFoot { flex-wrap: wrap; gap: 8px; padding-block: 10px 13px; }
   .netFoot dl { order: 3; width: 100%; justify-content: space-between; gap: 7px; }
   .netFoot dl div { display: flex; align-items: center; gap: 6px; }
-  .netFoot dd { margin-top: 0; font-size: 12px; }
+  .netFoot dd { margin-top: 0; font-size: 13px; }
   .netInfo { flex: 1; }
   .netIdentity > .glyph:last-child { display: none; }
   .netActions { border: 0; padding: 0; gap: 3px; }
-  .netLegend { gap: 12px; padding-bottom: 6px; font-size: 12px; flex-wrap: wrap; }
+  .netLegend { gap: 12px; padding-bottom: 6px; font-size: 13px; flex-wrap: wrap; }
   .netScope { gap: 12px; }
   #shell .netScope button { font-size: 13px; min-height: 40px; }
   #shell .netScope button[aria-pressed=true] { font-size: 18px; }
-  #shell .netPair { padding: 10px 9px; font-size: 12px; }
+  #shell .netPair { padding: 10px 9px; font-size: 13px; }
   .netTop { padding-top: 8px; flex-wrap: wrap; gap: 6px; }
   .netTop > div:first-child { flex: 1; }
   .netScope b { font-size: 16px; }
@@ -2038,12 +2042,12 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
   .netBand:not(.unknown) h3:before { left: -15px; width: 10px; }
   .netOrigin { padding-left: 0; }
   #shell .netTile { gap: 5px; padding: 10px 6px; min-height: 44px; }
-  #shell .netLabel small { font-size: 12px; }
+  #shell .netLabel small { font-size: 13px; }
   #shell .netLabel b { font-size: 14px; }
-  .netHint { font-size: 12px; }
+  .netHint { font-size: 13px; }
   .netScope b { max-width: 25cqw; }
-  #shell .netTop small { font-size: 12px; }
-  #shell .netLink, #shell .enterDevice { font-size: 12px; }
+  #shell .netTop small { font-size: 13px; }
+  #shell .netLink, #shell .enterDevice { font-size: 13px; }
   #shell .netLink, #shell .enterDevice { min-height: 42px; }
   #shell .enterDevice { padding-inline: 9px; }
   .netLegend > span:before { width: 14px; }
@@ -2054,8 +2058,8 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
   .netLabel small span:first-of-type { display: none; }
   .netLabel small span:last-child { display: inline; }
   .netFoot dl div { gap: 4px; }
-  .netFoot dt { font-size: 12px; }
-  #shell .netIdentity small { font-size: 12px; }
+  .netFoot dt { font-size: 13px; }
+  #shell .netIdentity small { font-size: 13px; }
   .netLegend { gap: 9px; }
 }
 @media (max-height: 720px) {
@@ -2091,7 +2095,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 #local .suggestions button { color:#a4acb7; }
 #local .suggestions button:hover { color:var(--bright); }
 #local .mine { gap:6px; }
-#local .mine time { font-size:12px; color:var(--quiet); margin-right:5px; }
+#local .mine time { font-size: 13px; color:var(--quiet); margin-right:5px; }
 #local .mine .bubble, .exchange.sent .bubble, .deskMessage.fromMe p {
   background:#232931; color:#e8edf4; border-radius:17px;
 }
@@ -2106,7 +2110,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 #shell .exchange .sharedFile .glyph { flex:none; }
 #shell .exchange .taskRef { max-width:100%; overflow-wrap:anywhere; text-align:left; }
 #shell .exchange .taskRef .glyph { flex:none; }
-.exchange small, .deskMessage small { color:#a6adb6; font-size:12px; }
+.exchange small, .deskMessage small { color:#a6adb6; font-size: 13px; }
 #inspector .monitor.chooseScreen { background:#101214; border-radius:10px; }
 #inspector .windowStack { width:100%; height:76%; stroke-width:1; margin-top:-9px; }
 #inspector .chooseScreen:hover .frontWindow { transform:translate(-3px,2px); }
@@ -2148,7 +2152,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
   .settings > nav .glyph { display:none; }
   .settings > section:not([hidden]) { padding:20px; height:min(490px,60dvh); }
   #shell #welcome .greeting { gap:7px; bottom:15%; }
-  #shell #welcome time { font-size:12px; letter-spacing:0; }
+  #shell #welcome time { font-size: 13px; letter-spacing:0; }
   #shell #welcome time::before { width:13px; }
   #shell .handMenu button:nth-child(2), #shell .handMenu button:nth-child(5) { margin-bottom:17px; }
   #shell .handMenu button .glyph:first-child { width:19px; height:19px; color:#becad6; }
@@ -2170,7 +2174,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 .library .listing:hover { background:#ffffff06; }
 .library .caption { gap:5px; }
 .library .caption b { font-size:14px; color:#e1e5eb; font-weight:500; }
-.library .caption small { color:#939ba7; font-size:12px; }
+.library .caption small { color:#939ba7; font-size: 13px; }
 .library .listing > svg, .library .lineItem > svg { width:19px; height:19px; color:#99aabd; }
 .library .lineItem .spacer { display:none; }
 .library .sheetHead button, .library .localVault button, .guideSearch button { padding:8px 12px; background:#1e2125; color:#d8dee7; }
@@ -2215,7 +2219,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 /* File studio */
 .studioTop { min-height:58px; padding-inline:23px; }
 .studioTop b { font-weight:500; letter-spacing:.015em; }
-.studioTop .edited { color:#d8be8d; font-size:12px; white-space:nowrap; }
+.studioTop .edited { color:#d8be8d; font-size: 13px; white-space:nowrap; }
 .studioModes { padding:0 14px; gap:7px; }
 .studioModes button[aria-pressed=true] { box-shadow:inset 0 -1px #c8d1db; color:var(--bright); background:transparent; border-radius:0; }
 .studioBody:has(.source,.paper) { gap:1px; background:var(--edge); padding:0; }
@@ -2236,7 +2240,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 @container (max-width:640px) {
   .studioBody:has(.source + .paper) { flex-direction:column; }
   .studioTop { padding-inline:10px; min-height:49px; }
-  .studioHint { padding:8px 11px; font-size:12px; }
+  .studioHint { padding:8px 11px; font-size: 13px; }
 }
 
 /* Memory is an information flow, separate from the physical network. */
@@ -2248,7 +2252,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 .mfEmpty p { font-size:13px; color:var(--muted); margin:5px 0; line-height:1.75; }
 .mfHead { padding:4px 0 12px; }
 .mfHead b,.mfTitle b,.mfEmpty b { font-size:15px; font-weight:550; }
-#memoryFlow small,.mfLegend { color:#9da7b2; font-size:12px; line-height:1.65; }
+#memoryFlow small,.mfLegend { color:#9da7b2; font-size: 13px; line-height:1.65; }
 #memoryFlow button { background:none; border:none; border-radius:6px; color:#c1cbd6; }
 #memoryFlow button:hover { color:#f3f7fc; background:#ffffff08; }
 #memoryFlow .mfHead button,#memoryFlow .mfTitle button { padding:7px; margin-left:-5px; }
@@ -2304,7 +2308,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 #memoryFlow .mfPeople button { padding:5px 8px; background:#1d2024; }
 #memoryFlow .mfDetail > small { display:block; margin:6px 0 13px; }
 #memoryFlow .mfHop { width:100%; flex-wrap:wrap; justify-content:space-between; text-align:left; padding:12px 0; border-top:1px solid var(--edge); border-radius:0; }
-.mfHop time { font-size:12px; color:var(--quiet); }
+.mfHop time { font-size: 13px; color:var(--quiet); }
 @container (max-width:760px) {
   .mfGrid { grid-template-columns:minmax(0,1fr); }
   .mfScroll { height:clamp(248px,36dvh,328px); }
@@ -2323,7 +2327,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 
 /* Three management surfaces share the workspace's dock and responsive navigation. */
 #centerNav { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; margin:18px 0 12px; padding-top:14px; border-top:1px solid var(--edge); }
-#shell .centerLink { padding:9px 0; flex-direction:column; gap:7px; color:#a5acb6; font-size:12px; letter-spacing:.02em; white-space:nowrap; }
+#shell .centerLink { padding:9px 0; flex-direction:column; gap:7px; color:#a5acb6; font-size: 13px; letter-spacing:.02em; white-space:nowrap; }
 #shell .centerLink:hover,#shell .centerLink[aria-pressed=true] { color:#eef2f8; background:#1c1e21; }
 #shell .centerLink .glyph { width:19px; height:19px; }
 #channelsList { min-height:0; overflow:auto; flex-shrink:1; }
@@ -2400,6 +2404,49 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
 .cacheDial b { font:500 26px var(--mono); letter-spacing:-.03em; }
 .hub .cachePanel > .hubNote { text-align:center; }
 .hub .hubShare { justify-content:flex-end; margin-bottom:3px; }
+.hub .hubPhone { text-decoration:none; }
+.methodShelf { padding-bottom:18px; border-bottom:1px solid #25282c; }
+.methodShelf .hubNote { margin:7px 0 0; }
+.methodShelf strong small { display:inline!important; font:13px var(--mono); }
+.methodRows { margin-top:6px; overflow:auto; max-height:32dvh; }
+#shell .methodRow { display:grid; width:100%; grid-template-columns:minmax(0,1fr) auto 15px; align-items:center; gap:16px; padding:13px 10px; background:none; text-align:left; color:#e1e6ed; border-radius:9px; }
+#shell .methodRow:hover,#shell .methodRow:focus-visible { background:#ffffff08; }
+.methodRow span { min-width:0; }
+.methodRow span :is(b,small) { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.methodRow b { font-size:14px; font-weight:500; margin-bottom:6px; }
+.methodRow .glyph { width:15px; color:#9aa2af; }
+.hub .methodLinks { margin:17px 0 21px; }
+.hub .methodLinks>span { font-size:15px; font-weight:550; }
+.hub .methodLinks small { font-weight:400; margin-top:2px; }
+.hub .methodLinks button { flex:none; }
+.methodEditor .extMain { overflow-wrap:anywhere; }
+.methodEditor .extMain h3 { font-size:21px; margin:7px 0 14px; line-height:1.5; font-weight:550; }
+.methodEditor .methodBody { white-space:pre-wrap; margin:19px 0; color:#e2e8ee; border-left:2px solid #627385; padding:2px 0 2px 16px; font-size:15px; line-height:1.85; }
+.methodEditor .methodTags { display:flex; flex-wrap:wrap; gap:9px; }
+.methodEditor .methodTags span { border-bottom:1px solid #46505e; color:#b9c6d3; font-size:13px; }
+.methodEditor dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:9px 18px; margin-bottom:0; }
+.methodEditor dt { color:#98a8b8; }
+.methodEditor dd { margin:0; }
+.methodEditor .methodTools { display:flex; align-items:center; justify-content:space-between; font-size:13px; }
+.methodEditor .methodTools button { background:none; color:#bfd1e2; padding:5px 8px; min-height:34px; }
+.methodEditor .methodPrefs { background:#16191d; border-radius:9px; max-height:150px; overflow:auto; color:#c1c8d3; padding:7px; margin:6px 0; }
+.methodEditor .methodPrefs button { text-align:left; justify-content:flex-start; width:100%; background:transparent; padding:7px; }
+.extEditor.methodEditor :is(input:not([type=checkbox]),textarea) { font-family:inherit; }
+.methodEditor fieldset { border:0; padding:0; margin:0 0 16px; min-width:0; }
+.methodEditor legend { font-size:13px; color:#c7cdd6; }
+.methodEditor label.extCheck { display:flex; align-items:center; gap:11px; padding:7px 3px; border-bottom:1px solid #26292d; margin-top:2px; }
+.methodEditor label.extCheck small { margin-left:auto; white-space:nowrap; }
+.methodEditor .extFoot button:disabled { opacity:.45; }
+.methodEditor .extFoot button.methodStop { background:#24272c; color:#e6ebf1; }
+.methodEditor .extFoot button.methodStop:hover:enabled { background:#383d44; }
+@container (max-width:510px) {
+  #shell .methodRow { gap:7px; padding-inline:0; }
+  .methodRow small { font-size: 13px; }
+}
+@media(max-width:650px) {
+  .methodEditor .extFoot button { margin-left:auto; }
+  .extEditor.methodEditor :is(input:not([type=checkbox]),textarea) { font-size:16px; }
+}
 .hub .localVault h3 { font-size:14px; padding:12px 0; }
 .hub .localVault h3 .glyph { vertical-align:middle; margin-right:8px; }
 .hub .versionGrid { grid-template-columns:minmax(0,1.24fr) minmax(0,1fr); }
@@ -2448,7 +2495,7 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
   .hub { padding-inline:14px; }
   .hubTabs { gap:10px; }
   #shell .hubTabs button { font-size:12.5px; }
-  .hub .hubTags span { font-size:12px; padding-inline:7px; }
+  .hub .hubTags span { font-size: 13px; padding-inline:7px; }
   .hub .hubValues dd { font-size:13px; }
   .hub .hubButtons { gap:5px; }
   #shell .hub .hubAction { padding-inline:9px; }
@@ -2509,7 +2556,7 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
 .extTool .extCheck { margin-top:0; font:500 14px var(--mono); }
 .extEditor .extTool p { margin:5px 0 0 26px; }
 .extTool details { margin:6px 0 0 26px; }
-.extTool summary { cursor:pointer; color:#adbed1; font-size:12px; }
+.extTool summary { cursor:pointer; color:#adbed1; font-size: 13px; }
 .extPair { display:grid; grid-template-columns:1fr 1.4fr; gap:10px; margin-top:12px; }
 .extTool details .extCheck { font-family:inherit;font-size:13px; }
 #extensionGrants label { display:flex; align-items:center; gap:9px; padding:6px 0; overflow-wrap:anywhere; }
@@ -2527,7 +2574,7 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
   .extFoot #extButtons { margin-left:auto; }
   .extFoot button { min-height:42px; }
   .extEditor .extWave { width:63px; }
-  .extEditor .extSkillHead button { padding-inline:8px; font-size:12px; }
+  .extEditor .extSkillHead button { padding-inline:8px; font-size: 13px; }
   .extEditor .extField,.extEditor .extCheck { font-size:13px; }
   .extPair { grid-template-columns:1fr; gap:0; }
   .extEditor .extOptions { display:grid; }
@@ -2538,11 +2585,11 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
 #privateRoom .sharedFile { max-width:100%; text-align:left; overflow-wrap:anywhere; }
 #privateRoom [data-delivery=failed] { color:#e5ad91; }
 #privateRoom [data-delivery=sent] { color:#98bcae; }
-#shell .chatBefore { margin:0 auto 18px; display:flex; font-size:12px; color:var(--muted); }
-#shell .dmUnread { margin-left:auto; min-width:19px; padding:2px 5px; font-size:11px; text-align:center; background:#cedaec; color:#101318; border-radius:12px; }
+#shell .chatBefore { margin:0 auto 18px; display:flex; font-size: 13px; color:var(--muted); }
+#shell .dmUnread { margin-left:auto; min-width:19px; padding:2px 5px; font-size: 13px; text-align:center; background:#cedaec; color:#101318; border-radius:12px; }
 #dmFiles { display:flex; gap:5px; overflow-x:auto; }
 #dmFiles:not(:empty) { padding:4px 0 8px; }
-#shell #dmFiles button { min-width:fit-content; background:#1d2025; font-size:12px; gap:7px; padding:7px 9px; }
+#shell #dmFiles button { min-width:fit-content; background:#1d2025; font-size: 13px; gap:7px; padding:7px 9px; }
 #dmFiles span { max-width:148px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #shell .directComposer [data-ui=sendDM] { background:#d9dee5; color:#111418; padding:8px 14px; border-radius:9px; }
 #shell .directComposer [data-ui=sendDM]:disabled { opacity:.55; }
@@ -2550,7 +2597,7 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
 @media(max-width:650px) {
   #privateRoom .directComposer {margin:8px;}
   #shell .directComposer > .row { gap:2px; }
-  #shell .directComposer > .row button { font-size:12px; padding:8px 7px; gap:5px; }
+  #shell .directComposer > .row button { font-size: 13px; padding:8px 7px; gap:5px; }
   #privateRoom .scrollChat {padding:16px;}
   #privateRoom .exchange {gap:9px;}
 }
@@ -2561,12 +2608,12 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
 #scope .newChat::before { position:absolute; right:-10px; top:12px; }
 .mobileNav.newChat::after { margin:-15px 0 0 -5px; }
 #shell .sharedFile:disabled { opacity:.65; cursor:progress; }
-#shell .sharedFile:disabled::after { content:"接收中"; font-size:12px; }
+#shell .sharedFile:disabled::after { content:"接收中"; font-size: 13px; }
 #channelsView .exchange > div { max-width:min(85%,640px); }
 #channelsView .exchange .taskRef { text-wrap:pretty; }
 #channelsView .chatEvents { margin:0; list-style:none; padding:0; text-align:left; }
 .chatEvents li { display:flex; column-gap:12px; padding:3px 0; align-items:baseline; }
-.chatEvents time { font-size:11px; font-variant-numeric:tabular-nums; color:#989fa8; flex:none; }
+.chatEvents time { font-size: 13px; font-variant-numeric:tabular-nums; color:#989fa8; flex:none; }
 .chatEvents .chatText { min-width:0; }
 #channelsView .exchange { margin-bottom:21px; }
 
@@ -2574,7 +2621,7 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
 .dmSearch input{min-width:0;width:100%;font:inherit;font-size:13px;background:transparent;border:none;padding:6px;color:inherit}
 .dmMatches{display:block;text-align:center;color:var(--muted)}
 .chatOps{display:flex;gap:8px;justify-content:inherit}
-.chatOps button,#dmQuote button{background:none;border:0;color:var(--muted);font-size:12px;padding:4px;min-height:26px}
+.chatOps button,#dmQuote button{background:none;border:0;color:var(--muted);font-size: 13px;padding:4px;min-height:26px}
 .sent .chatOps{justify-content:flex-end}
 #dmQuote button{display:flex;align-items:center;gap:5px;max-width:100%;padding-left:10px;border-left:2px solid #838d99}
 #dmQuote span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2585,7 +2632,7 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
 .studioTabs,.docTab{display:flex;align-items:center;min-height:38px;gap:1px}
 .studioTabs{flex:none;overflow:auto;border-block:1px solid var(--edge);scrollbar-width:thin}
 .docTab{border-left:1px solid var(--edge)}
-.studioTabs button,.studioTree button,.syntaxView{display:flex;align-items:center;gap:5px;border:0;background:none;color:var(--muted);font-size:12px;white-space:nowrap;padding:9px}
+.studioTabs button,.studioTree button,.syntaxView{display:flex;align-items:center;gap:5px;border:0;background:none;color:var(--muted);font-size: 13px;white-space:nowrap;padding:9px}
 .studioTabs button[aria-pressed=true],.studioTree button:hover,.studioTabs button:hover,.syntaxView:hover{color:#ebeff3;background:#1c1f23}
 .docTab button:first-child{display:block;max-width:170px;overflow:hidden;text-overflow:ellipsis}
 .studioTree{position:absolute;z-index:3;background:#131518;inset:102px auto auto 0;padding:15px;width:min(310px,100%);max-height:60%;overflow:auto;border:1px solid var(--edge);border-radius:0 0 10px 0;font-size:13px}
@@ -2603,7 +2650,7 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
 #dockBody .noticeFilters button{font-size:13px;padding:6px 10px;border-radius:8px;background:none;border:1px solid transparent;color:var(--muted);min-height:35px}
 #dockBody .noticeFilters .active{color:var(--bright);background:#1e2125;border-color:#30343a}
 .coPath{counter-reset:n;list-style:none;margin:22px 0 24px;gap:12px}
-.coPath li{flex:1;min-width:78px;border-top:1px solid #34383f;padding-top:8px;color:#9ca3ae;font-size:12px}
+.coPath li{flex:1;min-width:78px;border-top:1px solid #34383f;padding-top:8px;color:#9ca3ae;font-size: 13px}
 .coPath li:first-child{color:#e3e6ec;border-color:#a3b8ce}
 .coPath li:before{display:block;counter-increment:n;content:counter(n,decimal-leading-zero);font:12px/2 var(--mono)}
 #coop .co-person:has(input:checked){border-color:#424850}
@@ -2624,3 +2671,36 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
 
 .quotedLine{display:block;max-height:5.4em;overflow:auto;padding:1px 0 1px 12px;margin:2px 0 10px;border-left:2px solid #8995a4;color:#a6b0bc;font-size:.91em;line-height:1.7}
 .chatOps button:hover{color:var(--bright)}
+
+#providerForm { display:grid; width:100%; gap:10px; }
+#providerForm fieldset { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border:0; min-width:0; padding:0; gap:14px; }
+#providerForm label { display:grid; gap:7px; color:#bdc5ce; font-size:13px; min-width:0; }
+#providerForm .wide { grid-column:1/-1; }
+#providerForm :is(input:not([type=checkbox]),select) { background:#17191d; color:#e1e6ed; border:1px solid #30343a; border-radius:7px; min-width:0; width:100%; font:inherit; padding:10px; height:40px; }
+#providerForm :is(input,select):focus { border-color:#899fb9; }
+#providerForm .remember:not([hidden]), #providerForm .buttons { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+#providerForm [hidden] {display:none}
+#providerForm input[type=checkbox] { flex:none; width:16px; accent-color:#afcce6; }
+#providerForm button { padding:10px 14px; border-radius:8px; }
+#providerForm [data-model=check] { background:#24282d; }
+#providerForm [data-model=clear] { margin-left:auto; color:#d4abab; }
+#providerForm #modelFeedback { color:#b8d3ec; }
+@media(max-width:560px) { #providerForm fieldset { grid-template-columns: minmax(0,1fr) } }
+@media(min-width:761px) {
+  .settings > section[data-section=provider]:not([hidden]) { height:min(716px,76dvh); padding:22px 30px; gap:10px; }
+  #providerForm fieldset { gap:12px 16px; }
+}
+
+/* Keep desktop navigation and the composer on the same text scale. */
+@media (min-width: 1024px) {
+  #channels :is(.segments button,.listing,.railLabel),
+  #centerNav button, #quickLinks button, #scope button, #dockTabs button,
+  #providerForm label, #roomHead small, #local .sender, #activity {
+    font-size: 14px;
+  }
+  #channels .listing, #quickLinks button, #scope button, #centerNav button {
+    font-weight: 450;
+  }
+  #local #input { font-size: 16px; }
+  #local .sender time { font-size: 13px; }
+}

@@ -136,7 +136,7 @@ async function run(width, height, fallback = false) {
         res.write("data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\n\n")
       delta("前台")
       await delay(120)
-      delta(user.includes("可以继续聊天吗") ? "验收不影响聊天" : image ? "收到了图片" : "正常回复")
+      delta(user.includes("可以继续聊天吗") ? "验收不影响聊天" : image ? "收到了图片" : "正常回复\n\n**断点：**H2 漏记。示例 `**断点：**H2`")
       return res.end("data: [DONE]\n\n")
     } else if (user.includes("简约直达示例")) {
       if (!data.messages[0].content.includes("自主完成工作") || !data.tools?.some(t => t.function.name === "write_file"))
@@ -373,6 +373,8 @@ async function run(width, height, fallback = false) {
     await text("#work", "检查进展")
     await send("随便打个招呼")
     await text(".reply .md", "前台正常回复")
+    await text(".reply .md strong", "断点：")
+    await text(".reply .md code", "**断点：**H2")
     checks("foreground responsive while review held", reviews === 1 && !firstWorker)
     gate.resolve()
     await text("#work", "执行中")

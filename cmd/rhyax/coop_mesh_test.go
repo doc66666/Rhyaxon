@@ -229,9 +229,7 @@ func coopScenario(t *testing.T, scenario string, model func(string) rhyax.Model,
 		}
 		coopDo(t, n, "accept", id, coopCommand{})
 	}
-	if !simple || replace {
-		accept(b)
-	}
+	accept(b)
 	j := coopPhase(t, a, id, "running")
 	if !j.Bound {
 		t.Fatal("missing topology barrier")

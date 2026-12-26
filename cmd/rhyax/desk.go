@@ -32,23 +32,26 @@ type deskNotice struct {
 	Source string `json:"source"`
 }
 type deskState struct {
-	Chat      map[string]string `json:",omitempty"`
-	Routes    routeState
-	GPU       bool                      `json:",omitempty"`
-	GPUDevice string                    `json:",omitempty"`
-	Embedding map[string]string         `json:",omitempty"`
-	Projects  map[string]projectJournal `json:",omitempty"`
-	Local     string
-	Choice    deskChoice
-	Allow     map[string]string
-	Inbox     map[string][]deskNotice
-	Remote    map[string]planProgress
-	Ack       map[string]map[string]string
-	Retired   map[string]string
-	Submitted map[string]deskSubmission
-	Issued    map[string]deskSubmission
+	PauseOwnWork bool `json:",omitempty"`
+	Methods      methodState
+	Chat         map[string]string `json:",omitempty"`
+	Routes       routeState
+	GPU          bool                      `json:",omitempty"`
+	GPUDevice    string                    `json:",omitempty"`
+	Embedding    map[string]string         `json:",omitempty"`
+	Projects     map[string]projectJournal `json:",omitempty"`
+	Local        string
+	Choice       deskChoice
+	Allow        map[string]string
+	Inbox        map[string][]deskNotice
+	Remote       map[string]planProgress
+	Ack          map[string]map[string]string
+	Retired      map[string]string
+	Submitted    map[string]deskSubmission
+	Issued       map[string]deskSubmission
 }
 type deskBook struct {
+	methods map[string]*methodInbox
 	hints   map[string]routeHints
 	issue   sync.Mutex
 	mu      sync.Mutex
@@ -119,7 +122,7 @@ func (s *station) joinDesk(raw []byte) error {
 	d := &s.desk
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.state.Choice.Version != 1 || d.state.Choice.Node != s.host.Node || len(d.state.Allow) > 0 {
+	if d.state.Choice.Version != 1 || d.state.Choice.Node != s.host.Node || len(d.state.Allow) > 1 {
 		return nil
 	}
 	// The inviter's published setting supersedes this initial hint.
@@ -202,6 +205,7 @@ type deskPeer struct {
 	Slots     int      `json:"slots"`
 }
 type deskIndex struct {
+	Methods    []methodCard     `json:"methods,omitempty"`
 	Knowledge  []routeNote      `json:"knowledge,omitempty"`
 	Experience []string         `json:"experience,omitempty"`
 	Vectors    *embeddingStatus `json:"vectors,omitempty"`
@@ -230,6 +234,7 @@ func (s *station) deskIndex() deskIndex {
 	index := deskIndex{Node: own, Choice: d.state.Choice, Vectors: status}
 	now := time.Now()
 	index.Experience = routeTitles(d.state.Routes.Seen, now)
+	index.Methods = d.methodCards(epochs, now)
 	index.Knowledge = routeNotes(own, d.state.Routes.Seen, now)
 	if index.Choice.Node == "" {
 		index.Choice.Node = own
@@ -383,6 +388,14 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 		return entries, nil
 	case "view":
 		return s.deviceView(q.ID)
+	case "mobile.view":
+		return s.mobileSnapshot(q.ID == "studio")
+	case "mobile.studio":
+		var query mobileRequest
+		if decodeLocal(q.Data, &query) != nil {
+			return nil, c.ErrInvalid
+		}
+		return s.serveMobile(ctx, actor, query)
 	case "file":
 		data, err := s.engine.Delivery(q.ID)
 		if err != nil || len(data) > 512<<10 {

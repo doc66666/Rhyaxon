@@ -24,11 +24,17 @@ type networkCounters struct {
 	FileBytes      int64 `json:"fileBytes"`
 }
 type localPeer struct {
-	ChatEpoch   string `json:"chatEpoch,omitempty"`
-	ChatVersion uint64 `json:"chatVersion,omitempty"`
-	NodeVersion uint64 `json:"nodeVersion,omitempty"`
-	ReadCount   uint64 `json:"readCount,omitempty"`
-	Incoming    uint64 `json:"incoming,omitempty"`
+	DirectFamily  string `json:"directFamily,omitempty"`
+	PunchAttempts uint64 `json:"punchAttempts,omitempty"`
+	PunchTimeouts uint64 `json:"punchTimeouts,omitempty"`
+	DisplayName   string `json:"displayName,omitempty"`
+	Legacy        bool   `json:"legacy,omitempty"`
+	MapID         string `json:"mapId,omitempty"`
+	ChatEpoch     string `json:"chatEpoch,omitempty"`
+	ChatVersion   uint64 `json:"chatVersion,omitempty"`
+	NodeVersion   uint64 `json:"nodeVersion,omitempty"`
+	ReadCount     uint64 `json:"readCount,omitempty"`
+	Incoming      uint64 `json:"incoming,omitempty"`
 	c.VisiblePeer
 	Subject    string         `json:"subject"`
 	ObservedAt int64          `json:"observedAt,omitempty"`
@@ -37,11 +43,25 @@ type localPeer struct {
 	Shares     []bridge.Share `json:"shares,omitempty"`
 }
 type localNetwork struct {
+	Topology  []mapRow        `json:"topology,omitempty"`
 	WAN       any             `json:"wan,omitempty"`
 	Transfers []transferView  `json:"transfers,omitempty"`
 	Mirrors   []localPeer     `json:"mirrors,omitempty"`
 	Peers     []localPeer     `json:"peers"`
 	Stats     networkCounters `json:"stats"`
+}
+
+// Display-only. Map identifiers are not node addresses or grant recipients.
+type mapEdge struct {
+	To    string `json:"to"`
+	Route string `json:"route"`
+}
+type mapRow struct {
+	ID    string    `json:"id"`
+	Name  string    `json:"name,omitempty"`
+	Links []mapEdge `json:"links,omitempty"`
+	Age   int64     `json:"age,omitempty"`
+	Hops  int       `json:"hops,omitempty"`
 }
 type searchSpec struct {
 	Tags      []string `json:"tags"`

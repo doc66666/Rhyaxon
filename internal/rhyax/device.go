@@ -1,6 +1,7 @@
 package rhyax
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -122,6 +123,15 @@ type deviceReceipt struct {
 // generic command proxy, tool approval, session selection or path argument.
 // Commit the deduplication receipt with the work, before starting any job.
 func (e *Engine) SubmitDevice(origin string, in DeviceInput) (string, error) {
+	return e.SubmitDeviceDocument(origin, in, "", nil)
+}
+
+// Deduplicate the original request before importing. A retry cannot create
+// another copy simply because the workspace assigns a random inbox path.
+func (e *Engine) SubmitDeviceDocument(origin string, in DeviceInput, name string, doc []byte) (string, error) {
+	if len(doc) > 512<<10 || (name == "") != (len(doc) == 0) || name != "" && (in.TimerCard != "" || in.Run != "" || in.Steer != "") {
+		return "", errors.New("附件无效")
+	}
 	in.Text = strings.TrimSpace(in.Text)
 	if origin == "" || len(in.Key) < 8 || len(in.Key) > 128 || in.Text == "" || utf8.RuneCountInString(in.Text) > maxText ||
 		in.Run != "" && (in.TimerCard != "" || in.Steer != "") || in.TimerCard != "" && in.Steer != "" {
@@ -130,6 +140,10 @@ func (e *Engine) SubmitDevice(origin string, in DeviceInput) (string, error) {
 	key := origin + "\x00" + in.Key
 	b, _ := json.Marshal(in)
 	hash := sha256.Sum256(b)
+	if name != "" {
+		raw, _ := json.Marshal([]any{hash, name, sha256.Sum256(doc)})
+		hash = sha256.Sum256(raw)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stopped {
@@ -142,6 +156,21 @@ func (e *Engine) SubmitDevice(origin string, in DeviceInput) (string, error) {
 			}
 			return r.Message, nil
 		}
+	}
+	if name != "" {
+		if e.space == nil {
+			return "", errors.New("没有活动工作区")
+		}
+		w, err := e.space.FileView()
+		if err != nil {
+			return "", err
+		}
+		path, err := w.Import(name, bytes.NewReader(doc))
+		w.Close()
+		if err != nil {
+			return "", err
+		}
+		in.Text += "\n附件已存入本机工作目录\n" + path
 	}
 	x := e.owner()
 	var err error

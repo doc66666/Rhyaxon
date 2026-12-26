@@ -47,7 +47,7 @@ func newIdentity(tmp string) (*windows.SID, func(), error) {
 	var sid *windows.SID
 	hr, _, _ := create.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), 0, 0, uintptr(unsafe.Pointer(&sid)))
 	if hr != 0 || sid == nil {
-		return nil, nil, fmt.Errorf("AppContainer SID: 0x%x", hr)
+		return nil, nil, AppContainerError(hr)
 	}
 	cleanup := func() { windows.FreeSid(sid); remove.Call(uintptr(unsafe.Pointer(name))) }
 	if err := os.MkdirAll(filepath.Join(tmp, "Packages", profile, "AC", "Temp"), 0700); err != nil {
@@ -96,9 +96,10 @@ func newJob() (windows.Handle, error) {
 
 func (v View) run(ctx context.Context, command string) (result string, code int, launchErr error) {
 	bootstrapping := true
+	stage := "准备隔离身份"
 	defer func() {
 		if bootstrapping && launchErr != nil && ctx.Err() == nil {
-			launchErr = unavailable(launchErr)
+			launchErr = unavailable(&startFailure{stage, launchErr})
 		}
 	}()
 	sid, cleanup, err := newIdentity(v.temp())
@@ -106,6 +107,7 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 		return "", -1, err
 	}
 	defer cleanup()
+	stage = "设置隔离目录权限"
 	if err = allow(v.Root, sid, false); err != nil {
 		return "", -1, err
 	}
@@ -117,6 +119,7 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 	if err = allow(v.temp(), sid, true); err != nil {
 		return "", -1, err
 	}
+	stage = "读取系统目录"
 	sys, err := windows.GetSystemDirectory()
 	if err != nil {
 		return "", -1, err
@@ -152,6 +155,7 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 		}
 		bootstrapping = true
 	}
+	stage = "准备隔离环境变量"
 	slices.Sort(env)
 	block, err := syscall.UTF16FromString(strings.Join(env, "\n"))
 	if err != nil {
@@ -163,11 +167,13 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 		}
 	}
 	block = append(block, 0)
+	stage = "创建进程作业"
 	job, err := newJob()
 	if err != nil {
 		return "", -1, err
 	}
 	defer windows.CloseHandle(job)
+	stage = "创建输入输出管道"
 	in, err := os.Open(os.DevNull)
 	if err != nil {
 		return "", -1, err
@@ -184,6 +190,7 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 	si.Cb = uint32(unsafe.Sizeof(si))
 	si.Flags = windows.STARTF_USESTDHANDLES
 	si.StdInput, si.StdOutput, si.StdErr = handles[0], handles[1], handles[1]
+	stage = "设置进程隔离属性"
 	attrs, err := windows.NewProcThreadAttributeList(3)
 	if err != nil {
 		return "", -1, err
@@ -219,6 +226,7 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 	}
 	var pi windows.ProcessInformation
 	flags := uint32(windows.CREATE_NO_WINDOW | windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_SUSPENDED | windows.CREATE_UNICODE_ENVIRONMENT)
+	stage = "创建隔离进程"
 	err = windows.CreateProcess(app, line, nil, nil, true, flags, &block[0], cwd, &si.StartupInfo, &pi)
 	runtime.KeepAlive(caps)
 	w.Close()
@@ -228,6 +236,7 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 	}
 	defer windows.CloseHandle(pi.Process)
 	defer windows.CloseHandle(pi.Thread)
+	stage = "验证隔离令牌"
 	var token windows.Token
 	if err = windows.OpenProcessToken(pi.Process, windows.TOKEN_QUERY, &token); err != nil {
 		return "", -1, err
@@ -235,12 +244,16 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 	var check, size uint32
 	err = windows.GetTokenInformation(token, tokenIsAppContainer, (*byte)(unsafe.Pointer(&check)), 4, &size)
 	token.Close()
-	if err != nil || check != 1 {
+	if err != nil {
+		return "", -1, err
+	}
+	if check != 1 {
 		return "", -1, errors.New("AppContainer 令牌校验失败")
 	}
 	if err = ctx.Err(); err != nil {
 		return "", -1, err
 	}
+	stage = "启动隔离进程"
 	if _, err = windows.ResumeThread(pi.Thread); err != nil {
 		return "", -1, err
 	}

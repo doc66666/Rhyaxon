@@ -18,8 +18,8 @@
   --bright: #f3f3f3;
   --pad: clamp(16px, 3vw, 40px);
   --column: min(828px, calc(100% - 2 * var(--pad)));
-  --sans: "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
-    "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --sans: "Rhyaxon SC", "Inter", "Segoe UI Variable Text", "Segoe UI",
+    var(--cjk, "Noto Sans SC", "Microsoft YaHei UI", sans-serif);
   --mono: "JetBrains Mono", "Cascadia Mono", Consolas, var(--sans);
   font: 16px/1.7 var(--sans);
   background: var(--ink);

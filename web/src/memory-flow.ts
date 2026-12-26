@@ -283,7 +283,7 @@ export class MemoryFlow {
     const positions = new Map(records.map((r,i)=>[r,i]))
     const rows = record ? "" : entries.map(r=>{
       const step = topic && "from" in topic ? r.steps.find(s=>s.from===topic.from.id && s.to===topic.to.id) : undefined
-      const scope = r.kind === "能力经验" ? "能力经验" : r.kind==="采用" ? "采用关系" : "共享记忆"
+      const scope = r.knowledge?.method ? "工作方法" : r.kind === "能力经验" ? "能力经验" : r.kind==="采用" ? "采用关系" : "共享记忆"
       let label = step?.at ? when(step.at) : "来源 "+name(r.source)
       if (topic && "id" in topic) {
         const id = topic.id
@@ -311,10 +311,10 @@ export class MemoryFlow {
       }).join("")
       info = `<p>${esc(r.summary)}</p><div class="mfPeople">来源 ${selectNode(r.source)}</div>
         ${r.adopters.length ? `<div class="mfPeople">采用 ${r.adopters.map(selectNode).join("")}</div>` : ""}
-        <small>${r.kind === "能力经验" ? "最近七天 · 能力发现" : r.kind==="采用" ? "仅记录采用关系，转发路径未知" : "已确认的转交"}</small>
-        ${path || (k ? "<p>暂无可见转交记录</p>" : "")}
-        ${k ? `<small>上次使用　${when(k.lastUsed)}${k.expiresAt ? "<br>到期　"+when(k.expiresAt) : ""}</small>` : ""}
-        ${k && this.removable && (!k.route||k.localKey) ? button("forgetMemory", k.id, "移除这条记忆") : ""}`
+        <small>${k?.method ? (r.adopters.length ? "工作方法 · 已确认采用" : "工作方法 · 尚无采用记录") : r.kind === "能力经验" ? "最近七天 · 能力发现" : r.kind==="采用" ? "仅记录采用关系，转发路径未知" : "已确认的转交"}</small>
+        ${k?.method ? "" : path || (k ? "<p>暂无可见转交记录</p>" : "")}
+        ${k ? `<small>${[k.lastUsed && "上次使用　"+when(k.lastUsed),k.expiresAt && "到期　"+when(k.expiresAt)].filter(Boolean).join("<br>")}</small>` : ""}
+        ${k?.method ? button("methodView", k.method, "查看工作方法") : k && this.removable && (!k.route||k.localKey) ? button("forgetMemory", k.id, "移除这条记忆") : ""}`
     }
     detail.innerHTML = `<div class="mfTitle">${record ? control("back","back","返回列表") : ""}<b>${esc(heading)}</b>
       ${record ? "" : `<small>${entries.length} 条</small>`}${topic || record ? control("reset","close","显示全部记忆") : ""}</div>

@@ -17,6 +17,7 @@ import (
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/mesh"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
 
@@ -219,13 +220,28 @@ func (l *meteredLink) Send(ctx context.Context, p c.Principal, r c.Request) (c.R
 }
 
 func TestSelectivePeerRead(t *testing.T) {
-	for _, mode := range []string{"direct", "fallback", "blocked", "temporary", "temporary-fallback"} {
+	for _, mode := range []string{"direct", "fallback", "blocked", "temporary", "temporary-fallback", "temporary-relay"} {
 		drop := strings.HasSuffix(mode, "fallback")
 		ephemeral := strings.HasPrefix(mode, "temporary")
 		blocked := mode == "blocked"
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
-			leader := projectStation(t, "sinan", modelFunc(func(_ context.Context, in rhyax.Input) (string, error) {
+			var lighthouse string
+			if mode == "temporary-relay" {
+				addr, dir := testLightAddress(t), t.TempDir()
+				mustPlan(t, mesh.InitLighthouse(dir, addr))
+				ctx, stop := context.WithCancel(t.Context())
+				done := make(chan error, 1)
+				go func() { done <- mesh.ServeLighthouse(ctx, dir, addr, false) }()
+				t.Cleanup(func() {
+					stop()
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
+				})
+				lighthouse = filepath.Join(dir, "lighthouse.json")
+			}
+			leader := projectStationPath(t, "sinan", modelFunc(func(_ context.Context, in rhyax.Input) (string, error) {
 				if in.Role == "navigator" {
 					return `{"steps":[{"id":"make","node":"lab/one","check":"make"},{"id":"check","node":"lab/two","check":"verify","depends":["make"]}]}`, nil
 				}
@@ -233,7 +249,7 @@ func TestSelectivePeerRead(t *testing.T) {
 					return `{"redo":"make","feedback":"add field"}`, nil
 				}
 				return `{"answer":"ready"}`, nil
-			}), filepath.Join(root, "leader"))
+			}), filepath.Join(root, "leader"), nil, lighthouse)
 			n := &traffic{start: time.Now(), breakRead: drop}
 			var workers []*station
 			for _, name := range []string{"one", "two"} {
@@ -285,7 +301,12 @@ func TestSelectivePeerRead(t *testing.T) {
 				t.Cleanup(h.Close)
 				m, err := rhyax.NewChatModel(h.URL, "local-test", "fixture")
 				mustPlan(t, err)
-				s := planNode(t, name, m)
+				var s *station
+				if lighthouse != "" {
+					s = projectStationPath(t, name, m, filepath.Join(root, name), nil, lighthouse)
+				} else {
+					s = planNode(t, name, m)
+				}
 				grantProject(t, leader, s, name)
 				workers = append(workers, s)
 			}

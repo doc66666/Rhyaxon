@@ -61,7 +61,7 @@ func (b *stationBoot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(w, consoleStatus{Setup: true}, nil)
 			return
 		}
-		file := map[string]string{"/": "web/enroll.html", "/enroll.js": "web/dist/enroll.js", "/station.css": "web/station.css", "/beacons.svg": "assets/beacons.svg"}[r.URL.Path]
+		file := map[string]string{"/": "web/enroll.html", "/enroll.js": "web/dist/enroll.js", "/noto-sans-sc.woff2": "assets/noto-sans-sc.woff2", "/noto-sans-sc-OFL.txt": "assets/noto-sans-sc-OFL.txt", "/station.css": "web/station.css", "/beacons.svg": "assets/beacons.svg"}[r.URL.Path]
 		if file != "" {
 			http.ServeFileFS(w, r, clientassets.Files, file)
 			return

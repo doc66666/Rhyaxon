@@ -1,0 +1,19 @@
+<resources>
+    <color name="night">#090C11</color>
+    <style name="Tide" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#A7C9F6</item>
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@color/night</item>
+        <item name="android:navigationBarColor">@color/night</item>
+    </style>
+    <item name="pin" type="id"/><item name="pair" type="id"/>
+    <item name="send" type="id"/><item name="compose" type="id"/>
+    <item name="monitor" type="id"/><item name="dialog" type="id"/>
+    <item name="device" type="id"/><item name="more" type="id"/>
+    <item name="messages" type="id"/><item name="tasks" type="id"/>
+    <item name="status" type="id"/><item name="refresh" type="id"/>
+</resources>

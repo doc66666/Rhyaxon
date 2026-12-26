@@ -27,6 +27,7 @@ type relayQuery struct {
 	Until       int64
 }
 type suggestion struct {
+	via     string // set locally from the authenticated response, never decoded from the wire
 	Node    string
 	Expires int64
 }
@@ -44,7 +45,7 @@ func matchGrant(peer localPeer, q searchSpec) (bridge.Share, bool) {
 		if want == "project" {
 			want = "plan"
 		}
-		if g.Kind == want && g.Project == (q.Kind == "project") && g.ID != "" && g.BoundTask == "" && g.Profile != nil && g.Profile.Slots > 0 && bridge.HasCapabilities(*g.Profile, q.Tags) {
+		if (g.Kind == want || (want == "profile" || want == "intro") && g.Kind == "plan" && g.Automatic) && g.Project == (q.Kind == "project") && g.ID != "" && g.BoundTask == "" && g.Profile != nil && g.Profile.Slots > 0 && bridge.HasCapabilities(*g.Profile, q.Tags) {
 			return g, true
 		}
 	}
@@ -156,6 +157,9 @@ func (l *meshLink) lookup(ctx context.Context, q searchSpec) (discoveryResult, e
 				continue
 			}
 			status := "needs_pairing"
+			if q.automatic && l.Pin(v.Node) == "" && v.via != "" {
+				_ = l.introduceOwn(ctx, v.via, v.Node)
+			}
 			if _, ok := l.Identity(v.Node); ok {
 				status = "needs_grant"
 			}
@@ -185,6 +189,9 @@ func (l *meshLink) introduce(ctx context.Context, from string, q relayQuery) (re
 	}
 	h := l.station.host
 	var allowedUntil time.Time
+	if l.ownerEpochs()[from] != "" && bridge.HasCapabilities(l.station.localResources(), q.Tags) {
+		allowedUntil = now.Add(directoryTTL)
+	}
 	for _, g := range h.List(from) {
 		if g.Kind == "intro" && g.Expires.After(now) && bridge.HasLabels(g.Tags, q.Tags) {
 			allowedUntil = g.Expires
@@ -213,7 +220,7 @@ func (l *meshLink) introduce(ctx context.Context, from string, q relayQuery) (re
 	if !allowedUntil.IsZero() {
 		p.stats.Introductions++
 		p.mu.Unlock()
-		return relayAnswer{Status: "found", Matches: []suggestion{{h.Node, min(allowedUntil.UnixMilli(), now.Add(directoryTTL).UnixMilli())}}}, nil
+		return relayAnswer{Status: "found", Matches: []suggestion{{Node: h.Node, Expires: min(allowedUntil.UnixMilli(), now.Add(directoryTTL).UnixMilli())}}}, nil
 	}
 	p.mu.Unlock()
 	if q.Hops == 1 {
@@ -243,7 +250,7 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 			continue
 		}
 		// A fresh unrelated introduction cannot resolve this last hop.
-		if q.Hops == 1 && peer.Online && slices.ContainsFunc(peer.Shares, func(g bridge.Share) bool { return g.Kind == "intro" }) {
+		if q.Hops == 1 && peer.Online && slices.ContainsFunc(peer.Shares, func(g bridge.Share) bool { return g.Kind == "intro" || g.Kind == "plan" && g.Automatic && !g.Project }) {
 			if _, ok := matchGrant(peer, searchSpec{Kind: "intro", Tags: q.Tags}); !ok {
 				deeper = true
 				continue
@@ -299,6 +306,7 @@ func (l *meshLink) forward(ctx context.Context, from string, q relayQuery) relay
 				continue
 			}
 			item.Expires = min(item.Expires, now.Add(directoryTTL).UnixMilli())
+			item.via = peer.Node
 			seen[item.Node] = true
 			out.Matches = append(out.Matches, item)
 			if len(out.Matches) == q.Limit {

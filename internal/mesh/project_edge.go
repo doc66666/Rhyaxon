@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/tls"
+	"errors"
 	"strings"
 	"time"
 
@@ -43,7 +43,7 @@ func (n *Node) DialProjectMux(ctx context.Context, id string, key []byte, addrs 
 		return nil, err
 	}
 	target.Addresses = tcpCandidates(target.Addresses)
-	conn, err := n.dialPeerMux(ctx, target)
+	conn, err := n.dialProjectStream(ctx, target)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,31 @@ func (n *Node) DialProjectMux(ctx context.Context, id string, key []byte, addrs 
 	return s, nil
 }
 
-func (n *Node) acceptReader(conn *tls.Conn, peer TrustedPeer) {
+func (n *Node) dialProjectStream(ctx context.Context, target TrustedPeer) (meshStream, error) {
+	w := n.publicNet()
+	direct := ctx
+	if w != nil && w.hasRelay() {
+		// Leave time for the relay inside the caller's existing chunk budget.
+		limit := 450 * time.Millisecond
+		if deadline, ok := ctx.Deadline(); ok {
+			limit = min(limit, time.Until(deadline)/3)
+		}
+		var cancel context.CancelFunc
+		direct, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
+	conn, err := n.dialPeerMux(direct, target)
+	if err == nil {
+		return conn, nil
+	}
+	if w == nil || len(w.lights) == 0 || ctx.Err() != nil ||
+		(!errors.Is(err, c.ErrOffline) && !errors.Is(err, context.DeadlineExceeded)) {
+		return nil, err
+	}
+	return w.openRelay(ctx, target, streamProject)
+}
+
+func (n *Node) acceptReader(conn meshStream, peer TrustedPeer) {
 	s := newSession(n, conn, peer, true)
 	s.readOnly = true
 	if n.trackSession(s) != nil {

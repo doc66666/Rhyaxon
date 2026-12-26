@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"sync"
 	"time"
@@ -56,10 +57,15 @@ type Config struct {
 	// UDPAddr opts in to public QUIC. STUNServer, if set, discovers a
 	// candidate using the actual listener socket. It never carries mesh data.
 	UDPAddr, STUNServer string
-	UDPAdvertise        string // explicit reachable UDP4 endpoint, independent of TCP
-	LighthouseFile      string // optional owner-distributed rendezvous configuration
-	Executor            c.Executor
-	OfferPolicy         OfferPolicy
+	// ICEDiagnostics enables a separate comparison agent and RFC 5780 tests
+	// with the operator-selected server. Empty for regular clients.
+	ICEDiagnostics    string
+	UDP6Addr          string   // optional same-owner IPv6 candidates alongside the IPv4 transport
+	UDPAdvertise      string   // explicit reachable UDP4 endpoint, independent of TCP
+	LighthouseFile    string   // optional owner-distributed rendezvous configuration
+	LighthouseBackups []string // additional independent reservations in preference order
+	Executor          c.Executor
+	OfferPolicy       OfferPolicy
 	// MuxHandler receives each authenticated multiplexed session opened by a
 	// paired peer. It should call Session.Accept (usually in a loop) until the
 	// session closes. Nil disables mux connections and rejects their streams.
@@ -162,6 +168,30 @@ func NewNode(cfg Config) (*Node, error) {
 	if cfg.RPCTimeout < 0 {
 		return nil, fmt.Errorf("%w: negative RPC timeout", c.ErrInvalid)
 	}
+	if cfg.UDP6Addr != "" {
+		ap, err := netip.ParseAddrPort(cfg.UDP6Addr)
+		if err != nil || !ap.Addr().Is6() || ap.Addr().Is4In6() || ap.Addr().Zone() != "" || (!ap.Addr().IsUnspecified() && !ap.Addr().IsLoopback() && !publicV6(ap.Addr())) || cfg.UDPAddr == "" && cfg.LighthouseFile == "" {
+			return nil, fmt.Errorf("%w: IPv6 requires an IPv6 bind address and an enabled QUIC transport", c.ErrInvalid)
+		}
+	}
+	if cfg.UDPAdvertise != "" {
+		ap, err := parseQUICAddress(cfg.UDPAdvertise)
+		if err != nil || cfg.STUNServer != "" {
+			return nil, fmt.Errorf("%w: static UDP requires an IPv4 endpoint and no STUN", c.ErrInvalid)
+		}
+		// Keep the advertised port by default. Explicit port forwarding
+		// may still use a different internal bind.
+		if cfg.UDPAddr == "" {
+			cfg.UDPAddr = fmt.Sprintf("0.0.0.0:%d", ap.Port())
+			if ap.Addr().IsLoopback() {
+				cfg.UDPAddr = ap.String()
+			}
+		}
+	}
+	if len(cfg.LighthouseBackups) > 0 && cfg.LighthouseFile == "" {
+		return nil, fmt.Errorf("%w: backup requires a primary lighthouse", c.ErrInvalid)
+	}
+	cfg.LighthouseBackups = append([]string(nil), cfg.LighthouseBackups...)
 	if cfg.LighthouseFile != "" {
 		if cfg.UDPAddr == "" {
 			cfg.UDPAddr = "0.0.0.0:0"
@@ -181,9 +211,6 @@ func NewNode(cfg Config) (*Node, error) {
 	}
 	if cfg.ClockSkew < 0 || cfg.ClockSkew > 5*time.Minute {
 		return nil, fmt.Errorf("%w: invalid clock skew", c.ErrInvalid)
-	}
-	if cfg.UDPAdvertise != "" && (cfg.STUNServer != "" || cfg.UDPAddr == "") {
-		return nil, fmt.Errorf("%w: static UDP requires a listener and no STUN", c.ErrInvalid)
 	}
 	if cfg.STUNServer != "" && cfg.UDPAddr == "" {
 		return nil, fmt.Errorf("%w: STUN requires a UDP listener", c.ErrInvalid)
@@ -670,6 +697,8 @@ func (n *Node) dialPeer(ctx context.Context, target TrustedPeer) (*tls.Conn, err
 	return nil, fmt.Errorf("%w: %v", c.ErrOffline, last)
 }
 
+var errSilentDelivery = fmt.Errorf("%w: lost QUIC path, delivery unknown", c.ErrOffline)
+
 func (n *Node) attemptRPC(ctx context.Context, target TrustedPeer, frame wireFrame) (wireReply, error) {
 	conn, err := n.openPeerStream(ctx, target, streamRPC)
 	if err != nil {
@@ -679,7 +708,11 @@ func (n *Node) attemptRPC(ctx context.Context, target TrustedPeer, frame wireFra
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	watch := watchPath(conn)
 	if err := writeFrame(conn, frame); err != nil {
+		if watch.retireSilent(err, 1) && frame.Kind == kindSend {
+			return wireReply{}, errSilentDelivery
+		}
 		if errors.Is(err, ErrProtocol) {
 			return wireReply{}, err
 		}
@@ -691,6 +724,10 @@ func (n *Node) attemptRPC(ctx context.Context, target TrustedPeer, frame wireFra
 			if w := n.publicNet(); w != nil {
 				w.retireIdle(s.path, 1)
 			}
+		} else if watch.retireSilent(err, 1) && frame.Kind == kindSend {
+			// A directory RPC may also carry a write. Only the caller
+			// knows whether this request can safely be repeated.
+			return wireReply{}, errSilentDelivery
 		}
 		if errors.Is(err, ErrProtocol) {
 			return wireReply{}, err
@@ -742,6 +779,9 @@ func (n *Node) rpc(ctx context.Context, target TrustedPeer, frame wireFrame, att
 		}
 		if ctx.Err() != nil {
 			return wireReply{}, ctx.Err()
+		}
+		if errors.Is(last, errSilentDelivery) {
+			return wireReply{}, last
 		}
 		if attempt+1 < attempts {
 			if err := sleepContext(ctx, n.cfg.RetryDelay); err != nil {

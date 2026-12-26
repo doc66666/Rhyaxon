@@ -14,7 +14,7 @@ import (
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
-	"github.com/pion/stun/v3"
+	"github.com/pion/stun/v4"
 	"github.com/quic-go/quic-go"
 )
 
@@ -106,27 +106,81 @@ func mappedAddress(sock *net.UDPConn, server string) (netip.AddrPort, error) {
 
 // Counts only, for local diagnostics. No public addresses or bearer data.
 type WANStats struct {
-	OutboundOnly bool   `json:"outboundOnly"`
-	Mapped       bool   `json:"mapped"`
-	Connections  int    `json:"connections"`
-	Accepted     uint64 `json:"accepted"`
-	Dialed       uint64 `json:"dialed"`
-	Reused       uint64 `json:"reused"`
-	Remapped     uint64 `json:"remapped"`
-	Fallbacks    uint64 `json:"tcpFallbacks"`
+	ICE             ICEStats `json:"ice"`
+	IPv6Ready       bool     `json:"ipv6Ready,omitempty"`
+	IPv6Connections int      `json:"ipv6Connections,omitempty"`
+	IPv6Attempts    uint64   `json:"ipv6Attempts,omitempty"`
+	IPv6Success     uint64   `json:"ipv6Success,omitempty"`
+	IPv6CheckSent   uint64   `json:"ipv6CheckSent,omitempty"`
+	IPv6CheckSeen   uint64   `json:"ipv6CheckSeen,omitempty"`
+	IPv6Timeouts    uint64   `json:"ipv6Timeouts,omitempty"`
+	IPv4CheckSent   uint64   `json:"ipv4CheckSent,omitempty"`
+	IPv4CheckSeen   uint64   `json:"ipv4CheckSeen,omitempty"`
+	PeerReflexive   uint64   `json:"peerReflexive,omitempty"`
+	ReflexiveWins   uint64   `json:"reflexiveWins,omitempty"`
+	OutboundOnly    bool     `json:"outboundOnly"`
+	Mapped          bool     `json:"mapped"`
+	Connections     int      `json:"connections"`
+	Accepted        uint64   `json:"accepted"`
+	Dialed          uint64   `json:"dialed"`
+	Reused          uint64   `json:"reused"`
+	Remapped        uint64   `json:"remapped"`
+	Fallbacks       uint64   `json:"tcpFallbacks"`
 	// Current QUIC paths only, including framing and retransmissions.
-	Sent         uint64 `json:"sent"`
-	Received     uint64 `json:"received"`
-	Lost         uint64 `json:"lost"`
-	Reserved     bool   `json:"reserved,omitempty"`
-	Observed     bool   `json:"observed,omitempty"`
-	Reservations uint64 `json:"reservations,omitempty"`
-	Renewals     uint64 `json:"renewals,omitempty"`
-	RelayStreams uint64 `json:"relayStreams,omitempty"`
-	SyncAttempts uint64 `json:"syncAttempts,omitempty"`
-	SyncSuccess  uint64 `json:"syncSuccess,omitempty"`
-	relays       map[string]pathObservation
-	active       map[string]pathObservation
+	Sent          uint64             `json:"sent"`
+	Received      uint64             `json:"received"`
+	Lost          uint64             `json:"lost"`
+	Lighthouses   []LighthouseStatus `json:"lighthouses,omitempty"`
+	RelaySwitches uint64             `json:"relaySwitches,omitempty"`
+	Reserved      bool               `json:"reserved,omitempty"`
+	Observed      bool               `json:"observed,omitempty"`
+	Reservations  uint64             `json:"reservations,omitempty"`
+	Renewals      uint64             `json:"renewals,omitempty"`
+	LateRenewals  uint64             `json:"lateRenewals,omitempty"`
+	RelayStreams  uint64             `json:"relayStreams,omitempty"`
+	SyncAttempts  uint64             `json:"syncAttempts,omitempty"`
+	SyncTimeouts  uint64             `json:"syncTimeouts,omitempty"`
+	SyncSuccess   uint64             `json:"syncSuccess,omitempty"`
+	ReverseWins   uint64             `json:"reverseWins,omitempty"`
+	DialTimeouts  uint64             `json:"dialTimeouts,omitempty"`
+	BackoffHits   uint64             `json:"backoffHits,omitempty"`
+	Retired       uint64             `json:"retired,omitempty"`
+	relays        map[string]pathObservation
+	active        map[string]pathObservation
+	probes        map[string]probeSummary
+}
+
+type probeSummary struct {
+	peer               TrustedPeer
+	attempts, timeouts uint64
+	family             string
+}
+
+// DirectEvidence is local to a trust epoch. Never expose addresses or infer a
+// remote network type from a failed handshake.
+func (s *WANStats) DirectEvidence(p TrustedPeer) (string, uint64, uint64) {
+	if s != nil {
+		if e, ok := s.probes[p.Node]; ok && samePair(e.peer, p) {
+			return e.family, e.attempts, e.timeouts
+		}
+	}
+	return "", 0, 0
+}
+
+func (w *publicNet) countSync(p TrustedPeer, timeout bool) {
+	if w.probes == nil {
+		w.probes = make(map[string]probeSummary)
+	}
+	v := w.probes[p.Node]
+	if !samePair(v.peer, p) {
+		v = probeSummary{peer: p}
+	}
+	if timeout {
+		v.timeouts++
+	} else {
+		v.attempts++
+	}
+	w.probes[p.Node] = v
 }
 
 type pathObservation struct {
@@ -146,6 +200,9 @@ func (s *WANStats) LastAuthenticated(peer TrustedPeer) time.Time {
 }
 
 type publicNet struct {
+	labUntil  time.Time
+	ice       iceState
+	v6        *ipv6PathService
 	node      *Node
 	socket    *net.UDPConn
 	candidate netip.AddrPort
@@ -155,20 +212,27 @@ type publicNet struct {
 	cancel    context.CancelFunc
 	mu        sync.Mutex
 	paths     map[*quic.Conn]*udpPath
-	flights   map[string]chan struct{}
+	flights   map[dialKey]*dialFlight
+	checks    map[string][]*pathCheck
+	tokens    map[checkToken]*pathCheck
+	routes    map[string]routeMemory
 	stats     WANStats
-	light     *lightClient
+	probes    map[string]probeSummary
+	lights    []*lightClient
+	ready     chan struct{}
+	preferred map[string]*lightClient
 }
 
 type udpPath struct {
-	conn    *quic.Conn
-	peer    TrustedPeer
-	inbound bool
-	anchor  bool
-	seen    time.Time
-	started time.Time
-	active  int
-	last    time.Time
+	conn     *quic.Conn
+	peer     TrustedPeer
+	inbound  bool
+	anchor   bool
+	draining bool
+	seen     time.Time
+	started  time.Time
+	active   int
+	last     time.Time
 }
 
 func (n *Node) publicNet() *publicNet {
@@ -185,26 +249,51 @@ func (n *Node) WANStatus() *WANStats {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s := w.stats
+	s.probes = make(map[string]probeSummary, len(w.probes))
+	for k, v := range w.probes {
+		s.probes[k] = v
+	}
 	s.active = make(map[string]pathObservation)
-	if l := w.light; l != nil && l.link != nil && !l.link.IsClosed() {
-		s.Reserved = true
-		s.Observed = l.observed
-		s.relays = make(map[string]pathObservation, len(l.routes))
-		for id, via := range l.routes {
-			s.relays[id] = via
+	if len(w.lights) > 0 {
+		s.relays = make(map[string]pathObservation)
+		for i, l := range w.lights {
+			online := l.currentLocked() != nil
+			s.Lighthouses = append(s.Lighthouses, LighthouseStatus{Index: i + 1, Reserved: online, Observed: online && l.observed, RelayStreams: l.streams})
+			if !online {
+				continue
+			}
+			s.Reserved = true
+			s.Observed = s.Observed || l.observed
+			for id, via := range l.routes {
+				if via.at.After(s.relays[id].at) {
+					s.relays[id] = via
+				}
+			}
 		}
 	}
 	for conn, p := range w.paths {
-		if conn.Context().Err() != nil {
+		if conn.Context().Err() != nil || p.draining {
 			continue
 		}
 		s.Connections++
+		if conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Is6() {
+			s.IPv6Connections++
+		}
 		stats := conn.ConnectionStats()
 		s.Sent += stats.BytesSent
 		s.Received += stats.BytesReceived
 		s.Lost += stats.BytesLost
 		if p.seen.After(s.active[p.peer.Node].at) {
 			s.active[p.peer.Node] = pathObservation{peer: p.peer, at: p.seen}
+			v := s.probes[p.peer.Node]
+			if !samePair(v.peer, p.peer) {
+				v = probeSummary{peer: p.peer}
+			}
+			v.family = "IPv4"
+			if conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Is6() {
+				v.family = "IPv6"
+			}
+			s.probes[p.peer.Node] = v
 		}
 	}
 	return &s
@@ -261,16 +350,18 @@ func (n *Node) startPublic() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &publicNet{node: n, socket: sock, candidate: endpoint, ctx: ctx, cancel: cancel,
-		transport: &quic.Transport{Conn: sock}, paths: make(map[*quic.Conn]*udpPath), flights: make(map[string]chan struct{})}
+		transport: &quic.Transport{Conn: sock}, paths: make(map[*quic.Conn]*udpPath),
+		flights: make(map[dialKey]*dialFlight), routes: make(map[string]routeMemory)}
 	w.stats.OutboundOnly = !endpoint.IsValid()
 	w.stats.Mapped = n.cfg.STUNServer != "" && endpoint.IsValid() && endpoint != sock.LocalAddr().(*net.UDPAddr).AddrPort()
-	if path := n.cfg.LighthouseFile; path != "" {
-		config, err := readLight(path)
-		if err != nil {
+	if n.cfg.ICEDiagnostics != "" {
+		w.labUntil = time.Now().Add(25 * time.Minute)
+	}
+	if n.cfg.LighthouseFile != "" {
+		if err := w.configureLights(append([]string{n.cfg.LighthouseFile}, n.cfg.LighthouseBackups...)); err != nil {
 			cancel()
 			return err
 		}
-		w.light = &lightClient{w: w, config: config, routes: make(map[string]pathObservation), retry: make(map[string]time.Time), inbound: make(map[string]time.Time), hints: make(map[string]time.Time)}
 	}
 	server := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{quicProtocol}, ClientAuth: tls.RequireAnyClientCert,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -284,6 +375,10 @@ func (n *Node) startPublic() error {
 		_ = w.transport.Close()
 		return err
 	}
+	if n.cfg.UDP6Addr != "" {
+		w.v6 = openIPv6(n.cfg.UDP6Addr, server.Clone())
+		w.stats.IPv6Ready = w.v6 != nil
+	}
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
@@ -292,10 +387,19 @@ func (n *Node) startPublic() error {
 	}
 	n.wan = w
 	ready = true
-	n.wg.Go(w.listen)
+	n.wg.Go(func() { w.listen(w.listener) })
+	if len(w.lights) != 0 {
+		n.wg.Go(func() { w.readChecks(w.transport, false) })
+		if w.v6 != nil {
+			n.wg.Go(func() { w.readChecks(w.v6.transport, true) })
+		}
+	}
+	if w.v6 != nil {
+		n.wg.Go(func() { w.listen(w.v6.listener) })
+	}
 	n.wg.Go(w.reap)
-	if w.light != nil {
-		n.wg.Go(w.light.run)
+	for _, l := range w.lights {
+		n.wg.Go(l.run)
 	}
 	if n.cfg.STUNServer != "" || w.stats.OutboundOnly {
 		n.wg.Go(w.reconnect)
@@ -322,6 +426,9 @@ func (n *Node) stopPublic() {
 }
 func (w *publicNet) close() {
 	w.cancel()
+	if w.v6 != nil {
+		w.v6.close()
+	}
 	_ = w.listener.Close()
 	_ = w.transport.Close()
 	_ = w.socket.Close()
@@ -341,9 +448,9 @@ func (n *Node) quicPeer(state tls.ConnectionState) (TrustedPeer, error) {
 func samePair(p, q TrustedPeer) bool {
 	return p.Node == q.Node && p.PairedAt.Equal(q.PairedAt) && bytes.Equal(p.PublicKey, q.PublicKey)
 }
-func (w *publicNet) listen() {
+func (w *publicNet) listen(listener *quic.Listener) {
 	for {
-		conn, err := w.listener.Accept(w.ctx)
+		conn, err := listener.Accept(w.ctx)
 		if err != nil {
 			return
 		}
@@ -382,6 +489,28 @@ func (w *publicNet) register(conn *quic.Conn, expected *TrustedPeer) (*udpPath, 
 		}
 	}
 	w.paths[conn] = p
+	// An authenticated incoming path is already bidirectional. Do not
+	// wait for a stale, destination-specific mapping to time out.
+	for key, f := range w.flights {
+		if key.node == peer.Node && samePair(f.peer, peer) {
+			f.cancel()
+		}
+	}
+	delete(w.routes, peer.Node)
+	w.finishChecks(peer.Node, now)
+	if conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Is6() {
+		w.stats.IPv6Success++
+	}
+	if w.v6 != nil {
+		delete(w.v6.gates, peer.Node)
+	}
+	for _, l := range w.lights {
+		delete(l.retry, peer.Node)
+		delete(l.inbound, peer.Node)
+	}
+	if !p.inbound {
+		w.routes[peer.Node] = routeMemory{peer: peer, verified: conn.RemoteAddr().(*net.UDPAddr).AddrPort(), until: now.Add(5 * time.Minute)}
+	}
 	if expected == nil {
 		w.stats.Accepted++
 		for _, hint := range peer.Addresses {
@@ -407,11 +536,25 @@ func (w *publicNet) register(conn *quic.Conn, expected *TrustedPeer) (*udpPath, 
 
 func (w *publicNet) disconnect(peer string) {
 	w.mu.Lock()
-	if w.light != nil {
-		delete(w.light.routes, peer)
-		delete(w.light.retry, peer)
-		delete(w.light.inbound, peer)
-		delete(w.light.hints, peer)
+	delete(w.routes, peer)
+	delete(w.probes, peer)
+	w.ice.forget(peer)
+	w.clearChecks(peer)
+	if w.v6 != nil {
+		delete(w.v6.gates, peer)
+	}
+	for k, f := range w.flights {
+		if k.node == peer {
+			f.cancel()
+			delete(w.flights, k)
+		}
+	}
+	delete(w.preferred, peer)
+	for _, l := range w.lights {
+		delete(l.routes, peer)
+		delete(l.retry, peer)
+		delete(l.inbound, peer)
+		delete(l.hints, peer)
 	}
 	var closed []*quic.Conn
 	for conn, p := range w.paths {
@@ -436,8 +579,13 @@ func (w *publicNet) reap() {
 		case now := <-ticker.C:
 			var closed []*quic.Conn
 			w.mu.Lock()
+			for id, list := range w.checks {
+				if !now.Before(list[0].expires) {
+					w.clearChecks(id)
+				}
+			}
 			for conn, p := range w.paths {
-				if !p.anchor && p.active == 0 && now.Sub(p.last) > time.Minute {
+				if !p.anchor && p.active == 0 && (now.Sub(p.last) > time.Minute || p.draining && now.Sub(p.last) > 5*time.Second) {
 					delete(w.paths, conn)
 					closed = append(closed, conn)
 				}
@@ -457,6 +605,57 @@ type udpStream struct {
 	finish  func()
 	writeMu sync.Mutex
 	closed  bool
+}
+
+// A NAT mapping can disappear while QUIC still accepts local writes. Count
+// return traffic on this connection, including transport ACKs. Waiting for
+// a slow executor or sharing the path with a file transfer is not an outage.
+type pathWatch struct {
+	link     *udpStream
+	start    time.Time
+	received uint64
+}
+
+func watchPath(conn meshStream) pathWatch {
+	if link, ok := conn.(*udpStream); ok {
+		return pathWatch{link, time.Now(), link.path.conn.ConnectionStats().PacketsReceived}
+	}
+	return pathWatch{}
+}
+
+func (p pathWatch) retireSilent(err error, probes int) bool {
+	var timeout net.Error
+	if p.link == nil || time.Since(p.start) < 300*time.Millisecond || !errors.As(err, &timeout) || !timeout.Timeout() {
+		return false
+	}
+	path := p.link.path
+	if path.conn.ConnectionStats().PacketsReceived != p.received {
+		return false
+	}
+	p.link.owner.retireIdle(path, probes)
+	return true
+}
+
+// Draining reports that new leases should use a different transport.
+// Existing leases still own their streams until the callers release them.
+func (s *Session) Draining() bool {
+	if r, ok := s.conn.(*relayed); ok {
+		// The other endpoint can notice a lost circuit first. Its new
+		// authenticated relay is usable even before our own heartbeat
+		// times out. Do not disrupt any outstanding leases here.
+		w := r.client.w
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		other := w.preferred[r.peer.Node]
+		return r.session.IsClosed() || other != nil && other != r.client && other.currentLocked() != nil
+	}
+	link, ok := s.conn.(*udpStream)
+	if !ok {
+		return false
+	}
+	link.owner.mu.Lock()
+	defer link.owner.mu.Unlock()
+	return link.path.draining
 }
 
 func (s *udpStream) Read(buf []byte) (int, error) {
@@ -551,13 +750,25 @@ func (w *publicNet) serve(p *udpPath) {
 func (w *publicNet) existingLocked(target TrustedPeer) *udpPath {
 	var best *udpPath
 	for conn, p := range w.paths {
-		if conn.Context().Err() == nil && samePair(p.peer, target) && (best == nil || best.started.Before(p.started)) {
+		if !p.draining && conn.Context().Err() == nil && samePair(p.peer, target) && (best == nil || best.started.Before(p.started)) {
 			best = p
 		}
 	}
 	return best
 }
+
+// QUIC may expire its handshake timer before the caller deadline.
+func dialTimedOut(err error) bool {
+	var timeout net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout()
+}
 func (w *publicNet) dial(ctx context.Context, target TrustedPeer, addr netip.AddrPort) (*udpPath, error) {
+	return w.dialFrom(ctx, target, addr, nil)
+}
+func (w *publicNet) dialFrom(ctx context.Context, target TrustedPeer, addr netip.AddrPort, alternate *ipv6PathService) (_ *udpPath, dialErr error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	w.mu.Lock()
 	if p := w.existingLocked(target); p != nil {
 		w.stats.Reused++
@@ -568,28 +779,43 @@ func (w *publicNet) dial(ctx context.Context, target TrustedPeer, addr netip.Add
 		w.mu.Unlock()
 		return nil, c.ErrOffline
 	}
-	if done := w.flights[target.Node]; done != nil {
+	key := dialKey{node: target.Node, addr: addr}
+	if alternate != nil && addr.Addr().Is6() {
+		key.localPort = alternate.bound.Port()
+	}
+	if f := w.flights[key]; f != nil && samePair(f.peer, target) {
 		w.mu.Unlock()
 		select {
-		case <-done:
+		case <-f.done:
+			if errors.Is(f.err, c.ErrDenied) {
+				return nil, c.ErrDenied
+			}
 			w.mu.Lock()
 			p := w.existingLocked(target)
 			w.mu.Unlock()
 			if p != nil {
 				return p, nil
 			}
+			if f.err != nil {
+				return nil, f.err
+			}
 			return nil, c.ErrOffline
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
-	done := make(chan struct{})
-	w.flights[target.Node] = done
+	dialCtx, cancel := context.WithCancel(ctx)
+	f := &dialFlight{peer: target, done: make(chan struct{}), cancel: cancel}
+	w.flights[key] = f
 	w.mu.Unlock()
 	defer func() {
+		cancel()
 		w.mu.Lock()
-		delete(w.flights, target.Node)
-		close(done)
+		if w.flights[key] == f {
+			delete(w.flights, key)
+		}
+		f.err = dialErr
+		close(f.done)
 		w.mu.Unlock()
 	}()
 	cert, err := w.node.currentCertificate()
@@ -605,12 +831,29 @@ func (w *publicNet) dial(ctx context.Context, target TrustedPeer, addr netip.Add
 		}
 		return nil
 	}
-	conn, err := w.transport.Dial(ctx, net.UDPAddrFromAddrPort(addr), conf, udpConfig())
+	transport := w.transport
+	if addr.Addr().Is6() {
+		if w.v6 == nil {
+			return nil, c.ErrOffline
+		}
+		transport = w.v6.transport
+		if alternate != nil {
+			transport = alternate.transport
+		}
+	}
+	conn, err := transport.Dial(dialCtx, net.UDPAddrFromAddrPort(addr), conf, udpConfig())
 	if err != nil {
-		// Both peers can initiate simultaneously. The reciprocal handshake
-		// may already have reached us through the other NAT mapping.
+		if errors.Is(err, c.ErrDenied) {
+			return nil, c.ErrDenied
+		}
 		w.mu.Lock()
 		p := w.existingLocked(target)
+		if p != nil && p.inbound {
+			w.stats.ReverseWins++
+		}
+		if p == nil && dialTimedOut(err) {
+			w.stats.DialTimeouts++
+		}
 		w.mu.Unlock()
 		if p != nil {
 			return p, nil
@@ -653,51 +896,6 @@ func quicCandidate(target TrustedPeer) (netip.AddrPort, bool) {
 	return netip.AddrPort{}, false
 }
 
-func (n *Node) openDirectStream(ctx context.Context, target TrustedPeer, kind byte) (meshStream, error) {
-	dst, hasUDP := quicCandidate(target)
-	if !hasUDP {
-		for _, a := range target.Addresses {
-			if a == returnOnly {
-				hasUDP = true
-				break
-			}
-		}
-	}
-	if hasUDP {
-		target.Addresses = tcpCandidates(target.Addresses)
-	}
-	// A paired legacy TCP record may now have a live QUIC path learned
-	// through the encrypted relay without an address-record update.
-	if w := n.publicNet(); w != nil && (hasUDP || w.light != nil && n.HasDirectPath(target.Node)) {
-		budget := min(2500*time.Millisecond, n.cfg.RPCTimeout)
-		if deadline, ok := ctx.Deadline(); ok && len(target.Addresses) > 0 {
-			budget = min(budget, time.Until(deadline)/2)
-		}
-		dial, cancel := context.WithTimeout(ctx, budget)
-		conn, err := w.open(dial, target, dst, kind)
-		cancel()
-		if err == nil {
-			return conn, nil
-		}
-		if errors.Is(err, c.ErrDenied) {
-			return nil, c.ErrDenied
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if len(target.Addresses) == 0 {
-			return nil, fmt.Errorf("%w: QUIC connection failed: %v", c.ErrOffline, err)
-		}
-		w.mu.Lock()
-		w.stats.Fallbacks++
-		w.mu.Unlock()
-	}
-	if kind == streamMux {
-		return n.dialPeerMux(ctx, target)
-	}
-	return n.dialPeer(ctx, target)
-}
-
 // When a private device changes its NAT mapping, the other end cannot
 // reliably dial the old address. Keep one reachable, already paired home
 // device as a return path. Other peers are reached only on demand.
@@ -711,7 +909,7 @@ func (w *publicNet) reconnect() {
 		for i := range peers {
 			pos := (index + i) % len(peers)
 			candidate := peers[pos]
-			if candidate.Audience != "own-device" || candidate.Subject != w.node.cfg.Subject || len(tcpCandidates(candidate.Addresses)) == 0 {
+			if candidate.Audience != "own-device" || candidate.Subject != w.node.cfg.Subject {
 				continue
 			}
 			if ap, ok := quicCandidate(candidate); ok {
@@ -734,7 +932,9 @@ func (w *publicNet) reconnect() {
 		}
 		wait = time.Second
 		w.mu.Lock()
-		p.anchor = true
+		if !p.draining {
+			p.anchor = true
+		}
 		w.mu.Unlock()
 		select {
 		case <-w.ctx.Done():
@@ -776,9 +976,18 @@ func (n *Node) punch(peer TrustedPeer) {
 	})
 }
 
-// A failed liveness probe should not keep an idle stale path alive until
-// the long QUIC timeout. Never interrupt another stream or a replacement.
+// Stop assigning new work to a failed or superseded path. A live
+// transfer may finish on that path; its replacement is independent.
 func (w *publicNet) retireIdle(p *udpPath, probes int) {
+	w.mu.Lock()
+	if w.paths[p.conn] != p || p.draining {
+		w.mu.Unlock()
+		return
+	}
+	p.draining = true
+	p.anchor = false
+	w.stats.Retired++
+	w.mu.Unlock()
 	// A pooled but idle mux stream is not an in-flight transfer. Evict only
 	// sessions on this exact path, respecting outstanding stream leases.
 	n := w.node

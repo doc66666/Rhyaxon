@@ -1,4 +1,5 @@
 import { call,refreshStation,stationView, type Peer } from "./station"
+import { methodRecords } from "./work-methods"
 
 
 export type Attachment = { id: string; name: string; bytes: number }
@@ -24,7 +25,8 @@ export type Knowledge = {
   hops?: readonly { from: string; to: string; at?: number }[]
   route?:boolean
   localKey?:string
-  lastUsed: number
+  method?: string
+  lastUsed?: number
   expiresAt?: number
 }
 export interface Collaboration {
@@ -134,10 +136,12 @@ export function collaboration(): Collaboration {
       return calendar.list
     },
     memory(){
-      const d=stationView().device?.desk
-      if(!d)return []
-      return (d.knowledge??[]).map(k=>({...k,route:true,id:k.source+"/"+k.id,localKey:k.source===d.node?k.id:undefined,adoptedBy:[],
+      const {device,snapshotStale}=stationView()
+      const d=device?.desk
+      if(!d || snapshotStale)return []
+      const hints=(d.knowledge??[]).map(k=>({...k,route:true,id:k.source+"/"+k.id,localKey:k.source===d.node?k.id:undefined,adoptedBy:[],
         hops:k.source===d.node?[]:[{from:k.source,to:d.node}]}))
+      return [...hints,...(device.managed ? methodRecords(d) : [])]
     },
     async forget(id){
       const d=stationView().device?.desk

@@ -368,7 +368,7 @@ func (e *Engine) extendSuite(j *job, usage *Usage) (string, error) {
 			if err := e.designProgress(j, attempt, "独立核对新增场景与原始规则", feedback); err != nil {
 				return "", err
 			}
-			rules, err := checkCaseRules(j.ctx, e.model, v.required, delta.Cases, usage)
+			rules, err := checkCaseRules(j.ctx, e.currentModel(), v.required, delta.Cases, usage)
 			if err != nil {
 				return "", err
 			}
@@ -426,7 +426,7 @@ func (e *Engine) extendSuite(j *job, usage *Usage) (string, error) {
 		if v.gaps != nil {
 			data["batch"] = "本批仅用于区分 risks。每个断言必须有需求依据，字段名称不能证明其语义。若只凭操作结果与实际状态就能区分风险，不要额外规定中间值。"
 		}
-		decision, err := auditor.audit(j.ctx, e.model, base, supplementInput("spec-audit", data, view), usage, func(stage string) error {
+		decision, err := auditor.audit(j.ctx, e.currentModel(), base, supplementInput("spec-audit", data, view), usage, func(stage string) error {
 			return e.designProgress(j, attempt, stage, feedback)
 		})
 		if err != nil {

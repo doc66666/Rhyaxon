@@ -70,7 +70,7 @@ func (s *station) runSwarm(ctx context.Context, v *voyage) (string, error) {
 	if len(v.recovery.Grants) == 0 {
 		peers := s.availableKind(ctx, v.view.ID, v.recovery.Pins, "swarm")
 		if !slices.ContainsFunc(peers, func(p candidate) bool { return p.Node == ledger.Entry && p.PeerReads }) {
-			return "", errors.New("首位设备需在线并单独授权蜂群协作")
+			return "", errors.New("首位设备暂不可用，请检查设备是否在线并已启用模型")
 		}
 		v.swarmOptions = peers
 		v.mu.Lock()

@@ -64,6 +64,14 @@ export function mapCanvas(host: HTMLElement) {
       const d = `M${center.x} ${center.y} C${center.x+dx} ${center.y} ${v.x-dx} ${v.y} ${v.x} ${v.y}`
       if (v.wire.getAttribute("d") !== d) v.wire.setAttribute("d", d)
     }
+    const byKey=new Map(vertices.map(v=>[v.key,v]))
+    plane?.querySelectorAll<SVGPathElement>(".netWires path[data-from]").forEach(path=>{
+      const a=byKey.get(path.dataset.from!), b=byKey.get(path.dataset.to!)
+      if(!a||!b)return
+      const midX=(a.x+b.x)/2,midY=(a.y+b.y)/2
+      const bend=Math.hypot(midX-center.x,midY-center.y)<unit ? .4:.12
+      path.setAttribute("d",`M${a.x} ${a.y} Q${midX+(a.y-b.y)*bend} ${midY+(b.x-a.x)*bend} ${b.x} ${b.y}`)
+    })
   }
   function syncArcs() {
     if (!surface || camera.scale < .65) return motion.clear()

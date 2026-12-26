@@ -64,6 +64,7 @@ type Input struct {
 	Snapshots                              []string
 	Guidance                               string
 	Preference, Output                     string
+	WorkMethods                            string
 	Quote                                  *Exchange
 	Usage                                  *Usage
 	Role, Goal, Context, Roster, Workspace string
@@ -136,6 +137,7 @@ type Engine struct {
 	lastFallback    int
 	retriever       c.MemoryRetriever
 	vectorQuery     VectorQuery
+	workMethods     func(context.Context, string) string
 	capabilities    CapabilityPort
 	externalTools   func() []ExternalTool
 	taskDesk        func(string) CapabilityPort
@@ -157,6 +159,7 @@ type Engine struct {
 	console         []byte
 	changed         chan struct{}
 	path            string
+	modelMu         sync.RWMutex
 	model           Model
 	planSlots       int
 	delegates       delegationPool
@@ -281,6 +284,11 @@ func (e *Engine) freeLocked() int {
 	if e.stopped {
 		return 0
 	}
+	// A gateway can serve the directory and relay requests, but has no
+	// model for a local assignment, even when the machine is idle.
+	if m, ok := e.currentModel().(interface{ NetworkOnly() bool }); ok && m.NetworkOnly() {
+		return 0
+	}
 	free := backgroundSlots - e.planSlots
 	for _, j := range e.running {
 		if j.message == "" && j.verify == nil && j.dispute == "" && !j.preflight && !j.review && j.gate == nil && !j.parked {
@@ -329,7 +337,7 @@ func (e *Engine) Send(c Command) (string, error) {
 		if c.Op != "chat" && c.Op != "steer" {
 			return "", errors.New("附件只允许随消息提交")
 		}
-		if m, ok := e.model.(*ChatModel); ok && m.bundled {
+		if m, ok := e.currentModel().(*ChatModel); ok && m.bundled {
 			return "", errors.New("当前本地文本模型不支持图片，请连接视觉模型")
 		}
 	}
@@ -694,7 +702,7 @@ func (e *Engine) schedule() error {
 		}
 	}
 	for _, j := range launch {
-		if m, ok := e.model.(*ChatModel); ok {
+		if m, ok := e.currentModel().(*ChatModel); ok {
 			j.input.contextOverride = e.state.ContextWindows[m.windowKey()]
 		}
 		e.takeTranscript(j)
@@ -754,11 +762,11 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 	}
 	in.Images = images
 	if j.dispute != "" {
-		return e.model.Generate(j.ctx, in)
+		return e.currentModel().Generate(j.ctx, in)
 	}
 	if j.review {
 		if len(j.repeatedCases) > 0 {
-			rules, err := checkCaseRules(j.ctx, e.model, j.reviewRules, j.repeatedCases, in.Usage)
+			rules, err := checkCaseRules(j.ctx, e.currentModel(), j.reviewRules, j.repeatedCases, in.Usage)
 			if err != nil {
 				return "", err
 			}
@@ -771,7 +779,7 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		if in.Inspect && e.space != nil {
 			e.inspectionInput(j, &in)
 		}
-		result, err := e.model.Generate(j.ctx, in)
+		result, err := e.currentModel().Generate(j.ctx, in)
 		if err == nil && j.checkedDigest != "" {
 			snapshot, readErr := e.space.SnapshotProject(j.goDir, j.modules)
 			if readErr != nil {
@@ -796,8 +804,12 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 	// Owner conversations and their local workers may read on demand.
 	// Plans receive only their granted step inputs, never this ambient port.
 	if j.plan == nil && in.projectTurn == nil {
+		var lookup func(context.Context, string) string
 		e.mu.Lock()
 		if j.session == e.owner().ID {
+			if in.Role == "chat" || in.Role == "execute" || in.Role == "member" {
+				lookup = e.workMethods
+			}
 			in.Capabilities = e.capabilities
 			if j.message != "" {
 				in.mcpSession = &e.chatMCP
@@ -811,10 +823,13 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 			}
 		}
 		e.mu.Unlock()
+		if lookup != nil {
+			in.WorkMethods = lookup(j.ctx, in.Goal)
+		}
 	}
 	if j.message != "" {
 		in.Stream = func(text string) { e.partial(j, text) }
-		return e.model.Generate(j.ctx, in)
+		return e.currentModel().Generate(j.ctx, in)
 	}
 	if j.plan == nil && e.space != nil {
 		if err := j.prepareModules(e.space); err != nil {

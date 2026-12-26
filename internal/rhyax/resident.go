@@ -180,7 +180,7 @@ func (e *Engine) settings(c Command) (string, error) {
 		if w.Capacity > 0 && n > w.Capacity {
 			return "", fmt.Errorf("当前模型的上下文上限为 %d 个 Token", w.Capacity)
 		}
-		key := e.model.(*ChatModel).windowKey()
+		key := e.currentModel().(*ChatModel).windowKey()
 		if n == 0 {
 			delete(s.ContextWindows, key)
 		} else {

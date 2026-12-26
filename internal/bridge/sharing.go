@@ -18,6 +18,7 @@ const ChunkSize = c.MaxChunkSize
 
 // Share is a live, recipient-specific grant. No grant is restored on restart.
 type Share struct {
+	Automatic     bool          `json:"automatic,omitempty"`
 	Branch        bool          `json:"branch,omitempty"` // single-recipient checkpoint, verified by grant ID
 	Reuse         *ProjectReuse `json:"reuse,omitempty"`
 	LocalReceipts bool          `json:"localReceipts,omitempty"`
@@ -35,6 +36,7 @@ type Share struct {
 	Expires       time.Time     `json:"expires"`
 }
 type live struct {
+	ownEpoch    string
 	skillLive   func(string) bool
 	mcp         func() []c.ToolHint
 	openText    func() TextWorker
@@ -71,14 +73,18 @@ type PlanEdit struct {
 }
 
 type Host struct {
-	CollabRPC    func(context.Context, c.Principal, c.Request) (any, error)
-	EmbeddingRPC func(context.Context, c.Principal, c.Request) (any, error)
-	DirectoryRPC func(context.Context, c.Principal, c.Request) (any, error)
-	ProjectPin   func(string) string
-	ProjectEdge  func(issuer, peer, pin string, key []byte) bool
-	PlanGraph    func(string) (json.RawMessage, error)
-	ChangePlan   func(context.Context, string, string, PlanEdit, func() bool) error
-	OpenText     func() TextWorker
+	OwnExtensions func() []string
+	stoppedWork   map[workKey]bool
+	OwnOffers     func(context.Context, c.Principal)
+	OwnEpoch      func(c.Principal) string
+	CollabRPC     func(context.Context, c.Principal, c.Request) (any, error)
+	EmbeddingRPC  func(context.Context, c.Principal, c.Request) (any, error)
+	DirectoryRPC  func(context.Context, c.Principal, c.Request) (any, error)
+	ProjectPin    func(string) string
+	ProjectEdge   func(issuer, peer, pin string, key []byte) bool
+	PlanGraph     func(string) (json.RawMessage, error)
+	ChangePlan    func(context.Context, string, string, PlanEdit, func() bool) error
+	OpenText      func() TextWorker
 	// BindText pins the receiver's local catalog for the grant, never on the wire.
 	BindText func([]string) (TextBinding, error)
 	Profile  func() c.Resources
@@ -174,7 +180,7 @@ func (h *Host) share(ctx context.Context, peer, kind, task string, guide bool, d
 			return Share{}, c.ErrConflict
 		}
 	}
-	if len(h.live) >= 64 {
+	if h.full() {
 		return Share{}, c.ErrConflict
 	}
 	for id, existing := range h.live {
@@ -185,7 +191,23 @@ func (h *Host) share(ctx context.Context, peer, kind, task string, guide bool, d
 	h.live[s.ID] = &live{Share: s, data: slices.Clone(data)}
 	return s, nil
 }
-func (h *Host) Revoke(id string) { h.mu.Lock(); defer h.mu.Unlock(); h.drop(id) }
+func (h *Host) Revoke(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if v := h.live[id]; v != nil && (v.Kind == "swarm" || v.Kind == "plan") && h.OwnOffers != nil {
+		if h.stoppedWork == nil {
+			h.stoppedWork = make(map[workKey]bool)
+		}
+		key := workKey{v.Peer, v.Kind, v.Project}
+		h.stoppedWork[key] = true
+		for other, g := range h.live {
+			if g.Automatic && g.bound == "" && g.Peer == key.peer && g.Kind == key.kind && g.Project == key.project {
+				h.drop(other)
+			}
+		}
+	}
+	h.drop(id)
+}
 func (h *Host) Frame(id string, data []byte) error {
 	if len(data) > ChunkSize || len(data) == 0 {
 		return c.ErrInvalid
@@ -331,6 +353,9 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		}
 		return result(reply)
 	}
+	if h.OwnOffers != nil && r.TaskID == "directory" && r.Capability == "directory.sync" {
+		h.OwnOffers(ctx, p)
+	}
 	if r.TaskID == "directory" && strings.HasPrefix(r.Capability, "directory.") && h.DirectoryRPC != nil {
 		reply, err := h.DirectoryRPC(ctx, p, r)
 		if err != nil {
@@ -345,6 +370,9 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 		}
 		if filter.Kind != "plan" {
 			filter.ProjectTask = ""
+		}
+		if h.OwnOffers != nil && (filter.Kind == "" || filter.Kind == "plan" || filter.Kind == "swarm") {
+			h.OwnOffers(ctx, p)
 		}
 		shares := h.listShares(p.Node, filter.ProjectTask)
 		if filter.Kind != "" {

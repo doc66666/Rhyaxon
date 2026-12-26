@@ -167,7 +167,15 @@ export function coopCards(peer: string) {
     (j) =>
       j.Spec.Origin === peer || (j.Spec.Origin === data?.Self && j.Spec.Parties.some((p) => p.Peer === peer)),
   )
-  return `<div class="co-thread">${btn("direct", "委托给对方", peer)}${cards.map((j) => `<article><small>${mode(j)} · ${state(j)} · ${when(j.Updated)}</small><p>${esc(j.Spec.Goal)}</p>${j.Answer ? `<p>${esc(summary(j.Answer).slice(0, 180))}</p>` : ""}${btn("job", j.Files?.length ? "查看成果" : "查看协作", j.Spec.ID)}</article>`).join("")}</div>`
+  return `<div class="co-thread">${btn("direct", "委托给对方", peer)}${cards.map(j => {
+    const invite = j.Spec.Origin===peer && j.Phase==="invited" && peer!==data?.Self
+    const part = j.Spec.Parties.find(p=>p.Peer===data?.Self)
+    const actions = invite ? `<div class="co-invite" data-origin="${esc(peer)}" data-round="${j.Spec.Round}">
+      <p>${esc(part?.Role || "协助完成此任务")} · ${j.Spec.Project?"在沙箱内执行工程，回传源码和结果":"由自己的子网执行，回传结果"}</p>
+      ${(j.Notes||[]).map(n=>`<p>补充 · ${esc(n)}</p>`).join("")}
+      ${btn("chatAccept","同意",j.Spec.ID)}${btn("chatDecline","拒绝",j.Spec.ID)}<small role="status"></small></div>` : ""
+    return `<article><small>${mode(j)} · ${state(j)} · ${when(j.Updated)}</small><p>${esc(j.Spec.Goal)}</p>${j.Answer ? `<p>${esc(summary(j.Answer).slice(0,180))}</p>` : ""}${actions}${btn("job",j.Files?.length?"查看成果":"查看分工",j.Spec.ID)}</article>`
+  }).join("")}</div>`
 }
 function notice(text: string) {
   el("coNotice").textContent = text
@@ -345,22 +353,7 @@ function settings() {
   content(`<h2>子网档案</h2><label>称呼<input id="coName" value="${esc(p.Name)}"></label>
  <label>手动说明<textarea id="coManual" rows="3">${esc(p.Manual)}</textarea></label>
  <small>自动概括 · 拓扑变化后，在连接或协作时更新</small><p>${esc(p.Summary || "尚未生成")}</p>
- <h3>自动接单</h3><p>默认手动确认。选择可信联系人，再分别勾选允许自动接受的任务。重新配对后需再次设置。</p>
- <select id="coAllow"><option value="">选择联系人…</option>${(data.Peers || []).map((p) => `<option value="${esc(p.Peer)}">${esc(identity(p.Peer))}</option>`).join("")}</select>
- <div id="coRules"></div>${btn("settings", "保存设置")}`)
-  const add = (r: Rule) => {
-    if (Array.from(el("coRules").children).some((x) => (x as HTMLElement).dataset.peer === r.Peer)) return
-    el("coRules").insertAdjacentHTML(
-      "beforeend",
-      `<div class="co-person" data-peer="${esc(r.Peer)}"><strong>${esc(identity(r.Peer))}</strong><label><input type="checkbox" ${r.Simple ? "checked" : ""}> 委托</label><label><input type="checkbox" ${r.Joint ? "checked" : ""}> 联合计划</label><label><input type="checkbox" ${r.Project ? "checked" : ""}> 工程执行</label>${btn("remove", "移除")}</div>`,
-    )
-  }
-  data.Auto?.forEach(add)
-  input("coAllow").onchange = () => {
-    const Peer = input("coAllow").value
-    if (Peer) add({ Peer, Simple: true, Joint: false })
-    input("coAllow").value = ""
-  }
+ <p>跨子网的每项任务都会在对话里收到邀请。接受后，该任务的分工、补充和结果自动同步。</p>${btn("settings","保存设置")}`)
   history()
 }
 
@@ -418,6 +411,21 @@ export function setupCoop(studio: Studio) {
       document.dispatchEvent(new CustomEvent("cooptask",{detail:coopKey(id)}))
       return
     }
+    if (op==="chatAccept" || op==="chatDecline") {
+      const card=target.closest<HTMLElement>(".co-invite")
+      if(!card)return
+      const status=card.querySelector("small")!
+      const buttons=card.querySelectorAll("button")
+      buttons.forEach(b=>b.disabled=true)
+      try{
+        const job=data?.Jobs[id]
+        if(!job||job.Phase!=="invited"||job.Spec.Origin!==card.dataset.origin||String(job.Spec.Round)!==card.dataset.round)throw Error("这条邀请已更新")
+        await call(op==="chatAccept"?"coop.accept":"coop.decline",{id,payload:{Text:""}})
+        status.textContent=op==="chatAccept"?"已同意，等待协作开始":"已拒绝"
+        await sync()
+      }catch(e){status.textContent=userNotice(e);buttons.forEach(b=>b.disabled=false)}
+      return
+    }
     if (op === "pair") {
       dialog.close()
       showStation("pair")
@@ -449,10 +457,6 @@ export function setupCoop(studio: Studio) {
     }
     if (op === "direct" || op === "new") return compose(undefined, id)
     if (op === "profile") return settings()
-    if (op === "remove") {
-      target.closest(".co-person")?.remove()
-      return
-    }
     if (op === "card") {
       const desc = target.parentElement!.querySelector(".co-desc")!
       desc.textContent = "读取中…"
@@ -461,21 +465,10 @@ export function setupCoop(studio: Studio) {
       return
     }
     if (op === "settings") {
-      const Auto = Array.from(el("coRules").children)
-        .map((r) => {
-          const boxes = r.querySelectorAll("input")
-          return {
-            Peer: (r as HTMLElement).dataset.peer,
-            Simple: boxes[0].checked,
-            Joint: boxes[1].checked,
-            Project: boxes[2].checked,
-          }
-        })
-        .filter((r) => r.Simple || r.Joint || r.Project)
       await call("coop.settings", {
-        payload: { Auto, Name: input("coName").value, Manual: input("coManual").value },
+        payload: { Auto: [], Name: input("coName").value, Manual: input("coManual").value },
       })
-      notice("已保存身份与接单范围")
+      notice("已保存子网身份")
       await sync()
       return
     }
@@ -526,7 +519,7 @@ export function setupCoop(studio: Studio) {
       const job = selected
       picker.onchange = async () => {
         const f = picker.files?.[0]
-        if (!f || !await ask("将 " + f.name + " 提供给 " + identity(j.Spec.Origin) + "，有效期 15 分钟？")) return
+        if (!f) return
         try {
           const result = await fetch(
             "/api/station/delivery?" + new URLSearchParams({ id: job, name: f.name }),

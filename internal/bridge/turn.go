@@ -146,12 +146,19 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	}
 	digest := fingerprint([]any{r.PlanVersion, r.StepID, r.AttemptID, work})
 	profile := h.Profile()
+	epoch := ""
+	if h.OwnEpoch != nil {
+		epoch = h.OwnEpoch(p)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.prune()
 	v := h.live[r.GrantRef]
-	if v == nil || !h.validSwarmTurn(v, r, work) || v.Peer != p.Node || v.Project != work.Project || v.Profile == nil || v.bound != "" && v.bound != p.TaskID {
+	if v == nil || v.Automatic && v.ownEpoch != epoch || !h.validSwarmTurn(v, r, work) || v.Peer != p.Node || v.Project != work.Project || v.Profile == nil || v.bound != "" && v.bound != p.TaskID {
 		return c.Receipt{}, c.ErrDenied
+	}
+	if v.Automatic && v.bound == "" && h.full() {
+		return c.Receipt{}, c.ErrConflict
 	}
 	if len(work.Reads) > 0 && !v.Profile.PeerReads {
 		return c.Receipt{}, c.ErrDenied
@@ -215,7 +222,14 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	}
 	// A short RPC acknowledges admission. The grant, not the socket, owns
 	// the running turn. Never infer cancellation from a lost reply.
-	run, cancel := context.WithDeadline(context.Background(), minTime(v.Expires, r.ExpiresAt))
+	// An own-device offer can sit in the directory for most of its lifetime.
+	// Start its task window on the first accepted turn. Never renew an explicit
+	// invitation, change the frozen profile, or extend the execution lease.
+	expires := v.Expires
+	if v.Automatic && v.bound == "" {
+		expires = time.Now().Add(ownTaskWindow)
+	}
+	run, cancel := context.WithDeadline(context.Background(), minTime(expires, r.ExpiresAt))
 	initial := c.Receipt{Operation: r.Operation(), TaskID: p.TaskID, Status: c.Accepted}
 	t := &turn{swarmWorker: work.Swarm != nil && work.Swarm.Kind == "worker", device: DeviceRef(profile.Devices, work.Requires, time.Now()), evidence: v.Profile.PeerReads, author: p, digest: digest, cancel: cancel, receipt: initial, step: r.StepID, revision: r.PlanVersion}
 	if work.LeaseUntil != 0 {
@@ -351,6 +365,10 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		v.workers = map[string]TextWorker{}
 	}
 	v.workers[lane] = worker
+	if expires.After(v.Expires) {
+		v.Expires = expires
+		v.Profile.Expires = expires
+	}
 	v.bound = p.TaskID
 	v.turns[r.OperationID] = t
 	return initial, nil

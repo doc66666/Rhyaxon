@@ -3,6 +3,7 @@ package mesh
 import (
 	"bytes"
 	"context"
+	"math/rand/v2"
 	"net"
 	"path/filepath"
 	"testing"
@@ -12,7 +13,25 @@ import (
 func startLight(t *testing.T, udp bool) (*lighthouse, string, func()) {
 	t.Helper()
 	dir := t.TempDir()
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	var ln net.Listener
+	var err error
+	for range 24 {
+		// Avoid long Windows UDP exclusion ranges inside the TCP ephemeral pool.
+		ln, err = net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 20000 + rand.IntN(27000)})
+		if err != nil {
+			continue
+		}
+		if !udp {
+			break
+		}
+		var check *net.UDPConn
+		check, err = net.ListenUDP("udp4", net.UDPAddrFromAddrPort(ln.Addr().(*net.TCPAddr).AddrPort()))
+		if err == nil {
+			_ = check.Close()
+			break
+		}
+		_ = ln.Close()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

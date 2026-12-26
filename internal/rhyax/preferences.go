@@ -1,6 +1,7 @@
 package rhyax
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,6 +12,28 @@ import (
 )
 
 type preferenceAxon struct{}
+
+// Only the local preference picker can nominate a rule for explicit sharing.
+func (e *Engine) ConfirmedPreferences() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := []string{}
+	for _, rules := range e.state.Preferences {
+		for _, text := range rules {
+			if text != "" && workspace.Redact(text) == text {
+				out = append(out, text)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func (e *Engine) SetWorkMethods(lookup func(context.Context, string) string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.workMethods = lookup
+}
 
 func preferenceIntent(q string) bool {
 	return anyText(q, "请记住", "记住我的", "以后都", "以后请", "下次请", "我的偏好", "之后都", "以后不要", "我习惯", "我更喜欢", "我偏好", "以后用", "请始终")

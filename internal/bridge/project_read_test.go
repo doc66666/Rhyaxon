@@ -3,10 +3,44 @@ package bridge
 import (
 	"encoding/json"
 	"errors"
-	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"testing"
 	"time"
+
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
+
+func TestProjectReaderDelegationLifetime(t *testing.T) {
+	key := []byte("temporary reader")
+	for _, change := range []string{"ticket expires", "bundle expires", "coordinator key changes"} {
+		t.Run(change, func(t *testing.T) {
+			pin := "coordinator"
+			until := time.Now().Add(time.Minute)
+			h := &Host{Node: "lab/producer", ProjectPin: func(string) string { return pin }}
+			h.live = map[string]*live{
+				"bundle": {Share: Share{Kind: "file", Project: true, Expires: until, Peer: "lab/lead"}},
+				"ticket": {Share: Share{ID: "ticket", Kind: readKind, Peer: "lab/reader", Expires: until}, parent: "bundle", readerKey: key, issuerPin: pin},
+			}
+			check := func(want string) {
+				t.Helper()
+				for _, ticket := range []string{"", "ticket"} {
+					if got := h.ResolveProjectReader(key, ticket); got != want {
+						t.Fatalf("ticket %q yielded %q, want %q", ticket, got, want)
+					}
+				}
+			}
+			check("lab/reader")
+			switch change {
+			case "ticket expires":
+				h.live["ticket"].Expires = time.Now().Add(-time.Second)
+			case "bundle expires":
+				h.live["bundle"].Expires = time.Now().Add(-time.Second)
+			default:
+				pin = "replacement"
+			}
+			check("")
+		})
+	}
+}
 
 func TestProjectReadScope(t *testing.T) {
 	h := &Host{Node: "lab/source"}

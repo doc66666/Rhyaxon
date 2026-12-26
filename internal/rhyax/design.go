@@ -387,7 +387,7 @@ func auditSuite(data map[string]any, ask func(string, string) (string, error)) (
 // Retry only read-only artifact generation. Reviews use auditSuite's complete
 // function boundaries and tool-enabled jobs must never be blindly repeated.
 func (e *Engine) generateArtifact(j *job, in Input, retry func() error) (string, error) {
-	reply, err := e.model.Generate(j.ctx, in)
+	reply, err := e.currentModel().Generate(j.ctx, in)
 	if !errors.Is(err, errTruncated) || in.Role == "spec-audit" {
 		return reply, err
 	}
@@ -396,7 +396,7 @@ func (e *Engine) generateArtifact(j *job, in Input, retry func() error) (string,
 	}
 	in.fastWriter = false
 	in.Goal += "\n上次输出超限。沿用既定接口，保留全部要求和用例，避免重复分析，精简后重新生成完整结果。"
-	return e.model.Generate(j.ctx, in)
+	return e.currentModel().Generate(j.ctx, in)
 }
 
 // Each call sees only the requirements and its own stage inputs, never the
@@ -434,7 +434,7 @@ func (e *Engine) design(j *job, usage *Usage) (string, error) {
 			}
 			in.Role, in.Goal, in.Usage = role, string(body), usage
 			if split {
-				src, err := parallelDraft(j.ctx, e.model, in, plan, v.required)
+				src, err := parallelDraft(j.ctx, e.currentModel(), in, plan, v.required)
 				if err == nil || !errors.Is(err, errDraftAssembly) && !errors.Is(err, errTruncated) {
 					return src, err
 				}
@@ -602,7 +602,7 @@ func (e *Engine) design(j *job, usage *Usage) (string, error) {
 			continue
 		}
 		delete(data, "feedback")
-		review, err := auditor.audit(j.ctx, e.model, j.input, data, usage, func(stage string) error {
+		review, err := auditor.audit(j.ctx, e.currentModel(), j.input, data, usage, func(stage string) error {
 			return e.designProgress(j, attempt, stage, issue)
 		})
 		if err != nil {

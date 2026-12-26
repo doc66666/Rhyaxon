@@ -1,4 +1,5 @@
 import { taskTitle, actionTitle, summary, prose, userNotice } from "./presentation"
+import { providerSection, mountProvider } from "./provider"
 import { ask } from "./confirm"
 import { createShell, studio } from "./shell"
 import { setupCoop } from "./coop"
@@ -731,11 +732,13 @@ function contextWindowForm() {
 }
 const settingsPages = [
   ["general", "settings", "工作空间"],
+  ["provider", "pulse", "模型与 API"],
   ["timers", "clock", "定时任务"],
   ["history", "pool", "历史记录"],
   ["preferences", "pref", "个人偏好"],
 ]
 function selectSettings(page: string) {
+  if (page === "provider") void mountProvider(panel, ask)
   const current = settingsPages.some(([id]) => id === page) ? page : "general"
   panel.querySelectorAll<HTMLElement>("[data-section]").forEach((p) => {
     p.hidden = p.dataset.section !== current
@@ -744,6 +747,7 @@ function selectSettings(page: string) {
     b.setAttribute("aria-pressed", String(b.dataset.id === current))
   })
 }
+function nativeWindow() { return (window as Window & {chrome?:{webview?:{postMessage:(value:string)=>void}}}).chrome?.webview }
 function settings(page = "general") {
   const prefs = Object.entries(state.preferences)
     .map(
@@ -758,7 +762,10 @@ function settings(page = "general") {
     "本机设置",
     `<div class="settings">
  <nav aria-label="本机设置">${settingsPages.map(([id,glyph,title]) => button("settingTab",icon(glyph)+title,id)).join("")}</nav>
+ ${providerSection}
  <section data-section="general">
+ ${button("settingTab",icon("pulse")+"模型与 API · "+esc(state.model),"provider","row")}
+ ${nativeWindow() ? button("desktopNetwork",icon("nodes")+"网络入口 · 管理灯塔","network","row") : ""}
  <b>${icon("folder")}工作目录</b><form id="workform"><input aria-label="工作目录" name="path" required value="${esc(state.workspace)}"><button class="primary">应用</button></form>
  <small>新文件默认存入工作目录下的任务文件夹。切换目录会保留历史并暂停原目录的持续任务。</small>
  ${contextWindowForm()}
@@ -978,7 +985,7 @@ function activity() {
     .join("")
   open(
     "本机工作",
-    `<div class="model">${icon("pulse")}<b>${esc(state.model)}</b></div><p>${esc(state.workspace)}</p><small>累计 · ${x.usage.calls} 次请求 · ${x.usage.tokens.toLocaleString()} tokens</small><br><small>${cacheMetrics(x.usage)}</small><p>${tasks ? "进行中的工作" : "没有进行中的工作"}</p>${tasks}${revisions ? `<details><summary>近期工作记录</summary>${revisions}</details>` : ""}<small>云端模型会收到相关消息、图片和工具结果。覆盖、回收、运行命令等重要操作会单独确认。</small>`,
+    `<div class="model">${icon("pulse")}<b>${esc(state.model)}</b>${button("settings","模型与 API","provider")}</div><p>${esc(state.workspace)}</p><small>累计 · ${x.usage.calls} 次请求 · ${x.usage.tokens.toLocaleString()} tokens</small><br><small>${cacheMetrics(x.usage)}</small><p>${tasks ? "进行中的工作" : "没有进行中的工作"}</p>${tasks}${revisions ? `<details><summary>近期工作记录</summary>${revisions}</details>` : ""}<small>云端模型会收到相关消息、图片和工具结果。覆盖、回收、运行命令等重要操作会单独确认。</small>`,
     "activity",
   )
 }
@@ -1076,6 +1083,7 @@ async function action(act: string, id: string) {
     selectSettings(id)
     return
   }
+  if(act==="desktopNetwork"){nativeWindow()?.postMessage("network");return}
   if (act === "settings") {
     settings(id)
     return
@@ -1291,7 +1299,7 @@ picker.onchange = () => {
   void attach(Array.from(picker.files ?? []))
   picker.value = ""
 }
-setupStation()
+setupStation(() => state?.model?.includes("本机无模型") ?? false, () => settings("provider"))
 setupCoop(studio)
 const shell = createShell({
   notify,

@@ -221,7 +221,7 @@ func (m *ChatModel) windowFor(name string, override, output int) contextWindow {
 }
 
 func (e *Engine) contextSettings() *contextWindow {
-	m, ok := e.model.(*ChatModel)
+	m, ok := e.currentModel().(*ChatModel)
 	if !ok || m.bundled {
 		return nil
 	}
@@ -230,6 +230,11 @@ func (e *Engine) contextSettings() *contextWindow {
 }
 
 func (m *ChatModel) taskOutputLimit(simple, multi bool) int {
+	// Reasoning and the file-writing tool call share a single response.
+	// Keep high-effort project work within the model's known output budget.
+	if multi && m.deep && (m.effort == "high" || m.effort == "max") && m.referenceCapacity(m.worker).Output >= 32768 {
+		return 32768
+	}
 	if multi || simple && (m.adjustableReasoning(m.worker) || m.sol(m.worker)) {
 		return 16384
 	}

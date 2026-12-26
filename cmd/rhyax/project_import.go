@@ -92,7 +92,7 @@ func (s *station) importProject(ctx context.Context, j projectJournal, check boo
 		}
 		pins[id] = r.Pins[id]
 	}
-	candidates := s.available(ctx, p.ID, pins)
+	candidates := s.availableFor(ctx, p.ID, pins, true)
 	v.recovery.Pins = pins
 	v.recovery.Grants = map[string]string{}
 	for _, id := range nodes {
@@ -100,7 +100,7 @@ func (s *station) importProject(ctx context.Context, j projectJournal, check boo
 			return a.Node == id && a.project && slices.Contains(a.Tools, projectLanguage(p.Goal))
 		})
 		if i < 0 {
-			return nil, fmt.Errorf("%s 尚未向新司南开放工程授权：%w", id, c.ErrDenied)
+			return nil, fmt.Errorf("%s 暂时无法接续工程任务：%w", id, c.ErrDenied)
 		}
 		v.recovery.Grants[id] = candidates[i].grant
 	}
@@ -120,7 +120,7 @@ func (s *station) importProject(ctx context.Context, j projectJournal, check boo
 		g := bridge.Share{Task: p.ID, ID: v.recovery.Grants[node]}
 		var result bridge.HandoffResult
 		if err := s.host.Call(ctx, s.link, node, g, bridge.ProjectHandoffCapability, claim, &result); err != nil {
-			return nil, fmt.Errorf("迁移工程授权 %s：%w", node, err)
+			return nil, fmt.Errorf("接续工程任务 %s：%w", node, err)
 		}
 		if check {
 			continue

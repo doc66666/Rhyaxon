@@ -32,13 +32,26 @@ type takeover struct {
 	Rebalanced bool   `json:"rebalanced,omitempty"`
 }
 
+// The worker sampled its wall clock during this authenticated round trip.
+// Use the later bound so transport delay never adds time to the lease.
+func projectClockLag(start, end time.Time, workerMS int64) time.Duration {
+	if workerMS <= 0 || end.Before(start) || end.Sub(start) > bridge.ClockMargin/2 {
+		return 0
+	}
+	lag := end.Sub(time.UnixMilli(workerMS))
+	if lag < bridge.ClockMargin/2 || lag > bridge.ProjectLease-bridge.ClockMargin {
+		return 0
+	}
+	return lag
+}
+
 // The issuer never renews on lookup. Even if this RPC loses its reply,
 // the issuer fences through the requested deadline before any handoff.
-func (s *station) renewProject(ctx context.Context, who c.Principal, r c.Request, issued time.Time) {
+func (s *station) renewProject(ctx context.Context, who c.Principal, r c.Request, issued time.Time, lag time.Duration) {
 	r.Arguments, _ = json.Marshal(r.OperationID)
 	r.MessageID, r.OperationID = rand.Text(), bridge.PlanPrefix+rand.Text()
 	r.Capability, r.CapabilityVersion = bridge.LeaseCapability, 1
-	r.ExpiresAt = issued.Add(bridge.ProjectLease)
+	r.ExpiresAt = issued.Add(bridge.ProjectLease - lag)
 	call, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	_, _ = s.link.Send(call, who, r)
@@ -225,7 +238,10 @@ func (v *voyage) candidatePins(waiting map[string]c.Request) map[string]string {
 		return pins
 	}
 	for _, old := range v.view.Takeovers {
-		if !old.Rebalanced {
+		// A completed handoff has no remaining attempt to compete with.
+		// For later work re-check the original pin, grant and live capacity
+		// instead of permanently retiring this device for the whole plan.
+		if !old.Rebalanced && v.view.State[old.Step] != "completed" {
 			delete(pins, old.From)
 		}
 	}

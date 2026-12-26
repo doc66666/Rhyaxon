@@ -80,7 +80,7 @@ func (s *station) profiles(peers []localPeer) []c.Resources {
 			if item.Peer != s.host.Node || time.Now().After(item.Expires) {
 				continue
 			}
-			if item.Kind == "profile" && item.Profile != nil {
+			if (item.Kind == "profile" || item.Kind == "plan" && item.Automatic && !item.Project && item.BoundTask == "") && item.Profile != nil {
 				r := item.Profile
 				// Never take identity, online status, lease, or file catalog from
 				// self-advertised profile fields.

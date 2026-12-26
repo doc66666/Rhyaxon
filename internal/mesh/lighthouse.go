@@ -31,6 +31,8 @@ const (
 	lightRenew     byte = 3
 	lightOK        byte = 4
 	lightSync      byte = 5
+	lightProject   byte = 6 // read-only circuit, never a rendezvous
+	lightDenied    byte = 7
 	lightLease          = 45 * time.Second
 	lightHandshake      = 5 * time.Second
 	lightLimit          = 32
@@ -324,7 +326,7 @@ func (h *lighthouse) request(parent context.Context, from *reservation, src *yam
 		return
 	}
 	h.mu.Unlock()
-	if op[0] != lightMeet && op[0] != lightRelay {
+	if op[0] != lightMeet && op[0] != lightRelay && op[0] != lightProject {
 		return
 	}
 	var key [32]byte
@@ -360,7 +362,19 @@ func (h *lighthouse) request(parent context.Context, from *reservation, src *yam
 		msg, _ = a.AppendBinary(msg)
 		reply, _ = b.AppendBinary(reply)
 	}
-	if _, err = dst.Write(msg); err != nil || !readOK(dst) {
+	if _, err = dst.Write(msg); err != nil {
+		return
+	}
+	var opReply [1]byte
+	if _, err = io.ReadFull(dst, opReply[:]); err != nil {
+		return
+	}
+	if opReply[0] != lightOK {
+		if op[0] == lightProject && opReply[0] == lightDenied {
+			// A reachable producer declined. Do not mistake this for an
+			// outage and read from the coordinator's cached copy.
+			_, _ = src.Write([]byte{lightDenied})
+		}
 		return
 	}
 	if _, err = src.Write(reply); err != nil {

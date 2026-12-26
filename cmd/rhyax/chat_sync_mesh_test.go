@@ -66,9 +66,9 @@ func TestChatOwnerSync(t *testing.T) {
 	if err := b.grantChat(a.host.Node, true); !errors.Is(err, c.ErrDenied) {
 		t.Fatal("external grant", err)
 	}
-	mustPlan(t, phone.grantChat(b.host.Node, true))
-	if err := phone.syncChat(ctx, b.host.Node); !errors.Is(err, c.ErrDenied) {
-		t.Fatal("one-sided sync", err)
+	mustPlan(t, phone.syncChat(ctx, b.host.Node))
+	if !phone.chatAllowed(b.host.Node) || !b.chatAllowed(phone.host.Node) {
+		t.Fatal("owner chat not synced at pairing")
 	}
 	var leaked []chatRoute
 	if err := a.host.Call(ctx, a.link, b.host.Node, bridge.Share{Task: "directory"}, "directory.chat.owner.rooms", nil, &leaked); !errors.Is(err, c.ErrDenied) {

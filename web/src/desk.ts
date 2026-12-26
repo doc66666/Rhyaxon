@@ -80,7 +80,7 @@ export function createDesk(
     mode.disabled = !!title
   }
   function navigate(n: string, run?: DeskNotice) {
-    if (!canUse(n)) throw Error("请先在两台设备上开启工作台")
+    if (!canUse(n)) throw Error("请先将设备加入自己的子网")
     if (run) {
       Object.assign(draft(n), { run, steer: undefined, key: undefined, mode: "device" })
     }
@@ -135,7 +135,7 @@ export function createDesk(
       if (loading !== stamp) return
       view = resources = undefined
       token = ""
-      patch("deskThread", '<p class="subtle">暂时无法连接，请核对双方工作台授权和网络。草稿已保留。</p>')
+      patch("deskThread", '<p class="subtle">暂时无法连接，请核对配对状态和网络。草稿已保留。</p>')
       patch("deskJobs", "")
       status.textContent = "未连接"
       next = Date.now() + 8000

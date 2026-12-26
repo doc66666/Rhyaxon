@@ -78,7 +78,10 @@ func (s *station) projectIndex(ctx context.Context, v *voyage, step, peer, attem
 		if s.link.Pin(src.node) != v.recovery.Pins[src.node] {
 			return nil, c.ErrDenied
 		}
-		if src.share.ID == "" {
+		// A long-running downstream task can outlive a producer's file
+		// ticket. Resolve the same verified bundle as on coordinator restart.
+		// An explicit denial on a live ticket still stops the transfer.
+		if src.share.ID == "" || !src.share.Expires.After(time.Now()) {
 			src.share = s.recoverOrigin(ctx, src.node, src.files)
 			if src.share.ID == "" {
 				continue
@@ -104,7 +107,8 @@ func (s *station) projectIndex(ctx context.Context, v *voyage, step, peer, attem
 			return nil, c.ErrInvalid
 		}
 		if ticket.Introduce {
-			if route := s.link.projectRoute(src.node); len(route.Addresses) > 0 {
+			// An outbound-only producer can hold a common relay reservation.
+			if route := s.link.projectRoute(src.node); len(route.Key) > 0 {
 				if idx.Routes == nil {
 					idx.Routes = map[string]bridge.ProjectRoute{}
 				}

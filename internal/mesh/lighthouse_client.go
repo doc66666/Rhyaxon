@@ -3,10 +3,12 @@ package mesh
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	jitter "math/rand/v2"
 	"net"
 	"net/netip"
 	"time"
@@ -21,13 +23,23 @@ type lightClient struct {
 	w      *publicNet
 	config lightAccess
 	// Mutable fields below share the path lock (w.mu).
-	link     *yamux.Session
-	observed bool
-	routes   map[string]pathObservation
-	retry    map[string]time.Time
-	inbound  map[string]time.Time
-	hints    map[string]time.Time
+	streams         uint64
+	projectActivity time.Time // health evidence only; never a discovery candidate
+	registered      time.Time
+	link            *yamux.Session
+	observed        bool
+	routes          map[string]pathObservation
+	retry           map[string]punchGate
+	inbound         map[string]punchGate
+	hints           map[string]punchGate
 }
+
+type punchGate struct {
+	addr     netip.AddrPort
+	until    time.Time
+	failures int
+}
+
 type relayed struct {
 	*tls.Conn
 	client  *lightClient
@@ -42,7 +54,9 @@ func (r *relayed) Read(buf []byte) (int, error) {
 	if n > 0 {
 		l := r.client
 		l.w.mu.Lock()
-		if old, ok := l.routes[r.peer.Node]; ok && l.link == r.session && samePair(r.peer, old.peer) {
+		if r.peer.Audience == "project-read" && r.peer.PairedAt.IsZero() && l.link == r.session {
+			l.projectActivity = time.Now()
+		} else if old, ok := l.routes[r.peer.Node]; ok && l.link == r.session && samePair(r.peer, old.peer) {
 			old.at = time.Now()
 			l.routes[r.peer.Node] = old
 		}
@@ -90,6 +104,10 @@ func (s *WANStats) Relayed(peer TrustedPeer) bool {
 func (l *lightClient) current() *yamux.Session {
 	l.w.mu.Lock()
 	defer l.w.mu.Unlock()
+	return l.currentLocked()
+}
+
+func (l *lightClient) currentLocked() *yamux.Session {
 	if l.link != nil && !l.link.IsClosed() {
 		return l.link
 	}
@@ -155,6 +173,9 @@ func (l *lightClient) run() {
 		wait = 300 * time.Millisecond
 		w.mu.Lock()
 		l.link = session
+		l.registered = time.Now()
+		close(w.ready)
+		w.ready = make(chan struct{})
 		w.stats.Reservations++
 		w.mu.Unlock()
 		ctx, stop := context.WithCancel(w.ctx)
@@ -177,6 +198,7 @@ func (l *lightClient) run() {
 		_ = session.Close()
 		w.mu.Lock()
 		l.link = nil
+		l.projectActivity = time.Time{}
 		l.observed = false
 		for _, path := range l.routes {
 			if time.Since(path.at) < time.Minute && len(recent) < 6 {
@@ -188,6 +210,14 @@ func (l *lightClient) run() {
 		clear(l.inbound)
 		clear(l.hints)
 		w.mu.Unlock()
+		if len(w.lights) > 1 {
+			// Recovery belongs to the node. It must not wait for this
+			// particular service to come back.
+			for _, peer := range recent {
+				w.node.wg.Go(func() { l.resume(w.ctx, peer) })
+			}
+			recent = nil
+		}
 		if sleepContext(w.ctx, wait) != nil {
 			return
 		}
@@ -202,7 +232,7 @@ func (l *lightClient) resume(ctx context.Context, p TrustedPeer) {
 			return
 		}
 		current, ok := l.w.node.trust.get(p.Node)
-		if !ok || !samePair(p, current) || l.w.node.HasDirectPath(p.Node) {
+		if !ok || !samePair(p, current) || l.w.node.HasDirectPath(p.Node) || l.w.node.relayRoute(current) {
 			return
 		}
 		probe, stop := context.WithTimeout(ctx, l.w.node.cfg.ProbeTimeout)
@@ -214,15 +244,75 @@ func (l *lightClient) resume(ctx context.Context, p TrustedPeer) {
 	}
 }
 
+// A busy TCP relay can queue a renewal response behind file data. Only
+// authenticated progress on this exact reservation justifies waiting longer.
+// Keep the original request and cap the total wait at the handshake budget.
+func (l *lightClient) renewalAck(s *yamux.Session, st *yamux.Stream, sent time.Time) error {
+	var ack [1]byte
+	_, err := io.ReadFull(st, ack[:])
+	if err == nil && ack[0] == lightOK {
+		return nil
+	}
+	until := sent.Add(lightHandshake)
+	if !errors.Is(err, yamux.ErrTimeout) || !time.Now().Before(until) {
+		return c.ErrOffline
+	}
+	l.w.mu.Lock()
+	progress := false
+	if l.link == s {
+		progress = l.projectActivity.After(sent)
+		for _, path := range l.routes {
+			if path.at.After(sent) {
+				progress = true
+				break
+			}
+		}
+	}
+	l.w.mu.Unlock()
+	if !progress || st.SetReadDeadline(until) != nil || !readOK(st) {
+		return c.ErrOffline
+	}
+	l.w.mu.Lock()
+	l.w.stats.LateRenewals++
+	l.w.mu.Unlock()
+	return nil
+}
+
 func (l *lightClient) renew(ctx context.Context, s *yamux.Session) {
-	for sleepContext(ctx, lightLease/3) == nil {
-		call, cancel := context.WithTimeout(ctx, lightHandshake)
+	// Detect a silent TCP black hole on a busy circuit before an artifact
+	// read times out. Idle standby registrations keep the normal lease.
+	last := time.Now()
+	interval := lightLease / 3
+	if len(l.w.lights) > 1 {
+		interval = 3 * time.Second
+	}
+	for sleepContext(ctx, interval) == nil {
+		limit := lightHandshake
+		if len(l.w.lights) > 1 {
+			l.w.mu.Lock()
+			active := time.Since(l.projectActivity) < lightLease
+			for _, path := range l.routes {
+				if time.Since(path.at) < lightLease {
+					active = true
+					break
+				}
+			}
+			l.w.mu.Unlock()
+			if !active && time.Since(last) < lightLease/3 {
+				continue
+			}
+			if active {
+				limit = 2 * time.Second
+			}
+		}
+		last = time.Now()
+		call, cancel := context.WithTimeout(ctx, limit)
 		st, err := s.OpenStream(call)
 		if err == nil {
-			_ = st.SetDeadline(time.Now().Add(lightHandshake))
+			_ = st.SetDeadline(time.Now().Add(limit))
 			_, err = st.Write([]byte{lightRenew})
-			if err == nil && !readOK(st) {
-				err = c.ErrOffline
+			if err == nil {
+				err = l.renewalAck(s, st, last)
 			}
 			_ = st.Close()
 		}
@@ -240,7 +330,7 @@ func (l *lightClient) renew(ctx context.Context, s *yamux.Session) {
 		var live []TrustedPeer
 		n.sessionsMu.Lock()
 		for sess := range n.sessions {
-			if !sess.server && sess.Relayed() {
+			if r, ok := sess.conn.(*relayed); ok && !sess.server && !sess.readOnly && r.client == l && r.session == s {
 				live = append(live, sess.peer)
 			}
 		}
@@ -265,9 +355,12 @@ func (l *lightClient) observe(ctx context.Context, s *yamux.Session) {
 		conn, err := l.w.transport.Dial(call, addr, conf, udpConfig())
 		cancel()
 		if err == nil {
+			wait = time.Second
 			l.w.mu.Lock()
 			if l.link == s {
 				l.observed = true
+				clear(l.retry)
+				clear(l.inbound)
 			}
 			l.w.mu.Unlock()
 			select {
@@ -317,6 +410,10 @@ func (l *lightClient) incoming(parent context.Context, s *yamux.Session, st *yam
 	if _, err := io.ReadFull(st, header[:]); err != nil {
 		return
 	}
+	if header[0] == lightProject {
+		l.incomingProject(ctx, s, st, header[1:])
+		return
+	}
 	peer, ok := l.w.node.trust.byKey(header[1:])
 	if !ok {
 		return
@@ -324,15 +421,16 @@ func (l *lightClient) incoming(parent context.Context, s *yamux.Session, st *yam
 	switch header[0] {
 	case lightMeet:
 		dst, err := l.candidate(st)
-		if err != nil || !l.admitPunch(peer, l.inbound) {
+		if err != nil || !l.admitPunch(peer, l.inbound, dst) {
 			return
 		}
+		l.w.armChecks(peer, []netip.AddrPort{dst})
 		if _, err = st.Write([]byte{lightOK}); err != nil {
 			return
 		}
 		var signal [1]byte
 		if _, err = io.ReadFull(st, signal[:]); err == nil && signal[0] == lightSync {
-			l.punch(peer, dst)
+			l.punch(peer, dst, false)
 		}
 	case lightRelay:
 		cert, err := l.w.node.currentCertificate()
@@ -345,7 +443,7 @@ func (l *lightClient) incoming(parent context.Context, s *yamux.Session, st *yam
 		cfg := serverTLSConfig(cert)
 		cfg.VerifyConnection = l.verify(peer)
 		conn := tls.Server(st, cfg)
-		if conn.HandshakeContext(ctx) != nil || l.exchange(conn, peer) != nil || !l.note(s, peer) {
+		if conn.HandshakeContext(ctx) != nil || l.exchange(conn, peer, false) != nil || l.note(s, peer) != nil {
 			return
 		}
 		defer conn.Close()
@@ -363,7 +461,7 @@ func (l *lightClient) incoming(parent context.Context, s *yamux.Session, st *yam
 // Send a static public UDP hint inside pinned end-to-end TLS. In particular,
 // a newly enabled port can be learned without replacing an old pairing.
 // These transient hints never modify signed LAN addresses or permissions.
-func (l *lightClient) exchange(conn *tls.Conn, p TrustedPeer) error {
+func (l *lightClient) exchange(conn *tls.Conn, p TrustedPeer, initiator bool) error {
 	var local [6]byte
 	w := l.w
 	if w.node.cfg.UDPAdvertise != "" {
@@ -376,6 +474,7 @@ func (l *lightClient) exchange(conn *tls.Conn, p TrustedPeer) error {
 	if _, err := io.ReadFull(conn, other[:]); err != nil {
 		return err
 	}
+	w.rememberChecks(conn.ConnectionState(), p, initiator)
 	if other == [6]byte{} {
 		return nil
 	}
@@ -386,7 +485,7 @@ func (l *lightClient) exchange(conn *tls.Conn, p TrustedPeer) error {
 	n := w.node
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if !n.closed && n.wan == w && l.admitPunch(p, l.hints) {
+	if !n.closed && n.wan == w && l.admitPunch(p, l.hints, dst) {
 		n.wg.Go(func() {
 			current, ok := n.trust.get(p.Node)
 			if !ok || !samePair(p, current) {
@@ -409,27 +508,69 @@ func (l *lightClient) verify(p TrustedPeer) func(tls.ConnectionState) error {
 		return nil
 	}
 }
-func (l *lightClient) note(s *yamux.Session, p TrustedPeer) bool {
+func (l *lightClient) note(s *yamux.Session, p TrustedPeer) error {
 	now := time.Now()
-	current, ok := l.w.node.trust.get(p.Node)
-	if !ok || !samePair(current, p) {
-		return false
-	}
 	l.w.mu.Lock()
 	defer l.w.mu.Unlock()
-	if l.link != s || s.IsClosed() {
-		return false
+	current, ok := l.w.node.trust.get(p.Node)
+	if !ok || !samePair(current, p) {
+		return c.ErrDenied
 	}
+	if l.link != s || s.IsClosed() {
+		return c.ErrOffline
+	}
+	if before := l.w.preferred[p.Node]; before != nil && before != l {
+		l.w.stats.RelaySwitches++
+	}
+	l.w.preferred[p.Node] = l
+	l.streams++
 	l.routes[p.Node] = pathObservation{peer: p, at: now}
 	l.w.stats.RelayStreams++
-	return true
+	return nil
 }
+
+// On simultaneous startup the other reservation can arrive just after
+// ours. Only repeat the rendezvous header, never a TLS or business stream.
+func (l *lightClient) requestRelay(ctx context.Context, s *yamux.Session, p TrustedPeer, op byte) (*yamux.Stream, error) {
+	deadline, _ := ctx.Deadline()
+	for attempt := 0; ; attempt++ {
+		st, err := s.OpenStream(ctx)
+		if err != nil {
+			return nil, c.ErrOffline
+		}
+		_ = st.SetDeadline(deadline)
+		stop := context.AfterFunc(ctx, func() { _ = st.Reset() })
+		_, err = st.Write(append([]byte{op}, p.PublicKey...))
+		var status [1]byte
+		if err == nil {
+			_, err = io.ReadFull(st, status[:])
+		}
+		if stop() && err == nil && status[0] == lightOK {
+			return st, nil
+		}
+		_ = st.Reset()
+		if err == nil && op == lightProject && status[0] == lightDenied {
+			return nil, c.ErrDenied
+		}
+		l.w.mu.Lock()
+		starting := s == l.link && time.Since(l.registered) < time.Second
+		l.w.mu.Unlock()
+		if !starting || attempt != 0 || s.IsClosed() || sleepContext(ctx, 180*time.Millisecond) != nil {
+			return nil, c.ErrOffline
+		}
+	}
+}
+
 func (l *lightClient) open(ctx context.Context, session *yamux.Session, p TrustedPeer, kind byte) (meshStream, error) {
 	ctx, cancel := context.WithTimeout(ctx, lightHandshake)
 	defer cancel()
-	st, err := session.OpenStream(ctx)
+	op := lightRelay
+	if kind == streamProject {
+		op = lightProject
+	}
+	st, err := l.requestRelay(ctx, session, p, op)
 	if err != nil {
-		return nil, c.ErrOffline
+		return nil, err
 	}
 	success := false
 	defer func() {
@@ -437,11 +578,6 @@ func (l *lightClient) open(ctx context.Context, session *yamux.Session, p Truste
 			_ = st.Reset()
 		}
 	}()
-	deadline, _ := ctx.Deadline()
-	_ = st.SetDeadline(deadline)
-	if _, err = st.Write(append([]byte{lightRelay}, p.PublicKey...)); err != nil || !readOK(st) {
-		return nil, c.ErrOffline
-	}
 	cert, err := l.w.node.currentCertificate()
 	if err != nil {
 		return nil, err
@@ -451,6 +587,10 @@ func (l *lightClient) open(ctx context.Context, session *yamux.Session, p Truste
 		conf = muxClientTLSConfig(cert)
 	}
 	conf.VerifyConnection = l.verify(p)
+	if kind == streamProject {
+		conf.NextProtos = []string{projectRelayProtocol}
+		conf.VerifyConnection = l.w.node.projectVerifier(p)
+	}
 	conn := tls.Client(st, conf)
 	if err = conn.HandshakeContext(ctx); err != nil {
 		if errors.Is(err, c.ErrDenied) {
@@ -458,11 +598,30 @@ func (l *lightClient) open(ctx context.Context, session *yamux.Session, p Truste
 		}
 		return nil, fmt.Errorf("%w: relay handshake: %v", c.ErrOffline, err)
 	}
-	if err = l.exchange(conn, p); err != nil {
+	if conn.ConnectionState().NegotiatedProtocol != conf.NextProtos[0] {
+		return nil, c.ErrDenied
+	}
+	if kind == streamProject {
+		// Wait for end-to-end admission before handing any request to mux.
+		var admission [1]byte
+		if _, err = io.ReadFull(conn, admission[:]); err != nil {
+			return nil, c.ErrOffline
+		}
+		if admission[0] != lightOK {
+			return nil, c.ErrDenied
+		}
+		if err = l.noteProject(session); err != nil {
+			return nil, err
+		}
+		success = true
+		_ = conn.SetDeadline(time.Time{})
+		return &relayed{conn, l, p, session}, nil
+	}
+	if err = l.exchange(conn, p, true); err != nil {
 		return nil, c.ErrOffline
 	}
-	if conn.ConnectionState().NegotiatedProtocol != conf.NextProtos[0] || !l.note(session, p) {
-		return nil, c.ErrDenied
+	if err = l.note(session, p); err != nil {
+		return nil, err
 	}
 	success = true
 	_ = conn.SetDeadline(time.Time{})
@@ -470,14 +629,19 @@ func (l *lightClient) open(ctx context.Context, session *yamux.Session, p Truste
 	return &relayed{conn, l, p, session}, nil
 }
 
-func (l *lightClient) admitPunch(p TrustedPeer, gate map[string]time.Time) bool {
+func (l *lightClient) admitPunch(p TrustedPeer, gate map[string]punchGate, addr netip.AddrPort) bool {
 	w := l.w
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.existingLocked(p) != nil || time.Now().Before(gate[p.Node]) {
+	prev := gate[p.Node]
+	if w.existingLocked(p) != nil || prev.addr == addr && time.Now().Before(prev.until) {
 		return false
 	}
-	gate[p.Node] = time.Now().Add(4 * time.Second)
+	if prev.addr != addr {
+		prev = punchGate{addr: addr}
+	}
+	prev.until = time.Now().Add(6 * time.Second)
+	gate[p.Node] = prev
 	return true
 }
 
@@ -487,14 +651,28 @@ func (l *lightClient) schedule(p TrustedPeer) {
 	n := w.node
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.closed || n.wan != w || !l.admitPunch(p, l.retry) {
+	if n.closed || n.wan != w || !l.admitPunch(p, l.retry, netip.AddrPort{}) {
 		return
 	}
 	n.wg.Go(func() {
 		// Defer the first attempt briefly to allow a new UDP observation.
-		if sleepContext(w.ctx, 150*time.Millisecond) == nil {
-			l.meet(p)
+		if sleepContext(w.ctx, 150*time.Millisecond) != nil {
+			return
 		}
+		// A TCP-only relay and a UDP observation service can coexist.
+		// Exchange candidates on one service, never mirror application data.
+		w.mu.Lock()
+		meet := l
+		if !l.observed || l.currentLocked() == nil {
+			for _, other := range w.lights {
+				if other.observed && other.currentLocked() != nil {
+					meet = other
+					break
+				}
+			}
+		}
+		w.mu.Unlock()
+		meet.meet(p)
 	})
 }
 
@@ -520,78 +698,115 @@ func (l *lightClient) meet(p TrustedPeer) {
 		return
 	}
 	oneWay := min(time.Since(start)/2, 500*time.Millisecond)
+	l.w.armChecks(p, []netip.AddrPort{dst})
 	if _, err = st.Write([]byte{lightOK}); err == nil && sleepContext(ctx, oneWay) == nil {
-		l.punch(p, dst)
+		l.punch(p, dst, true)
 	}
 }
 
-func (l *lightClient) punch(p TrustedPeer, addr netip.AddrPort) {
+// The answering peer dials immediately after SYNC. On the initiating
+// side prepare the UDP filter from the exact same socket before trying
+// the reverse direction. Only the authenticated QUIC path can win.
+func (l *lightClient) punch(p TrustedPeer, addr netip.AddrPort, prepare bool) {
 	w := l.w
 	actual, ok := w.node.trust.get(p.Node)
 	if !ok || !samePair(actual, p) {
 		return
 	}
 	w.mu.Lock()
-	w.stats.SyncAttempts++
-	w.mu.Unlock()
-	ctx, cancel := context.WithTimeout(w.ctx, 2500*time.Millisecond)
-	defer cancel()
-	if _, err := w.dial(ctx, p, addr); err == nil {
-		w.mu.Lock()
-		w.stats.SyncSuccess++
+	if w.existingLocked(p) != nil {
 		w.mu.Unlock()
+		return
 	}
+	gate := l.inbound
+	if prepare {
+		gate = l.retry
+	}
+	attempt := gate[p.Node]
+	w.ice.observe(p, addr)
+	w.stats.SyncAttempts++
+	w.countSync(p, false)
+	w.mu.Unlock()
+	ctx, cancel := context.WithTimeout(w.ctx, 4*time.Second)
+	defer cancel()
+	check := w.armChecks(p, []netip.AddrPort{addr})
+	if !prepare && check != nil {
+		w.sendCheck(addr, check)
+	}
+	if prepare {
+		for _, wait := range []int{50, 110, 180} {
+			if w.node.HasDirectPath(p.Node) {
+				break
+			}
+			current, trusted := w.node.trust.get(p.Node)
+			if !trusted || !samePair(current, p) {
+				return
+			}
+			// Not a QUIC packet. No reflection service and no identity in a probe.
+			if check != nil {
+				w.sendCheck(addr, check)
+			} else {
+				var b [32]byte
+				rand.Read(b[:])
+				b[0] &= 0x3f
+				_, _ = w.transport.WriteTo(b[:], net.UDPAddrFromAddrPort(addr))
+			}
+			if sleepContext(ctx, time.Duration(wait/2+jitter.IntN(wait))*time.Millisecond) != nil {
+				return
+			}
+		}
+	}
+	_, err := w.dial(ctx, p, addr)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	g, ok := gate[p.Node]
+	if path := w.existingLocked(p); path != nil {
+		// A simultaneous LAN or IPv6 upgrade may have canceled this dial.
+		if path.conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Unmap() == addr.Addr() {
+			w.stats.SyncSuccess++
+		}
+		return
+	}
+	if err == nil {
+		return
+	}
+	if dialTimedOut(err) {
+		w.stats.SyncTimeouts++
+		if current, ok := w.node.trust.get(p.Node); ok && samePair(current, p) {
+			w.countSync(p, true)
+		}
+	}
+	// Never restore cooldown after a reconnect, revocation or new observation.
+	if !ok || g != attempt || w.ctx.Err() != nil {
+		return
+	}
+	gate[p.Node] = g.failed(time.Now())
 }
 
-// Reserve part of the caller deadline for relay setup. Only transport setup
-// may fall back, never replay a business request after an ambiguous failure.
-func (n *Node) openPeerStream(ctx context.Context, target TrustedPeer, kind byte) (meshStream, error) {
-	w := n.publicNet()
-	if w == nil || w.light == nil {
-		return n.openDirectStream(ctx, target, kind)
-	}
-	s := w.light.current()
-	if s == nil {
-		return n.openDirectStream(ctx, target, kind)
-	}
-	budget := 450 * time.Millisecond
-	if until, ok := ctx.Deadline(); ok {
-		budget = min(budget, time.Until(until)/3)
-	}
-	direct, cancel := context.WithTimeout(ctx, budget)
-	link, err := n.openDirectStream(direct, target, kind)
-	cancel()
-	if err == nil || errors.Is(err, c.ErrDenied) {
-		if err == nil {
-			w.mu.Lock()
-			delete(w.light.routes, target.Node)
-			w.mu.Unlock()
-		}
-		return link, err
-	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	return w.light.open(ctx, s, target, kind)
+func (g punchGate) failed(now time.Time) punchGate {
+	g.failures = min(g.failures+1, 6)
+	delay := min(time.Minute, (time.Second*2)<<g.failures)
+	g.until = now.Add(delay)
+	return g
 }
 
 func (n *Node) relayRoute(p TrustedPeer) bool {
 	w := n.publicNet()
-	if w == nil || w.light == nil {
+	if w == nil || len(w.lights) == 0 {
 		return false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	via, ok := w.light.routes[p.Node]
-	return ok && samePair(via.peer, p) && w.existingLocked(p) == nil
+	via := w.lastRelayLocked(p.Node)
+	return !via.at.IsZero() && samePair(via.peer, p) && w.existingLocked(p) == nil
 }
 
 func (n *Node) RelayActivity(id string) time.Time {
 	w := n.publicNet()
-	if w == nil || w.light == nil {
+	if w == nil || len(w.lights) == 0 {
 		return time.Time{}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.light.routes[id].at
+	return w.lastRelayLocked(id).at
 }

@@ -25,6 +25,9 @@ func projectStation(t *testing.T, name string, m rhyax.Model, root string) *stat
 	return projectStationAt(t, name, m, root, nil)
 }
 func projectStationAt(t *testing.T, name string, m rhyax.Model, root string, advertise []string) *station {
+	return projectStationPath(t, name, m, root, advertise, "")
+}
+func projectStationPath(t *testing.T, name string, m rhyax.Model, root string, advertise []string, lighthouse string) *station {
 	t.Helper()
 	mustPlan(t, os.MkdirAll(root, 0700))
 	w, err := workspace.Open(root)
@@ -34,8 +37,14 @@ func projectStationAt(t *testing.T, name string, m rhyax.Model, root string, adv
 	mustPlan(t, err)
 	t.Cleanup(e.Close)
 	s := localStation(e, "lab/"+name)
+	s.lighthouseFile = lighthouse
 	mustPlan(t, s.listenMesh(t.TempDir(), "127.0.0.1:0", advertise))
 	t.Cleanup(func() { s.link.Close() })
+	if lighthouse != "" {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		waitStrict(t, ctx, func() bool { return s.link.(*meshLink).WANStatus().Reserved })
+	}
 	return s
 }
 func grantProject(t *testing.T, a, b *station, tags ...string) {

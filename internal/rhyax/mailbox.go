@@ -339,7 +339,7 @@ func (e *Engine) executeTurn(j *job, in Input) (string, error) {
 			data, _ := json.Marshal(workspace.Args{Path: path, Text: in.Quote.original})
 			result, err = in.Tool(ctx, functionCall{Name: "write_file", Arguments: string(data)})
 		} else if err == nil {
-			result, err = e.model.Generate(ctx, in)
+			result, err = e.currentModel().Generate(ctx, in)
 		}
 		e.mu.Lock()
 		j.interrupt()

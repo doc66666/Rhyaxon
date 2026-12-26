@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,6 +15,78 @@ import (
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"github.com/doc66666/Rhyaxon/internal/mesh"
 )
+
+// A transfer can hold the relay for much longer than a direct upgrade.
+func TestLighthousePoolSwitchWithActiveLease(t *testing.T) {
+	addr := testLightAddress(t)
+	dir := t.TempDir()
+	if err := mesh.InitLighthouse(dir, addr); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
+	stopped := make(chan error, 1)
+	go func() { stopped <- mesh.ServeLighthouse(ctx, dir, addr, true) }()
+	defer func() {
+		cancel()
+		if e := <-stopped; e != nil {
+			t.Error(e)
+		}
+	}()
+	start := func(name string) *meshLink {
+		s := &station{lighthouseFile: filepath.Join(dir, "lighthouse.json"), host: &bridge.Host{Node: name, Owner: "team", Store: streamLog{}}}
+		if err := s.connect(t.TempDir(), "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.link.Close() })
+		return s.link.(*meshLink)
+	}
+	a, b := start("team/here"), start("team/there")
+	pair := func(l *meshLink, op string, input any) any {
+		raw, e := json.Marshal(input)
+		if e != nil {
+			t.Fatal(e)
+		}
+		out, e := l.Pair(op, raw)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return out
+	}
+	pair(a, "complete", pair(b, "accept", pair(a, "invite", nil)))
+	wait := func(f func() bool) {
+		t.Helper()
+		for !f() {
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(15 * time.Millisecond):
+			}
+		}
+	}
+	wait(func() bool { return a.WANStatus().Observed && b.WANStatus().Observed })
+	first, release, err := a.acquire(ctx, "team/there")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if !first.Relayed() {
+		t.Fatal("missing initial relay")
+	}
+	wait(func() bool { return a.HasDirectPath("team/there") })
+	second, release2, err := a.acquire(ctx, "team/there")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release2()
+	if second.Relayed() || first.State().Closed {
+		t.Fatal("new call missed direct path or old lease interrupted")
+	}
+	release()
+	wait(func() bool { return first.State().Closed })
+	if second.State().Closed {
+		t.Fatal("old session shutdown closed its replacement")
+	}
+}
 
 func TestPublicStationReturnFile(t *testing.T) { stationFileCheck(t, "", false, nil) }
 
@@ -26,12 +97,7 @@ func TestLighthouseStationFile(t *testing.T) {
 			name = "upgrade"
 		}
 		t.Run(name, func(t *testing.T) {
-			ln, err := net.Listen("tcp4", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			addr := ln.Addr().String()
-			_ = ln.Close()
+			addr := testLightAddress(t)
 			root := t.TempDir()
 			if err := mesh.InitLighthouse(root, addr); err != nil {
 				t.Fatal(err)

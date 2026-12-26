@@ -15,7 +15,7 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
 
-var errAwaitPeer = errors.New("暂无满足条件的空闲设备，可在原授权有效时继续")
+var errAwaitPeer = errors.New("暂无满足条件的空闲设备，设备就绪后可继续")
 var errCheckpoint = errors.New("无法保存恢复记录，已停止新派发")
 
 // A saved operation is a query ticket, never an outbox. Do not store the
@@ -246,9 +246,27 @@ func (s *station) resumePlan(id string) error {
 	return s.resumeIf(id, nil, "")
 }
 func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
+	var refresh []candidate
+	var ownerDevices map[string]string
 	if v := s.plans.get(id); v != nil {
 		if err := s.checkProjectOwner(context.Background(), v.snapshot()); err != nil {
 			return err
+		}
+		// Only an explicit resume of a local project may obtain a fresh
+		// automatic admission. Never change a pending operation's authority.
+		if expected == nil && managedOwner(s.host.Owner) {
+			v.mu.Lock()
+			pins := map[string]string{}
+			if v.view.Resumable && v.view.Phase == "blocked" && v.view.Project && v.view.Parent == "" && len(v.recovery.Pending) == 0 {
+				for peer := range v.recovery.Grants {
+					pins[peer] = v.recovery.Pins[peer]
+				}
+			}
+			v.mu.Unlock()
+			if len(pins) > 0 {
+				ownerDevices = s.ownerEpochs()
+				refresh = s.availableFor(context.Background(), id, pins, true)
+			}
 		}
 	}
 	b := &s.plans
@@ -276,6 +294,11 @@ func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
 			return c.ErrDenied
 		}
 	}
+	for _, p := range refresh {
+		if ownerDevices[p.Node] != "" && v.refreshOwnAdmission(s.host.Owner, p) {
+			v.view.Events = append(v.view.Events, p.Node+" 已重新确认本机工程执行能力")
+		}
+	}
 	v.view.Resumable = false
 	v.restored = false
 	if expected != nil {
@@ -293,10 +316,24 @@ func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
 	if v.view.AwaitingAccess {
 		v.view.AwaitingAccess = false
 		v.view.Phase = "planning"
-		v.view.Events = append(v.view.Events, "继续原任务，核验配对和本次授权")
+		v.view.Events = append(v.view.Events, "继续原任务，核对设备状态")
 	} else {
 		v.view.Events = append(v.view.Events, "接续原计划，核对未确认的回执")
 	}
 	s.launch(v)
 	return nil
+}
+
+// The worker must still advertise automatic project access to this owner.
+// Keep the same device, versioned role, task deadline and assignment graph.
+func (v *voyage) refreshOwnAdmission(owner string, p candidate) bool {
+	old, ok := v.recovery.Profiles[p.Node]
+	if !ok || !p.automatic || !p.project || !v.view.Project || v.view.Parent != "" || len(v.recovery.Pending) != 0 ||
+		p.Subject != owner || old.Subject != owner || old.Node != p.Node || old.Version == 0 || old.Version != p.ProfileVersion ||
+		p.Fingerprint == "" || old.Fingerprint != p.Fingerprint || v.recovery.Pins[p.Node] != p.Fingerprint ||
+		v.recovery.Grants[p.Node] == "" || p.grant == "" || p.grant == v.recovery.Grants[p.Node] || !p.Expires.After(time.Now()) {
+		return false
+	}
+	v.recovery.Grants[p.Node] = p.grant
+	return true
 }

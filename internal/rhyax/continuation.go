@@ -22,6 +22,7 @@ type continuation struct {
 // A steer keeps the current transcript. Only compaction resets the start
 // of the live tool budget and the history preceding those tools.
 type transcriptBase struct {
+	methods                string
 	mcpNames               []string
 	mcpPending             []string
 	mcpScope               [32]byte
@@ -92,7 +93,7 @@ func (p progressIndex) notice() string {
 }
 
 func newBase(in Input, size int) transcriptBase {
-	return transcriptBase{size: size, history: in.Context, guidance: in.Guidance, coordination: in.Coordination, images: slices.Clone(in.Images)}
+	return transcriptBase{size: size, methods: in.WorkMethods, history: in.Context, guidance: in.Guidance, coordination: in.Coordination, images: slices.Clone(in.Images)}
 }
 
 // Only a new job needs an exact environment match. A steer within the
@@ -153,7 +154,7 @@ func (c *continuation) resume(in Input, initial []wireMessage) ([]wireMessage, t
 	// Recover from non-append changes using the current authoritative input.
 	old := c.base
 	changes, ok := strings.CutPrefix(in.Guidance, old.guidance)
-	if len(c.messages) == 0 || !ok || len(in.Images) < len(old.images) ||
+	if len(c.messages) == 0 || !ok || old.methods != in.WorkMethods || len(in.Images) < len(old.images) ||
 		!slices.Equal(in.Images[:len(old.images)], old.images) ||
 		(old.coordination != "" && in.Coordination == "") {
 		c.rework = false

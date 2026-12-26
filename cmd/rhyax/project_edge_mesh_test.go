@@ -32,6 +32,9 @@ func checkDependencyPool(t *testing.T, leader *station, v *voyage, producer, con
 	if conn == nil || conn.session == nil || conn.route == nil {
 		t.Fatal("refresh lost the dependency session")
 	}
+	if conn.session.Relayed() != (consumer.lighthouseFile != "") || !conn.session.State().ReadOnly {
+		t.Fatal("unexpected dependency route or privileges")
+	}
 	readerKey := leader.link.projectRoute(to).Key
 	if producer.host.ResolveProjectReader(readerKey, "") != "" {
 		t.Fatal("completed step still has a live read ticket")
@@ -63,6 +66,21 @@ func checkDependencyPool(t *testing.T, leader *station, v *voyage, producer, con
 	if stats.Dials != state.Stats.Dials || stats.Reused < state.Stats.Reused+2 {
 		t.Fatal("connection not reused", stats)
 	}
+	wrong := *idx
+	wrong.Task = "unrelated"
+	if _, err := probe.pullProject(ctx, leader.host.Node, &wrong, "value.cjs", cache); !errors.Is(err, c.ErrDenied) {
+		t.Fatal("ticket reused for unrelated task", err)
+	}
+	wrong = *idx
+	wrong.Attempt = "old-turn"
+	if _, err := probe.pullProject(ctx, leader.host.Node, &wrong, "value.cjs", cache); !errors.Is(err, c.ErrInvalid) {
+		t.Fatal("ticket reused for another assignment", err)
+	}
+	wrong = *idx
+	wrong.Parts = map[string]bridge.ProjectPart{"unlisted.md": idx.Parts["other.md"]}
+	if _, err := probe.pullProject(ctx, leader.host.Node, &wrong, "unlisted.md", cache); !errors.Is(err, c.ErrDenied) {
+		t.Fatal("ticket used outside the delegated files", err)
+	}
 	// The coordinator's fallback remains valid. Explicit denial must not use it.
 	producer.host.Revoke(idx.Parts["value.cjs"].Token)
 	if err := read("value.cjs"); !errors.Is(err, c.ErrDenied) {
@@ -74,6 +92,11 @@ func checkDependencyPool(t *testing.T, leader *station, v *voyage, producer, con
 	pool.mu.Unlock()
 	if retained {
 		t.Fatal("idle dependency survived eviction")
+	}
+	if consumer.lighthouseFile != "" {
+		if err := read("value.cjs"); !errors.Is(err, c.ErrDenied) {
+			t.Fatal("relay accepted revoked ticket on a fresh connection", err)
+		}
 	}
 }
 

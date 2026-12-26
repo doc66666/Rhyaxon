@@ -31,6 +31,15 @@ func projectTool(tools []string) string {
 	}
 	return "node"
 }
+func projectStagePrompt(role, tool string) string {
+	prompt := projectPrompt(projectStages[role], tool)
+	// A planner assigning subprocess tests would contradict the worker sandbox.
+	if tool == "node" && (role == "navigator" || role == "reconcile") {
+		prompt += "Node.js 沙箱只读，禁用子进程。"
+	}
+	return prompt
+}
+
 func projectPrompt(base, tool string) string {
 	if tool == "node" {
 		return base

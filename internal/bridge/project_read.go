@@ -192,7 +192,7 @@ func (h *Host) exposeLocked(r ProjectReader, files map[string]string, parent str
 	if h.live == nil {
 		h.live = map[string]*live{}
 	}
-	if len(h.live) >= 64 {
+	if h.full() {
 		return "", c.ErrConflict
 	}
 	id := nonce()

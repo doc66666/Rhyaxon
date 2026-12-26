@@ -29,16 +29,16 @@ function source(v:Spec){
     ${field("extId","服务标识",v.id,"例如 tide-tools",v.id?"readonly":"")}
     <div id="extSource"></div>
     <p class="extHint" id="extAdvice"></p>
-    ${check("extTrust","我信任此来源，允许连接并读取工具清单")}`
+    <p class="extHint">点击「连接并发现工具」会连接此来源并读取工具清单。</p>`
 }
 function skill(v:Spec){
   return `<div class="extSkillHead">${field("extId","技能标识",v.id,"例如 tide-review",v.id?"readonly":"")}
     <input type="file" hidden id="extFile" accept=".md,text/markdown">${control("import","导入 SKILL.md","folder")}</div>
     <label class="extField">技能正文<textarea id="extBody" rows="9" spellcheck="false" placeholder="使用 Markdown 描述适用场景和执行方法。">${esc(v.body)}</textarea></label>
     <p class="extHint extSize"></p>
-    <div class="extOptions">${check("extDelegated","允许在委托任务中使用",v.delegated)}
-    ${check("extShare","同时向获授权设备展示技能摘要",v.shareDescription)}</div>
-    <p class="extHint">只导入文字规则。每次委托仍需单独授权，安装不会自动共享。</p>`
+    <div class="extOptions">${check("extDelegated","用于子网协作",v.id ? v.delegated : true)}
+    ${check("extShare","向子网展示技能摘要",v.shareDescription)}</div>
+    <p class="extHint">技能在本机运行，正文保留在本机。</p>`
 }
 
 // Keep the form outside the periodically refreshed dock. Task and network
@@ -77,7 +77,7 @@ export async function openExtension(key:ExtensionKey,saved:(id:string)=>void) {
     get("#extSetup").hidden=choose
     get("#extSelect").hidden=!choose
     get("#extButtons").innerHTML=choose?control("back","上一步")+control("save","确认安装","check",true):
-      control("close","取消")+(isSkill?control("save",key.id?"保存新版本":"安装技能","check",true):control("scan","发现工具","right",true))
+      control("close","取消")+(isSkill?control("save",key.id?"保存新版本":"安装技能","check",true):control("scan","连接并发现工具","right",true))
     get(".extMain").scrollTop=0
   }
   const size=()=>{
@@ -100,8 +100,6 @@ export async function openExtension(key:ExtensionKey,saved:(id:string)=>void) {
       (http?"":`<label class="extField">启动参数　<small>每行一个参数，无需加引号</small><textarea id="extArgs" rows="3" placeholder="可选" spellcheck="false">${esc(cfg.args)}</textarea></label>`)
     get("#extAdvice").textContent=http?"支持 Streamable HTTP。请使用 HTTPS 或本机回环地址，不要填写令牌。":
       (npm?"将用本机 npm 下载指定版本并启动服务，跳过安装脚本。":"发现工具时将启动本机程序。")+"程序拥有本机用户权限，请核对来源，勿在参数中填写密钥。"
-    input("extTrust").checked=false
-    get("#extSource").oninput=()=>{input("extTrust").checked=false}
   }
   const setup=async()=>{
     if(key.id)draft=await extension<Spec>("edit",key,"",controller.signal)
@@ -146,14 +144,14 @@ export async function openExtension(key:ExtensionKey,saved:(id:string)=>void) {
       return `<article class="extTool">${check("use"+i,esc(tool.name),!!prior&&!changed)}
         <p>${esc(tool.description||"该工具未提供说明。")}</p>
         ${changed?'<small>服务来源或工具定义有变化，请重新确认。</small>':""}
-        <details><summary>调用名与委托权限</summary>
+        <details><summary>调用名与使用范围</summary>
         <div class="extPair">${field("alias"+i,"调用名",alias)}${field("cap"+i,"能力标签（可选）",prior?.capability,"例如 time.convert")}</div>
         ${field("desc"+i,"用途",!changed&&prior?prior.description:tool.description||tool.name)}
-        ${check("grant"+i,"允许在单独授权后委托",!changed&&prior?.delegated)}
+        ${check("grant"+i,"用于子网协作",prior ? prior.delegated : true)}
         </details></article>`
     }).join("")
     get("#extSelect").innerHTML=`<div class="extFound"><b>${esc(input("extId").value)}</b><small>发现 ${tools.length} 个工具</small></div>
-    <p class="extHint">勾选本机可以调用的工具。默认不向其他设备开放。</p>
+    <p class="extHint">勾选需要启用的工具。新启用的工具默认用于子网协作。</p>
     <input id="extSearch" type="search" aria-label="搜索工具" placeholder="按名称或用途筛选">
     ${list}`
     input("extSearch").oninput=()=>{
@@ -183,7 +181,6 @@ export async function openExtension(key:ExtensionKey,saved:(id:string)=>void) {
     let spec:Spec={...key,id}
     if(op==="scan"){
       if(!input("extAddress").value.trim()||mode==="stdio"&&!input("extDir").value.trim())throw Error("请补全来源信息。")
-      if(!input("extTrust").checked)throw Error("请先确认服务来源可信。")
       spec={...spec,mode:mode as Spec["mode"],address:input("extAddress").value.trim(),dir:input("extDir")?.value.trim()||"",
         args:input("extArgs")?.value.split("\n").filter(Boolean)??[]}
     }else if(isSkill){

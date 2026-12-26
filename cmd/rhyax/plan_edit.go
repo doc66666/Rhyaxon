@@ -199,7 +199,7 @@ func (s *station) applyEdit(ctx context.Context, v *voyage, change *recordedEdit
 		if v.recovery.Discover {
 			pins = s.projectShortlist(v, v.candidatePins(nil), []c.PlanStep{{Check: e.Text}}, true)
 		}
-		peers := slices.DeleteFunc(s.available(ctx, v.view.ID, pins), func(p candidate) bool {
+		peers := slices.DeleteFunc(s.availableFor(ctx, v.view.ID, pins, v.view.Project), func(p candidate) bool {
 			return p.project != v.view.Project || v.recovery.Grants[p.Node] != p.grant
 		})
 		if len(peers) == 0 {

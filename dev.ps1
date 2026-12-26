@@ -5,11 +5,13 @@ param(
     [int]$Port = 47831,
     [string]$Node = '',
     [string]$MeshListen = '127.0.0.1:0',
-    [string]$StatePath = '.local\state.json'
+    [string]$StatePath = '.local\state.json',
+    [string[]]$MeshLighthouse = @()
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-Location -LiteralPath $PSScriptRoot
+if ($MeshLighthouse.Count -and -not $Node) { $Node = 'auto' }
 if ($DeepSeek -and $env:RHYAX_BASE_URL) { throw 'Unset RHYAX_BASE_URL before selecting the official DeepSeek service.' }
 if ($env:OS -eq 'Windows_NT') {
     $network = '.\scripts\windows-network.ps1'
@@ -78,6 +80,9 @@ if ($Node -or $env:OS -eq 'Windows_NT') {
 if ($LASTEXITCODE -ne 0) { throw 'Go build failed. Stop any running instance before rebuilding.' }
 $flags = @('-port', $Port, '-state', $StatePath)
 if ($Node) { $flags += @('-node', $Node, '-mesh-listen', $MeshListen) }
+foreach ($accessFile in $MeshLighthouse) {
+    $flags += @('-mesh-lighthouse', (Get-Item -LiteralPath $accessFile -ErrorAction Stop).FullName)
+}
 if ($PSBoundParameters.ContainsKey('Workspace')) { $flags += @('-workspace', $Workspace) }
 if (-not $useCloud) {
     if (-not (Test-Path -LiteralPath $llama) -or -not (Test-Path -LiteralPath $model)) {

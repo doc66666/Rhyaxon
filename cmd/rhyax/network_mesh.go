@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 type meshLink struct {
 	*mesh.Node
+	view    subnetMap
 	station *station
 	unmount func()
 	pool    *peerPool
@@ -57,8 +59,11 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 		return ok && who.Subject == h.Owner && mesh.Fingerprint(key) == pin && l.AllowsProjectEdge(peer, key)
 	}
 	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: chatExecutor{h, s},
-		ProjectReader: h.ResolveProjectReader,
-		UDPAddr:       s.udpAddr, STUNServer: s.stunServer, LighthouseFile: s.lighthouseFile, UDPAdvertise: s.publicUDP,
+		ProjectReader:  h.ResolveProjectReader,
+		UDP6Addr:       s.udp6Addr,
+		ICEDiagnostics: os.Getenv("RHYAXON_ICE_DIAGNOSTICS"),
+		UDPAddr:        s.udpAddr, STUNServer: s.stunServer, UDPAdvertise: s.publicUDP,
+		LighthouseFile: s.lighthouseFile, LighthouseBackups: s.lighthouseBackups,
 		AdvertiseAddresses: advertise, DiscoveryAddr: s.discoveryAddr, DiscoveryInterface: s.discoveryInterface,
 		MuxHandler: func(sess *mesh.Session) {
 			sess.ServeHost(pool.ctx, func(ctx context.Context, st *mesh.Stream) {
@@ -86,6 +91,13 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	}
 	s.chat.dir = filepath.Join(dir, "messages")
 	s.link = l
+	if err = s.syncOwnDevices(); err != nil {
+		s.link = nil
+		s.vectors.close()
+		pool.close()
+		n.Close()
+		return err
+	}
 	for _, p := range n.TrustedPeers() {
 		epoch := s.chatEpoch(p.Node, pairingPin(p))
 		if _, err = s.chat.open(p.Node, epoch); err != nil {
@@ -124,6 +136,10 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	}
 	if s.vectors != nil {
 		s.vectors.start()
+	}
+	// Transport-only stations have no local inference engine.
+	if s.engine != nil {
+		s.engine.SetWorkMethods(s.recallMethods)
 	}
 	return nil
 }

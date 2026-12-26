@@ -35,9 +35,33 @@ var explicitTimer = regexp.MustCompile(`^(?:请|帮我|麻烦|给我|设置|创�
 // "统计每隔十分钟产生的日志" describes the input, not a schedule.
 var intervalModifier = regexp.MustCompile(`^\s*(?:产生|采集|生成|记录|收集|采样|更新|保存|上传|发送|出现|上报|抓取|执行|触发|刷新|统计|输出|导出|发生|写入)?(?:一次)?的`)
 
+// A cadence attached to a measured quantity in a report describes observations.
+// Skip only that span so a separate reminder later in the same request still works.
+var measuredSubject = regexp.MustCompile(`(?:电压|温度|电流|湿度|读数|测量值|传感器|采样点|数据)\s*$`)
+var measuredCadence = regexp.MustCompile(`^\s*(?:测|测量|采|采样|记录|采集|读取)\s*一次(?:[，。；、,;：:]|$)`)
+var observationBoundary = regexp.MustCompile(`[。！？!?，,；;：:\n]\s*$`)
+
+func describesMeasurement(q, before, after string) bool {
+	if !measuredCadence.MatchString(after) {
+		return false
+	}
+	if measuredSubject.MatchString(before) && anyText(q, "报告", "复核", "分析", "对吗", "记录表", "核对") {
+		return true
+	}
+	// A separate sentence can state the sampling rate of an existing series.
+	// Keep directives such as "请每隔…" and later reminders actionable.
+	return observationBoundary.MatchString(before) &&
+		anyText(before, "测量数据", "实验", "采样", "读数", "记录表") &&
+		anyText(q, "核对", "复核", "判断", "分析", "对吗", "是否正确") &&
+		anyText(after, "依次", "分别", "如下", "实测", "记录为", "读数为", "测得")
+}
+
 func scheduledInterval(q string) []string {
 	for _, pos := range intervalPattern.FindAllStringIndex(q, -1) {
 		m := intervalPattern.FindStringSubmatch(q[pos[0]:pos[1]])
+		if strings.HasPrefix(m[1], "每") && describesMeasurement(q, q[:pos[0]], q[pos[1]:]) {
+			continue
+		}
 		if (m[1] != "" || m[4] != "") && !intervalModifier.MatchString(q[pos[1]:]) {
 			return m
 		}

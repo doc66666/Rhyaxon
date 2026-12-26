@@ -106,15 +106,13 @@ func TestDeskIsolation(t *testing.T) {
 	if !errors.Is(a.grantDesk(z.host.Node, true), c.ErrDenied) {
 		t.Fatal("foreign user")
 	}
-	if _, err := b.action(t.Context(), request{Op: "desk.view", Peer: a.host.Node}); err == nil {
-		t.Fatal("ungranted")
+	if _, err := b.action(t.Context(), request{Op: "desk.view", Peer: a.host.Node}); err != nil {
+		t.Fatal("owner desk not ready", err)
 	}
-	mustPlan(t, b.grantDesk(a.host.Node, true))
 	forged := deskRequest{Action: "send", Data: json.RawMessage(`{"op":"approve","target":"x","text":"ok","key":"forged1234"}`)}
-	if _, err := b.callDesk(t.Context(), a.host.Node, deskRequest{Action: "view"}); err == nil {
-		t.Fatal("one-sided admission")
+	if _, err := a.callDesk(t.Context(), b.host.Node, deskRequest{Action: "view"}); err != nil {
+		t.Fatal("reverse desk not ready", err)
 	}
-	mustPlan(t, a.grantDesk(b.host.Node, true))
 	if _, err := b.callDesk(t.Context(), a.host.Node, forged); err == nil {
 		t.Fatal("forwarded engine command")
 	}

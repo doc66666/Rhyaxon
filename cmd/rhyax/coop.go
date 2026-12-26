@@ -310,10 +310,7 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 		// Polling an unchanged inbox should not serialize every old delivery.
 		b.Lock()
 		defer b.Unlock()
-		auto := slices.DeleteFunc(slices.Clone(b.state.Auto), func(a coopRule) bool { return a.Epoch != s.coopEpoch(a.Peer) })
-		for i := range auto {
-			auto[i].Epoch = ""
-		}
+		var auto []coopRule
 		versions := make(map[string]int64, len(b.state.Jobs))
 		for id, j := range b.state.Jobs {
 			versions[id] = j.Updated
@@ -352,18 +349,12 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 		if !cleanCoop(q.Name, 96) || !cleanCoop(q.Manual, 512) {
 			return nil, c.ErrInvalid
 		}
-		for i := range q.Auto {
-			rule := &q.Auto[i]
-			rule.Epoch = s.coopEpoch(rule.Peer)
-			if rule.Epoch == "" || rule.Peer == s.host.Node {
-				return nil, c.ErrDenied
-			}
-		}
+		// Ignore obsolete auto-accept rules sent by older clients.
 		b.Lock()
 		defer b.Unlock()
 		old, auto := b.state.Profile, b.state.Auto
 		b.state.Profile.Name, b.state.Profile.Manual = q.Name, q.Manual
-		b.state.Auto = q.Auto
+		b.state.Auto = nil
 		if err := b.save(); err != nil {
 			b.state.Profile, b.state.Auto = old, auto
 			return nil, err
@@ -381,6 +372,12 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 		return nil, c.ErrNotFound
 	}
 	local := j.Spec.Origin == s.host.Node
+	if a.Op == "coop.decline" {
+		if local || j.Phase != "invited" || j.OriginPin != s.coopEpoch(j.Spec.Origin) {
+			return nil, c.ErrDenied
+		}
+		a.Op = "coop.exit"
+	}
 	switch a.Op {
 	case "coop.replace":
 		if len(q.Parties) != 1 {

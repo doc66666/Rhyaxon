@@ -124,7 +124,9 @@ func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, err
 	}
 	view := sandbox.View{Root: dir, Home: "work", Review: true}
 	if args[0] == "node" && args[1] == "--test" {
-		args = append([]string{"node", "--test", "--test-isolation=none", "--test-reporter=tap"}, args[2:]...)
+		// The Node 22 Linux image only accepts the experimental spelling.
+		// Node 24 also supports it, keeping both sandboxes single-process.
+		args = append([]string{"node", "--test", "--experimental-test-isolation=none", "--test-reporter=tap"}, args[2:]...)
 	}
 	// AppContainer can stall inside synchronous child_process even if a JS
 	// timeout is specified. Keep one runtime per isolated command and return

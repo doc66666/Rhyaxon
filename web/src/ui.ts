@@ -25,4 +25,7 @@ export const bytes = (n: number) =>
   n < 1024 ? n + " B" : n < 1048576 ? Math.ceil(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB"
 export { avatar } from "./tide"
 export const baseName = (path: string) => path.replaceAll("\\", "/").split("/").pop() || "附件"
-export const nickname = (name: string) => name.split("/").pop() || name
+export const nickname = (name: string) => {
+  const id = name.split("/").pop() || name
+  return /^[du]-[a-f0-9]{32}$/.test(id) ? (id.startsWith("u-")?"用户 ":"设备 ")+id.slice(-6) : id
+}

@@ -50,6 +50,8 @@ type vectorService struct {
 	peers                       map[string]vectorPeer
 	index                       *emb.Index
 	experience                  *emb.Index
+	methods                     *emb.Index
+	rankingMethods              atomic.Bool
 	rankingExperience           atomic.Bool
 	note                        string
 	control                     sync.Mutex
@@ -64,6 +66,7 @@ func (s *station) initVectors(dir string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.vectors = &vectorService{s: s, ctx: ctx, stop: cancel, index: emb.NewIndex(filepath.Join(dir, "vectors-v1")), peers: map[string]vectorPeer{}, wakeGPU: make(chan struct{}, 1), wakeIndex: make(chan struct{}, 1)}
 	s.vectors.experience = emb.NewIndex("")
+	s.vectors.methods = emb.NewIndex("")
 	s.host.EmbeddingRPC = s.vectors.serve
 }
 func (v *vectorService) start() {

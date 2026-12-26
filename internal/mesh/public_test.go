@@ -10,7 +10,7 @@ import (
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
-	"github.com/pion/stun/v3"
+	"github.com/pion/stun/v4"
 )
 
 func TestPublicQUICReverseAndRevocation(t *testing.T) {

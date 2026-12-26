@@ -161,7 +161,7 @@ func (l *PlanLane) StartDelivery(ctx context.Context, system, body string) (<-ch
 
 // JSON-only model adapters retain the separate discovery request.
 func (l *PlanLane) SupportsPlanTools() bool {
-	_, ok := l.e.model.(*ChatModel)
+	_, ok := l.e.currentModel().(*ChatModel)
 	return ok
 }
 
@@ -239,7 +239,7 @@ func (l *PlanLane) launchLocked(q *delegation) error {
 	if role == "navigator" || role == "reconcile" || role == "reschedule" {
 		in.Preference = e.preference("coordination")
 	}
-	if m, ok := e.model.(*ChatModel); ok {
+	if m, ok := e.currentModel().(*ChatModel); ok {
 		in.contextOverride = e.state.ContextWindows[m.windowKey()]
 	}
 	run, cancel := context.WithCancel(ctx)

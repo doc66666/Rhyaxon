@@ -1,7 +1,7 @@
 import { icon } from "./art"
 import { deviceGlyph, deviceSymbols, machineArt, subnetArt } from "./device-art"
 import { esc, peerState, probeName, probeStatus } from "./station"
-import type { Device, Peer, Profile } from "./station"
+import type { Device, Peer, Profile, MapRow } from "./station"
 import { button as btn, nickname, avatar } from "./ui"
 
 type Peripheral = NonNullable<Profile["devices"]>[number]
@@ -12,6 +12,7 @@ type Entry = {
   state: Route
   subtitle: string
   members: Peer[]
+  indirect?: boolean
   card?: Profile
 }
 export type MapState = {
@@ -28,6 +29,7 @@ export function mapState(scope = "own", subnet = "", node = ""): MapState {
 }
 
 type MapInput = {
+  rows?:MapRow[]
   device?: Device
   peers: Peer[]
   ownCount: number
@@ -82,9 +84,51 @@ function matches(entry: Entry, q: string, profiles: Map<string, Profile>) {
   })
 }
 
-function links(visible: Entry[]) {
+type ReportedLink = {from:string;to:string;route:string}
+
+// These entries never go into the contact picker or the execution directory.
+function expandMap(entries:Entry[], rows:MapRow[]):ReportedLink[] {
+  if (!rows.length) return []
+  const known = new Map<string,Entry>(), labels=new Map(rows.map(r=>[r.id,r.name]))
+  for (const e of entries) {
+    const id=e.members[0]?.mapId
+    if (!id) continue
+    known.set(id,e)
+    if (!e.card?.displayName && labels.get(id)) e.name=labels.get(id)!
+  }
+  const edges:ReportedLink[]=[], drawn=new Set<string>()
+  for (const row of rows.slice(1)) {
+    const src=known.get(row.id)
+    if (!src || src.state==="unknown") continue
+    for(const link of row.links??[]) {
+      if(link.to===rows[0].id || link.to===row.id) continue
+      const key=[link.to,row.id].sort().join("/")
+      if(drawn.has(key)) continue
+      drawn.add(key)
+      const unavailable=link.route==="pending"||link.route==="offline"
+      const routeName=link.route==="relay"?"中继":link.route==="direct"?"直连":link.route==="offline"?"暂不可达":unavailable?"等待回应":"可达"
+      let target=known.get(link.to)
+      if(!target) {
+        target={key:"via-"+link.to,name:labels.get(link.to)||"设备 "+link.to.slice(-6),
+          state:unavailable?"unknown":"available",indirect:true,members:[],subtitle:src.name+" 观测 · "+routeName}
+        entries.push(target)
+        known.set(link.to,target)
+      }
+      if (target.indirect && !unavailable && target.state==="unknown") {
+        target.state="available"
+        target.subtitle=src.name+" 观测 · "+routeName
+      }
+      if (!unavailable && target.state!=="unknown") edges.push({from:src.key,to:target.key,route:link.route})
+    }
+  }
+  return edges
+}
+
+function links(visible: Entry[], reported:ReportedLink[]) {
+  const shown=new Set(visible.map(e=>e.key))
   return `<svg class="netWires" width="1" height="1" aria-hidden="true" fill="none">
-    ${visible.map(({ state, key }) => state === "unknown" ? "" :
+    ${reported.filter(e=>shown.has(e.from)&&shown.has(e.to)).map(e=>`<path class="reported ${e.route==='relay'?'relay':''}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" vector-effect="non-scaling-stroke"/>`).join("")}
+    ${visible.map(({ state, key, indirect }) => indirect || state === "unknown" ? "" :
       `<path class="${state}" data-peer="${esc(key)}" vector-effect="non-scaling-stroke"/>`).join("")}
   </svg>`
 }
@@ -140,23 +184,28 @@ function overview(visible: Entry[], filtered: Entry[], upper: boolean, home: str
 }
 
 function inspector(input: MapInput, selected?: Entry) {
+  if (selected?.indirect) return `<div class="netFoot"><div class="netIdentity">${icon("nodes")}<span><b>${esc(selected.name)}</b><small>${esc(selected.subtitle)}</small></span></div><span>同子网 · 未与本机配对，仅查看连接</span></div>`
   const { device, localName, canUse } = input
   const node = selected?.key ?? device?.node ?? "local"
   const card = selected ? selected.card : device?.resources
   const name = selected?.name ?? localName
-  const details = card ? [card.role, systemName(card), card.arch].filter(Boolean).join(" · ")
+  const details = selected?.members[0]?.legacy ? "对方使用旧版客户端，更新后可同步完整拓扑" : card ? [card.role, systemName(card), card.arch].filter(Boolean).join(" · ")
     : selected ? "未共享能力档案" : "正在读取"
   const state = selected ? peerState(selected.members[0]) : "本机"
   const metrics = [
     ["逻辑核", card?.cpu ?? "—"], ["空闲执行位", card?.slots ?? "—"], ["连接", state],
   ].map(([key,value]) => `<div><dt>${key}</dt><dd>${esc(value)}</dd></div>`).join("")
   const tools = [...(card?.tools ?? []), ...(card?.tags ?? [])]
-  const description = [card?.description, tools.length && "工具与能力 · " + tools.join("、")]
+  const member=selected?.members[0]
+  const transport=member?.directFamily && member.online ? member.directFamily+" 直连" :
+    member?.online && member.route==="relay" ? "中继可用，后台会尝试直连" : ""
+  const probes=member?.punchAttempts ? "本次运行 · IPv4 同步打洞 "+member.punchAttempts+" 次，超时 "+(member.punchTimeouts??0)+" 次" : ""
+  const description = [transport,probes,card?.description, tools.length && "工具与能力 · " + tools.join("、")]
     .filter(Boolean).map(text => `<p>${esc(text)}</p>`).join("")
   const actions = selected
     ? btn("nodes", node, "查看交接", "netLink") +
       (canUse(node) ? btn("desk", node, "进入设备" + icon("arrow"), "enterDevice") : "")
-    : (device?.enabled ? btn("rights", "", "管理授权", "netLink") : "") +
+    : (device?.enabled ? btn("rights", "", "设备互通", "netLink") : "") +
       btn("local", "", "本机对话" + icon("arrow"), "enterDevice")
   return `<div class="netFoot">
       <details class="netInfo" data-node="${esc(node)}">
@@ -183,10 +232,17 @@ export function topology(input: MapInput) {
   const entries = upper ? subnets(peers) : members.map((p): Entry => {
     const card = profiles.get(p.node)
     const fallback = /^u-[a-f0-9]{32}\/d-[a-f0-9]{32}$/.test(p.node) ? "设备 " + p.node.slice(-6) : nickname(p.node)
-    return { key: p.node, name: card?.displayName || fallback, card, state: route(p), members: [p],
-      subtitle: [systemName(card), peerState(p)].filter(Boolean).join(" · ") }
+    return { key: p.node, name: p.displayName || card?.displayName || fallback, card, state: route(p), members: [p],
+      subtitle: [systemName(card), peerState(p),p.legacy?"建议更新对方客户端":""].filter(Boolean).join(" · ") }
   })
 
+  const reported=own?expandMap(entries,input.rows??[]):[]
+  if(own){
+    const counts=new Map<string,number>()
+    for(const e of entries)counts.set(e.name,(counts.get(e.name)??0)+1)
+    for(const e of entries)if((counts.get(e.name)??0)>1||e.name===localName)e.name+=" · "+e.key.slice(-4)
+  }
+  const indirect=entries.filter(e=>e.indirect).length
   const q = nav.query.trim().toLowerCase()
   const filtered = q ? entries.filter(e => matches(e, q, profiles)) : entries
   const index = nav.layout === "index"
@@ -205,7 +261,7 @@ export function topology(input: MapInput) {
     const leader = !upper && coordinator === node
     const detail = e?.subtitle ?? (upper ? `可见 ${ownCount} 台` : [systemName(card), "本机"].filter(Boolean).join(" · "))
     const status = upper ? e ? e.members.length + " 台 · " + (e.state === "connected" ? "已连接" : e.state === "available" ? "可连接" : "待确认") : detail
-      : e ? peerState(e.members[0]) : "本机"
+      : e?.indirect ? e.state==="unknown"?"等待回应":"间接可见" : e ? peerState(e.members[0]) : "本机"
     const text = [caption, leader ? "默认司南" : "", detail].filter(Boolean).join(" · ")
     const state = e?.state ?? "local"
     const action = upper ? (e ? "subnet" : "map") : "node"
@@ -220,10 +276,9 @@ export function topology(input: MapInput) {
   }
 
   const heading = own ? "我的子网" : upper ? "子网互联" : subnetName(group[0])
-  const count = entries.filter(e => e.state === "connected").length
   const info = !device ? "正在读取设备" : !device.enabled ? "本机独立运行"
     : upper ? `外部子网 ${entries.length} · 可见设备 ${peers.length} 台`
-    : entries.length ? `已配对 ${entries.length} 台 · 已连接 ${count} 台` : "当前仅有本机"
+    : entries.length ? `已配对 ${entries.length-indirect} 台 · ${indirect?"间接可见 "+indirect+" 台 · ":""}可达 ${entries.filter(e=>!e.indirect&&e.state!=="unknown").length} 台` : "当前仅有本机"
   const tabs = group.length
     ? btn("map", "people", icon("back") + "子网互联") + `<b>${esc(heading)}</b>`
     : [["own","我的子网"], ["people","子网互联"]].map(([id,title]) =>
@@ -242,13 +297,13 @@ export function topology(input: MapInput) {
     : index && visible.length ? overview(visible, filtered, upper, home)
     : `<div class="networkLines${upper ? " netSubnets" : ""}" data-space="${esc(own ? "own" : nav.subnet || "people")}"
         data-query="${esc(q)}" data-count="${visible.length}" tabindex="0" role="group" aria-label="网络画布，拖动平移，滚轮或双指缩放，按 0 适应画布">
-      <div class="netPlane">${deviceSymbols}${links(visible)}${machine()}${visible.map(machine).join("")}</div>
+      <div class="netPlane">${deviceSymbols}${links(visible,reported)}${machine()}${visible.map(machine).join("")}</div>
     </div>`
   const pair = device?.enabled ? btn("pair", "", icon("plus") + (own ? "接入设备" : "连接用户"), "netPair") : ""
   return `<section class="netMap" data-page="${nav.page}" aria-label="${esc(heading)}">
     <div class="netTop"><div><div class="netScope">${tabs}</div><small>${info}</small></div>${search}${pair}</div>
     ${body}
-    <div class="netLegend">${visible.length && !index ? '<span>已连接</span><span>可连接</span>' : ""}
+    <div class="netLegend">${visible.length && !index ? '<span>已连接</span><span>可连接</span>'+(reported.length?'<span class="reportedKey">邻居报告</span>':'') : ""}
       ${q ? `<b>${filtered.length} 项</b>` : ""}${pager}${!index && (!q || visible.length) ? controls() : ""}${btn("taskView", "", "查看任务" + icon("arrow"), "netLink")}
     </div>
     ${upper ? `<div class="netHint">${icon("nodes")}${peers.length ? "选择子网查看已配对设备。连线仅代表本机观测到的连接。" : "连接其他用户后，这里会显示可见的子网。"}</div>` : inspector(input, filtered[pos])}

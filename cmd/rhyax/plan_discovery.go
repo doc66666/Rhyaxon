@@ -16,7 +16,7 @@ import (
 
 const discoveryPrompt = `你是司南，按用户目标选择要查找的工作能力。你尚未看到设备。catalog 是本机支持的标准能力，不代表网络中存在对应资源。只查找仍需取得的资料和需要执行的工作，具体项已覆盖的工作不用重复选择通用项。只输出 JSON {"needs":["标准标识"]}，至多 8 项，无法对应时返回空数组。`
 
-var errAwaitAccess = errors.New("未找到获准执行的设备")
+var errAwaitAccess = errors.New("暂时没有可用的执行设备")
 
 // Before the first assignment, keep only the requested capabilities and
 // suggested names. No address, key, grant or remote directory is imported.
@@ -67,15 +67,15 @@ func (s *station) waitForAccess(v *voyage, search *pendingSearch) error {
 	slices.Sort(approve)
 	var steps []string
 	if len(pair) > 0 {
-		steps = append(steps, "请核对并独立配对 "+strings.Join(pair, "、"))
+		steps = append(steps, "请检查设备是否在线并已加入同一子网")
 	}
 	if len(approve) > 0 {
-		steps = append(steps, "请检查 "+strings.Join(approve, "、")+" 的资源及空闲状态")
+		steps = append(steps, "请检查设备的模型、资源及空闲状态")
 	}
 	v.mu.Lock()
 	v.recovery.Search = search
 	v.mu.Unlock()
-	return fmt.Errorf("%w。%s。由目标设备授权一次文本计划后，点击「核验并继续」。", errAwaitAccess, strings.Join(steps, "；"))
+	return fmt.Errorf("%w。%s。就绪后点击「继续」。", errAwaitAccess, strings.Join(steps, "；"))
 }
 
 // The lookup lane gets a static vocabulary, no paired identities, profiles
@@ -137,7 +137,7 @@ func (s *station) planDetails(ctx context.Context, id string, pinned candidate) 
 	if pinned.Node == "" || pinned.grant == "" || pinned.Fingerprint == "" {
 		return "", c.ErrDenied
 	}
-	for _, p := range s.available(ctx, id, map[string]string{pinned.Node: pinned.Fingerprint}) {
+	for _, p := range s.availableFor(ctx, id, map[string]string{pinned.Node: pinned.Fingerprint}, pinned.project) {
 		if p.grant == pinned.grant && p.Fingerprint == pinned.Fingerprint && p.project == pinned.project {
 			out, err := json.Marshal(map[string]any{"node": p.Node, "tools": p.MCP, "skills": p.Skills})
 			return string(out), err
@@ -337,7 +337,7 @@ func (s *station) lookupPlan(ctx context.Context, v *voyage, search *pendingSear
 		if len(search.Targets) > 0 && len(v.recovery.Pins) == 0 {
 			return nil, s.waitForAccess(v, search)
 		}
-		return nil, fmt.Errorf("未找到已配对、空闲且获准处理「%s」的设备，请核对资源和授权。", strings.Join(summary, "、"))
+		return nil, fmt.Errorf("没有空闲设备可以处理「%s」，请检查设备状态与资源。", strings.Join(summary, "、"))
 	}
 	if len(v.unmatched) > 0 {
 		v.mark("", "", "planning", "未命中 "+strings.Join(v.unmatched, "、")+"，由司南判断是否缺少必要资料")
@@ -380,5 +380,5 @@ func (v *voyage) rememberCandidates(roster []candidate) {
 		v.recovery.Grants[p.Node] = p.grant
 		v.recovery.Direct[p.Node] = p.PeerReads
 	}
-	v.markLocked("", "", "planning", fmt.Sprintf("已核验 %d 台设备的任务授权", len(roster)))
+	v.markLocked("", "", "planning", fmt.Sprintf("已找到 %d 台可用设备", len(roster)))
 }

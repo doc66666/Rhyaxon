@@ -8,6 +8,10 @@
 
 [多端客户端构建与联测](client-platforms.md)涵盖 Windows 与 Linux 构建、服务器终端查询、手机视图和平台验证范围。
 
+[学习场景与现场控制单](night-control.md) · [分机准备卡](night-operator.md) · [Android 原生应用](android.md) · [红米 USB 调试](android-lab.md)
+
+[异网联调操作单](device-night.md) · [Windows 内部包](windows-lab.md) · [手机配对](mobile.md) · [工作方法的分享与撤回](work-methods.md) · [项目依赖中继](project-relay.md)
+
 | 入口 | 已验证的范围 |
 | --- | --- |
 | [多端交互原型](prototypes/) | 桌面、Android 管理台、Linux Server 共用一份示例任务。可离线体验，不连接运行中的设备。 |

@@ -11,4 +11,5 @@ web/dist/
 *.test
 *.log
 *.gguf
+__pycache__/
 coverage.out

@@ -105,6 +105,10 @@ func scopeTools(v *live, r *c.Resources) {
 }
 
 func (h *Host) publish(ctx context.Context, peer string, tags []string, kind string, project, direct bool, material string, refs ...string) (Share, error) {
+	return h.publishFor(ctx, peer, tags, kind, project, direct, material, "", refs...)
+}
+
+func (h *Host) publishFor(ctx context.Context, peer string, tags []string, kind string, project, direct bool, material, ownEpoch string, refs ...string) (Share, error) {
 	if h.Profile == nil || peer == "" || peer == h.Node {
 		return Share{}, c.ErrInvalid
 	}
@@ -157,6 +161,7 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 	}
 	r.CapabilityIDs = CapabilityIDs(r)
 	s := Share{ID: nonce(), Kind: kind, Peer: peer, Expires: time.Now().Add(15 * time.Minute), Profile: &r, Project: project}
+	s.Automatic = ownEpoch != ""
 	s.LocalReceipts = kind == "plan" && r.PeerReads
 	if kind == "intro" {
 		s.Tags = tags
@@ -170,8 +175,22 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 	if h.live == nil {
 		h.live = map[string]*live{}
 	}
+	key := workKey{peer, kind, project}
+	if s.Automatic && h.stoppedWork[key] {
+		return Share{}, c.ErrDenied
+	}
 	for id, v := range h.live {
-		if v.Kind == kind && v.Peer == peer {
+		if v.Kind == kind && v.Peer == peer && v.Project == project {
+			if s.Automatic {
+				// A directory refresh must never replace an explicit scope, a
+				// reservation the planner has seen, or work already in progress.
+				if v.bound != "" {
+					continue
+				}
+				if !v.Automatic || v.ownEpoch == ownEpoch && v.Profile.ProfileVersion == r.ProfileVersion {
+					return Share{}, nil
+				}
+			}
 			// A new card can authorize the next task without cancelling
 			// work already using a previous, explicitly approved edition.
 			if execution && v.bound != "" && (r.ProfileVersion != 0 || v.mcp != nil || v.Profile != nil && slices.ContainsFunc(v.Profile.Tags, func(tag string) bool { return strings.HasPrefix(tag, "skill.") })) {
@@ -180,10 +199,13 @@ func (h *Host) publish(ctx context.Context, peer string, tags []string, kind str
 			h.drop(id)
 		}
 	}
-	if len(h.live) >= 64 {
+	if h.full() {
 		return Share{}, c.ErrConflict
 	}
-	h.live[s.ID] = &live{Share: s, openText: binding.Open, mcp: binding.MCP, skillLive: binding.SkillLive}
+	if !s.Automatic {
+		delete(h.stoppedWork, key)
+	}
+	h.live[s.ID] = &live{Share: s, ownEpoch: ownEpoch, openText: binding.Open, mcp: binding.MCP, skillLive: binding.SkillLive}
 	// Do not let a caller editing the returned draft mutate the grant.
 	if s.Profile != nil {
 		draft := *s.Profile

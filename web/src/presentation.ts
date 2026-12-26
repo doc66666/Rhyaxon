@@ -20,7 +20,7 @@ export function userNotice(input:unknown) {
   if(/timeout|deadline exceeded|timed out/i.test(raw))return "等待响应超时，请先检查任务进度"
   if(/Unexpected token|SyntaxError|invalid character|^\\?\{/.test(raw))return "收到的内容无法识别，请检查后重试"
   if(/permission denied|forbidden|unauthorized/i.test(raw))return "没有操作权限，请检查设备授权"
-  if(!/[\u3400-\u9fff]/.test(raw) || /\bat \S+\s*\(|goroutine |panic:|stack trace/i.test(raw))return "操作未完成，请检查连接和授权后重试"
+  if(!/[\u3400-\u9fff]/.test(raw) || /\bat \S+\s*\(|goroutine |panic:|stack trace/i.test(raw))return "操作未完成，请检查连接后重试"
   return prose(raw).replace(/(?:u-[a-f0-9]{32}\/)?d-[a-f0-9]{32}/gi,identity)
 }
 export function taskTitle(value = "", fallback = "协作任务") {
