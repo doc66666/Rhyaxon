@@ -6,6 +6,8 @@
 
 ## 本轮交付
 
+[12 月 26–27 日实机联测与复盘](field-1226/README.md) · [双端 ICE 观测](field-1226/ice.csv) · [三轮工程结果](field-1226/engineering.csv) · [桌面版使用说明](client-access.md)
+
 [多端客户端构建与联测](client-platforms.md)涵盖 Windows 与 Linux 构建、服务器终端查询、手机视图和平台验证范围。
 
 [学习场景与现场控制单](night-control.md) · [分机准备卡](night-operator.md) · [Android 原生应用](android.md) · [红米 USB 调试](android-lab.md)

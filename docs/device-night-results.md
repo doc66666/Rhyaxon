@@ -1,5 +1,7 @@
 # 异网联调记录 · 2026-12-26
 
+本页是现场前的预演。两台异网笔记本、红米和四机工程的实测结果见[12 月 26–27 日复盘](field-1226/README.md)。
+
 [操作单](device-night.md) · [手机管理台](mobile.md) · [工作方法](work-methods.md) · [依赖文件传输](project-relay.md)
 
 ## 实测覆盖
