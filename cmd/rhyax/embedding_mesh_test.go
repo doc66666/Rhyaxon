@@ -53,12 +53,16 @@ func TestEmbeddingOwnDeviceIsolation(t *testing.T) {
 		var info emb.Description
 		return client.vectors.remote(ctx, g.host.Node, emb.Describe, nil, &info)
 	}
+	if err := probe(); !errors.Is(err, c.ErrDisabled) {
+		t.Fatalf("paired device should see an inactive encoder: %v", err)
+	}
+	deskDo(t, g, request{Op: "embedding.revoke", Peer: client.host.Node}, nil)
 	if err := probe(); !errors.Is(err, c.ErrDenied) {
-		t.Fatalf("desk was enough to use the encoder: %v", err)
+		t.Fatalf("desk access must not override an encoder revocation: %v", err)
 	}
 	deskDo(t, g, request{Op: "embedding.allow", Peer: client.host.Node}, nil)
 	deskDo(t, client, request{Op: "embedding.allow", Peer: g.host.Node}, nil)
-	if err := probe(); err == nil || errors.Is(err, c.ErrDenied) {
+	if err := probe(); !errors.Is(err, c.ErrDisabled) {
 		t.Fatalf("provider should be inactive: %v", err)
 	}
 	if g.vectors.gpu() != nil || client.vectors.gpu() != nil {
@@ -117,6 +121,8 @@ func TestEmbeddingGPURealMesh(t *testing.T) {
 		nodes = append(nodes, node)
 		deskDo(t, node, request{Op: "embedding.allow", Peer: device}, nil)
 	}
+	// Signed own-device pairing enables both directions by default.
+	deskDo(t, g, request{Op: "embedding.revoke", Peer: nodes[0].host.Node}, nil)
 	start := time.Now()
 	deskDo(t, g, request{Op: "embedding.start"}, nil)
 	vectorWait(t, "CUDA cold start", g, func(s embeddingStatus) bool { return s.Device != "" })
