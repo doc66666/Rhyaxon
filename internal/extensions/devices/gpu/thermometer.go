@@ -61,20 +61,39 @@ func New(executable, uuid string) (*Thermometer, error) {
 		}
 		out, err := cmd.Output()
 		if err != nil {
-			var exit *exec.ExitError
-			if errors.As(err, &exit) {
-				switch exit.ExitCode() {
-				case 6, 9, 15: // Target not found, driver unavailable, or GPU lost.
-					return nil, contracts.ErrOffline
-				case 3:
-					return nil, contracts.ErrUnsupported
-				}
-			}
-			return nil, ErrDriver
+			return nil, commandError(err)
 		}
 		return out, nil
 	}
 	return &Thermometer{query: query}, nil
+}
+
+func commandError(err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return contracts.ErrOffline
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return contracts.ErrDenied
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return vendorError(exit.ExitCode())
+	}
+	return ErrDriver
+}
+
+// nvidia-smi documents these exit codes. Keep paths, UUIDs and stderr local.
+func vendorError(code int) error {
+	switch code {
+	case 3, 13: // The device or installed NVML does not support the operation.
+		return contracts.ErrUnsupported
+	case 4:
+		return contracts.ErrDenied
+	case 6, 8, 9, 12, 15: // Missing target, power, driver, library, or device access.
+		return contracts.ErrOffline
+	default:
+		return ErrDriver
+	}
 }
 
 // Read makes a fresh query. An unavailable metric has nil Value. A failed or
