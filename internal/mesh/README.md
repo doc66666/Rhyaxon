@@ -1,6 +1,6 @@
 # 角色 2 · internal/mesh 首个可独立验收切片
 
-对应 [角色 2 任务文档](../../docs/plan/mesh.md) 的 **N1 · 本机双进程** 与 [公共接口 v1](../../docs/plan/contracts.md)。本目录只依赖 Go 标准库与 `internal/contracts`，不修改 `internal/rhyax`、`internal/workspace`、`internal/sandbox`、`internal/pool` 或本机 HTTP 入口。
+对应 [角色 2 任务文档](../../docs/plan/mesh.md) 的 **N1 · 本机双进程** 与 [公共接口 v1](../../docs/plan/contracts.md)。本页保留 N1、N2 原始验收范围。后续新增的公网模式使用 quic-go 与 Pion STUN，宿主接入和实机数据见[公网双机实测](../../docs/public-mesh.md)。
 
 ## 已实现的真实能力
 
@@ -22,10 +22,10 @@
 | 断线重连首片 | 已配对设备重启换监听端口后，从持久化 `address-seq` 递增签发地址记录，经组播或宿主转交更新对端缓存；对端用固定公钥在新地址重新完成认证 `DialMux` | 真实回环 TLS 重连与地址切换；不含跨网寻址/NAT/中继/多路径自动切换 |
 | 会话生命周期与状态通知 | `Node.Snapshot` 本地只读快照（不拨号）；`Node.Subscribe` 通知换址/配对/撤销/会话开关；`Session.State`、`Session.Reserve`、`Session.CloseIfIdle` 在同一会话锁下判断并关闭空闲会话，保护在途流与刚开始的调用 | 真实实现，供 P4 连接池接入；事件为 best-effort，满缓冲丢弃时以 `Snapshot` 为准；未强制修改宿主策略 |
 
-## 明确仍是模拟、后续或未实现
+## N1、N2 初期验收边界
 
 - **模拟/受控环境**：双进程在 `127.0.0.1` 回环上完成配对、TLS、发送、丢回执、查询；`ReplyFault` 在假 Executor 成功后故意不写回复，模拟“写完丢回执”。接收端使用 `contracttest.Executor` 内存假执行器；没有真实文件落盘或真实 Rhyax 运行时接入。
-- **没有实现**：mDNS 兼容广播与 libp2p、跨网发现、Lighthouse/中继、AutoNAT、DCUtR/打洞、QUIC、可信设备介绍、多路径自动切换、持久发件箱、跨进程断点持久化、Android/Flutter、WebRTC/ICE 真实媒体、Boss 计划图、蜂群、宿主多路流接线。
+- **没有实现**：mDNS 兼容广播与 libp2p、跨网发现、Lighthouse/中继、AutoNAT、DCUtR、可信设备介绍、多路径自动切换、持久发件箱、跨进程断点持久化、Android/Flutter、WebRTC/ICE 真实媒体、Boss 计划图、蜂群、宿主多路流接线。
 - **没有第二份任务账本**：本包不保存任务状态、Grant、审批或回执。`Executor` 的所有者（角色 4 宿主）负责授权、操作意图、去重、持久化和结果核对。`Send` 网络失败只表示**结果未知**，调用方必须按原操作 `Query` 或重试原请求，不能推断失败。
 - **地址来源**：N1 只使用邀请/接受记录里签名携带的候选地址；不宣称自动发现。地址失效需要后续真实的发现/预约机制。
 - **路由**：`mesh.peers` 只实际探测直连；没有中继时不虚标 `relay`。
@@ -135,7 +135,7 @@ node, err := mesh.NewNode(mesh.Config{
 - `AddressRecord` 只包含 `version/node/publicKey/seq/issuedAt/expiresAt/addresses/signature`，不含用户目录、文件、能力或任务；签名域为 `rhyaxon/mesh/address/v1`。有效期最长 24 小时，默认 10 分钟，过期/未来签发/超长有效期均拒绝。
 - 接收方先按记录公钥验证签名，再要求该公钥与本地 `peers.json` 固定公钥一致、`node` 已配对且未撤销、`seq` 严格大于已保存值，才原子更新地址并持久化 `addressSeq/addressExpiresAt`。过期、篡改、陌生设备、同序号/旧序号以及已撤销设备均不改变信任或地址。
 - 组播监听与发送均使用标准库 + `syscall` 设置 `IP_MULTICAST_LOOP=1` 和出口接口（Go `ListenMulticastUDP` 默认关闭 loopback，单机回环/同机双进程测试需要显式打开）。`address-seq.json` 在每次签发前持久化递增序号，设备重启也不会用旧序号覆盖对端缓存。
-- **边界**：这是自定义 UDP 组播信标，不是 mDNS/libp2p 发现，也不加密/隐藏局域网内的 node 别名、公钥和候选地址元数据（内容仍不包含文件、能力或用户数据）。未配对设备可看到组播但无法获得信任；信标只更新已配对缓存。跨网发现、可信设备介绍、Lighthouse 会合、NAT/中继/DHT 仍未实现。
+- **边界**：这是自定义 UDP 组播信标，不是 mDNS/libp2p 发现，也不加密/隐藏局域网内的 node 别名、公钥和候选地址元数据（内容仍不包含文件、能力或用户数据）。未配对设备可看到组播但无法获得信任；信标只更新已配对缓存。跨网地址引导、NAT 和中继需独立处理，详见[公网模式](../../docs/public-mesh.md)。
 
 ### 可撤销配对
 
@@ -250,5 +250,5 @@ go test -count=1 ./internal/contracts/... ./internal/bridge/...
 - 生命周期事件是进程内 best-effort 通知（满缓冲丢弃）；P4 已在 `character4` 的 `f2f6604` 中接入 `Subscribe/Snapshot/Reserve/CloseIfIdle` 到宿主目录与连接池（后续以宿主测试为准）。未执行真实双机换址/断流/撤权重启和真实 25h 长稳；上述仅为回环模拟与回环多进程证据。
 - 真实墙钟长稳由可选 `TestMeshWallClockSoak` 采集；本环境无法完成连续 25h 实跑，未得到 `passed`，不构成 #13 证据；入口保留给具备持续运行条件的正式长稳环境。它使用真实 TLS/TCP 回环与真实时钟，但仍是单进程内两身份节点，不是物理双机或 P4 宿主运行记录。
 - TLS 只使用 TLS 1.3 + Ed25519 临时证书；没有 OCSP/CRL/PKI。证书续期不等于信任撤销/轮换：后者属于后续角色 4 权限版本与角色 2 的邀请撤销流程。续期依赖节点时钟；严重时钟异常会按证书有效期拒绝并表现为离线，需要校时后由下一次握手恢复。
-- 回环地址之外的暴露、NAT 可达性、防火墙、真实网络延迟和丢包未实测。
+- 本页回环结果不覆盖真实网络延迟和丢包，另见[公网双机实测](../../docs/public-mesh.md)。
 - `mesh.peers` 的在线探测是读取时短期探测，不是持续心跳；高延迟下可能短暂显示离线。
