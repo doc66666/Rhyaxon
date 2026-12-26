@@ -1,6 +1,6 @@
 # 角色 2 · internal/mesh 首个可独立验收切片
 
-对应 [角色 2 任务文档](../../docs/plan/mesh.md) 的 **N1 · 本机双进程** 与 [公共接口 v1](../../docs/plan/contracts.md)。本页保留 N1、N2 原始验收范围。后续新增的公网模式使用 quic-go 与 Pion STUN，宿主接入和实机数据见[公网双机实测](../../docs/public-mesh.md)。
+对应 [角色 2 任务文档](../../docs/plan/mesh.md) 的 **N1 · 本机双进程** 与 [公共接口 v1](../../docs/plan/contracts.md)。本页保留 N1、N2 原始验收范围。后续新增的公网模式使用 quic-go 与 Pion STUN，宿主接入和实机数据见[公网双机实测](../../docs/public-mesh.md)和[灯塔会合与中继](../../docs/lighthouse.md)。
 
 ## 已实现的真实能力
 

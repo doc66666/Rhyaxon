@@ -4,16 +4,69 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
+	"net"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/mesh"
 )
 
-func TestPublicStationReturnFile(t *testing.T) {
+func TestPublicStationReturnFile(t *testing.T) { stationFileCheck(t, "", false, nil) }
+
+func TestLighthouseStationFile(t *testing.T) {
+	for _, udp := range []bool{false, true} {
+		name := "relay"
+		if udp {
+			name = "upgrade"
+		}
+		t.Run(name, func(t *testing.T) {
+			ln, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			addr := ln.Addr().String()
+			_ = ln.Close()
+			root := t.TempDir()
+			if err := mesh.InitLighthouse(root, addr); err != nil {
+				t.Fatal(err)
+			}
+			start := func() func() {
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan error, 1)
+				go func() { done <- mesh.ServeLighthouse(ctx, root, addr, udp) }()
+				return func() {
+					cancel()
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			stop := start()
+			t.Cleanup(func() {
+				if stop != nil {
+					stop()
+				}
+			})
+			restart := func(resume func()) {
+				stop()
+				stop = nil
+				resume()
+				// Longer than the old 150+300ms retry window.
+				time.Sleep(850 * time.Millisecond)
+				stop = start()
+			}
+			stationFileCheck(t, filepath.Join(root, "lighthouse.json"), udp, restart)
+		})
+	}
+}
+
+func stationFileCheck(t *testing.T, service string, upgrade bool, restart func(func())) {
 	ctx := t.Context()
 	check := func(err error) {
 		t.Helper()
@@ -22,7 +75,10 @@ func TestPublicStationReturnFile(t *testing.T) {
 		}
 	}
 	start := func(node, udp string) *station {
-		s := &station{udpAddr: udp, host: &bridge.Host{Node: node, Owner: "team", Store: streamLog{}}}
+		if service != "" {
+			udp = "0.0.0.0:0"
+		}
+		s := &station{lighthouseFile: service, udpAddr: udp, host: &bridge.Host{Node: node, Owner: "team", Store: streamLog{}}}
 		check(s.connect(t.TempDir(), "127.0.0.1:0"))
 		t.Cleanup(func() { _ = s.link.Close() })
 		return s
@@ -36,18 +92,37 @@ func TestPublicStationReturnFile(t *testing.T) {
 		return out
 	}
 	pair(a, "complete", pair(b, "accept", pair(a, "invite", nil)))
-	// A passive UI refresh should see a fresh handshake without forcing
-	// an additional probe or waiting for the directory refresh interval.
-	deadline := time.Now().Add(4 * time.Second)
-	for {
-		net := a.link.localPeers()
-		if len(net.Peers) == 1 && net.Peers[0].Online && net.Peers[0].Connected && net.Peers[0].Route == "direct" {
-			break
+	if service != "" {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			x, y := a.link.(*meshLink).WANStatus(), b.link.(*meshLink).WANStatus()
+			if x.Reserved && y.Reserved && (!upgrade || x.Observed && y.Observed) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("reservation failed")
+			}
+			time.Sleep(time.Millisecond * 20)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("new path missing from directory")
+		peers, err := a.link.Directory(ctx)
+		check(err)
+		if len(peers) != 1 || peers[0].Route != "relay" || a.link.localPeers().Peers[0].Route != "relay" {
+			t.Fatal("wrong initial route", peers)
 		}
-		time.Sleep(10 * time.Millisecond)
+	} else {
+		// A passive UI refresh should see a fresh handshake without forcing
+		// an additional probe or waiting for the directory refresh interval.
+		deadline := time.Now().Add(4 * time.Second)
+		for {
+			net := a.link.localPeers()
+			if len(net.Peers) == 1 && net.Peers[0].Online && net.Peers[0].Connected && net.Peers[0].Route == "direct" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("new path missing from directory")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	transfer := func(src, dst *station, seed byte) {
 		data := bytes.Repeat([]byte{seed}, 1<<20)
@@ -77,11 +152,58 @@ func TestPublicStationReturnFile(t *testing.T) {
 			t.Fatal("file mismatch")
 		}
 	}
+	if restart != nil && !upgrade {
+		// Interrupt a live relayed transfer after the first durable chunk.
+		// The original Receive must finish and never read the prefix twice.
+		call, stop := context.WithTimeout(ctx, 12*time.Second)
+		defer stop()
+		file, err := a.host.Share(call, b.host.Node, "file", "", false, bytes.Repeat([]byte{5}, 16*bridge.ChunkSize))
+		check(err)
+		tap := &pausePull{meshLink: b.link.(*meshLink), paused: make(chan struct{}), proceed: make(chan struct{})}
+		peer, _ := b.link.Identity(a.host.Node)
+		peer.TaskID = file.ID
+		done := make(chan error, 1)
+		go func() { _, err := b.host.Receive(call, tap, peer, file); done <- err }()
+		select {
+		case <-tap.paused:
+		case err := <-done:
+			t.Fatal("missing checkpoint", err)
+		case <-call.Done():
+			t.Fatal(call.Err())
+		}
+		restart(func() { close(tap.proceed) })
+		check(<-done)
+		if len(tap.offsets) < 2 || tap.offsets[0] != 0 || tap.offsets[1] < bridge.ChunkSize {
+			t.Fatal("replayed checkpoint", tap.offsets)
+		}
+	}
 	transfer(a, b, 11)
 	transfer(b, a, 29)
+	if upgrade {
+		until := time.Now().Add(5 * time.Second)
+		for !a.link.(*meshLink).HasDirectPath(b.host.Node) {
+			if time.Now().After(until) {
+				t.Fatal("no upgrade")
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		transfer(a, b, 51)
+		for _, s := range []*station{a, b} {
+			target := s.link.localPeers().Peers[0]
+			sess, err := s.link.(*meshLink).session(ctx, target.Node)
+			check(err)
+			if sess.Relayed() || target.Route != "direct" {
+				t.Fatal("session pool retained old route")
+			}
+		}
+	}
 	for _, s := range []*station{a, b} {
 		st := s.link.(*meshLink).WANStatus()
-		if st.Connections != 1 || st.Fallbacks != 0 {
+		if service != "" {
+			if st.RelayStreams == 0 || (st.Connections > 0) != upgrade {
+				t.Fatal("unexpected transport")
+			}
+		} else if st.Connections != 1 || st.Fallbacks != 0 {
 			t.Fatal("file did not use the existing path")
 		}
 	}

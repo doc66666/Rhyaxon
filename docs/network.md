@@ -2,7 +2,7 @@
 
 [总体架构](architecture.md)　/　[任务协作](orchestration.md)　/　[验收场景](acceptance.md)
 
-> **网络设计目标**　下文涵盖两层发现、直连和中继。[已验证的传输路径](mesh-cooperation.md)包括已配对节点的局域网地址更新与同机回环传输。[公网双机实测](public-mesh.md)覆盖已配对设备的 QUIC 直连、反向读取、重连和 TCP 回退。双端均无可达入口时，仍需会合与中继。[返回导航](README.md)
+> **网络设计目标**　下文涵盖两层发现、直连和中继。[已验证的传输路径](mesh-cooperation.md)包括已配对节点的局域网地址更新与同机回环传输。[公网双机实测](public-mesh.md)覆盖已配对设备的 QUIC 直连、反向读取、重连和 TCP 回退。双端均无可达入口时，可接入[灯塔会合与加密中继](lighthouse.md)。[返回导航](README.md)
 
 ## 两个互相独立的问题
 
