@@ -1,0 +1,1931 @@
+{
+  "note": "L3 mobile/Android field samples for experiment 07 (synthetic docs/plan/lab data). Generated from internal/learning outputs with fixed timestamps; host-owned fields (sources, digest, pending id/base, preview) mirror cmd/rhyax/lab07.go and lab_export.go. P1 owns fields/samples; P4 owns workbench pages and transport.",
+  "samples": [
+    {
+      "name": "no-current-guide",
+      "note": "未加载已核对的现行 G2/对照 G1/原表或缺失：ready=false，不显示历史结论；主机 lab07.status 返回空 labView，客户端以 ready 判断。",
+      "view": {
+        "ready": false,
+        "task": "",
+        "digest": "",
+        "current": {
+          "taskId": "",
+          "originalRef": "",
+          "rule": {
+            "guideRevision": "",
+            "section": "",
+            "operator": "",
+            "threshold": 0,
+            "unit": "",
+            "consecutive": 0,
+            "maxIntervalSeconds": 0
+          },
+          "revision": 0,
+          "readings": null,
+          "changes": null,
+          "corrections": null,
+          "evaluation": {
+            "rule": {
+              "guideRevision": "",
+              "section": "",
+              "operator": "",
+              "threshold": 0,
+              "unit": "",
+              "consecutive": 0,
+              "maxIntervalSeconds": 0
+            },
+            "rows": null,
+            "triggers": null,
+            "missing": null,
+            "gaps": null,
+            "blocking": null,
+            "conclusion": ""
+          },
+          "createdAt": "0001-01-01T00:00:00Z"
+        },
+        "comparison": {
+          "rule": {
+            "guideRevision": "",
+            "section": "",
+            "operator": "",
+            "threshold": 0,
+            "unit": "",
+            "consecutive": 0,
+            "maxIntervalSeconds": 0
+          },
+          "rows": null,
+          "triggers": null,
+          "missing": null,
+          "gaps": null,
+          "blocking": null,
+          "conclusion": ""
+        },
+        "rejections": 0
+      }
+    },
+    {
+      "name": "baseline-g2",
+      "note": "初版 rev1：G2 在 S3 触发（证据 S2、S3），S4 缺测，S5 单独 31.0 只有一次、S6 29.7 不满足；同表按 G1 未触发；摘要需说明 S5/S6 未触发原因。",
+      "view": {
+        "ready": true,
+        "sources": [
+          {
+            "source": "G2/2.1",
+            "sha256": "83064f69ae204e90c9c8ac88f90915d22229e54433a1a7cf2091312a6697a78e",
+            "excerpt": "两个相邻采样点均达到或超过 30.0 °C，在第二个点触发告警。"
+          },
+          {
+            "source": "G1/2.1",
+            "sha256": "2d5af3d204fb720179b1d27b2756e35570eadbc5da41339868dac6fd28e080de",
+            "excerpt": "两个相邻采样点的温度都严格大于 30.0 °C，才在第二个点触发告警。"
+          }
+        ],
+        "task": "T07",
+        "digest": "4d4b3ded0108358bebb0a3658e90e6a740bceea418b8bec75999aa81c55251ea",
+        "current": {
+          "taskId": "T07",
+          "originalRef": "readings.csv@1",
+          "rule": {
+            "guideRevision": "G2",
+            "section": "2.1",
+            "operator": "\u003e=",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "revision": 1,
+          "readings": [
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S1",
+              "elapsed_s": 0,
+              "value": 29.5,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S2",
+              "elapsed_s": 10,
+              "value": 30,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S3",
+              "elapsed_s": 20,
+              "value": 30.2,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S4",
+              "elapsed_s": 30,
+              "value": null,
+              "unit": "°C",
+              "quality": "missing",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S5",
+              "elapsed_s": 40,
+              "value": 31,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S6",
+              "elapsed_s": 50,
+              "value": 29.7,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            }
+          ],
+          "changes": [],
+          "corrections": [],
+          "evaluation": {
+            "rule": {
+              "guideRevision": "G2",
+              "section": "2.1",
+              "operator": "\u003e=",
+              "threshold": 30,
+              "unit": "°C",
+              "consecutive": 2,
+              "maxIntervalSeconds": 10
+            },
+            "rows": [
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S1",
+                  "elapsed_s": 0,
+                  "value": 29.5,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S2",
+                  "elapsed_s": 10,
+                  "value": 30,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S3",
+                  "elapsed_s": 20,
+                  "value": 30.2,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "trigger",
+                "reason": "2 consecutive samples satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S4",
+                  "elapsed_s": 30,
+                  "value": null,
+                  "unit": "°C",
+                  "quality": "missing",
+                  "revision": 1
+                },
+                "state": "missing",
+                "reason": "missing value; continuity reset; no interpolation"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S5",
+                  "elapsed_s": 40,
+                  "value": 31,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S6",
+                  "elapsed_s": 50,
+                  "value": 29.7,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              }
+            ],
+            "triggers": [
+              {
+                "sampleId": "S3",
+                "elapsedSeconds": 20,
+                "evidence": [
+                  "S2",
+                  "S3"
+                ]
+              }
+            ],
+            "missing": [
+              "S4"
+            ],
+            "gaps": [],
+            "blocking": [],
+            "conclusion": "triggered"
+          },
+          "createdAt": "2026-12-26T00:00:00Z"
+        },
+        "comparison": {
+          "rule": {
+            "guideRevision": "G1",
+            "section": "2.1",
+            "operator": "\u003e",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "rows": [
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S1",
+                "elapsed_s": 0,
+                "value": 29.5,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S2",
+                "elapsed_s": 10,
+                "value": 30,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S3",
+                "elapsed_s": 20,
+                "value": 30.2,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "run of 1 passing samples, need 2"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S4",
+                "elapsed_s": 30,
+                "value": null,
+                "unit": "°C",
+                "quality": "missing",
+                "revision": 1
+              },
+              "state": "missing",
+              "reason": "missing value; continuity reset; no interpolation"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S5",
+                "elapsed_s": 40,
+                "value": 31,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "run of 1 passing samples, need 2"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S6",
+                "elapsed_s": 50,
+                "value": 29.7,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            }
+          ],
+          "triggers": [],
+          "missing": [
+            "S4"
+          ],
+          "gaps": [],
+          "blocking": [],
+          "conclusion": "no-trigger"
+        },
+        "rejections": 0
+      }
+    },
+    {
+      "name": "accepted-s3-29.9",
+      "note": "用户确认 S3=29.9 后的 rev2：保留 Old rev1（previous）与两版证据；G2 无触发，G1 对照无触发。",
+      "view": {
+        "ready": true,
+        "sources": [
+          {
+            "source": "G2/2.1",
+            "sha256": "83064f69ae204e90c9c8ac88f90915d22229e54433a1a7cf2091312a6697a78e",
+            "excerpt": "两个相邻采样点均达到或超过 30.0 °C，在第二个点触发告警。"
+          },
+          {
+            "source": "G1/2.1",
+            "sha256": "2d5af3d204fb720179b1d27b2756e35570eadbc5da41339868dac6fd28e080de",
+            "excerpt": "两个相邻采样点的温度都严格大于 30.0 °C，才在第二个点触发告警。"
+          }
+        ],
+        "task": "T07",
+        "digest": "113712cd12c779545563db0f5495b8d6f720700015d14596f19a2b9d650014f3",
+        "current": {
+          "taskId": "T07",
+          "originalRef": "readings.csv@1",
+          "rule": {
+            "guideRevision": "G2",
+            "section": "2.1",
+            "operator": "\u003e=",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "revision": 2,
+          "supersedes": 1,
+          "readings": [
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S1",
+              "elapsed_s": 0,
+              "value": 29.5,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S2",
+              "elapsed_s": 10,
+              "value": 30,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "probe-07",
+              "source": "simulated",
+              "sample_id": "S3",
+              "elapsed_s": 20,
+              "value": 29.9,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 2
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S4",
+              "elapsed_s": 30,
+              "value": null,
+              "unit": "°C",
+              "quality": "missing",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S5",
+              "elapsed_s": 40,
+              "value": 31,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S6",
+              "elapsed_s": 50,
+              "value": 29.7,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            }
+          ],
+          "changes": [
+            {
+              "sampleId": "S3",
+              "before": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S3",
+                "elapsed_s": 20,
+                "value": 30.2,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "after": {
+                "device": "probe-07",
+                "source": "simulated",
+                "sample_id": "S3",
+                "elapsed_s": 20,
+                "value": 29.9,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 2
+              }
+            }
+          ],
+          "corrections": [
+            {
+              "reading": {
+                "device": "probe-07",
+                "source": "simulated",
+                "sample_id": "S3",
+                "elapsed_s": 20,
+                "value": 29.9,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 2
+              },
+              "confirmation": {
+                "taskId": "T07",
+                "guideRevision": "G2",
+                "sampleId": "S3",
+                "confirmedUntil": "2026-12-26T00:05:00Z"
+              },
+              "note": "用户确认 S3=29.9 °C"
+            }
+          ],
+          "evaluation": {
+            "rule": {
+              "guideRevision": "G2",
+              "section": "2.1",
+              "operator": "\u003e=",
+              "threshold": 30,
+              "unit": "°C",
+              "consecutive": 2,
+              "maxIntervalSeconds": 10
+            },
+            "rows": [
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S1",
+                  "elapsed_s": 0,
+                  "value": 29.5,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S2",
+                  "elapsed_s": 10,
+                  "value": 30,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "probe-07",
+                  "source": "simulated",
+                  "sample_id": "S3",
+                  "elapsed_s": 20,
+                  "value": 29.9,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 2
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S4",
+                  "elapsed_s": 30,
+                  "value": null,
+                  "unit": "°C",
+                  "quality": "missing",
+                  "revision": 1
+                },
+                "state": "missing",
+                "reason": "missing value; continuity reset; no interpolation"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S5",
+                  "elapsed_s": 40,
+                  "value": 31,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S6",
+                  "elapsed_s": 50,
+                  "value": 29.7,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              }
+            ],
+            "triggers": [],
+            "missing": [
+              "S4"
+            ],
+            "gaps": [],
+            "blocking": [],
+            "conclusion": "no-trigger"
+          },
+          "createdAt": "2026-12-26T00:01:00Z"
+        },
+        "previous": {
+          "taskId": "T07",
+          "originalRef": "readings.csv@1",
+          "rule": {
+            "guideRevision": "G2",
+            "section": "2.1",
+            "operator": "\u003e=",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "revision": 1,
+          "supersededBy": 2,
+          "readings": [
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S1",
+              "elapsed_s": 0,
+              "value": 29.5,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S2",
+              "elapsed_s": 10,
+              "value": 30,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S3",
+              "elapsed_s": 20,
+              "value": 30.2,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S4",
+              "elapsed_s": 30,
+              "value": null,
+              "unit": "°C",
+              "quality": "missing",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S5",
+              "elapsed_s": 40,
+              "value": 31,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S6",
+              "elapsed_s": 50,
+              "value": 29.7,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            }
+          ],
+          "changes": [],
+          "corrections": [],
+          "evaluation": {
+            "rule": {
+              "guideRevision": "G2",
+              "section": "2.1",
+              "operator": "\u003e=",
+              "threshold": 30,
+              "unit": "°C",
+              "consecutive": 2,
+              "maxIntervalSeconds": 10
+            },
+            "rows": [
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S1",
+                  "elapsed_s": 0,
+                  "value": 29.5,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S2",
+                  "elapsed_s": 10,
+                  "value": 30,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S3",
+                  "elapsed_s": 20,
+                  "value": 30.2,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "trigger",
+                "reason": "2 consecutive samples satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S4",
+                  "elapsed_s": 30,
+                  "value": null,
+                  "unit": "°C",
+                  "quality": "missing",
+                  "revision": 1
+                },
+                "state": "missing",
+                "reason": "missing value; continuity reset; no interpolation"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S5",
+                  "elapsed_s": 40,
+                  "value": 31,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S6",
+                  "elapsed_s": 50,
+                  "value": 29.7,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              }
+            ],
+            "triggers": [
+              {
+                "sampleId": "S3",
+                "elapsedSeconds": 20,
+                "evidence": [
+                  "S2",
+                  "S3"
+                ]
+              }
+            ],
+            "missing": [
+              "S4"
+            ],
+            "gaps": [],
+            "blocking": [],
+            "conclusion": "triggered"
+          },
+          "createdAt": "2026-12-26T00:00:00Z"
+        },
+        "comparison": {
+          "rule": {
+            "guideRevision": "G1",
+            "section": "2.1",
+            "operator": "\u003e",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "rows": [
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S1",
+                "elapsed_s": 0,
+                "value": 29.5,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S2",
+                "elapsed_s": 10,
+                "value": 30,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "probe-07",
+                "source": "simulated",
+                "sample_id": "S3",
+                "elapsed_s": 20,
+                "value": 29.9,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 2
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S4",
+                "elapsed_s": 30,
+                "value": null,
+                "unit": "°C",
+                "quality": "missing",
+                "revision": 1
+              },
+              "state": "missing",
+              "reason": "missing value; continuity reset; no interpolation"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S5",
+                "elapsed_s": 40,
+                "value": 31,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "run of 1 passing samples, need 2"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S6",
+                "elapsed_s": 50,
+                "value": 29.7,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            }
+          ],
+          "triggers": [],
+          "missing": [
+            "S4"
+          ],
+          "gaps": [],
+          "blocking": [],
+          "conclusion": "no-trigger"
+        },
+        "rejections": 0
+      }
+    },
+    {
+      "name": "pending-s3-29.9",
+      "note": "待确认候选：5 分钟内有效；current 仍为 rev1；候选不进入报告、rejections 为 0；确认句柄只存内存，重启/替换/过期不自动采用。",
+      "view": {
+        "ready": true,
+        "sources": [
+          {
+            "source": "G2/2.1",
+            "sha256": "83064f69ae204e90c9c8ac88f90915d22229e54433a1a7cf2091312a6697a78e",
+            "excerpt": "两个相邻采样点均达到或超过 30.0 °C，在第二个点触发告警。"
+          },
+          {
+            "source": "G1/2.1",
+            "sha256": "2d5af3d204fb720179b1d27b2756e35570eadbc5da41339868dac6fd28e080de",
+            "excerpt": "两个相邻采样点的温度都严格大于 30.0 °C，才在第二个点触发告警。"
+          }
+        ],
+        "task": "T07",
+        "digest": "4d4b3ded0108358bebb0a3658e90e6a740bceea418b8bec75999aa81c55251ea",
+        "current": {
+          "taskId": "T07",
+          "originalRef": "readings.csv@1",
+          "rule": {
+            "guideRevision": "G2",
+            "section": "2.1",
+            "operator": "\u003e=",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "revision": 1,
+          "readings": [
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S1",
+              "elapsed_s": 0,
+              "value": 29.5,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S2",
+              "elapsed_s": 10,
+              "value": 30,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S3",
+              "elapsed_s": 20,
+              "value": 30.2,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S4",
+              "elapsed_s": 30,
+              "value": null,
+              "unit": "°C",
+              "quality": "missing",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S5",
+              "elapsed_s": 40,
+              "value": 31,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S6",
+              "elapsed_s": 50,
+              "value": 29.7,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            }
+          ],
+          "changes": [],
+          "corrections": [],
+          "evaluation": {
+            "rule": {
+              "guideRevision": "G2",
+              "section": "2.1",
+              "operator": "\u003e=",
+              "threshold": 30,
+              "unit": "°C",
+              "consecutive": 2,
+              "maxIntervalSeconds": 10
+            },
+            "rows": [
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S1",
+                  "elapsed_s": 0,
+                  "value": 29.5,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S2",
+                  "elapsed_s": 10,
+                  "value": 30,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S3",
+                  "elapsed_s": 20,
+                  "value": 30.2,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "trigger",
+                "reason": "2 consecutive samples satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S4",
+                  "elapsed_s": 30,
+                  "value": null,
+                  "unit": "°C",
+                  "quality": "missing",
+                  "revision": 1
+                },
+                "state": "missing",
+                "reason": "missing value; continuity reset; no interpolation"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S5",
+                  "elapsed_s": 40,
+                  "value": 31,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S6",
+                  "elapsed_s": 50,
+                  "value": 29.7,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              }
+            ],
+            "triggers": [
+              {
+                "sampleId": "S3",
+                "elapsedSeconds": 20,
+                "evidence": [
+                  "S2",
+                  "S3"
+                ]
+              }
+            ],
+            "missing": [
+              "S4"
+            ],
+            "gaps": [],
+            "blocking": [],
+            "conclusion": "triggered"
+          },
+          "createdAt": "2026-12-26T00:00:00Z"
+        },
+        "comparison": {
+          "rule": {
+            "guideRevision": "G1",
+            "section": "2.1",
+            "operator": "\u003e",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "rows": [
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S1",
+                "elapsed_s": 0,
+                "value": 29.5,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S2",
+                "elapsed_s": 10,
+                "value": 30,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S3",
+                "elapsed_s": 20,
+                "value": 30.2,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "run of 1 passing samples, need 2"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S4",
+                "elapsed_s": 30,
+                "value": null,
+                "unit": "°C",
+                "quality": "missing",
+                "revision": 1
+              },
+              "state": "missing",
+              "reason": "missing value; continuity reset; no interpolation"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S5",
+                "elapsed_s": 40,
+                "value": 31,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "run of 1 passing samples, need 2"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S6",
+                "elapsed_s": 50,
+                "value": 29.7,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            }
+          ],
+          "triggers": [],
+          "missing": [
+            "S4"
+          ],
+          "gaps": [],
+          "blocking": [],
+          "conclusion": "no-trigger"
+        },
+        "pending": {
+          "id": "pend-1",
+          "base": "4d4b3ded0108358bebb0a3658e90e6a740bceea418b8bec75999aa81c55251ea",
+          "candidate": {
+            "reading": {
+              "device": "probe-07",
+              "source": "simulated",
+              "sample_id": "S3",
+              "elapsed_s": 20,
+              "value": 29.9,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 2
+            },
+            "confirmation": {
+              "taskId": "T07",
+              "guideRevision": "G2",
+              "sampleId": "S3",
+              "confirmedUntil": "2026-12-26T00:05:00Z"
+            },
+            "note": "用户确认 S3=29.9 °C"
+          }
+        },
+        "rejections": 0
+      }
+    },
+    {
+      "name": "rejected",
+      "note": "用户拒绝后：rejections=1，current 仍为 rev1，无 pending；拒绝不产生新报告版本。",
+      "view": {
+        "ready": true,
+        "sources": [
+          {
+            "source": "G2/2.1",
+            "sha256": "83064f69ae204e90c9c8ac88f90915d22229e54433a1a7cf2091312a6697a78e",
+            "excerpt": "两个相邻采样点均达到或超过 30.0 °C，在第二个点触发告警。"
+          },
+          {
+            "source": "G1/2.1",
+            "sha256": "2d5af3d204fb720179b1d27b2756e35570eadbc5da41339868dac6fd28e080de",
+            "excerpt": "两个相邻采样点的温度都严格大于 30.0 °C，才在第二个点触发告警。"
+          }
+        ],
+        "task": "T07",
+        "digest": "4d4b3ded0108358bebb0a3658e90e6a740bceea418b8bec75999aa81c55251ea",
+        "current": {
+          "taskId": "T07",
+          "originalRef": "readings.csv@1",
+          "rule": {
+            "guideRevision": "G2",
+            "section": "2.1",
+            "operator": "\u003e=",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "revision": 1,
+          "readings": [
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S1",
+              "elapsed_s": 0,
+              "value": 29.5,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S2",
+              "elapsed_s": 10,
+              "value": 30,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S3",
+              "elapsed_s": 20,
+              "value": 30.2,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S4",
+              "elapsed_s": 30,
+              "value": null,
+              "unit": "°C",
+              "quality": "missing",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S5",
+              "elapsed_s": 40,
+              "value": 31,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S6",
+              "elapsed_s": 50,
+              "value": 29.7,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            }
+          ],
+          "changes": [],
+          "corrections": [],
+          "evaluation": {
+            "rule": {
+              "guideRevision": "G2",
+              "section": "2.1",
+              "operator": "\u003e=",
+              "threshold": 30,
+              "unit": "°C",
+              "consecutive": 2,
+              "maxIntervalSeconds": 10
+            },
+            "rows": [
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S1",
+                  "elapsed_s": 0,
+                  "value": 29.5,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S2",
+                  "elapsed_s": 10,
+                  "value": 30,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S3",
+                  "elapsed_s": 20,
+                  "value": 30.2,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "trigger",
+                "reason": "2 consecutive samples satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S4",
+                  "elapsed_s": 30,
+                  "value": null,
+                  "unit": "°C",
+                  "quality": "missing",
+                  "revision": 1
+                },
+                "state": "missing",
+                "reason": "missing value; continuity reset; no interpolation"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S5",
+                  "elapsed_s": 40,
+                  "value": 31,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S6",
+                  "elapsed_s": 50,
+                  "value": 29.7,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              }
+            ],
+            "triggers": [
+              {
+                "sampleId": "S3",
+                "elapsedSeconds": 20,
+                "evidence": [
+                  "S2",
+                  "S3"
+                ]
+              }
+            ],
+            "missing": [
+              "S4"
+            ],
+            "gaps": [],
+            "blocking": [],
+            "conclusion": "triggered"
+          },
+          "createdAt": "2026-12-26T00:00:00Z"
+        },
+        "comparison": {
+          "rule": {
+            "guideRevision": "G1",
+            "section": "2.1",
+            "operator": "\u003e",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "rows": [
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S1",
+                "elapsed_s": 0,
+                "value": 29.5,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S2",
+                "elapsed_s": 10,
+                "value": 30,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S3",
+                "elapsed_s": 20,
+                "value": 30.2,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "run of 1 passing samples, need 2"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S4",
+                "elapsed_s": 30,
+                "value": null,
+                "unit": "°C",
+                "quality": "missing",
+                "revision": 1
+              },
+              "state": "missing",
+              "reason": "missing value; continuity reset; no interpolation"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S5",
+                "elapsed_s": 40,
+                "value": 31,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "run of 1 passing samples, need 2"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S6",
+                "elapsed_s": 50,
+                "value": 29.7,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            }
+          ],
+          "triggers": [],
+          "missing": [
+            "S4"
+          ],
+          "gaps": [],
+          "blocking": [],
+          "conclusion": "no-trigger"
+        },
+        "rejections": 1
+      }
+    },
+    {
+      "name": "abnormal-unit-conflict-trigger-kept",
+      "note": "字段样例（模块层合成；固定工作台只接受 °C，暂不可达）：S5 单位 °F 为 blocking、S6 31.0 有效；S3 触发保留且证据只用 S2/S3，异常点不拼证据，S6 不跨异常点拼接；conclusion=triggered。",
+      "view": {
+        "ready": true,
+        "sources": [
+          {
+            "source": "G2/2.1",
+            "sha256": "83064f69ae204e90c9c8ac88f90915d22229e54433a1a7cf2091312a6697a78e",
+            "excerpt": "两个相邻采样点均达到或超过 30.0 °C，在第二个点触发告警。"
+          },
+          {
+            "source": "G1/2.1",
+            "sha256": "2d5af3d204fb720179b1d27b2756e35570eadbc5da41339868dac6fd28e080de",
+            "excerpt": "两个相邻采样点的温度都严格大于 30.0 °C，才在第二个点触发告警。"
+          }
+        ],
+        "task": "T07",
+        "digest": "cbed4c4f4932ab22548bc34b234e6178ba9c95e7d2dcc32cd6a06679743bafbc",
+        "current": {
+          "taskId": "T07",
+          "originalRef": "readings.csv@1",
+          "rule": {
+            "guideRevision": "G2",
+            "section": "2.1",
+            "operator": "\u003e=",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "revision": 1,
+          "readings": [
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S1",
+              "elapsed_s": 0,
+              "value": 29.5,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S2",
+              "elapsed_s": 10,
+              "value": 30,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S3",
+              "elapsed_s": 20,
+              "value": 30.2,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S4",
+              "elapsed_s": 30,
+              "value": null,
+              "unit": "°C",
+              "quality": "missing",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S5",
+              "elapsed_s": 40,
+              "value": 31,
+              "unit": "°F",
+              "quality": "valid",
+              "revision": 1
+            },
+            {
+              "device": "",
+              "source": "readings.csv",
+              "sample_id": "S6",
+              "elapsed_s": 50,
+              "value": 31,
+              "unit": "°C",
+              "quality": "valid",
+              "revision": 1
+            }
+          ],
+          "changes": [],
+          "corrections": [],
+          "evaluation": {
+            "rule": {
+              "guideRevision": "G2",
+              "section": "2.1",
+              "operator": "\u003e=",
+              "threshold": 30,
+              "unit": "°C",
+              "consecutive": 2,
+              "maxIntervalSeconds": 10
+            },
+            "rows": [
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S1",
+                  "elapsed_s": 0,
+                  "value": 29.5,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "value does not satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S2",
+                  "elapsed_s": 10,
+                  "value": 30,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S3",
+                  "elapsed_s": 20,
+                  "value": 30.2,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "trigger",
+                "reason": "2 consecutive samples satisfy \u003e= 30.0"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S4",
+                  "elapsed_s": 30,
+                  "value": null,
+                  "unit": "°C",
+                  "quality": "missing",
+                  "revision": 1
+                },
+                "state": "missing",
+                "reason": "missing value; continuity reset; no interpolation"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S5",
+                  "elapsed_s": 40,
+                  "value": 31,
+                  "unit": "°F",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "unit-conflict",
+                "reason": "unit \"°F\" != rule unit \"°C\"; no conversion, review required"
+              },
+              {
+                "reading": {
+                  "device": "",
+                  "source": "readings.csv",
+                  "sample_id": "S6",
+                  "elapsed_s": 50,
+                  "value": 31,
+                  "unit": "°C",
+                  "quality": "valid",
+                  "revision": 1
+                },
+                "state": "no-trigger",
+                "reason": "run of 1 passing samples, need 2"
+              }
+            ],
+            "triggers": [
+              {
+                "sampleId": "S3",
+                "elapsedSeconds": 20,
+                "evidence": [
+                  "S2",
+                  "S3"
+                ]
+              }
+            ],
+            "missing": [
+              "S4"
+            ],
+            "gaps": [],
+            "blocking": [
+              {
+                "sampleId": "S5",
+                "reason": "unit \"°F\" != rule unit \"°C\"; no conversion, review required"
+              }
+            ],
+            "conclusion": "triggered"
+          },
+          "createdAt": "2026-12-26T00:00:00Z"
+        },
+        "comparison": {
+          "rule": {
+            "guideRevision": "G1",
+            "section": "2.1",
+            "operator": "\u003e",
+            "threshold": 30,
+            "unit": "°C",
+            "consecutive": 2,
+            "maxIntervalSeconds": 10
+          },
+          "rows": [
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S1",
+                "elapsed_s": 0,
+                "value": 29.5,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S2",
+                "elapsed_s": 10,
+                "value": 30,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "value does not satisfy \u003e 30.0"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S3",
+                "elapsed_s": 20,
+                "value": 30.2,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "run of 1 passing samples, need 2"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S4",
+                "elapsed_s": 30,
+                "value": null,
+                "unit": "°C",
+                "quality": "missing",
+                "revision": 1
+              },
+              "state": "missing",
+              "reason": "missing value; continuity reset; no interpolation"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S5",
+                "elapsed_s": 40,
+                "value": 31,
+                "unit": "°F",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "unit-conflict",
+              "reason": "unit \"°F\" != rule unit \"°C\"; no conversion, review required"
+            },
+            {
+              "reading": {
+                "device": "",
+                "source": "readings.csv",
+                "sample_id": "S6",
+                "elapsed_s": 50,
+                "value": 31,
+                "unit": "°C",
+                "quality": "valid",
+                "revision": 1
+              },
+              "state": "no-trigger",
+              "reason": "run of 1 passing samples, need 2"
+            }
+          ],
+          "triggers": [],
+          "missing": [
+            "S4"
+          ],
+          "gaps": [],
+          "blocking": [
+            {
+              "sampleId": "S5",
+              "reason": "unit \"°F\" != rule unit \"°C\"; no conversion, review required"
+            }
+          ],
+          "conclusion": "needs-review"
+        },
+        "rejections": 0
+      }
+    },
+    {
+      "name": "preview-s2-s3",
+      "note": "S2/S3 预览草稿：5 分钟有效，绑定当前报告摘要与接收方身份；开始补测即取消，接受/拒绝后须重新预览；仅用户确认后创建限时共享。",
+      "preview": {
+        "id": "draft-1",
+        "recipient": "lab/reviewer",
+        "csv": "sample_id,elapsed_s,temp_c\nS2,10,30.0\nS3,20,30.2\n",
+        "sha256": "5b4913c7033bac4b0e5e1034bc406ab1230496160c7c7458f45ac6049d4abe60",
+        "until": "2026-12-26T00:05:00Z"
+      }
+    }
+  ],
+  "version": 1
+}
