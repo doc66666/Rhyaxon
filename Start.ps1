@@ -38,6 +38,9 @@ if ($Scene) {
     }
 }
 $binDir = Join-Path $homeDir 'Bin'
+if ($Scene -and $role -eq 'B' -and (Test-Path -LiteralPath (Join-Path $homeDir 'Team-B\state.json.network\identity.json'))) {
+    $homeDir = Join-Path $homeDir 'Team-B'
+}
 $space = Join-Path $homeDir 'Workspace'
 $exe = Join-Path $binDir 'rhyaxon.exe'
 $state = Join-Path $homeDir 'state.json'
@@ -52,7 +55,7 @@ if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or (Get-FileHash -LiteralPath
 
 Write-Host '潮生 · 内部联调包，内含灯塔接入凭据，请勿公开或转发给非参与者。'
 if ($Mode -eq 'Ask') {
-    Write-Host '1  仅连接网络，无需模型和密钥，无法执行模型任务'
+    Write-Host '1  打开工作台，可在本机设置中配置模型或沿用加密配置'
     Write-Host '2  DeepSeek'
     Write-Host '3  OpenAI'
     Write-Host '4  使用已配置的 RHYAX_BASE_URL、RHYAX_MODEL 和可选 RHYAX_API_KEY'
@@ -67,7 +70,7 @@ if ($Mode -eq 'Ask') {
 }
 
 $launch = @('-node','auto','-port',"$Port",'-state',$state,'-workspace',$space,
-            '-mesh-udp','0.0.0.0:0','-mesh-lighthouse',$light)
+            '-mesh-udp','0.0.0.0:0','-mesh-udp6','[::]:0','-mesh-lighthouse',$light)
 if ($Scene) { $launch += @('-guides', $guide) }
 $prior = @{}
 foreach ($k in 'OPENAI_API_KEY','DEEPSEEK_API_KEY','RHYAX_API_KEY','RHYAX_BASE_URL','RHYAX_MODEL','RHYAX_API','RHYAX_WORKER_MODEL','RHYAX_EFFORT') {
@@ -81,7 +84,7 @@ try {
         }
     }
     if ($Mode -eq 'Network') {
-        $launch += '-gateway'
+        Write-Host '可在本机设置 → 模型与 API 中配置模型。'
     } elseif ($Mode -eq 'Environment') {
         if (!$env:RHYAX_BASE_URL -or !$env:RHYAX_MODEL) { throw '请先设置 RHYAX_BASE_URL 和 RHYAX_MODEL。' }
     } else {
@@ -112,4 +115,3 @@ try {
     foreach ($k in $prior.Keys) { [Environment]::SetEnvironmentVariable($k,$prior[$k]) }
     $prior.Clear()
 }
-

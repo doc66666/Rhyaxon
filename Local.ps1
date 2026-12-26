@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidateRange(1,65535)][int]$Port=47831,
-    [ValidateSet('Ask','Check','Profile','Swarm','Plan','Project')][string]$Action='Ask',
+    [ValidateSet('Ask','Check','Profile','Probe','Swarm','Plan','Project')][string]$Action='Ask',
     [string]$Recipient
 )
 $ErrorActionPreference='Stop'
@@ -18,8 +18,25 @@ function Invoke-NightStation([string]$Operation,[hashtable]$Data=@{}) {
         $out=$wc.UploadString("$base/api/station","POST",$json)
         return ($out|ConvertFrom-Json)
     } catch {
-        throw "$Operation 未完成。请检查客户端是否已启动、登记身份并保存档案。工程任务还需沙箱、Git 和 Node.js。"
+        $response=$_.Exception.GetBaseException().Response
+        if(!$response){throw '未收到本机工作台的响应，请确认客户端仍在运行。'}
+        $message=''
+        try {
+            if([int]$response.StatusCode -eq 400 -and $response.ContentType -like 'text/plain*'){
+                $reader=[IO.StreamReader]::new($response.GetResponseStream(),[Text.Encoding]::UTF8)
+                try {$message=$reader.ReadLine()} finally {$reader.Dispose()}
+            }
+        } finally {$response.Dispose()}
+        if($message -and $message.Length -le 200 -and $message -match '^(工程沙箱不可用。|工程工具未就绪。|步骤或回执已变化，|没有有效授权$|对方离线或结果未知，|请先启用设备网络$|当前端不支持此操作$)'){
+            throw $message
+        }
+        throw '工作台未完成操作，请在「设备与共享」检查当前授权。旧版客户端请先更新。'
     } finally {$wc.Dispose()}
+}
+if($Action -eq 'Probe'){
+    if((Invoke-NightStation 'project.check') -ne $true){throw '未能确认自检结果。'}
+    Write-Host '档案含工程工具，沙箱启动成功。未授权，也未调用模型。'
+    return
 }
 $role=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Lab\role.txt') -Raw).Trim()
 $review=Invoke-NightStation 'profile.review'
@@ -68,6 +85,5 @@ if($targets.Count -ne 1) {throw '找不到唯一的自有设备。请先确认 A
 $argsForGrant=@{peer=$targets[0].node;devices=@()}
 if($Action -ne 'Project'){$argsForGrant.material=$profile.material}
 if($Action -eq 'Plan'){$argsForGrant.peerReads=$true}
-if($Action -eq 'Project' -and 'node' -notin $review.draft.tools){throw '工程需要可用的 Node.js，请准备工具并在工作台重新扫描、确认。'}
 [void](Invoke-NightStation "allow$Action" $argsForGrant)
 Write-Host "本机已给设备 $Recipient 一次 $Action 授权。重启或过期需重新授权。"

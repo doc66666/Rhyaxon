@@ -6,3 +6,4 @@
 *.pem
 *.json
 .env*
+!/Rhyaxon-Quick.zip
