@@ -17,7 +17,7 @@
 | 移除/撤回 | `Remove` 清理切片、索引与清单；移除当前版后检索返回 `ErrNotFound`，不偷偷回退到旧版或缓存 | 真实实现 |
 | `learning.search` Provider | `Provider.List` 仅对 owner 视图返回能力；`Invoke` 严格校验协议/能力/版本/来源/任务，解码 `SearchQuery`，越权返回空结果 + `ErrDenied`；零命中返回空结果（成功） | 真实实现 |
 | `Draft.Export` | 只导出指定修订的指定行/列（按请求顺序）；单列空值写为 `""` 以保证 CSV 回读保留缺测行；拒绝仅本地列与未知行列；UTF-8 无 BOM、LF、末行 LF；确定性字节与不透明 `exp-<摘要前 16 位>` 引用 | 真实实现，与 `approved.csv` 逐字节一致 |
-| 离线测试 | 90 个测试入口（含 P4 复测、自审边界、第三轮边界、属性测试、#9 记忆排序 13 项、实验 07 11 项、证据回归/相邻摘录/JSON/真实查询/lab07/Passage/状态续接/教学证据/手机样例等 14 项、P4 词表收窄回归 1 项）；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝、修订保留、记忆排序边界、词频对照、Tags 项目别名、两版证据与证据修复回归 | 真实实现（离线，无网络、无模型、无真机） |
+| 离线测试 | 91 个测试入口（含 P4 复测、自审边界、第三轮边界、属性测试、#9 记忆排序 13 项、实验 07 11 项、证据回归/相邻摘录/JSON/真实查询/lab07/Passage/状态续接/教学证据/手机样例/跨端语义等 15 项、P4 词表收窄回归 1 项）；`contracttest.Load` + `ReadCatalog`；含越权零调用、撤销、缺测、篡改、导出拒绝、修订保留、记忆排序边界、词频对照、Tags 项目别名、两版证据与证据修复回归 | 真实实现（离线，无网络、无模型、无真机） |
 
 ## 明确仍是模拟、后续或未实现
 
@@ -59,7 +59,8 @@
 | `state_test.go` | 实验 07 整份 `Experiment` JSON 往返、恢复后继续修订（宿主账本/重启续接） |
 | `lab07_test.go` | 教学入口/样例/Skill 内容与教学证据回归（含 S5/S6 原因、触发+异常、异常不拼证据） |
 | `mobile_samples_test.go` | L3 手机端字段样例校验（与真实 `Evaluate`/`Correct`/`Reject` 输出、摘要、preview 一致） |
-| `*_test.go` | 90 个离线测试（P4 复测、自审边界、第三轮边界、属性测试、记忆排序 13 项、实验 07 11 项、证据/真实查询/lab07/Passage/状态续接/教学证据/手机样例等 14 项、P4 词表收窄回归 1 项） |
+| `crossend_test.go`、`testdata/crossend_lab07.json` | P1 跨端验收（用例 A/B 离线语义：A 端 G2/G1、乙端只 G1 切片、更正/拒绝/过期/缺 G2/JSON 副本；期望证据供 P4 宿主 E2E 对照） |
+| `*_test.go` | 91 个离线测试（P4 复测、自审边界、第三轮边界、属性测试、记忆排序 13 项、实验 07 11 项、证据/真实查询/lab07/Passage/状态续接/教学证据/手机样例/跨端语义等 15 项、P4 词表收窄回归 1 项） |
 
 ## 接线点（交给角色 4）
 
@@ -158,7 +159,7 @@ _, _ = store.Index(ctx, owner, learning.IndexSpec{
 
 **已复跑**
 - `go test -count=3 -p 1 -tags=mesh -run 'TestDeviceMesh|TestDeviceReview|TestReadCatalog|TestCapabilityPortLocalLanes|TestCapabilityToolRoundTrip|TestP4JointHandoff' ./cmd/rhyax ./internal/bridge ./internal/rhyax ./internal/extensions/devices`：4 包全部通过（3 轮，12-25 基线；12-26 仅改 Skill/字段/测试，另行复跑 `TestDeviceReview`）。
-- `internal/learning` 90 项、`-count=3`、`-shuffle=on`、`go vet`、`gofmt`；语句覆盖 98.6%。
+- `internal/learning` 91 项、`-count=3`、`-shuffle=on`、`go vet`、`gofmt`；语句覆盖 98.6%。
 
 **不同讲义**
 - 模块层：`LabRule("G1")` 严格 `>` 与 `LabRule("G2")` `>=` 在同一原表上分别得到「G1 无触发 / G2 在 S3 触发（证据 S2+S3，S4 缺测，S5 单独不触发）」；`Basis` 对 G1 当前/缺失返回 `mismatch`/`missing-current-guide`；测试 `TestExperiment07LabG1StrictThreshold`、`TestExperiment07LabG2AndBasis`、`TestRealQuerySamples/old-version`。
@@ -178,6 +179,11 @@ _, _ = store.Index(ctx, owner, learning.IndexSpec{
 - 字段/状态文档：`docs/plan/learning-mobile.md`；样例：`testdata/mobile_lab07_samples.json`（7 个状态：未加载、基线、接受 29.9、待确认、拒绝、触发+异常、预览）；`TestMobileLab07Samples` 校验 `current`/`previous`/`comparison` 与引擎一致、摘要等于当前报告 SHA-256、S5/S6/异常证据/预览与规则一致。
 - 字段来源：`labView`（`ready/sources/task/digest/current/previous/comparison/pending/rejections`）、`Report`/`Evaluation`/`Reading`/`Correction` 与 `labDraft`；P4 接手机/Android 页面与传输，Android 独立应用与手机配对仍待 P4。
 
+**P1 跨端验收（用例 A/B，P4 #6 分工）**
+- 文档/对照：`docs/plan/learning-crossend.md`（P1 已验/待 P4/P2/P3 缺口/P4 接线清单）；期望证据：`testdata/crossend_lab07.json`；测试：`TestCrossEndLab07Acceptance`。
+- 已验 P1 语义：A 端 G2/G1 资料卡、G2 在 S3 触发（S2/S3）、S4 缺测、S5/S6 未触发、S2/S3 导出=approved.csv 且无泄漏；**B 端只 G1**（无原表）：G1 切片复核 `no-trigger`、G2/原表不可读、A 的 G2 引用不可解析、不可导出；A 接受 S3=29.9→rev2 无触发/旧版保留；拒绝/过期/错任务/错讲义/错样本/旧修订均不改报告；整份 `Experiment` JSON 副本可续接且不污染原副本；移除 G2 后 `missing-current-guide`/`mismatch`，B 的 G1 不作为 A 的回退。
+- **不能宣称跨端联测通过**：`character4@22a93f0` 的 `lab07.*`/`probe.*` 仍只接受本机请求，报告只在本地 `<state>.lab07.json`，无跨节点报告续接/按设备授权/版本确认/拒绝过期操作/乙端零文件接口；这些由 P4 宿主/配对/工作台与 P2 传输负责（P4 #6）。P1 不改 host/transport；等 P4 落地后用同一 fixture 做 A↔B E2E 并记录。
+
 ## 验证
 
 ```sh
@@ -193,10 +199,10 @@ go test -count=1 -coverprofile=cover.out ./internal/learning/...   # 语句覆�
 go test -count=3 -p 1 -tags=mesh -run 'TestDeviceMesh|TestDeviceReview|TestReadCatalog|TestCapabilityPortLocalLanes|TestCapabilityToolRoundTrip|TestP4JointHandoff' ./cmd/rhyax ./internal/bridge ./internal/rhyax ./internal/extensions/devices
 ```
 
-本次运行记录（2026-12-26，Windows x64，Go 1.25.0，离线、无密钥；含 #9 记忆排序与词表 v3、实验 07 五口径教学证据、L3 手机样例、证据补丁、真实查询与 Passage/状态续接）：
+本次运行记录（2026-12-26，Windows x64，Go 1.25.0，离线、无密钥；含 #9 记忆排序与词表 v3、实验 07 五口径教学证据、L3 手机样例、P1 跨端语义、证据补丁、真实查询与 Passage/状态续接）：
 
-- `go test -count=1 -v ./internal/learning/...`：**90 个测试全部通过**（含 `p1_review_test.go` 4 项、`selfreview_test.go` 13 项、`round3_test.go` 16 项、`property_test.go` 6 项、`memory_test.go` 12 项、`memory_relevance_test.go` 1 项、`experiment_test.go` 11 项、`evidence_regression_test.go` 3 项、`adjacent_test.go` 2 项、`experiment_json_test.go` 1 项、`realquery_test.go` 1 项、`lab07_test.go` 2 项、`passage_test.go` 2 项、`state_test.go` 1 项、`mobile_samples_test.go` 1 项）。
-- `go test -count=1 -run '^(TestRealQuerySamples|TestLab07Helpers|TestLab07TeachingEvidence|TestMobileLab07Samples|TestMemoryProjectTagsCarryBusinessAliases|TestSearchPassageCurrentAndCompare|TestSearchPassageThroughProvider|TestExperiment07StateRoundTrip)$' -v ./internal/learning`：通过（真实查询、lab07 教学证据与五口径、L3 手机样例、项目 Tags 业务别名、Passage 与状态往返）。
+- `go test -count=1 -v ./internal/learning/...`：**91 个测试全部通过**（含 `p1_review_test.go` 4 项、`selfreview_test.go` 13 项、`round3_test.go` 16 项、`property_test.go` 6 项、`memory_test.go` 12 项、`memory_relevance_test.go` 1 项、`experiment_test.go` 11 项、`evidence_regression_test.go` 3 项、`adjacent_test.go` 2 项、`experiment_json_test.go` 1 项、`realquery_test.go` 1 项、`lab07_test.go` 2 项、`passage_test.go` 2 项、`state_test.go` 1 项、`mobile_samples_test.go` 1 项、`crossend_test.go` 1 项）。
+- `go test -count=1 -run '^(TestRealQuerySamples|TestLab07Helpers|TestLab07TeachingEvidence|TestMobileLab07Samples|TestCrossEndLab07Acceptance|TestMemoryProjectTagsCarryBusinessAliases|TestSearchPassageCurrentAndCompare|TestSearchPassageThroughProvider|TestExperiment07StateRoundTrip)$' -v ./internal/learning`：通过（真实查询、lab07 教学证据与五口径、L3 手机样例、P1 跨端用例 A/B、项目 Tags 业务别名、Passage 与状态往返）。
 - `go test -count=1 -run '^TestExperiment07' ./internal/learning`：11 项通过（G2/G1 样例、接受 S3=29.9 两版证据、拒绝/过期、确认与更正校验 17 子用例、人工与二次修订、间隔/缺测/连续次数、单位冲突/Blocking、规则与输入校验、不可变与 JSON 序列化、0 值更正）。
 - `go test -count=1 -run '^TestMemory' ./internal/learning`：13 项通过（S1–S11 子用例、取消/超时/三段取消、排序、上限/重复/空 ID/最佳重复元数据、基础词表 v3 与副本、P4 词表收窄 4 条回归、项目 Tags 业务别名、Allowed 顺序无关、不修改 Allowed、Tags 承载别名、并发安全、12 问词频对照）。
 - `go vet ./internal/learning/...`：通过；`gofmt -l internal/learning`：无输出。
@@ -251,7 +257,7 @@ go test -count=3 -p 1 -tags=mesh -run 'TestDeviceMesh|TestDeviceReview|TestReadC
 - `MemoryRanker` 对 `Allowed` 中重复 `Revision` 取相关度最高的元数据（同分取更新时间较新，再同取先出现）；`Limit<=0` 返回空；`ctx` 取消/超时返回 `ctx.Err()` 且不返回部分结果。
 - 实验 07：`Experiment` 仅进程内、非并发安全（宿主按任务串行访问）；报告/修订/拒绝/依据由 P4 保存到账本、分配持久 ID 与摘要校验值；确认的内容绑定与失效、待发冻结、原授权作废、乙端零文件由 P4/P2/P3 负责；探头离线/最后有效采样时间/人工录入 UI 与真实设备由 P3 负责；真实查询样例已补（合成材料），跨重启修订身份仍归宿主（P4 证据补丁只覆盖单个 Store 生命周期）；未与 P4 宿主/P3 前端完成端到端联调。
 - 实验 07 的 `Rule` 由宿主按当前指南、章节引用与学生确认组装；`LabRule` 的 G1/G2 参数仅供样例与测试，不在业务代码中解析讲义自然语言。
-- 工作台/教学验收边界（2026-12-26 更新）：固定教学包仅当集合 `lab-07`、当前 `G2`、G1/G2/readings 字节摘要均匹配已评审版本时启用；G1 为当前、自定义讲义、单位/来源扩展均需 P4 先审核规则并开放宿主路径。单位冲突目前只在模块层可达（工作台固定包仅接受 `°C`）。P4 #6 五口径已落地到 P1 教学证据/Skill/测试；**页面与传输由 P4 接**（仓库 `22a93f0` 的 `station.ts` 仍为旧摘要；字段/样例见 `docs/plan/learning-mobile.md`）；跨端续接同一报告仍待 P4 联验（P1 已补 `Experiment` 状态往返/继续修订测试）。
+- 工作台/教学验收边界（2026-12-26 更新）：固定教学包仅当集合 `lab-07`、当前 `G2`、G1/G2/readings 字节摘要均匹配已评审版本时启用；G1 为当前、自定义讲义、单位/来源扩展均需 P4 先审核规则并开放宿主路径。单位冲突目前只在模块层可达（工作台固定包仅接受 `°C`）。P4 #6 五口径已落地到 P1 教学证据/Skill/测试；**页面与传输由 P4 接**（仓库 `22a93f0` 的 `station.ts` 仍为旧摘要；字段/样例见 `docs/plan/learning-mobile.md`）；**跨端报告续接/按设备授权/版本确认/拒绝过期操作/乙端零文件仍待 P4 宿主与 P2 传输**（P1 已补 `Experiment` 状态往返/继续更正测试与 `docs/plan/learning-crossend.md` 用例 A/B 离线语义；`lab07.*` 仍只接受本机请求，不能宣称跨端联测通过）。
 - CSV 以首列作为行 ID；首列为空时回退为 `row-N`；要求首列 ID 唯一。导出按 `Selection.Rows`/`Columns` 的请求顺序输出。
 - `Store` 进程内存储；跨重启持久化、多集合并发管理与许可证校验由角色 4 的宿主接。
-- 已实现 L1/L2、Provider/Draft、#9 本地 Rank、实验 07 读数校验/更正、真实查询检索样例、Passage 命中段落、整份实验状态续接、P4 #6 教学证据（Skill/测试）与 L3 手机端字段/样例；教学 Skill 由 P4 加入、P1 按五口径更新；**工作台/手机页面与传输由 P4 接**（Android 独立应用/手机配对待 P4），视频/实测与复赛材料在后续。
+- 已实现 L1/L2、Provider/Draft、#9 本地 Rank、实验 07 读数校验/更正、真实查询检索样例、Passage 命中段落、整份实验状态续接、P4 #6 教学证据（Skill/测试）、L3 手机端字段/样例与 P1 跨端离线验收（用例 A/B）；教学 Skill 由 P4 加入、P1 按五口径更新；**跨端宿主/配对/传输/工作台由 P4/P2 接**（Android 独立应用/手机配对待 P4），真实跨端 E2E、视频/实测与复赛材料在后续。

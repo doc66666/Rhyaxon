@@ -1,0 +1,69 @@
+# P1 · 实验 07 跨端验收（用例 A/B 的 P1 部分）
+
+[学习特调计划](learning.md) · [演示脚本](lab/README.md) · [外设与司南分工](peripherals.md) · [L3 手机字段](learning-mobile.md) · [P1 跨端期望样例](../../internal/learning/testdata/crossend_lab07.json)
+
+> **结论先行**：P1 负责的**跨端语义与证据**已离线验收（`TestCrossEndLab07Acceptance`，91 项测试之一）；**真实后端跨段联测尚未完成**——宿主/配对/传输/手机接续归 P4/P2，`character4` 当前 `lab07.*` 仍只在本机，跨节点报告续接接口尚未落地（见下“当前缺口”）。本文不把离线语义用例当作跨端端到端通过证据。
+
+## 1. 范围与现状
+
+- 依据：`docs/plan/lab/README.md` 用例 A（换设备找分歧：G2/G1、S2/S3 复核）与用例 B（补测纠正、拒绝、过期、缺现行依据）；`docs/plan/peripherals.md` 分工（P1 规则/更正/对照检索/受限导出；跨端续接由 P4 做宿主、工作台和配对联测）；#6 P4 口径（原设备保管同一份报告、按设备授权访问、基于版本确认、拒绝过期操作；P1 的 JSON 恢复后继续更正用例保留）。
+- **P1 已验证**：`internal/learning` 中 `TestCrossEndLab07Acceptance` + `testdata/crossend_lab07.json`；双端都在离线进程内构造，不经过网络/配对/文件传输。
+- **仓库现状（`character4@22a93f0`）**：
+  - `cmd/rhyax/network.go` 拒绝带 `Peer`/`Task` 的 `probe.*`、`lab07.*`，实验 07 操作只面向本机；
+  - 报告保存在本地 `<state>.lab07.json`；`lab_export.go` 只做 S2/S3 预览与限时文件共享；
+  - 没有跨节点报告读取/续接、按设备授权、版本确认、拒绝过期操作、乙端零文件的宿主接口；
+  - PR #28（P1 词表 v3/教学证据/L3 字段）仍在等 P4 复核合并；本文件随 P1 后续 PR 合入。
+- **因此**：P1 可以现在完成“语义/样例/验收对照”；真实“后端跨段联测”的 P1 验收需等 P4 落地宿主续接与配对后，用同一批 fixture 做 A↔B 联调并记录。
+
+## 2. 用例 A（换设备找分歧）——P1 证据对照
+
+| 演示脚本要求 | P1 已离线验证 | 仍需 P2/P4/P3 |
+|---|---|---|
+| 甲的工作站资料卡列出 G2 第 2.1 节与 G1 第 2.1 节，注明版本 | A 端 `Search(Current=G2, Compare=[G1], Text=触发条件)` 返回 `G2/2.1`、`G1/2.1` 两条带摘录/摘要的引用 | 手机→工作站发现/接单/资料卡 UI（P2/P4） |
+| G2 在 S3 首次触发（依据 S2=30.0、S3=30.2），G1 下 S2 不通过；S4 缺测，S5 单独超限不触发 | `NewLab07`/`Evaluate`：G2 `triggered`、触发 S3、证据 S2/S3、`missing=[S4]`、S5/S6 `no-trigger`；G1 同表 `no-trigger` | 运行时追问“取了哪几行”不新建任务、前台解释（P4） |
+| 只选 S2、S3 的编号/相对时刻/温度，预览后确认发给乙；无 `LOCAL_ONLY_`、其他读数或原件路径 | A 端 `Export` 选 S2/S3 与 `approved.csv` 逐字节一致，无 `LOCAL_ONLY_`/`private_note`/S1/S4/S5/S6 | 预览/确认/15 分钟共享/接收方身份/Pin、B 落盘与回执、重投只产生一份文件（P2/P4） |
+| 乙只用 G1 核对获批片段，确认回传；甲看到两组证据并解释“恰好 30.0 是否计入” | B 端独立 Store 只导入 G1、无原表：可查 `G1/2.1`（`no-trigger`）；查 G2 为 `ErrNotFound`；解析 A 的 G2 引用为 `ErrNotFound`；无原表不可导出；对获批 S2/S3 切片按 G1 评估 `no-trigger`（S2=30.0 不满足 `>`，S3 单点不连续） | 乙端接单/回传、两份证据在手机并排展示、跨设备任务记录与事件序号（P2/P4） |
+| 失败/断联/重投/无法核对摘要显示待核实，禁止重复写入 | P1 侧 `Experiment` JSON 可跨副本/重启往返（`state_test.go`、本用例）；幂等与断点由宿主 | 配对/回执/重投/断点校验（P2/P4）；`share.list`/计划请求授权（P4） |
+
+## 3. 用例 B（补测纠正、拒绝、过期、缺依据）——P1 证据对照
+
+| 演示脚本要求 | P1 已离线验证 | 仍需 P2/P4/P3 |
+|---|---|---|
+| 用 S3=29.9 确认更正；拒绝分支原报告有效 | A 端接受确认后 rev2：G2 无触发、S3 30.2→29.9、`changes`/`corrections` 各 1、旧 rev1 保留且 `supersededBy=2`、旧版仍触发；拒绝分支 `rejections=1`、rev1 不变、无新版本 | 确认句柄仅宿主内存、五分钟过期、重启丢弃、旧授权作废（P4） |
+| 过期/错误绑定确认被拒，旧报告不变 | 过期（等于/早于截止）、错任务/错讲义/错样本 → `ErrExpiredConfirmation`/`ErrConfirmationMismatch`；旧修订号 → `ErrStaleReading`；均不新增版本/不改报告 | 宿主对旧确认的失效与拒绝过期/旧操作（P4） |
+| 更新报告与草稿；旧报告保留；乙收到文件数为零 | P1：更正只产生新 `Report`，不自动生成导出/共享产物；A 侧无新导出即无新文件；B 端独立 Store 无原表/无 G2，默认拿不到新文件 | B 端零文件、待发冻结、旧授权作废、跨端同一报告续接（P4/P2） |
+| 断开探头再试：离线/最后更新时间、暂停补测、人工来源；移除 G2 后提示缺依据，不采用 G1/缓存 | 移除 G2 后 A 查 G2 → `ErrNotFound`；`Basis("")` → `missing-current-guide`；`Basis("G1")` → `mismatch`；不读 G1/缓存；B 自己的 G1 仍可用，但不能给 A 当回退或让 B 获得 G2 | 探头离线/最后有效时间/人工录入 UI、真实设备（P3）；G1 当前/自定义讲义规则审核（P4） |
+| 学生解释记录含来源、版本、样本、复核与学生解释 | 来源 `sources`（G2/2.1、G1/2.1）、规则版本/阈值/单位、样本 S2/S3、rev1→rev2、30.2→29.9、G2/G1 结论、确认/拒绝/过期结果均可从 `Report`/`Evaluation`/`Basis` 取得（见 `testdata/mobile_lab07_samples.json` 与 `crossend_lab07.json`） | 运行事件/操作次数/文件摘要/独立解释的采集与展示（P4/P2）；L4 录像与复测记录（P1 后续） |
+
+## 4. P1 已加测试与样例
+
+- `internal/learning/crossend_test.go` → `TestCrossEndLab07Acceptance`：
+  - A 端 G2/G1 资料卡、触发/缺测/未触发、S2/S3 导出与防泄漏；
+  - B 端只 G1：G1 可查/切片复核无触发，G2 与原表不可读，A 的 G2 引用不可解析，不可导出；
+  - A 接受 S3=29.9：rev2、旧版保留、变更前后值；拒绝分支；6 类过期/错绑定/旧修订拒绝且报告不变；
+  - 整份 `Experiment` JSON 跨副本/重启往返；副本可合法继续 rev3，**不污染原设备副本**；
+  - 移除 G2 后无现行依据/不回落 G1；B 的 G1 不成为 A 的回退。
+- `internal/learning/testdata/crossend_lab07.json`：用例 A/B 的期望证据（来源、结论、触发/缺失/未触发、切片值、更正前后、缺失/错配状态），供 P4 宿主 E2E 直接对照。
+- 既有用例：`TestExperiment07StateRoundTrip`（整份状态续接）、`TestMobileLab07Samples`（L3 字段样例）、`TestRealQuerySamples`（G2/G1 检索与旧版引用）、`TestMissingCurrentGuideReportsGap`（缺 G2 不回退）。
+
+运行：
+
+```sh
+go test -count=1 -run '^TestCrossEndLab07Acceptance$' -v ./internal/learning
+go test -count=1 -run '^Test(MobileLab07Samples|Experiment07StateRoundTrip|RealQuerySamples|MissingCurrentGuideReportsGap)$' -v ./internal/learning
+```
+
+## 5. 缺口与 P4 接线清单（跨端 E2E 前必须补）
+
+1. **报告跨端读取/续接宿主接口**：A 原设备保留同一任务/报告，B/手机按配对与设备授权读取或接续；需要明确请求/响应、授权范围、报告摘要/版本确认、旧操作/过期确认拒绝的错误语义。
+2. **权威副本与并发**：原设备是同一报告的权威提交方；B 只能读/回传证据或本地副本，不得直接写 A 的版本链；重投/乱序/旧摘要要被拒。
+3. **乙端零文件**：补测开始/接受/拒绝后不得产生或投递旧草稿文件；B 的文件数、旧授权作废、待发冻结需在宿主/传输侧断言（P1 只保证不自动导出）。
+4. **配对与非本机操作**：当前 `lab07.*` 仅本机；跨端需要受权通道/回执；`share.list`/计划请求/`requires.material` 不能替代报告续接。
+5. **客户端**：`web/src/station.ts` @`22a93f0` 仍为旧摘要；手机/Android 字段与交互按 `docs/plan/learning-mobile.md` 接（P4）；P1 不改页面/传输。
+6. **验收记录**：P4 落地后，用 `crossend_lab07.json` + `mobile_lab07_samples.json` 作为期望，跑 A↔B 回环/真机；记录环境、真机/模拟、模型配置、预期/实际、失败点、耗时；成功前不宣称跨端通过。
+
+## 6. 当前不能宣称
+
+- 不能宣称“后端跨段/跨端联测通过”：P4 宿主续接/配对未落地、P2 传输/回执与 P3 真机未联；P1 仅证明本地语义、证据字段与拒绝过期/错绑定的行为。
+- 不能宣称真实设备/跨物理机器/Android 真机或长时间运行；样例均为 `docs/plan/lab` 合成材料与固定时间。
+- 不能把 `crossend_lab07.json` 当作端到端运行产物；它只是 P1 侧期望证据与验收对照。
