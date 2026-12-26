@@ -64,7 +64,7 @@ func TestMemoryLexicalRelevance(t *testing.T) {
 		total, good int
 	}{
 		{"literal", 4, 4},
-		{"paraphrase", 6, 5},
+		{"paraphrase", 6, 2},
 		{"unrelated", 2, 2},
 	} {
 		if got := counts[want.group]; got.total != want.total || got.correct != want.good {

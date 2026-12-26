@@ -290,16 +290,13 @@ func TestMemoryRankLimitDuplicatesAndInvalidIDs(t *testing.T) {
 }
 
 func TestMemoryAliasVocabulary(t *testing.T) {
-	if l.MemoryAliasVersion != 2 {
-		t.Fatalf("alias version = %d, want 2", l.MemoryAliasVersion)
+	if l.MemoryAliasVersion != 3 {
+		t.Fatalf("alias version = %d, want 3", l.MemoryAliasVersion)
 	}
 	aliases := l.MemoryAliases()
 	want := map[string]string{
 		"报警": "告警", "警报": "告警",
-		"漏报": "缺测", "漏测": "缺测",
-		"更正": "修正", "修改": "修正",
 		"掉网": "断线", "断网": "断线", "掉线": "断线",
-		"火车": "高铁",
 	}
 	if len(aliases) != len(want) {
 		t.Fatalf("base vocabulary = %v, want exactly %v", aliases, want)
@@ -322,6 +319,41 @@ func TestMemoryAliasVocabulary(t *testing.T) {
 	got, err := ranker.Rank(t.Context(), c.MemoryQuery{Scope: "project/p", Text: "报警", Allowed: allowed, Limit: 5})
 	if err != nil || len(got) != 1 || got[0] != "rev-alarm" {
 		t.Fatalf("base alias ranking: got %v err %v", got, err)
+	}
+}
+
+// TestMemoryAliasGeneralWordingOnly locks P4 review 6509136875: business-context
+// pairs must not collide in the global table, while general wording still matches.
+func TestMemoryAliasGeneralWordingOnly(t *testing.T) {
+	ranker := l.NewMemoryRanker()
+	rank := func(text, title string) []string {
+		t.Helper()
+		got, err := ranker.Rank(t.Context(), c.MemoryQuery{
+			Scope: "lab", Text: text,
+			Allowed: []c.MemoryCandidate{{Revision: "only", Title: title}},
+			Limit:   1,
+		})
+		if err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+		return got
+	}
+	for _, tc := range []struct {
+		text, title string
+		hit         bool
+	}{
+		{"普速火车硬卧", "高铁座位", false},
+		{"漏报火警", "缺测记录", false},
+		{"修改壁纸", "修正读数", false},
+		{"掉线了", "断线重连", true},
+	} {
+		got := rank(tc.text, tc.title)
+		if tc.hit && (len(got) != 1 || got[0] != "only") {
+			t.Errorf("%q vs %q: got %v, want only", tc.text, tc.title, got)
+		}
+		if !tc.hit && len(got) != 0 {
+			t.Errorf("%q vs %q: got %v, want no match", tc.text, tc.title, got)
+		}
 	}
 }
 

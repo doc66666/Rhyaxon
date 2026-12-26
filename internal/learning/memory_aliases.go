@@ -9,27 +9,22 @@ import (
 // memory ranker. Bump it together with the samples whenever entries change.
 // P1 owns this versioned base table and its comparison samples
 // (testdata/memory_samples.json and testdata/memory_relevance.json). It contains
-// general Chinese learning/device wording normalisation only; per-question
-// phrases and project-specific aliases (confirmed by P4 with the user per
-// project/material version and added to MemoryCandidate.Tags by the host) must
-// not be baked into this table. Aliases affect relevance only; they never grant
-// or change authorization.
-const MemoryAliasVersion = 2
+// general Chinese wording normalisation only; per-question phrases, business
+// context mappings (e.g. 火车/高铁, 漏报/缺测, 更正/修正) and project-specific
+// aliases (confirmed by P4 with the user per project/material version and added
+// to MemoryCandidate.Tags by the host) must not be baked into this table.
+// Aliases affect relevance only; they never grant or change authorization.
+const MemoryAliasVersion = 3
 
-// memoryAliasTable is the version-2 base vocabulary: warning wording plus
-// general learning/device synonyms. Entries normalise colloquial or alternate
-// terminology to canonical wording without encoding test questions.
+// memoryAliasTable is the version-3 base vocabulary: warning wording plus
+// general connectivity synonyms. Entries normalise colloquial or alternate
+// terminology to canonical wording without encoding project context.
 var memoryAliasTable = map[string]string{
 	"报警": "告警",
 	"警报": "告警",
-	"漏报": "缺测",
-	"漏测": "缺测",
-	"更正": "修正",
-	"修改": "修正",
+	"掉线": "断线",
 	"掉网": "断线",
 	"断网": "断线",
-	"掉线": "断线",
-	"火车": "高铁",
 }
 
 // MemoryAliases returns a copy of the base vocabulary so callers cannot mutate
