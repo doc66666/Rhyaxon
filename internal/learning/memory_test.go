@@ -357,6 +357,40 @@ func TestMemoryAliasGeneralWordingOnly(t *testing.T) {
 	}
 }
 
+// TestMemoryProjectTagsCarryBusinessAliases shows the P4-approved channel for
+// business-context wording: absent from the global table, supplied as project
+// Tags on the candidate. Without Tags the same pair still does not match.
+func TestMemoryProjectTagsCarryBusinessAliases(t *testing.T) {
+	ranker := l.NewMemoryRanker()
+	for _, tc := range []struct {
+		text, title string
+		tags        []string
+	}{
+		{"普速火车硬卧", "高铁座位", []string{"火车", "硬卧", "普速"}},
+		{"漏报火警", "缺测记录", []string{"漏报", "火警"}},
+		{"修改壁纸", "修正读数", []string{"修改", "壁纸"}},
+	} {
+		rank := func(tags []string) []string {
+			t.Helper()
+			got, err := ranker.Rank(t.Context(), c.MemoryQuery{
+				Scope: "lab", Text: tc.text,
+				Allowed: []c.MemoryCandidate{{Revision: "only", Title: tc.title, Tags: tags}},
+				Limit:   1,
+			})
+			if err != nil {
+				t.Fatalf("%q: %v", tc.text, err)
+			}
+			return got
+		}
+		if got := rank(nil); len(got) != 0 {
+			t.Errorf("%q without project Tags: got %v, want no match", tc.text, got)
+		}
+		if got := rank(tc.tags); len(got) != 1 || got[0] != "only" {
+			t.Errorf("%q with project Tags: got %v, want only", tc.text, got)
+		}
+	}
+}
+
 // Project-specific aliases come from the host as redacted Tags; no base-table
 // entry is required for them.
 func TestMemoryRankTagsForProjectAliases(t *testing.T) {
