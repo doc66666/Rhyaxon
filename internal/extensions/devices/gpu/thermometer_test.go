@@ -3,6 +3,7 @@ package gpu
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -111,5 +112,38 @@ func TestRejectUnboundDevice(t *testing.T) {
 	}
 	if _, err := New("nvidia-smi", "GPU-00000000-0000-0000-0000-000000000001"); !errors.Is(err, contracts.ErrInvalid) {
 		t.Fatal(err)
+	}
+}
+func TestVendorExitCodes(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		want error
+	}{
+		{3, contracts.ErrUnsupported},
+		{4, contracts.ErrDenied},
+		{6, contracts.ErrOffline},
+		{8, contracts.ErrOffline},
+		{9, contracts.ErrOffline},
+		{12, contracts.ErrOffline},
+		{13, contracts.ErrUnsupported},
+		{15, contracts.ErrOffline},
+		{2, ErrDriver},
+		{10, ErrDriver},
+		{255, ErrDriver},
+	} {
+		if err := vendorError(tc.code); !errors.Is(err, tc.want) {
+			t.Errorf("exit %d: got %v, want %v", tc.code, err, tc.want)
+		}
+	}
+}
+
+func TestMissingExecutableReturnsNoObservation(t *testing.T) {
+	probe, err := New(filepath.Join(t.TempDir(), "nvidia-smi.exe"), "GPU-00000000-0000-0000-0000-000000000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := probe.Read(t.Context())
+	if !errors.Is(err, contracts.ErrOffline) || (got != Observation{}) {
+		t.Fatalf("missing executable: got %+v, %v", got, err)
 	}
 }
