@@ -95,6 +95,11 @@ func deskTimerScenario(t *testing.T, model rhyax.Model) {
 		t.Fatalf("no timer confirmation %s", deskJSON(page))
 	}
 	deskSend(t, viewer, peer, rhyax.DeviceInput{Text: "可以", TimerCard: card})
+	var schedule []map[string]any
+	deskDo(t, viewer, request{Op: "desk.schedule", Peer: peer}, &schedule)
+	if len(schedule) != 1 || len(schedule[0]) != 4 || schedule[0]["title"] == nil || schedule[0]["next"] == nil {
+		t.Fatal("invalid shared schedule", schedule)
+	}
 	drainDesk(t, source)
 	viewer.link.Close()
 	start := time.Now()

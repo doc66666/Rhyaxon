@@ -4,26 +4,43 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>连接我的设备 · 潮生</title>
+  <link rel="icon" href="/beacons.svg">
   <link rel="stylesheet" href="/station.css">
   <script src="/enroll.js" defer></script>
 </head>
 <body class="enrollment">
   <main>
-    <header><img src="/beacons.svg" alt="" width="48"> Rhyaxon · 潮生</header>
-    <h1>连接我的设备</h1>
-    <p>每台设备都拥有独立身份。加入子网后，你可以查看检测结果，补充这台设备适合承担的工作。</p>
+    <div class="enrollIntro">
+      <header>rhyaxon · 潮生</header>
+      <h1>连接我的设备</h1>
+      <p>每台设备都有独立身份。加入子网后，你可以查看检测到的资源，说明这台设备擅长的工作。</p>
+      <svg class="tidalMesh" viewBox="0 0 444 214" aria-hidden="true" fill="none" stroke="currentColor" stroke-width=".85">
+        <defs>
+          <path id="meshLine" d="M0 91C86 91 100 26 166 66S246 185 312 123S393 52 444 52"/>
+          <g id="meshBand">
+            <use href="#meshLine"/><use href="#meshLine" transform="translate(0 4) skewY(-.36)"/>
+            <use href="#meshLine" transform="translate(0 8) skewY(-.72)"/><use href="#meshLine" transform="translate(0 12) skewY(-1.08)"/>
+          </g>
+        </defs>
+        <use href="#meshBand"/><use href="#meshBand" transform="translate(0 16) skewY(-1.44)"/>
+        <use href="#meshBand" transform="translate(0 32) skewY(-2.88)"/><use href="#meshBand" transform="translate(0 48) skewY(-4.32)"/>
+        <use href="#meshBand" transform="translate(0 64) skewY(-5.76)"/><use href="#meshBand" transform="translate(0 80) skewY(-7.2)"/>
+        <path d="M102 36v27m169 75v60m102-171v42" stroke-dasharray="2 4"/>
+        <path d="M102 21v14m-7-7h14m155 170h14m-7-7v14m95-185h14m-7-7v14" stroke-width="1.3"/>
+      </svg>
+    </div>
     <section id="choices">
       <button id="create" type="button">首台设备 · 创建我的子网</button>
       <h2>已有其他设备</h2>
-      <label for="invitation">在自己的已入网设备上打开「配对设备」，选择「添加我的设备」，在下方粘贴邀请。</label>
-      <textarea id="invitation" spellcheck="false" placeholder="粘贴 5 分钟内有效的设备邀请"></textarea>
+      <label for="invitation">在自己的已入网设备上打开「配对设备」，选择「添加我的设备」，粘贴邀请或选择二维码图片。</label>
+      <input type="password" autocomplete="off" id="invitation" spellcheck="false" placeholder="粘贴 5 分钟内有效的设备邀请">
       <button id="join" type="button">加入已有子网</button>
     </section>
     <section id="reply" hidden>
       <h2>还差一步</h2>
       <p>将下面的回执复制到邀请设备，选择「完成配对」。两端确认后即可按需授权。</p>
-      <textarea readonly aria-label="配对回执" id="receipt"></textarea>
-      <button id="copy">复制回执</button>
+      <input type="password" readonly autocomplete="off" aria-label="配对回执" id="receipt">
+
       <button id="enter">查看本机档案</button>
     </section>
     <p id="status" role="status"></p>

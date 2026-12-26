@@ -120,6 +120,11 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 			return nil, c.ErrDenied
 		}
 		report, err := s.coopControlLocked(j, m)
+		if err == nil && report.State == "running" && !j.Spec.Project && !j.Paused && j.Child != "" {
+			// Project onto the outgoing copy before computing the delta. Do
+			// not persist a second source of truth in the worker's own job.
+			report.Progress = s.branchProgress(j)
+		}
 		if err == nil && m.Known != "" && m.Known == coopSum(report) {
 			return coopReport{State: "unchanged"}, nil
 		}
@@ -127,6 +132,30 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 	}
 	return nil, c.ErrUnsupported
 }
+
+func (s *station) branchProgress(j *coopJob) *coopProgress {
+	v := s.plans.get(j.Child)
+	if v == nil {
+		return nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	p := &v.view
+	if p.Parent != j.Spec.ID || p.Swarm != (j.Spec.Mode == "simple") || p.Phase != "running" || p.Paused || len(p.Steps) == 0 {
+		return nil
+	}
+	counts := &coopProgress{Steps: len(p.Steps)}
+	for _, step := range p.Steps {
+		switch p.State[step.ID] {
+		case "running":
+			counts.Active++
+		case "completed":
+			counts.Done++
+		}
+	}
+	return counts
+}
+
 func validSpec(t coopSpec) bool {
 	now := time.Now()
 	if t.Round < 1 || t.Until <= now.UnixMilli() || t.Until > now.Add(25*time.Hour).UnixMilli() || t.Goal == "" || !cleanCoop(t.Goal, 8000) || len(t.Parties) < 1 || len(t.Parties) > 13 {
@@ -419,6 +448,11 @@ func (s *station) coopSend(ctx context.Context, j *coopJob, i int, m coopWire) (
 			return coopReport{}, c.ErrConflict
 		}
 		return j.Reports[i], nil
+	}
+	if p := r.Progress; p != nil && (r.State != "running" || j.Spec.Project || p.Steps < 1 || p.Steps > planStepLimit ||
+		p.Active < 0 || p.Active > p.Steps || p.Done < 0 || p.Done > p.Steps-p.Active) {
+		// Cosmetic metadata must never change dispatch or block delivery.
+		r.Progress = nil
 	}
 	if err == nil && (!slices.Contains([]string{"invited", "accepted", "preparing", "ready", "bound", "running", "done", "failed", "left"}, r.State) || r.Version < 0 || r.Version > len(j.Notes) ||
 		r.State == "done" && (r.Text == "" || len(r.Graph) == 0) || !cleanCoop(r.Text, 32<<10) || len(r.Reason) > 256 || len(r.Graph) > 0 && !validCoopGraph(r.Graph)) {

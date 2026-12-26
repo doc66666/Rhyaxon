@@ -16,7 +16,10 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	clientassets "github.com/doc66666/Rhyaxon"
 
 	emb "github.com/doc66666/Rhyaxon/internal/embedding"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
@@ -28,27 +31,45 @@ func main() {
 		serveProbe(os.Stdin, os.Stdout, os.Args[2])
 		return
 	}
-	if err := run(); err != nil {
+	if err := runClient(os.Args[1:]); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func runClient(args []string) error {
+	if len(args) > 0 && (args[0] == "status" || args[0] == "tasks" || args[0] == "logs") {
+		return readConsole(args, os.Stdout)
+	}
+	return run()
 }
 
 func run() error {
 	embedding := flag.String("embedding", "", "local NVIDIA encoder: devices, setup or check (no chat or network service)")
 	port := flag.Int("port", 47831, "loopback port")
-	db := flag.String("state", ".local/state.json", "single-node state path")
-	dir := flag.String("workspace", ".", "local tool root")
+	defaultState, defaultWorkspace, defaultNode := ".local/state.json", ".", ""
+	if clientassets.Bundled {
+		defaultState, defaultWorkspace, defaultNode = "", "", "auto"
+	}
+	db := flag.String("state", defaultState, "state file (packaged default: user config directory)")
+	dir := flag.String("workspace", defaultWorkspace, "tool root (packaged default: ~/Rhyaxon/Workspace)")
 	llama := flag.String("llama", "", "llama-server executable")
 	gguf := flag.String("gguf", "", "local GGUF file")
-	node := flag.String("node", "", "auto for subnet setup, or an existing alias such as lab/pc")
+	node := flag.String("node", defaultNode, "auto for subnet setup, or an existing alias such as lab/pc")
 	guides := flag.String("guides", "", "optional local guide manifest (JSON, owner read only)")
 	extensions := flag.String("extensions", "", "trusted Skill, MCP server and hardware probe manifest (may start approved programs)")
 	listen := flag.String("mesh-listen", "127.0.0.1:0", "paired mesh TCP endpoint (loopback by default)")
 	discovery := flag.String("mesh-discovery", "", "optional IPv4 multicast group:port for paired address changes")
 	resumeCommitted := flag.Bool("resume-committed", false, "continue interrupted work after restart when all outstanding receipts are confirmed (may call the model)")
 	discoveryInterface := flag.String("mesh-interface", "", "multicast interface name or local IPv4 address")
+	flag.Usage = func() {
+		fmt.Fprintln(flag.CommandLine.Output(), "潮生  rhyaxon [启动选项]\n本机查询  rhyaxon status | tasks | logs  [-port 47831] [-json]")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	if flag.NArg() != 0 {
+		return errors.New("未知命令，请使用 -help 查看启动选项与本机查询命令")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if *embedding != "" {
 		switch *embedding {
@@ -81,6 +102,12 @@ func run() error {
 		return err
 	}
 	defer l.Close()
+	addr = l.Addr().String()
+	if clientassets.Bundled {
+		if err = clientPaths(flag.CommandLine, db, dir); err != nil {
+			return err
+		}
+	}
 	base, name, key := os.Getenv("RHYAX_BASE_URL"), os.Getenv("RHYAX_MODEL"), os.Getenv("RHYAX_API_KEY")
 	if ds := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")); base == "" && ds != "" {
 		base = "https://api.deepseek.com"
@@ -161,6 +188,12 @@ func run() error {
 			previous := unmount
 			unmount = func() { stop(); previous() }
 		}
+		if err := station.openExtensions(ctx, *db+".extensions"); err != nil {
+			unmount()
+			return nil, nil, nil, fmt.Errorf("加载本机扩展失败: %w", err)
+		}
+		previous := unmount
+		unmount = func() { station.closeExtensions(); previous() }
 		var reply any
 		if id != "" {
 			if err := station.connect(boot.dir, *listen); err != nil {
@@ -260,11 +293,13 @@ func handler(e *rhyax.Engine, addr string) http.Handler {
 func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 	mux := http.NewServeMux()
 	s.mount(mux)
+	mux.HandleFunc("GET /api/console/{view}", s.consoleView)
 	mountFiles(mux, e)
 	for route, file := range map[string]string{
+		"/jetbrains-mono.woff2": "assets/jetbrains-mono.woff2", "/jetbrains-mono-OFL.txt": "assets/jetbrains-mono-OFL.txt",
 		"/{$}": "web/index.html", "/app.js": "web/dist/app.js", "/shell.css": "web/shell.css", "/station.css": "web/station.css", "/style.css": "web/style.css", "/beacons.svg": "assets/beacons.svg",
 	} {
-		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, file) })
+		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, clientassets.Files, file) })
 	}
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		b := e.Console()

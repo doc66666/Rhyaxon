@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,12 @@ import (
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	ct "github.com/doc66666/Rhyaxon/internal/contracts/contracttest"
 )
+
+type catalogProbe struct{ *ct.ReadProvider }
+
+func (p catalogProbe) Reconnect(context.Context) error { return nil }
+func (p catalogProbe) Disconnect()                     {}
+func (p catalogProbe) Revoke()                         { p.Revoked.Store(true) }
 
 func TestLocalCatalogHandoff(t *testing.T) {
 	l := ct.Load(t)
@@ -78,6 +85,15 @@ func TestLocalCatalogHandoff(t *testing.T) {
 	}
 	verify()
 	sample := read("device.read", c.DeviceQuery{Device: l.Reading.Device})
+	// Catalog membership alone does not authorize peripheral reads.
+	send(sample, 400)
+	revoke()
+	registered, err := s.mountDevice(l.Reading.Device, 1, catalogProbe{dev}, c.Peripheral{
+		Sample: "lab07." + l.Reading.SampleID, Source: l.Reading.Source, Unit: l.Reading.Unit, Online: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !bytes.Contains(send(sample, 200), raw) {
 		t.Fatal("missing reading")
 	}
@@ -85,7 +101,9 @@ func TestLocalCatalogHandoff(t *testing.T) {
 	send(`{"op":"read","payload":{"from":"A/workstation"}}`, 400)
 	send(`{"op":"read","payload":{"path":"unapproved"}}`, 400)
 	send(`{"op":"read","payload":{"provider":"receiver","capability":"artifact.import","version":1}}`, 400)
-	revoke()
+	if err := s.peripherals.remove(registered.Ref); err != nil {
+		t.Fatal(err)
+	}
 	list(1)
 	send(sample, 400)
 	if dev.Calls.Load() != 1 {

@@ -41,7 +41,9 @@ func (v *voyage) assignedProfile(p candidate) candidate {
 		r.ProfileVersion, r.DisplayName, r.Role, r.Description = old.Version, old.Name, old.Role, old.Description
 		r.OS, r.Arch, r.CPU = old.OS, old.Arch, old.CPU
 		current := r.Tags
-		r.Tags = slices.DeleteFunc(slices.Clone(old.Tags), func(tag string) bool { return strings.HasPrefix(tag, "mcp.") && !slices.Contains(current, tag) })
+		r.Tags = slices.DeleteFunc(slices.Clone(old.Tags), func(tag string) bool {
+			return (strings.HasPrefix(tag, "mcp.") || strings.HasPrefix(tag, "skill.")) && !slices.Contains(current, tag)
+		})
 		r.Tools = intersection(old.Tools, r.Tools)
 		r.CapabilityIDs = bridge.CapabilityIDs(*r)
 	}

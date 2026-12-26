@@ -6,6 +6,8 @@
 
 ## 本轮交付
 
+[多端客户端构建与联测](client-platforms.md)涵盖 Windows 与 Linux 构建、服务器终端查询、手机视图和平台验证范围。
+
 | 入口 | 已验证的范围 |
 | --- | --- |
 | [多端交互原型](prototypes/) | 桌面、Android 管理台、Linux Server 共用一份示例任务。可离线体验，不连接运行中的设备。 |

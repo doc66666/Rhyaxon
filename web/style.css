@@ -1,3 +1,10 @@
+/* Fontsource JetBrains Mono Latin v5.3.1. Served locally with its OFL license. */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/jetbrains-mono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
 :root {
   color-scheme: dark;
   --ink: #050505;
@@ -11,15 +18,10 @@
   --bright: #f3f3f3;
   --pad: clamp(16px, 3vw, 40px);
   --column: min(828px, calc(100% - 2 * var(--pad)));
-  font:
-    16px/1.7 "Inter",
-    "Segoe UI Variable Text",
-    "Segoe UI",
-    "PingFang SC",
-    "Microsoft YaHei UI",
-    "Microsoft YaHei",
-    "Noto Sans SC",
-    sans-serif;
+  --sans: "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
+    "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", Consolas, var(--sans);
+  font: 16px/1.7 var(--sans);
   background: var(--ink);
   color: var(--bright);
   scrollbar-color: #383838 transparent;
@@ -156,27 +158,6 @@ body > header {
   min-height: 80px;
   gap: 9px;
 }
-.brand {
-  padding: 4px 0;
-  font-size: 21px;
-  font-weight: 610;
-  letter-spacing: -0.8px;
-  color: var(--bright);
-  gap: 12px;
-}
-.brand:enabled:hover {
-  background: transparent;
-}
-.brand .wordmark {
-  color: #bcbcbc;
-  font-size: 13px;
-  font-weight: 400;
-  letter-spacing: 0.16em;
-  margin-left: 2px;
-  padding-left: 16px;
-  border-left: 1px solid var(--edge);
-  line-height: 1.05;
-}
 #back {
   font-size: 13px;
   gap: 6px;
@@ -193,30 +174,6 @@ body > header {
 #back svg {
   width: 16px;
   height: 16px;
-}
-.mark {
-  width: 44px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  display: block;
-  color: var(--signal);
-  flex: none;
-  overflow: visible;
-}
-.mark :is(.west, .east) path:last-child {
-  opacity: 0.85;
-  color: #f1f1f1;
-}
-.mark circle {
-  color: white;
-}
-.brand .mark .beacons {
-  stroke-width: 16;
-}
-.brand .mark .tides {
-  stroke-width: 16;
 }
 #activity {
   gap: 10px;
@@ -435,10 +392,8 @@ footer {
 }
 .sender .mark {
   width: 29px;
-}
-.sender .beacons,
-.sender .tides {
-  stroke-width: 20;
+  height: auto;
+  color: var(--signal);
 }
 .sender time {
   font-size: 12px;
@@ -484,10 +439,7 @@ footer {
 }
 code,
 pre {
-  font:
-    14px/1.7 "Cascadia Mono",
-    Consolas,
-    monospace;
+  font: 14px/1.7 var(--mono);
 }
 :not(pre) > code {
   background: #202020;
@@ -996,7 +948,7 @@ input::placeholder {
   border-color: #798ba5;
 }
 .blueprint li small {
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
   margin-bottom: 3px;
 }
 .verification li {
@@ -1312,18 +1264,6 @@ summary {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .brand .tides path {
-    animation: roll 6.8s ease-in-out infinite;
-  }
-  .brand .tides path:nth-child(2) {
-    animation-delay: -2.25s;
-  }
-  .brand .tides path:nth-child(3) {
-    animation-delay: -4.5s;
-  }
-  .working .brand .mark .tides path {
-    animation-duration: 3.4s;
-  }
   .task[data-state="running"] .taskState .pulse {
     animation: breath 2.3s ease-in-out infinite;
   }
@@ -1358,15 +1298,6 @@ summary {
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-@keyframes roll {
-  0%,
-  100% {
-    transform: translate(-5px, -5px);
-  }
-  50% {
-    transform: translate(6px, 7px);
   }
 }
 @keyframes breath {
@@ -1408,16 +1339,6 @@ summary {
     padding: 0 13px 0 18px;
     gap: 9px;
     min-height: 59px;
-  }
-  .brand {
-    font-size: 18px;
-    gap: 9px;
-  }
-  .brand .wordmark {
-    display: none;
-  }
-  .brand .mark {
-    width: 38px;
   }
   header [data-act="settings"]:before {
     left: -5px;
@@ -1611,17 +1532,6 @@ summary {
   }
 }
 @media (max-width: 380px) {
-  body > header {
-    gap: 3px;
-    padding-inline: 8px;
-  }
-  #back {
-    font-size: 0;
-    gap: 0;
-  }
-  #back svg {
-    display: block;
-  }
   .suggestions {
     gap: 4px;
   }

@@ -34,6 +34,8 @@ type Config struct {
 	Command  *Command
 	Endpoint string
 	Tools    []Permission
+	// UI-installed tools must still match the definition the owner reviewed, even after restart.
+	Expected map[string]string `json:"-"`
 }
 type Permission struct {
 	Capability               string
@@ -50,21 +52,8 @@ var (
 )
 
 func validate(c Config) error {
-	if !idPattern.MatchString(c.ID) || strings.Contains(c.ID, "__") || len(c.Tools) == 0 || (c.Command == nil) == (c.Endpoint == "") {
+	if !validSource(c) || len(c.Tools) == 0 {
 		return ErrConfig
-	}
-	if v := c.Command; v != nil {
-		if !filepath.IsAbs(v.Path) || !filepath.IsAbs(v.Dir) {
-			return ErrConfig
-		}
-	} else {
-		u, err := url.Parse(c.Endpoint)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
-			return ErrConfig
-		}
-		if u.Scheme != "https" && !(u.Scheme == "http" && (net.ParseIP(u.Hostname()).IsLoopback() || u.Hostname() == "localhost")) {
-			return ErrConfig
-		}
 	}
 	names := map[string]bool{}
 	for _, p := range c.Tools {
@@ -74,6 +63,20 @@ func validate(c Config) error {
 		names[p.Name] = true
 	}
 	return nil
+}
+
+func validSource(c Config) bool {
+	if !idPattern.MatchString(c.ID) || strings.Contains(c.ID, "__") || (c.Command == nil) == (c.Endpoint == "") {
+		return false
+	}
+	if v := c.Command; v != nil {
+		return filepath.IsAbs(v.Path) && filepath.IsAbs(v.Dir)
+	}
+	u, err := url.Parse(c.Endpoint)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "http" && (net.ParseIP(u.Hostname()).IsLoopback() || u.Hostname() == "localhost")
 }
 
 func transport(c Config) sdk.Transport {
@@ -121,6 +124,16 @@ type Status struct {
 // Open performs initial discovery before publishing a server. Offline servers
 // remain visible to the owner and reconnect without stopping other services.
 func Open(ctx context.Context, configs []Config) (*Hub, error) {
+	return openHub(ctx, configs, false)
+}
+
+// Restore previously reviewed definitions without blocking node startup on
+// offline services. The regular monitor publishes them only after discovery.
+func Restore(ctx context.Context, cfg Config) (*Hub, error) {
+	return openHub(ctx, []Config{cfg}, true)
+}
+
+func openHub(ctx context.Context, configs []Config, background bool) (*Hub, error) {
 	if len(configs) == 0 {
 		return nil, nil
 	}
@@ -146,7 +159,11 @@ func Open(ctx context.Context, configs []Config) (*Hub, error) {
 	for _, c := range configs {
 		s := &server{root: root, cfg: c, wake: make(chan struct{}, 1), approved: map[string][32]byte{}}
 		h.servers = append(h.servers, s)
-		start.Go(func() { s.refresh(root, false) })
+		if background {
+			s.changed()
+		} else {
+			start.Go(func() { s.refresh(root, false) })
+		}
 	}
 	start.Wait()
 	if ctx.Err() != nil {
@@ -161,8 +178,21 @@ func Open(ctx context.Context, configs []Config) (*Hub, error) {
 	}
 	return h, nil
 }
+
+// Group combines existing service snapshots for a single authorization check.
+// It doesn't own any sessions. Only the original hubs may be closed.
+func Group(hubs ...*Hub) *Hub {
+	g := &Hub{}
+	for _, h := range hubs {
+		if h != nil {
+			g.servers = append(g.servers, h.servers...)
+		}
+	}
+	return g
+}
+
 func (h *Hub) Close() {
-	if h == nil {
+	if h == nil || h.cancel == nil {
 		return
 	}
 	h.cancel()
@@ -285,44 +315,98 @@ func (s *server) refresh(ctx context.Context, approve bool) error {
 // the previous version, even if the alias is subsequently reused.
 func discover(ctx context.Context, session *sdk.ClientSession, cfg Config) (map[string]*entry, error) {
 	out := map[string]*entry{}
-	cursor := ""
-	seen := map[string]bool{}
-	for pages := 0; pages < 64; pages++ {
-		if seen[cursor] {
-			return nil, ErrUnavailable
-		}
-		seen[cursor] = true
-		list, err := session.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
-		if err != nil {
-			return nil, err
-		}
-		for _, tool := range list.Tools {
-			if tool == nil {
-				return nil, ErrUnavailable
-			}
-			for _, p := range cfg.Tools {
-				if p.Name != tool.Name {
+	err := eachTool(ctx, session, func(tool *sdk.Tool) error {
+		for _, p := range cfg.Tools {
+			if p.Name == tool.Name {
+				if expected := cfg.Expected[p.Name]; expected != "" && expected != definition(tool) {
 					continue
 				}
+
 				tag := "mcp." + cfg.ID + "." + p.Alias
 				if out[tag] != nil {
-					return nil, ErrConfig
+					return ErrConfig
 				}
 				item, err := compile(tool, p)
 				if err != nil {
-					return nil, err
+					return err
 				}
 				raw, _ := json.Marshal([]any{cfg.ID, p, tool.Name, tool.Description, tool.InputSchema, tool.OutputSchema, tool.Annotations})
 				item.version = sha256.Sum256(raw)
 				out[tag] = item
 			}
 		}
+		return nil
+	})
+	return out, err
+}
+
+func eachTool(ctx context.Context, session *sdk.ClientSession, visit func(*sdk.Tool) error) error {
+	cursor := ""
+	seen := map[string]bool{}
+	names := map[string]bool{}
+	for pages := 0; pages < 64; pages++ {
+		if seen[cursor] {
+			return ErrUnavailable
+		}
+		seen[cursor] = true
+		list, err := session.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
+		if err != nil {
+			return err
+		}
+		for _, tool := range list.Tools {
+			if tool == nil || tool.Name == "" || names[tool.Name] {
+				return ErrUnavailable
+			}
+			names[tool.Name] = true
+			if err := visit(tool); err != nil {
+				return err
+			}
+		}
 		cursor = list.NextCursor
 		if cursor == "" {
-			return out, nil
+			return nil
 		}
 	}
-	return nil, ErrUnavailable
+	return ErrUnavailable
+}
+
+func definition(t *sdk.Tool) string {
+	b, _ := json.Marshal([]any{t.Name, t.Description, t.InputSchema, t.OutputSchema, t.Annotations})
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+type Preview struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Definition  string `json:"definition"`
+}
+
+// Inspect lists tools without granting any capability or executing a tool.
+func Inspect(ctx context.Context, cfg Config) ([]Preview, error) {
+	if !validSource(cfg) {
+		return nil, ErrConfig
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	client := sdk.NewClient(&sdk.Implementation{Name: "rhyaxon", Version: "1"}, &sdk.ClientOptions{Capabilities: &sdk.ClientCapabilities{}})
+	session, err := client.Connect(ctx, transport(cfg), &sdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	defer session.Close()
+	var tools []Preview
+	err = eachTool(ctx, session, func(t *sdk.Tool) error {
+		if len(tools) >= 512 || len(t.Name) > 256 {
+			return ErrConfig
+		}
+		d := []rune(strings.Join(strings.Fields(redact.Text(t.Description)), " "))
+		tools = append(tools, Preview{t.Name, string(d[:min(len(d), 200)]), definition(t)})
+		return nil
+	})
+	if err != nil || len(tools) == 0 {
+		return nil, ErrUnavailable
+	}
+	return tools, nil
 }
 
 func (s *server) ready() bool {
@@ -390,6 +474,7 @@ type Handle struct {
 
 // Version is local to the host and must never be advertised to peers.
 func (v Handle) Version() [32]byte { return v.item.version }
+func (v Handle) Delegatable() bool { return v.item.permission.Delegated && v.Current() }
 
 func (v Handle) Current() bool {
 	s := v.server

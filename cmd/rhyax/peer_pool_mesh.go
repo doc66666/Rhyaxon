@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -226,6 +227,11 @@ func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out 
 	if l.pool.ctx.Err() != nil {
 		return out, c.ErrOffline
 	}
+	defer func() {
+		if err == nil {
+			l.station.observeChat(r.To, true, r, out)
+		}
+	}()
 	if route, _ := ctx.Value(dependencyKey{}).(*dependencyRoute); route != nil && r.Capability != "project.chunk" {
 		return out, c.ErrDenied
 	}
@@ -255,10 +261,15 @@ func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out 
 	l.pool.record(ctx, r.To, passive, len(r.Arguments), out, err)
 	return out, err
 }
-func (l *meshLink) Query(ctx context.Context, who c.Principal, op c.Operation) (c.Receipt, error) {
+func (l *meshLink) Query(ctx context.Context, who c.Principal, op c.Operation) (out c.Receipt, err error) {
 	if l.pool.ctx.Err() != nil {
 		return c.Receipt{}, c.ErrOffline
 	}
+	defer func() {
+		if err == nil && strings.HasPrefix(op.OperationID, bridge.PlanPrefix) {
+			l.station.observeResult(op.To, false, out)
+		}
+	}()
 	sess, release, err := l.acquire(ctx, op.To)
 	if errors.Is(err, c.ErrUnsupported) {
 		return l.Node.Query(ctx, who, op)
@@ -267,7 +278,7 @@ func (l *meshLink) Query(ctx context.Context, who c.Principal, op c.Operation) (
 		return c.Receipt{}, err
 	}
 	defer release()
-	out, err := sess.Query(ctx, who, op)
+	out, err = sess.Query(ctx, who, op)
 	if errors.Is(err, mesh.ErrNoMuxHandler) {
 		out, err = l.Node.Query(ctx, who, op)
 	}

@@ -169,6 +169,16 @@ func TestApprovedExtensions(t *testing.T) {
 	if _, err := s.action(ctx, request{Op: "skills.reload"}); err != nil {
 		t.Fatal(err)
 	}
+	for _, op := range []string{"skills.list", "context.history"} {
+		if _, err := s.action(ctx, request{Op: op, Peer: "other/device"}); err != c.ErrDenied {
+			t.Fatal("accepted a remote scope", op, err)
+		}
+	}
+	list, err := s.action(ctx, request{Op: "skills.list"})
+	data, _ := json.Marshal(list)
+	if err != nil || !strings.Contains(string(data), `"revision":"v2"`) || !strings.Contains(string(data), `"delegated":true`) || strings.Contains(string(data), "approved workflow") {
+		t.Fatal("skill list must return metadata only", string(data), err)
+	}
 	if getPort([]string{"skill.freight.v1"}) != nil {
 		t.Fatal("old revision accepted")
 	}

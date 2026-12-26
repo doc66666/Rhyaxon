@@ -1,17 +1,28 @@
 import source from "../../assets/beacons.svg"
 
-// Reuse the project's two beacons, with classes rather than duplicate SVG IDs.
+// Static optical weight for message-sized marks. Only the header moves.
 export const beacons = source
-  .replace(/ id=/g, " class=")
-  .replaceAll("#0B2A59", "currentColor")
-  .replace(/<svg [^>]+>/, '<svg class="mark" aria-hidden="true" viewBox="-12 -12 624 409">')
+  .replace('role="img"', 'aria-hidden="true"')
   .replace(/<title>.*?<\/title>/, "")
 
 const strokes: Record<string, string> = {
+  swarm: "M12 8l3.5 2v4L12 16l-3.5-2v-4zM12 8V3m0 0L9 5m3-2 3 2M8.5 14 4 17m0 0 3 .8M4 17l.5-3M15.5 14l4.5 3m0 0-3 .8m3-.8-.5-3M4 10l2-3m12 0 2 3M10 20h4",
+  interlink: "M9 5H7a5 5 0 0 0 0 10h3m4-6h3a5 5 0 1 1 0 10h-2M7 12h10M12 4v3m0 10v3",
+  search: "M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5",
+  rack: "M3 3h18v7H3zM3 14h18v7H3zM6 6.5h1M6 17.5h1M13 6.5h5M13 17.5h5",
+  notebook: "M4 16V5h16v11M2 16h20l-2 3H4z",
+  thermometer: "M9 13V5a3 3 0 0 1 6 0v8a5 5 0 1 1-6 0ZM12 10v8m6-12h3m-3 4h2",
+  gpu: "M2 5h20v13H2zM6 18v2h9v-2M10 11.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm9 0a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z",
+  plug: "M5 8h14v3a7 7 0 0 1-14 0zM9 3v5m6-5v5m-3 10v4",
   windows: "M3 7h14v13H3zM7 4h14v13M3 11h14",
   plus: "M5 12h14M12 5v14",
+  minus: "M5 12h14",
+  target: "M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
+  restore: "M4 9V4m0 5h5M5 8a8 8 0 1 1-.5 7",
   transfer: "M7 3v16m-4-4 4 4 4-4m6 6V5m-4 4 4-4 4 4",
   bookmark:"M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4z",
+  chat: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8M8 13h5",
+  more: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   menu: "M3 5h18M3 12h18M3 19h18",
   side: "M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1M15 4v16",
   bell: "M4 17h16c-1.3-2-2-3.4-2-8a6 6 0 1 0-12 0c0 4.6-.7 6-2 8ZM10 20q2 2.6 4 0",
@@ -61,16 +72,27 @@ const strokes: Record<string, string> = {
 export const icon = (name: string) =>
   `<svg class="glyph ${name}" viewBox="0 0 24 24" aria-hidden="true"><path d="${strokes[name]}"/></svg>`
 
-// An exploded view of the window picker. The drawing never represents a live screen.
-export const windowStack = `<svg class="windowStack" viewBox="0 0 146 92" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
-  <g transform="translate(10 6) skewY(-8)">
-    <rect x="42" y="14" width="77" height="50" rx="5" stroke-dasharray="2.5 3" opacity=".42"/>
-    <rect x="28" y="21" width="77" height="50" rx="5" fill="var(--window)" opacity=".75"/>
+// Engraved contours for idle surfaces. No synthetic desktop content.
+const tide = Array.from({ length: 13 }, (_, i) =>
+  `<path d="M0 ${60 + i * 2} C42 ${60 - i},63 ${14 + i * 4},115 ${52 + i * 2} S195 ${82 - i * 3},240 ${47 + i * 1.8}" opacity="${0.22 + i / 28}"/>`
+).join("")
+export const windowStack = `<svg class="windowStack" viewBox="0 0 240 116" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+  <g stroke-width=".65" opacity=".58">${tide}</g>
+  <g transform="translate(0 20) skewY(-7)" fill="var(--window)">
+    <rect x="91" y="17" width="80" height="53" rx="4" opacity=".55"/>
+    <rect x="80" y="24" width="80" height="53" rx="4" opacity=".85"/>
     <g class="frontWindow">
-      <rect x="14" y="28" width="77" height="50" rx="5" fill="var(--window)"/>
-      <path d="M14 38H91M31 38V78M20 33h2m2 0h2m2 0h2" opacity=".7"/>
-      <path d="M41 49h24m-24 6h37m-37 6h30" opacity=".52"/>
+      <rect x="69" y="31" width="80" height="53" rx="4"/>
+      <path d="M69 41H149 M76 36h2m3 0h2m3 0h2" opacity=".72"/>
+      <g transform="translate(70 44) scale(.325)" stroke-width="1.8" fill="none">${tide}</g>
+      <path d="M126 69l14 7-6 1.5-2 6Z" fill="currentColor"/>
     </g>
   </g>
-  <path d="m83 56 22 10-10 3-3.5 10Z" stroke-linejoin="round" stroke-width="1.5" fill="var(--window)" stroke="currentColor"/>
 </svg>`
+
+export function vignette(glyph: string) {
+  const rings = Array.from({length: 16}, (_, i) =>
+    `<ellipse cx="120" cy="58" rx="48" ry="21" transform="rotate(${i*5 - 38} 120 58)" opacity="${0.18 + i/40}"/>`
+  ).join("")
+  return `<div class="vignette" aria-hidden="true"><svg viewBox="0 0 240 116" fill="none" stroke="currentColor" stroke-width=".7">${glyph === "check" ? rings : tide}</svg>${icon(glyph)}</div>`
+}

@@ -32,6 +32,7 @@ type deskNotice struct {
 	Source string `json:"source"`
 }
 type deskState struct {
+	Chat      map[string]string `json:",omitempty"`
 	Routes    routeState
 	GPU       bool                      `json:",omitempty"`
 	GPUDevice string                    `json:",omitempty"`
@@ -185,6 +186,7 @@ func (s *station) chooseLeader(id string, version uint64) error {
 }
 
 type deskPeer struct {
+	Chat      bool     `json:"chat,omitempty"`
 	Routes    bool     `json:"routes,omitempty"`
 	Hints     []string `json:"hints,omitempty"`
 	Embedding bool     `json:"embedding,omitempty"`
@@ -195,6 +197,7 @@ type deskPeer struct {
 	Slots     int      `json:"slots"`
 }
 type deskIndex struct {
+	Knowledge  []routeNote      `json:"knowledge,omitempty"`
 	Experience []string         `json:"experience,omitempty"`
 	Vectors    *embeddingStatus `json:"vectors,omitempty"`
 	Node       string           `json:"node"`
@@ -222,6 +225,7 @@ func (s *station) deskIndex() deskIndex {
 	index := deskIndex{Node: own, Choice: d.state.Choice, Vectors: status}
 	now := time.Now()
 	index.Experience = routeTitles(d.state.Routes.Seen, now)
+	index.Knowledge = routeNotes(own, d.state.Routes.Seen, now)
 	if index.Choice.Node == "" {
 		index.Choice.Node = own
 	}
@@ -234,9 +238,11 @@ func (s *station) deskIndex() deskIndex {
 		}
 		item := deskPeer{Node: p.Node, Online: p.Online || p.Connected, Allowed: epochs[p.Node] == d.state.Allow[p.Node]}
 		item.Embedding = epochs[p.Node] == d.state.Embedding[p.Node]
+		item.Chat = epochs[p.Node] == d.state.Chat[p.Node]
 		item.Routes = epochs[p.Node] == d.state.Routes.Share[p.Node]
 		if hint := d.hints[p.Node]; item.Routes && hint.epoch == epochs[p.Node] && now.Before(hint.until) {
 			item.Hints = routeTitles(hint.seen, now)
+			index.Knowledge = append(index.Knowledge, routeNotes(p.Node, hint.seen, now)...)
 		}
 		for _, grant := range p.Shares {
 			if grant.Profile != nil {
@@ -302,13 +308,15 @@ func (s *station) deskAction(ctx context.Context, a request) (any, error) {
 	switch a.Op {
 	case "desk.index":
 		return s.deskIndex(), nil
+	case "desk.chatAllow", "desk.chatRevoke":
+		return true, s.grantChat(a.Peer, a.Op == "desk.chatAllow")
 	case "desk.allow", "desk.revoke":
 		return true, s.grantDesk(a.Peer, a.Op == "desk.allow")
 	case "desk.choose":
 		return true, s.chooseLeader(a.Peer, a.AfterSeq)
 	case "desk.takeover":
 		return s.takeoverDesk(ctx, a.ID)
-	case "desk.view", "desk.result", "desk.send", "desk.file", "desk.plan", "desk.offers":
+	case "desk.schedule", "desk.view", "desk.result", "desk.send", "desk.file", "desk.plan", "desk.offers":
 		out, err := s.callDesk(ctx, a.Peer, deskRequest{Action: strings.TrimPrefix(a.Op, "desk."), ID: a.ID, Data: a.Payload})
 		if err == nil && a.Op == "desk.result" && a.Peer != "" && a.Peer != s.host.Node {
 			d := &s.desk
@@ -342,6 +350,22 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 		return s.projectRPC(ctx, actor, q)
 	case "sync":
 		return true, s.acceptDelta(actor, q.Delta)
+	case "schedule":
+		var state struct {
+			Timers []struct {
+				ID, Goal string
+				Next     int64
+				Relay    *struct{ Paused bool }
+			}
+		}
+		if json.Unmarshal(s.engine.Console(), &state) != nil {
+			return nil, c.ErrInvalid
+		}
+		entries := make([]map[string]any, 0, len(state.Timers))
+		for _, t := range state.Timers {
+			entries = append(entries, map[string]any{"title": deskClip(workspace.Redact(t.Goal), 180), "task": t.ID, "next": t.Next, "paused": t.Relay != nil && t.Relay.Paused})
+		}
+		return entries, nil
 	case "view":
 		return s.deviceView(q.ID)
 	case "file":

@@ -20,6 +20,32 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
 
+func TestDirectoryGrantPeripheralChanges(t *testing.T) {
+	devices := []c.Peripheral{{Ref: "a", Online: true, CheckedAt: 7}, {Ref: "b"}}
+	grant := bridge.Share{ID: "one", Profile: &c.Resources{Devices: devices}}
+	initial := directoryGrantKey(grant)
+	if devices[0].CheckedAt != 7 {
+		t.Fatal("directory modified the grant")
+	}
+	devices[0].CheckedAt, devices[0].LastValidAt = 8, 8
+	if directoryGrantKey(grant) != initial {
+		t.Fatal("sampling timestamps must not trigger announcements")
+	}
+	devices[0].Busy = true
+	if directoryGrantKey(grant) == initial {
+		t.Fatal("missed busy state")
+	}
+	devices[0].Busy, devices[0].Online = false, false
+	if directoryGrantKey(grant) == initial {
+		t.Fatal("missed offline state")
+	}
+	devices[0].Online = true
+	grant.Profile.Devices = devices[:1]
+	if directoryGrantKey(grant) == initial {
+		t.Fatal("missed withdrawal of a single peripheral")
+	}
+}
+
 func findSparse(t *testing.T, s *station, tag string) discoveryResult {
 	t.Helper()
 	body, _ := json.Marshal(searchSpec{Kind: "plan", Tags: []string{tag}})

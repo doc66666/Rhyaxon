@@ -1,11 +1,15 @@
+import { summary,identity,userNotice } from "./presentation"
+import { ask } from "./confirm"
 import { call, esc, stationView, showStation } from "./station"
 import { when, el } from "./ui"
 import type { Studio } from "./studio"
+import type { TaskMap, TaskPoint } from "./task-map"
 
 type Party = { Peer: string; Role: string; Preference: string; Depends: number[] | null }
 type Rule = { Peer: string; Simple: boolean; Joint: boolean; Project?: boolean }
 type Profile = { Name: string; Manual: string; Summary: string }
 type Report = {
+  Progress?: { Steps:number; Active:number; Done:number }
   Code?: {
     Tree: Record<string, string> | null
     Seed?: Record<string, string>
@@ -75,12 +79,14 @@ const labels: Record<string, string> = {
 }
 const mode = (j: Job) => (j.Spec.Mode === "simple" ? "直接委托" : j.Spec.Project ? "联合工程" : "联合计划")
 const state = (j: Job) => {
+  if (stale && !terminal(j)) return "等待同步"
   if (j.Phase === "recovering") return "待恢复"
   if (j.Paused && !terminal(j)) return "已暂停"
   if (j.Spec.Project && j.Phase === "running" && j.Reports.some((r) => r.State === "left"))
     return "待选接手方"
   return labels[j.Phase] || "等待"
 }
+let stale = false
 let data: Snapshot | undefined,
   selected = "",
   composing = "",
@@ -92,15 +98,76 @@ const btn = (action: string, text: string, id = "") =>
   `<button type="button" data-co="${action}" data-id="${esc(id)}">${esc(text)}</button>`
 const short = (s: string) => (s.length > 30 ? s.slice(0, 22) + "…" + s.slice(-6) : s)
 const input = (id: string) => el(id) as HTMLInputElement
-const who = (id: string) => (data?.Self === id ? "我的子网" : short(id.split("/")[0]))
+const who = (id: string) => {
+  if (data?.Self===id) return "我的子网"
+  const owner = id.split("/")[0]
+  return /^u-[a-f0-9]{32}$/.test(owner) ? "子网 "+owner.slice(-6) : short(owner)
+}
 const url = (id: string, name: string) => "/api/delivery?" + new URLSearchParams({ id, name })
 const terminal = (j: Job) => ["left", "stopped", "hung", "done"].includes(j.Phase)
+const coopKey = (id: string) => JSON.stringify(["coop",id,"subnets"])
+const jobPhase = (j: Job) => {
+  if (stale && !terminal(j)) return "waiting"
+  if (j.Paused && !terminal(j)) return "paused"
+  if (j.Phase === "done") return "completed"
+  if (["left","stopped"].includes(j.Phase)) return "cancelled"
+  if (j.Phase === "hung") return "blocked"
+  return j.Phase
+}
+// Parties have stable slot numbers even when the responding subnet changes.
+// A Graph in a receipt describes a plan, not live telemetry about its steps.
+function collaborationMap(j: Job): TaskMap {
+  const simple = j.Spec.Mode === "simple"
+  const phase = jobPhase(j)
+  const points: TaskPoint[] = j.Spec.Parties.map((p,i) => {
+    const r = j.Reports[i]
+    const replaced = j.Build?.Moves?.some(m => m.Slot === i)
+    const lost = j.Build?.Missing?.[i] != null || j.Reason === "等待连接恢复 · "+p.Peer
+    const refresh = !!j.Build?.Refresh?.[i]
+    let status = labels[r.State] || (j.Spec.Origin === data?.Self ? "待确认" : "未同步")
+    let current = r.State === "done" ? "completed" : r.State === "left" ? "cancelled" : r.State || "waiting"
+    if (lost) {
+      current = "blocked"
+      status = "连接中断"
+    } else if (refresh) {
+      current = "waiting"
+      status = "等待上游"
+    } else if (current === "running" && phase !== "running") {
+      current = phase === "paused" ? "paused" : "waiting"
+      status = state(j)
+    } else if (current === "running" && r.Progress) {
+      const {Active,Steps,Done} = r.Progress
+      status = Active ? (Active>1 ? Active+" 项并行" : "执行中") : "等待接续"
+      if (!Active) current = "waiting"
+      status += " · 已完成 "+Done+"/"+Steps+" 步"
+    } else if (current === "running" && (r.Code?.Pass || 0)>1) {
+      status = "第 "+r.Code!.Pass+" 次开发"
+    }
+    return {
+      id:String(i), name:who(p.Peer), identity:p.Peer, subnet:true, state:current,
+      actor:simple ? "蜂群" : p.Role || "协作方", status:r.Reused ? "已继承 · "+status : status,
+      deps:simple ? ["request"] : (p.Depends ?? []).map(String), reassigned:replaced,
+    }
+  })
+  if (simple) points.unshift({
+    id:"request",name:who(j.Spec.Origin),identity:j.Spec.Origin,actor:"发起方",
+    status:"已委托",state:"completed",deps:[],subnet:true,
+  })
+  return {id:coopKey(j.Spec.ID),points,empty:state(j)}
+}
+export function coopTasks() {
+  return list().map(j => ({
+    id:coopKey(j.Spec.ID), goal:j.Spec.Goal, updated:j.Updated, phase:jobPhase(j),
+    mode:"跨子网 · "+(j.Spec.Mode==="simple" ? "蜂群委托" : mode(j)), status:state(j),
+    round:j.Spec.Round, job:j.Spec.ID, child:j.Child, map:()=>collaborationMap(j)
+  }))
+}
 export function coopCards(peer: string) {
   const cards = list().filter(
     (j) =>
       j.Spec.Origin === peer || (j.Spec.Origin === data?.Self && j.Spec.Parties.some((p) => p.Peer === peer)),
   )
-  return `<div class="co-thread">${btn("direct", "委托给对方", peer)}${cards.map((j) => `<article><small>${mode(j)} · ${state(j)} · ${when(j.Updated)}</small><p>${esc(j.Spec.Goal)}</p>${j.Answer ? `<p>${esc(j.Answer.slice(0, 180))}</p>` : ""}${btn("job", j.Files?.length ? "查看成果" : "查看协作", j.Spec.ID)}</article>`).join("")}</div>`
+  return `<div class="co-thread">${btn("direct", "委托给对方", peer)}${cards.map((j) => `<article><small>${mode(j)} · ${state(j)} · ${when(j.Updated)}</small><p>${esc(j.Spec.Goal)}</p>${j.Answer ? `<p>${esc(summary(j.Answer).slice(0, 180))}</p>` : ""}${btn("job", j.Files?.length ? "查看成果" : "查看协作", j.Spec.ID)}</article>`).join("")}</div>`
 }
 function notice(text: string) {
   el("coNotice").textContent = text
@@ -123,14 +190,15 @@ function showJob(j: Job) {
   const main = JSON.stringify([j, vacancies, vacancies.length ? data?.Peers : null])
   if (main === signature) return
   signature = main
-  const meta = `<small>${mode(j)}　/　第 ${j.Spec.Round} 轮　/　${state(j)}</small><h2>${esc(j.Spec.Goal)}</h2><small>发起方　${esc(who(j.Spec.Origin))} · ${when(j.Updated)}</small>`
+  const meta = `<small>跨子网 · ${j.Spec.Mode==="simple" ? "蜂群委托" : mode(j)}　/　第 ${j.Spec.Round} 轮　/　${state(j)}</small><h2>${esc(j.Spec.Goal)}</h2><small>发起方　${esc(who(j.Spec.Origin))} · ${when(j.Updated)}</small> ${btn("graph","查看任务拓扑",j.Spec.ID)}`
   const rows = j.Spec.Parties.map((p, i) => {
     const r = j.Reports[i]
     const moves = j.Build?.Moves?.filter((m) => m.Slot === i) ?? []
     const missing = j.Build?.Missing?.[i]
     const deps = p.Depends?.map((d) => who(j.Spec.Parties[d].Peer)).join("、")
-    return `<div class="co-step"><header><strong>${i + 1}　${esc(who(p.Peer))}</strong><small>${r.Reused ? "已继承 · " : ""}${missing ? "连接中断" : labels[r.State] || "待确认"}</small></header>
+    return `<div class="co-step" data-slot="${i}"><header><strong>${i + 1}　${esc(who(p.Peer))}</strong><small>${r.Reused ? "已继承 · " : ""}${missing ? "连接中断" : labels[r.State] || "待确认"}</small></header>
    <p>${esc(p.Role || "等待分工")}</p>
+   ${r.Progress && r.State==="running" && !missing && !j.Paused && j.Phase==="running" ? `<p>已接单 ${Number(r.Progress.Steps)} 步 · 执行中 ${Number(r.Progress.Active)} 步 · 已完成 ${Number(r.Progress.Done)} 步</p>` : ""}
   ${moves.map((m) => `<small>${esc(who(m.From))} → ${esc(who(m.To))} · 保留 ${m.Files} 个文件</small><br>`).join("")}
   ${j.Build?.Refresh?.[i] ? `<small class="co-warn">等待上游确认最新文件</small><br>` : ""}${deps ? `<small>上游　${esc(deps)}</small>` : ""}
    ${
@@ -143,7 +211,7 @@ function showJob(j: Job) {
        : ""
    }
    ${r.Graph?.length ? `<ol>${r.Graph.map((g) => `<li>${esc(g.Name)}${g.Needs?.length ? "　← " + g.Needs.map((k) => esc(r.Graph?.[k]?.Name)).join("、") : ""}</li>`).join("")}</ol>` : ""}
-   ${r.Text && j.Spec.Mode === "joint" ? `<details><summary>分项成果</summary><pre>${esc(r.Text)}</pre></details>` : ""}</div>`
+   ${r.Text && j.Spec.Mode === "joint" ? `<details><summary>分项成果</summary><pre>${esc(summary(r.Text))}</pre></details>` : ""}</div>`
   }).join("")
   const files =
     (j.Files || [])
@@ -171,7 +239,7 @@ function showJob(j: Job) {
       : "") +
     (j.Build?.Checks?.length ? `<h3>集成验证</h3><pre>${esc(j.Build.Checks.join("\n"))}</pre>` : "") +
     `<div class="co-path">${rows}</div>${(j.Notes || []).map((t) => `<p>补充 · ${esc(t)}</p>`).join("")}
- ${j.Reason ? `<p class="co-warn">${esc(j.Reason)}</p>` : ""}${j.Answer ? `<h3>交付成果</h3><pre>${esc(j.Answer)}</pre>` : ""}${files}`
+ ${j.Reason ? `<p class="co-warn">${esc(j.Reason)}</p>` : ""}${j.Answer ? `<h3>交付成果</h3><pre>${esc(summary(j.Answer))}</pre>` : ""}${files}`
   const key = [j.Spec.ID, owner, j.Phase === "invited", terminal(j), j.Paused, j.Phase === "hung"].join("-")
   if (form !== key) {
     form = key
@@ -199,7 +267,7 @@ function showJob(j: Job) {
       (
         p,
       ) => `<div class="co-person"><label>${esc(who(p.Peer))} ${j.Reports[j.Spec.Parties.indexOf(p)].State === "left" ? "已退出" : "持续失联，换人将收回原权限"} · 独立分支可继续
-  <select aria-label="选择接手方"><option value="">${choices.length ? "选择接手方…" : "暂无其他联系人"}</option>${choices.map((c) => `<option value="${esc(c.Peer)}">${esc(c.Peer)}</option>`).join("")}</select></label>${btn("replace", "邀请接手", p.Peer)}</div>`,
+  <select aria-label="选择接手方"><option value="">${choices.length ? "选择接手方…" : "暂无其他联系人"}</option>${choices.map((c) => `<option value="${esc(c.Peer)}">${esc(identity(c.Peer))}</option>`).join("")}</select></label>${btn("replace", "邀请接手", p.Peer)}</div>`,
     )
     .join("")
   if (slots.dataset.version !== fragment) {
@@ -229,19 +297,22 @@ function compose(previous?: Job, peer = "") {
     const old = previous?.Spec.Parties.find((p) => p.Peer === id)
     const active = old && previous?.Reports[previous.Spec.Parties.indexOf(old)].State !== "left"
     return `<div class="co-person" data-peer="${esc(id)}" ${own ? 'data-own="yes"' : ""}>
-   <label title="${esc(id)}"><input type="checkbox" ${own ? "checked disabled" : active || peer === id ? "checked" : ""}> ${esc(who(id))} <small>${own ? "" : esc(id.split("/").at(-1)?.slice(-8))}</small></label>
+   <label title="${esc(identity(id))}"><input type="checkbox" ${own ? "checked disabled" : active || peer === id ? "checked" : ""}> ${esc(who(id))} <small>${own ? "" : esc(id.split("/").at(-1)?.slice(-8))}</small></label>
    ${own ? "" : btn("card", "能力说明", id)}<small class="co-desc"></small>
    <div class="co-job"><select aria-label="分工方式"><option value="auto">自主分工</option><option value="fixed" ${old?.Role ? "selected" : ""}>指定负责</option><option value="prefer">优先负责</option></select>
    <input type="text" placeholder="可指定负责内容" value="${esc(old?.Role || "")}"></div></div>`
   }
   content(`<h2>${previous ? "重新组织协作" : "发起协作"}</h2>
+ <ol class="coPath" aria-label="协作流程"><li>选择协作者</li><li>确认分工</li><li>等待接单</li><li>查看交付</li></ol>
+ <label class="co-label" for="coMode">协作方式</label>
  <select id="coMode" ${previous ? "disabled" : ""}><option value="simple">直接委托 · 一位协作者</option><option value="joint" ${!simple ? "selected" : ""}>联合计划 · 含我的子网</option></select>
  <label id="coProjectLine"><input type="checkbox" id="coProject" ${previous?.Spec.Project ? "checked" : ""} ${previous ? "disabled" : ""}> 工程开发 · 同步源码，在沙箱运行和集成测试</label>
- <textarea id="coGoal" rows="4" placeholder="希望交付什么？">${esc(previous?.Spec.Goal || "")}</textarea>
+ <label class="co-label" for="coGoal">任务目标</label>
+ <textarea id="coGoal" rows="4" placeholder="描述要解决的问题和期望的交付物…">${esc(previous?.Spec.Goal || "")}</textarea>
  <h3>选择协作对象</h3>${peers.length === 1 ? "<p>先在设备与共享中邀请其他用户。</p>" + btn("pair", "前往配对") : ""}
  <div id="coPeople">${peers.map(row).join("")}</div>
  ${previous ? '<label><input type="checkbox" id="coInherit" checked> 继承补充和可复用成果，允许新协作者读取必要交接内容</label>' : ""}
- <p>只有选中的用户会收到计划。对方不能继续跨子网委托。</p>${btn("start", "发送协作请求")}`)
+ <div class="co-send"><p>仅向所选用户发送，对方不能再次转委托。</p>${btn("start", "发送协作请求")}</div>`)
   const mode = input("coMode")
   const choices = () =>
     Array.from(el("coPeople").querySelectorAll<HTMLInputElement>('input[type="checkbox"]:not(:disabled)'))
@@ -275,13 +346,13 @@ function settings() {
  <label>手动说明<textarea id="coManual" rows="3">${esc(p.Manual)}</textarea></label>
  <small>自动概括 · 拓扑变化后，在连接或协作时更新</small><p>${esc(p.Summary || "尚未生成")}</p>
  <h3>自动接单</h3><p>默认手动确认。选择可信联系人，再分别勾选允许自动接受的任务。重新配对后需再次设置。</p>
- <select id="coAllow"><option value="">选择联系人…</option>${(data.Peers || []).map((p) => `<option value="${esc(p.Peer)}">${esc(p.Peer)}</option>`).join("")}</select>
+ <select id="coAllow"><option value="">选择联系人…</option>${(data.Peers || []).map((p) => `<option value="${esc(p.Peer)}">${esc(identity(p.Peer))}</option>`).join("")}</select>
  <div id="coRules"></div>${btn("settings", "保存设置")}`)
   const add = (r: Rule) => {
     if (Array.from(el("coRules").children).some((x) => (x as HTMLElement).dataset.peer === r.Peer)) return
     el("coRules").insertAdjacentHTML(
       "beforeend",
-      `<div class="co-person" data-peer="${esc(r.Peer)}"><strong>${esc(r.Peer)}</strong><label><input type="checkbox" ${r.Simple ? "checked" : ""}> 委托</label><label><input type="checkbox" ${r.Joint ? "checked" : ""}> 联合计划</label><label><input type="checkbox" ${r.Project ? "checked" : ""}> 工程执行</label>${btn("remove", "移除")}</div>`,
+      `<div class="co-person" data-peer="${esc(r.Peer)}"><strong>${esc(identity(r.Peer))}</strong><label><input type="checkbox" ${r.Simple ? "checked" : ""}> 委托</label><label><input type="checkbox" ${r.Joint ? "checked" : ""}> 联合计划</label><label><input type="checkbox" ${r.Project ? "checked" : ""}> 工程执行</label>${btn("remove", "移除")}</div>`,
     )
   }
   data.Auto?.forEach(add)
@@ -301,7 +372,10 @@ export function setupCoop(studio: Studio) {
     if (pending) return pending
     pending = call<Snapshot | false>("coop.list", { payload: { Text: data?.Key || "" } })
       .then((next) => {
+        const recovered = stale
+        stale = false
         if (!next) {
+          if (recovered) document.dispatchEvent(new Event("cooprefresh"))
           if (dialog.open) history()
           return
         }
@@ -311,11 +385,18 @@ export function setupCoop(studio: Studio) {
         const key = list()
           .map((j) => j.Spec.ID + j.Updated + j.Phase)
           .join()
-        if (key !== last) {
+        if (key !== last || recovered) {
           last = key
           document.dispatchEvent(new Event("cooprefresh"))
         }
         if (dialog.open) history()
+      })
+      .catch(err=>{
+        if (data && !stale) {
+          stale = true
+          document.dispatchEvent(new Event("cooprefresh"))
+        }
+        throw err
       })
       .finally(() => {
         pending = undefined
@@ -327,8 +408,14 @@ export function setupCoop(studio: Studio) {
   }
   setInterval(poll, 1600)
   async function act(op: string, id: string, target: HTMLElement) {
+    const slot = target.dataset.slot
     if (op === "close") {
       dialog.close()
+      return
+    }
+    if (op === "graph") {
+      dialog.close()
+      document.dispatchEvent(new CustomEvent("cooptask",{detail:coopKey(id)}))
       return
     }
     if (op === "pair") {
@@ -352,6 +439,12 @@ export function setupCoop(studio: Studio) {
       selected = id
       notice("")
       history()
+      el("coMain").querySelector("[aria-current=step]")?.removeAttribute("aria-current")
+      if (slot && /^\d+$/.test(slot)) {
+        const part = el("coMain").querySelector<HTMLElement>(`.co-step[data-slot="${slot}"]`)
+        part?.scrollIntoView({block:"nearest"})
+        part?.setAttribute("aria-current","step")
+      }
       return
     }
     if (op === "direct" || op === "new") return compose(undefined, id)
@@ -433,7 +526,7 @@ export function setupCoop(studio: Studio) {
       const job = selected
       picker.onchange = async () => {
         const f = picker.files?.[0]
-        if (!f || !confirm("将 " + f.name + " 提供给 " + j.Spec.Origin + "，有效期 15 分钟？")) return
+        if (!f || !await ask("将 " + f.name + " 提供给 " + identity(j.Spec.Origin) + "，有效期 15 分钟？")) return
         try {
           const result = await fetch(
             "/api/station/delivery?" + new URLSearchParams({ id: job, name: f.name }),
@@ -466,10 +559,10 @@ export function setupCoop(studio: Studio) {
     }
     const Text = op === "add" ? input("coNote").value.trim() : op === "folder" ? id : ""
     if (op === "add" && !Text) return
-    if (op === "stop" && !confirm("终止本次协作？已交付的成果会保留。")) return
+    if (op === "stop" && !await ask("终止本次协作？已交付的成果会保留。")) return
     if (
       op === "exit" &&
-      !confirm(
+      !await ask(
         j.Spec.Project && ["bound", "running"].includes(j.Phase)
           ? "退出后将停止你的分支，已同步的文件可由接手方继续使用。确定退出？"
           : j.Spec.Project
@@ -489,7 +582,7 @@ export function setupCoop(studio: Studio) {
     e.preventDefault()
     btn.disabled = true
     void act(btn.dataset.co || "home", btn.dataset.id || "", btn)
-      .catch((err) => notice(String(err)))
+      .catch((err) => notice(userNotice(err)))
       .finally(() => (btn.disabled = false))
   }
   document.addEventListener("click", click)

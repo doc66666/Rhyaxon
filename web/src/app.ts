@@ -1,7 +1,10 @@
+import { taskTitle, actionTitle, summary, prose, userNotice } from "./presentation"
+import { ask } from "./confirm"
 import { createShell, studio } from "./shell"
 import { setupCoop } from "./coop"
 import { setupStation, refreshStation } from "./station"
 import { beacons, icon } from "./art"
+import { mountBrand } from "./brand"
 import { threads } from "./threads"
 import { md } from "./markup"
 type Card = {
@@ -176,7 +179,7 @@ const input = $("input") as HTMLTextAreaElement,
   send = $("send") as HTMLButtonElement,
   panel = $("panel") as HTMLDialogElement
 const esc = (v: string) => md.utils.escapeHtml(v)
-document.querySelectorAll("[data-mark]").forEach((el) => (el.innerHTML = beacons))
+mountBrand(document.querySelector<HTMLButtonElement>(".brand")!)
 const signal = threads($("loom") as HTMLCanvasElement, $("motion"))
 const button = (op: string, label: string, id = "", cls = "") =>
   `<button type="button" class="${cls}" data-act="${op}" data-id="${esc(id)}">${label}</button>`
@@ -207,7 +210,7 @@ function workItems(): Actor[] {
       id: t.id,
       request: t.id,
       relay: t.id,
-      goal: t.goal,
+      goal: taskTitle(t.goal),
       status,
     })
   }
@@ -265,7 +268,7 @@ document.addEventListener("focusin", (e) => {
   if (e.target !== workMode && !workOptions.contains(e.target as Node)) showWorkOptions(false)
 })
 function notify(e: unknown) {
-  $("notice").textContent = e instanceof Error ? e.message : String(e)
+  $("notice").textContent = e instanceof Error ? userNotice(e) : prose(String(e))
   $("notice").hidden = false
   clearTimeout(timer)
   timer = window.setTimeout(() => ($("notice").hidden = true), 4200)
@@ -381,7 +384,7 @@ function partial() {
   const bottom = follow()
   const show = preview.text && state.messages?.some((m) => m.id === preview.id && m.pending)
   $("partial").hidden = !show
-  $("partial").textContent = show ? preview.text : ""
+  $("partial").textContent = show ? prose(summary(preview.text)) : ""
   if (bottom) scroll()
   controls()
 }
@@ -480,7 +483,7 @@ function taskRow(a: Actor) {
       : status
   return `<div class="task" data-state="${esc(a.status)}">
  <span class="taskState">${icon(paused ? "pause" : a.approval ? "shield" : timer ? "clock" : "pulse")}${esc(label)}</span>
- ${timer ? button("relay", esc(a.goal), timer.id, "taskTitle relayTitle") : `<span class="taskTitle" title="${esc(a.goal)}">${esc(a.goal)}</span>`}
+ ${timer ? button("relay", esc(taskTitle(a.goal)), timer.id, "taskTitle relayTitle") : `<span class="taskTitle" title="${esc(taskTitle(a.goal))}">${esc(taskTitle(a.goal))}</span>`}
  <div class="actions">${!a.local ? button("steer", icon("steer") + "补充", a.request, "guide") : ""}
  ${a.approval ? button("approval", "查看", a.approval.id) : iconButton(paused ? "resume" : "pause", paused ? "play" : "pause", paused ? "恢复任务" : "暂停任务", a.request)}
  ${iconButton("cancel", "stop", "停止任务", a.request)}</div></div>`
@@ -507,7 +510,7 @@ function tasks() {
     box = $("target")
   box.hidden = !target
   if (target)
-    box.innerHTML = `${icon("steer")}<span>${a ? (a.status === "paused" ? "补充给已暂停的任务 · " : "补充给 · ") + esc(a.goal) : "任务已结束，草稿已保留。关闭标签后可独立发送。"}</span>${iconButton("untarget", "close", "取消定向补充", "")}`
+    box.innerHTML = `${icon("steer")}<span>${a ? (a.status === "paused" ? "补充给已暂停的任务 · " : "补充给 · ") + esc(taskTitle(a.goal)) : "任务已结束，草稿已保留。关闭标签后可独立发送。"}</span>${iconButton("untarget", "close", "取消定向补充", "")}`
   placeholder()
   $("modelName").textContent = state.model.replace(
     /^deepseek-(.+)$/i,
@@ -529,7 +532,7 @@ function routeCard(m: Msg) {
   const items = (m.card?.targets ?? [])
     .map((id) => workItems().find((a) => a.request === id))
     .filter((a): a is Actor => !!a)
-  return `<div class="inlineCard routes" data-kind="route">${items.map((a) => button("route", icon("steer") + `<span>${esc(a.goal)}</span>`, m.id + "|" + a.request)).join("")}
+  return `<div class="inlineCard routes" data-kind="route">${items.map((a) => button("route", icon("steer") + `<span>${esc(taskTitle(a.goal))}</span>`, m.id + "|" + a.request)).join("")}
  <div class="actions">${button("route", "作为新任务", m.id + "|new") + button("route", "取消", m.id + "|dismiss")}</div></div>`
 }
 
@@ -590,9 +593,9 @@ function renderMessages(msgs: Msg[]) {
         .join("\n")
       node.innerHTML =
         divider +
-        `<div class="message mine">${photos ? `<div class="photos">${photos}</div>` : ""}<div class="bubble" title="${when}">${m.updateFor ? `<span class="guided">${icon("steer")}补充</span>` : ""}${display}</div></div>`
+        `<div class="message mine">${photos ? `<div class="photos">${photos}</div>` : ""}<div class="bubble" title="${when}">${m.updateFor ? `<span class="guided">${icon("steer")}补充</span>` : ""}${display}</div><time>${when}</time></div>`
     } else {
-      const text = m.local ? `<pre>${esc(m.text)}</pre>` : md.render(m.text)
+      const text = m.local ? `<pre>${esc(m.text)}</pre>` : md.render(prose(summary(m.text)))
       const rounds = m.rounds?.length
         ? button("receipts", `查看 ${m.rounds.length} 轮工作记录`, m.id, "receiptLink")
         : ""
@@ -618,7 +621,7 @@ function render() {
     .map((a) =>
       button(
         "approval",
-        icon("shield") + "确认操作 · " + esc(a.approval!.tool) + icon("arrow"),
+        icon("shield") + "确认操作 · " + esc(actionTitle(a.approval!.tool)) + icon("arrow"),
         a.approval!.id,
       ),
     )
@@ -726,7 +729,22 @@ function contextWindowForm() {
  <button class="primary">应用</button></form>
  <small id="windowHint">${hint}留空恢复自动，下一次启动任务时生效。更长的上下文可能增加用量和等待时间。</small>`
 }
-function settings() {
+const settingsPages = [
+  ["general", "settings", "工作空间"],
+  ["timers", "clock", "定时任务"],
+  ["history", "pool", "历史记录"],
+  ["preferences", "pref", "个人偏好"],
+]
+function selectSettings(page: string) {
+  const current = settingsPages.some(([id]) => id === page) ? page : "general"
+  panel.querySelectorAll<HTMLElement>("[data-section]").forEach((p) => {
+    p.hidden = p.dataset.section !== current
+  })
+  panel.querySelectorAll<HTMLButtonElement>('[data-act="settingTab"]').forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.id === current))
+  })
+}
+function settings(page = "general") {
   const prefs = Object.entries(state.preferences)
     .map(
       ([key, values]) =>
@@ -739,24 +757,36 @@ function settings() {
   open(
     "本机设置",
     `<div class="settings">
+ <nav aria-label="本机设置">${settingsPages.map(([id,glyph,title]) => button("settingTab",icon(glyph)+title,id)).join("")}</nav>
+ <section data-section="general">
  <b>${icon("folder")}工作目录</b><form id="workform"><input aria-label="工作目录" name="path" required value="${esc(state.workspace)}"><button class="primary">应用</button></form>
  <small>新文件默认存入工作目录下的任务文件夹。切换目录会保留历史并暂停原目录的持续任务。</small>
  ${contextWindowForm()}
+ <details class="workRecipes"><summary>其他工作方式</summary>
+ ${button("example", "允许并行处理", "team", "row")}<small>适合耗时且彼此独立的工作。</small>
+ ${button("example", "强约束 · 多模块 Go 项目", "design", "row")}<small>先设计和复核用例，再实现和编译。</small>
+ ${button("example", "强约束 · Go 自动验收", "verify", "row")}<small>自动编译、测试和返工，支持使用标准库的单包项目。</small>
+ <small>开启强约束或并行可能显著增加 Token 消耗并降低缓存命中率。</small></details>
+ </section>
+ <section data-section="history" hidden>
  <b>${icon("pool")}历史记录</b><small>已用 ${mb(state.used)} · 含工作版本、对话与暂存</small><progress max="${state.limit}" value="${state.used}"></progress>
- <form id="limitform"><label for="capacity">预算 MiB</label><input type="number" min="1" max="1048576" required name="limit" id="capacity" value="${state.limit / 1048576}"><button class="primary">更新</button></form>
- <small>每跨越 25% 提醒一次，达到 125% 可自动清理低频冷历史。降低预算也会触发此规则。</small>
+ <form id="limitform"><label for="capacity">容量上限（MiB）</label><input type="number" min="1" max="1048576" required name="limit" id="capacity" value="${state.limit / 1048576}"><button class="primary">更新</button></form>
+ <small>用量每增加上限的 25% 提醒一次。超过上限的 125% 时会自动清理很少使用的旧记录。降低容量上限也会触发清理。</small>
  ${button("review", "查看清理建议")}
  <details><summary>暂存对话 · ${state.days?.length ?? 0} 天</summary>${days || "<small>三天前的对话会在每天零点转入这里。</small>"}</details>
+ </section>
+ <section data-section="timers" hidden>
  <b>${icon("clock")}定时任务</b><div id="schedules">${scheduleRows()}</div>
- ${button("example", "创建持续任务", "relay", "row")}<small>定期核对进度，按需继续工作，完成后自动停止。</small>
- ${button("example", "允许并行处理", "team", "row")}<small>适合多项互不依赖的耗时工作。</small>
- ${button("example", "强约束 · 多模块 Go 项目", "design", "row")}<small>确认后先设计和复核用例，再实现、编译并自动返工。</small>
- ${button("example", "强约束 · Go 自动验收", "verify", "row")}<small>输入项目相对目录，确认后自动编译、运行测试和返工。支持使用标准库的单包项目。</small>
- <small>开启强约束或并行可能显著增加 Token 消耗并降低缓存命中率。</small>
+ <div class="scheduleActions">${button("example", icon("plus") + "新建提醒", "timer")}${button("example", icon("sync") + "创建持续任务", "relay")}</div>
+ <small>在对话中填写时间和目标。持续任务会定期核对进度，完成后自动停止。</small>
+ </section>
+ <section data-section="preferences" hidden>
  <b>${icon("pref")}偏好</b>${prefs || "<small>你确认过的习惯会按适用对象显示在这里。</small>"}
+ </section>
  </div>`,
     "settings",
   )
+  selectSettings(page)
 }
 function localDate(at: number) {
   const d = new Date(at)
@@ -803,11 +833,11 @@ function verification(v?: Verification, criteria?: Criterion[], title = "本轮�
   const rows = (criteria ?? [])
     .map(
       (c) =>
-        `<li><b>${c.id.startsWith("U") ? "补充" : "原始"} ${esc(c.id)} · ${status[c.status] ?? "待核对"}</b> ${esc(c.text)}${c.evidence ? `<small>${esc(c.evidence)}</small>` : ""}${c.verifiedBy?.length ? `<small>实测依据 · ${esc(c.verifiedBy.join("、"))}</small>` : ""}</li>`,
+        `<li><b>${c.id.startsWith("U") ? "补充" : "原始"} 需求 · ${status[c.status] ?? "待核对"}</b> ${esc(c.text)}${c.evidence ? `<small>${esc(c.evidence)}</small>` : ""}${c.verifiedBy?.length ? `<small>实测依据 · ${esc(c.verifiedBy.join("、"))}</small>` : ""}</li>`,
     )
     .join("")
   return `<details class="verification" data-ok="${result}"><summary>${esc(title)} · 编译${v.build === "pass" ? "通过" : "失败"} · ${tests[v.test] ?? "待检查"}${v.tests?.length ? `（通过 ${v.tests.length} 项）` : ""}</summary>
-    <small>Go · WASI · ${esc(v.digest.slice(0, 10))} · ${(v.millis / 1000).toFixed(2)} 秒</small>
+    <small>编译与测试用时 ${(v.millis / 1000).toFixed(2)} 秒</small>
     ${v.failedTests?.length ? `<small>失败用例 · ${esc(v.failedTests.join("、"))}</small>` : ""}
     ${challenges(v.before, true)}${challenges(v.strength)}
     ${rows ? `<ol>${rows}</ol>` : ""}${v.output ? `<pre>${esc(v.output)}</pre>` : ""}</details>`
@@ -823,7 +853,7 @@ function blueprint(plan?: Blueprint, check?: Verification) {
   const passed = new Set(check?.tests ?? [])
   const count = plan.cases.filter((c) => passed.has(c.name)).length
   return `<details class="verification blueprint" data-ok="${count === plan.cases.length && check?.test === "pass" && !unresolved(check.strength)}"><summary>自主验收 · ${plan.modules.length} 个模块 · ${plan.cases.length} 项用例${check ? " · 通过 " + count + " 项" : ""}${unresolved(check?.strength) ? " · 反例待核实" : ""}</summary>
-  <small>第 ${plan.attempts} 次设计通过复核 · 测试指纹 ${esc(plan.suiteHash.slice(0, 12))}</small>
+  <small>第 ${plan.attempts} 次设计通过复核</small>
   ${plan.modules.map((m) => `<p><code>${esc(m.name)}</code> · ${esc(m.purpose)}</p>`).join("")}
   <ol>${plan.cases.map((c) => `<li><b>${esc(kinds[c.kind] ?? c.kind)} · ${esc(c.covers.join(" / "))}${passed.has(c.name) ? " · 已通过" : ""}</b><small>${esc(c.name)}</small>${esc(c.expect)}</li>`).join("")}</ol></details>`
 }
@@ -1003,7 +1033,7 @@ async function action(act: string, id: string) {
   if (act === "copy") {
     const msg = state.messages?.find((m) => m.id === id)
     if (!msg) return
-    await navigator.clipboard.writeText(msg.text)
+    await navigator.clipboard.writeText(prose(summary(msg.text)))
     notify("已复制回复")
     return
   }
@@ -1019,6 +1049,7 @@ async function action(act: string, id: string) {
   if (act === "example") {
     panel.close()
     if (input.value.trim() || draft().images.length) {
+      if (id === "timer" || id === "relay") notify("已保留输入内容，请先处理当前草稿。")
       input.focus()
       return
     }
@@ -1041,8 +1072,12 @@ async function action(act: string, id: string) {
     input.focus()
     return
   }
+  if (act === "settingTab") {
+    selectSettings(id)
+    return
+  }
   if (act === "settings") {
-    settings()
+    settings(id)
     return
   }
   if (act === "yes" || act === "no") {
@@ -1057,14 +1092,14 @@ async function action(act: string, id: string) {
   if (["review", "recall", "unschedule", "forget"].includes(act)) {
     if (
       (act === "unschedule" || act === "forget") &&
-      !window.confirm(act === "forget" ? "移除这个对象的全部偏好？" : "停止后续定时执行？")
+      !await ask(act === "forget" ? "移除这个对象的全部偏好？" : "停止后续定时执行？")
     )
       return
     await command(act, { target: id })
     if (act === "review" || act === "recall") {
       panel.close()
       scroll()
-    } else settings()
+    } else if (act === "forget") settings("preferences")
     return
   }
   if (act === "activity") {
@@ -1126,7 +1161,7 @@ async function action(act: string, id: string) {
       const item = a.approval
       open(
         "确认本次操作",
-        `<p>${esc(a.goal)}</p><p>${esc(item.reason)}</p><small>${esc(state.workspace)}</small><pre>${esc(item.preview)}</pre><div class="actions">${button("reject", "拒绝并停止")}${button("approve", "仅同意这一次", "", "primary")}</div>`,
+        `<p>${esc(taskTitle(a.goal))}</p><p>${esc(prose(item.reason))}</p><small>${esc(state.workspace)}</small><pre>${esc(item.preview)}</pre><div class="actions">${button("reject", "拒绝并停止")}${button("approve", "仅同意这一次", "", "primary")}</div>`,
         "approval",
       )
       return
@@ -1147,7 +1182,7 @@ async function action(act: string, id: string) {
 }
 document.addEventListener("submit", (ev) => {
   const form = ev.target as HTMLFormElement
-  if (form.id === "compose") return
+  if (form.id === "compose" || form.method === "dialog") return
   ev.preventDefault()
   const data = new FormData(form)
   const go = async () => {
@@ -1177,7 +1212,7 @@ document.addEventListener("submit", (ev) => {
       const mib = Number(data.get("limit"))
       if (
         state.used >= mib * 1048576 * 1.25 &&
-        !window.confirm("当前用量已超过新预算的 125%，可能立即清理冷历史。确认调整？")
+        !await ask("当前用量已超过新上限的 125%，可能立即清理很少使用的旧记录。确认调整？")
       )
         return
       await command("limit", { mib })

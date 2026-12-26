@@ -143,7 +143,7 @@ func (s *station) bindText(tags []string) (bridge.TextBinding, error) {
 	if !current.acceptsTags(tags) {
 		return bridge.TextBinding{}, c.ErrDenied
 	}
-	handles, err := s.mcp.Bind(tags, false)
+	handles, err := s.allMCP().Bind(tags, false)
 	if err != nil {
 		return bridge.TextBinding{}, c.ErrDenied
 	}
@@ -159,6 +159,14 @@ func (s *station) bindText(tags []string) (bridge.TextBinding, error) {
 		}
 	}
 	binding := bridge.TextBinding{Open: func() bridge.TextWorker { return s.openWithSkills(pinned, handles) }, Skills: hints}
+	binding.SkillLive = func(tag string) bool {
+		for id, sk := range pinned {
+			if tag == "skill."+id+"."+sk.revision {
+				return s.skillCurrent(id, sk)
+			}
+		}
+		return false
+	}
 	if len(handles) > 0 {
 		binding.MCP = func() []c.ToolHint {
 			var out []c.ToolHint

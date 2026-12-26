@@ -4,10 +4,12 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build": "tsc -p web --noEmit && esbuild web/src/app.ts --bundle --loader:.svg=text --platform=browser --target=es2022 --minify --outfile=web/dist/app.js",
+    "build": "tsc -p web --noEmit && esbuild web/src/app.ts web/enroll.js --bundle --loader:.svg=text --platform=browser --target=es2022 --minify --entry-names=[name] --outdir=web/dist",
+    "build:clients": "npm run build && node scripts/build-clients.mjs",
     "dev": "npm run build && go run ./cmd/rhyax",
     "test": "npm run build && go test ./...",
-    "test:ui": "npm run build && node scripts/ui-eval.mjs"
+    "test:ui": "npm run build && node scripts/ui-eval.mjs && node scripts/memory-flow-eval.mjs",
+    "test:clients": "npm run build:clients && node scripts/client-eval.mjs && node scripts/station-eval.mjs --client && node scripts/station-eval.mjs --client --topology && node scripts/station-eval.mjs --client --task-map"
   },
   "devDependencies": {
     "@types/markdown-it": "14.1.2",
@@ -16,6 +18,9 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "markdown-it": "14.1.1"
+    "highlight.js": "11.11.1",
+    "jsqr": "1.4.0",
+    "markdown-it": "14.1.1",
+    "qrcode-generator": "1.4.4"
   }
 }
