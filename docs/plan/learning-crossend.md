@@ -2,7 +2,30 @@
 
 [学习特调计划](learning.md) · [演示脚本](lab/README.md) · [外设与司南分工](peripherals.md) · [L3 手机字段](learning-mobile.md) · [P1 跨端期望样例](../../internal/learning/testdata/crossend_lab07.json)
 
-> **结论先行**：P1 负责的**跨端语义与证据**已离线验收（`TestCrossEndLab07Acceptance`，91 项测试之一）；**真实后端跨段联测尚未完成**——宿主/配对/传输/手机接续归 P4/P2，`character4` 当前 `lab07.*` 仍只在本机，跨节点报告续接接口尚未落地（见下“当前缺口”）。本文不把离线语义用例当作跨端端到端通过证据。
+## 2026-12-26 · Windows 与 Linux 实机续接
+
+原设备 Windows x64 持有审核过的实验 07 合成讲义和原表，Linux x64 运行独立客户端，没有导入资料。两个正式打包的客户端使用各自的数据目录、身份与本地工作台。SSH 端口转发提供双向 TCP 通道，邀请、配对、TLS、设备授权和报告请求都由现有 Mesh 与工作台处理。浏览器在 Windows 上打开两个界面，复核端使用 390 像素的窄屏布局。本次使用固定规则，无模型调用。公网直连、NAT 穿透、Android 真机和异用户证据回传仍需另验。
+
+- 首次配对只开启工作台时不能读取报告。原设备单独允许接续后，双方看到相同的任务与内容摘要。当前 G2 依据 S2 和 S3 触发，G1 对照未触发，S4 缺测，S5 单独达标、S6 不满足条件。
+- 单独断开这组客户端的传输通道，工作台不能继续显示上次读数。恢复通道并刷新后仍是原报告。拒绝 31.5 °C 保留第 1 版，提交 30.1 °C 后撤权使该提案失效。重新授权后旧确认仍被拒绝。
+- 确认 29.9 °C 只生成第 2 版，旧版可核对，重放未增加版本。旧预览不可发送。接收方工作目录、接收目录和实验账本均无新增文件。重启原设备后任务和报告摘要保持一致，原授权未恢复。第二轮实机复测中，空闲后按需获取报告耗时 317 毫秒，反向读取工作台也成功，单次用时仅作记录。
+- 该实验没有改动 #13 的进程、端口或数据目录。混合单位与有效告警共存场景来自单独的界面样例，固定资料包只允许摄氏度更正。
+
+### 接口与复现
+
+原设备通过 `desk.labAllow` 和 `desk.labRevoke` 管理授权。`desk.lab` 只接受已配对、双方工作台均已开启的同用户设备，沿用 `directory.desk`。调用方可提交 `status`、`manual`、`confirm` 或 `reject`。报告未变化时携带上次 `version` 查询只返回 `unchanged`。变更需要当前设备对应的版本，人工录入另校验 `base`。版本绑定本次授权、报告内容和提案状态。确认句柄始终留在原设备。远端不能创建新报告、操作硬件或触发导出。撤销、断线、过期或版本冲突时先读取现状，再由用户决定是否重试。
+
+```sh
+go test -race -tags mesh ./cmd/rhyax -run '^Test(DeskLab|DeviceReview)' -count=3
+npm run build:clients
+node scripts/station-eval.mjs --client --lab
+```
+
+上述命令在本机复测真实配对和七种 UI 样例。跨主机测试另用两台独立设备，按[客户端步骤](../client-platforms.md)操作。
+
+## P1 提交时的离线验收记录
+
+以下保留原始验收分工和当时的缺口，宿主续接以本页上方的实测结果为准。
 
 ## 1. 范围与现状
 
@@ -53,7 +76,7 @@ go test -count=1 -run '^TestCrossEndLab07Acceptance$' -v ./internal/learning
 go test -count=1 -run '^Test(MobileLab07Samples|Experiment07StateRoundTrip|RealQuerySamples|MissingCurrentGuideReportsGap)$' -v ./internal/learning
 ```
 
-## 5. 缺口与 P4 接线清单（跨端 E2E 前必须补）
+## 5. P1 交接时的接线清单
 
 1. **报告跨端读取/续接宿主接口**：A 原设备保留同一任务/报告，B/手机按配对与设备授权读取或接续；需要明确请求/响应、授权范围、报告摘要/版本确认、旧操作/过期确认拒绝的错误语义。
 2. **权威副本与并发**：原设备是同一报告的权威提交方；B 只能读/回传证据或本地副本，不得直接写 A 的版本链；重投/乱序/旧摘要要被拒。
@@ -62,7 +85,7 @@ go test -count=1 -run '^Test(MobileLab07Samples|Experiment07StateRoundTrip|RealQ
 5. **客户端**：`web/src/station.ts` @`22a93f0` 仍为旧摘要；手机/Android 字段与交互按 `docs/plan/learning-mobile.md` 接（P4）；P1 不改页面/传输。
 6. **验收记录**：P4 落地后，用 `crossend_lab07.json` + `mobile_lab07_samples.json` 作为期望，跑 A↔B 回环/真机；记录环境、真机/模拟、模型配置、预期/实际、失败点、耗时；成功前不宣称跨端通过。
 
-## 6. 当前不能宣称
+## 6. P1 离线测试的结论边界
 
 - 不能宣称“后端跨段/跨端联测通过”：P4 宿主续接/配对未落地、P2 传输/回执与 P3 真机未联；P1 仅证明本地语义、证据字段与拒绝过期/错绑定的行为。
 - 不能宣称真实设备/跨物理机器/Android 真机或长时间运行；样例均为 `docs/plan/lab` 合成材料与固定时间。

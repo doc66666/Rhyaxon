@@ -1173,7 +1173,14 @@ async function exerciseStation() {
   console.log("OK read-only preview, stop and revocation", root)
 }
 try {
-  if (process.argv.includes("--enrollment")) {
+  if (process.argv.includes("--lab")) {
+    const { pairLab,checkLab } = await import("./lab-resume-eval.mjs")
+    browser = await chromium.launch({channel:"chrome",headless:true})
+    const a=await node("pc","auto"), b=await node("reviewer","auto")
+    await pairLab(a,b)
+    await checkLab(browser,a,b,root)
+    console.log("OK lab continuation",root)
+  } else if (process.argv.includes("--enrollment")) {
     browser = await chromium.launch({channel:"chrome",headless:true})
     await checkEnrollment(browser)
     assert.deepEqual(errors,[])

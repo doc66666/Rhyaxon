@@ -56,7 +56,11 @@
 go test -count=1 -run '^TestMobileLab07Samples$' -v ./internal/learning
 ```
 
-## 仓库现状与 P4 接线提醒
+## 工作台接入进度
+
+2026-12-26 已用打包客户端验证桌面、390 像素窄屏和 340 像素界面样例。工作台从报告读取讲义、测点、单位、触发证据和异常点，同时列出有效告警与异常原因。已授权的同用户设备可以续接，未授权或断线时不显示缓存结论。详见[跨设备验收](learning-crossend.md)。独立 Android 应用仍待验收。
+
+## P1 提交时的接线提醒
 
 - 截至 `character4` `22a93f0`，`web/src/station.ts` 的 `renderReview` 仍是旧摘要：`blocking` 优先显示“依据不足”、固定“G2/S3”、未显示 S5/S6 原因；`labView` 字段已足够实现本文件口径。按分工，**工作台/手机页面由 P4 接**；P1 已提供字段、样例与 Skill 口径，不直接改页面/传输。
 - Android 独立应用、手机配对传输待 P4 接入；手机端字段与本文件相同，不新增 API/契约。
