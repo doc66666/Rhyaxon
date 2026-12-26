@@ -145,7 +145,7 @@ func (s *station) grantDesk(id string, yes bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.retry, id)
-	return d.update(func(st *deskState) {
+	err := d.update(func(st *deskState) {
 		if !yes || st.Allow[id] != epoch {
 			delete(st.Inbox, id)
 			delete(st.Ack, id)
@@ -161,6 +161,10 @@ func (s *station) grantDesk(id string, yes bool) error {
 			delete(st.Allow, id)
 		}
 	})
+	if !yes && err == nil {
+		s.lesson.revokeAccess(id)
+	}
+	return err
 }
 func (s *station) leaderPin(id string) string {
 	if id == s.host.Node {
@@ -186,6 +190,7 @@ func (s *station) chooseLeader(id string, version uint64) error {
 }
 
 type deskPeer struct {
+	LabReview bool     `json:"labReview,omitempty"`
 	Chat      bool     `json:"chat,omitempty"`
 	Routes    bool     `json:"routes,omitempty"`
 	Hints     []string `json:"hints,omitempty"`
@@ -237,6 +242,7 @@ func (s *station) deskIndex() deskIndex {
 			continue
 		}
 		item := deskPeer{Node: p.Node, Online: p.Online || p.Connected, Allowed: epochs[p.Node] == d.state.Allow[p.Node]}
+		item.LabReview = item.Allowed && s.lesson.hasAccess(p.Node, epochs[p.Node])
 		item.Embedding = epochs[p.Node] == d.state.Embedding[p.Node]
 		item.Chat = epochs[p.Node] == d.state.Chat[p.Node]
 		item.Routes = epochs[p.Node] == d.state.Routes.Share[p.Node]
@@ -312,6 +318,13 @@ func (s *station) deskAction(ctx context.Context, a request) (any, error) {
 		return true, s.grantChat(a.Peer, a.Op == "desk.chatAllow")
 	case "desk.allow", "desk.revoke":
 		return true, s.grantDesk(a.Peer, a.Op == "desk.allow")
+	case "desk.labAllow", "desk.labRevoke":
+		return true, s.grantLab(a.Peer, a.Op == "desk.labAllow")
+	case "desk.lab":
+		if a.Peer == "" || a.Peer == s.host.Node || a.Task != "" || a.ID != "" {
+			return nil, c.ErrDenied
+		}
+		return s.callDesk(ctx, a.Peer, deskRequest{Action: "lab", Data: a.Payload})
 	case "desk.choose":
 		return true, s.chooseLeader(a.Peer, a.AfterSeq)
 	case "desk.takeover":
@@ -346,6 +359,8 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 		}
 	}
 	switch q.Action {
+	case "lab":
+		return s.serveLab(ctx, actor, q.Data)
 	case "project.save", "project.publish", "project.check", "project.activate", "project.owner":
 		return s.projectRPC(ctx, actor, q)
 	case "sync":

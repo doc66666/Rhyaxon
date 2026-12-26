@@ -28,13 +28,19 @@ type reviewLedger struct {
 	draft    *labDraft
 	pending  *reviewChoice
 	now      func() time.Time
+	access   map[string]labAccess
+	turn     uint64
 }
 type reviewChoice struct {
+	actor     string
 	ID        string       `json:"id"`
 	Base      string       `json:"base"`
 	Candidate l.Correction `json:"candidate"`
 }
 type labView struct {
+	Version    string        `json:"version,omitempty"`
+	SourceName string        `json:"sourceName,omitempty"`
+	Focus      string        `json:"focus,omitempty"`
 	Ready      bool          `json:"ready"`
 	Sources    []c.Citation  `json:"sources,omitempty"`
 	Task       string        `json:"task"`
@@ -133,6 +139,12 @@ func (s *station) labAction(ctx context.Context, a request) (any, error) {
 	b := &s.lesson
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return s.labLocked(ctx, a, "", labAccess{}, "")
+}
+
+// Only local probe sampling may temporarily release the ledger lock.
+func (s *station) labLocked(ctx context.Context, a request, actor string, access labAccess, version string) (any, error) {
+	b := &s.lesson
 	if b.table == nil {
 		if a.Op == "lab07.status" {
 			return labView{}, nil
@@ -156,12 +168,48 @@ func (s *station) labAction(ctx context.Context, a request) (any, error) {
 	snapshot := func() (labView, error) {
 		v, err := b.view(a.Op != "lab07.report")
 		v.Ready = true
+		v.Focus = l.Sample07().SampleID
 		v.Sources = citations[:2]
+		if actor != "" && err == nil {
+			s.card.mu.RLock()
+			v.SourceName = s.card.approved.Name
+			s.card.mu.RUnlock()
+			v.Version = b.version(access, v)
+			if v.Pending != nil {
+				// The owner's confirmation handle never leaves this device.
+				p := *v.Pending
+				p.ID = ""
+				v.Pending = &p
+			}
+		}
 		return v, err
 	}
 	v, err := snapshot()
 	if err != nil {
 		return nil, err
+	}
+	if actor != "" {
+		if v.Task == "" || v.Task != access.task {
+			return nil, c.ErrDenied
+		}
+		if a.Op == "lab07.status" {
+			if version == v.Version {
+				return struct {
+					Unchanged bool `json:"unchanged"`
+				}{true}, nil
+			}
+			return v, nil
+		}
+		if version != v.Version || b.sampling || ctx.Err() != nil {
+			return nil, c.ErrConflict
+		}
+		if a.Op == "lab07.manual" && v.Pending != nil {
+			return nil, c.ErrConflict
+		}
+		if v.Pending != nil {
+			a.ID = b.pending.ID
+			v.Pending = b.pending
+		}
 	}
 	if a.Op == "lab07.report" && b.exp == nil {
 		return nil, c.ErrDisabled
@@ -187,7 +235,7 @@ func (s *station) labAction(ctx context.Context, a request) (any, error) {
 		if decodeLocal(a.Payload, &q) != nil || q.Base != v.Digest {
 			return nil, c.ErrConflict
 		}
-		b.draft = nil // Never resume an earlier transfer after a review starts.
+		b.draft = nil // Never resume a preview after a review starts, even if sampling fails.
 		var sample c.Reading
 		if a.Op == "lab07.sample" {
 			if q.Value != nil {
@@ -220,8 +268,8 @@ func (s *station) labAction(ctx context.Context, a request) (any, error) {
 			return nil, c.ErrInvalid
 		}
 		cand := l.Correction{Reading: sample, Confirmation: l.Confirmation{TaskID: v.Task, GuideRevision: v.Current.Rule.GuideRevision, SampleID: sample.SampleID, ConfirmedUntil: b.clock().Add(5 * time.Minute)}}
-		b.draft = nil
-		b.pending = &reviewChoice{ID: rand.Text(), Base: v.Digest, Candidate: cand}
+		b.turn++
+		b.pending = &reviewChoice{actor: actor, ID: rand.Text(), Base: v.Digest, Candidate: cand}
 	case "lab07.confirm", "lab07.reject":
 		if b.sampling || v.Pending == nil || a.ID != v.Pending.ID || v.Pending.Base != v.Digest || len(a.Payload) > 0 {
 			return nil, c.ErrDenied
@@ -245,6 +293,7 @@ func (s *station) labAction(ctx context.Context, a request) (any, error) {
 			return nil, err
 		}
 		b.pending = nil
+		b.turn++
 	default:
 		return nil, c.ErrUnsupported
 	}

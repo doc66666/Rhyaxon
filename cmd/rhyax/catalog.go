@@ -122,11 +122,13 @@ func (s *station) mountGuides(ctx context.Context, path string) (func(), error) 
 	}
 	b := &s.lesson
 	b.mu.Lock()
+	b.access = nil
 	b.store, b.table = store, table
 	b.mu.Unlock()
 	return func() {
 		b.mu.Lock()
 		if b.store == store {
+			b.access = nil
 			b.store = nil
 			b.table = nil
 			b.pending = nil

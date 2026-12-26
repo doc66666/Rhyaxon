@@ -289,17 +289,26 @@
           </div>
           <div id="planHistory"></div>
         </details>
-        <details id="labPanel"><summary>本机外设 · 实验 07</summary>
-          <p>本机任务可读取已启用的测点。S3、S5 是教学模拟数据，重启后需重新启用。真实测点由本机配置载入，不能用于实验补测。</p>
+        <details id="labPanel"><summary>外设与报告 · 实验 07</summary>
+          <div class="row" id="labSourceRow" hidden><label>报告所在设备 <select id="labSource"><option value="">本机</option></select></label></div>
+          <div id="labLocal"><p>本机任务可读取已启用的测点。S3、S5 是教学模拟数据，重启后需重新启用。真实测点由本机配置载入，不能用于实验补测。</p>
           <div class="row"><select id="probePoint" aria-label="温度测点"><option value="S3">S3 · 20 秒</option><option value="S5">S5 · 40 秒</option></select><button id="toggleProbe">启用模拟温度探头</button><button id="checkProbe" hidden>重新检测</button><button id="readProbe" hidden>读取一次</button></div>
-          <p id="probeInfo"></p><output id="probeValue" aria-live="polite"></output>
-          <div class="row"><button id="reviewStart">按 G2 复核实验 07</button><button id="reviewRefresh">刷新报告</button></div>
+          <p id="probeInfo"></p><output id="probeValue" aria-live="polite"></output></div>
+          <div class="row"><button id="reviewStart" hidden>复核实验 07</button><button id="reviewRefresh">刷新报告</button></div>
+          <p id="labMessage" role="status"></p>
+          <section id="labEvidence" hidden>
+            <p id="labRecord"></p>
+            <p id="reportSummary" aria-live="polite"></p>
+            <p id="labRule"></p>
+            <ol id="labRows" aria-label="复核依据"></ol>
+            <p id="labCompare"></p>
+          </section>
           <p id="labBasis"></p>
-          <p id="reportSummary" aria-live="polite"></p>
           <div id="labTransfer" hidden><div class="row"><button id="previewLab">预览 S2、S3 复核片段</button><small>仅向下方选定的接收节点共享</small></div>
           <div id="labPreview" hidden><p id="labTarget"></p><pre id="labCSV"></pre><button id="sendLab">确认共享这两行</button></div></div>
-          <div id="reviseSample" hidden><div class="row"><button id="useProbe">模拟补测 S3</button><input id="manualSample" aria-label="S3 补测温度" type="number" step="any" placeholder="S3 温度（°C）"><button id="useManual">人工录入</button></div></div>
+          <div id="reviseSample" hidden><div class="row"><button id="useProbe">模拟补测</button><input id="manualSample" aria-label="补测温度" type="number" step="any"><button id="useManual">人工录入</button></div></div>
           <div id="reviewChoice" hidden><p id="proposalText"></p><div class="row"><button id="confirmSample">确认更正</button><button id="rejectSample">保留原报告</button></div></div>
+          <div id="labGrants" hidden></div>
         </details>
         <section id="sharing" hidden>
           <div class="row"><label>接收节点 <select id="recipient"></select></label><button id="shareScreen">共享窗口</button>

@@ -591,7 +591,7 @@ export function createShell(actions: {
     patch(
       "quickLinks",
       localRoom
-        ? btn("lab", "", icon("pc") + "本机外设与实验" + line + icon("right")) +
+        ? btn("lab", "", icon("pc") + "外设与实验报告" + line + icon("right")) +
           btn("results", "", icon("folder") + "任务成果" + line + icon("right")) +
             btn("transfers", "", icon("transfer") + "文件与传输" + line + icon("right"))
         : direct && available(n)?.route==="synced" ? btn("pair","",icon("lock")+"管理设备授权") : btn("rights", n, icon("lock") + "管理授权") + btn("profile", n, icon("pc") + "设备资源"),

@@ -1,4 +1,5 @@
 import { taskTitle, prose, summary, identity, userNotice } from "./presentation"
+import { showReport, type Review } from "./lab-review"
 import { pairing } from "./pairing"
 import { ask } from "./confirm"
 import { icon } from "./art"
@@ -31,24 +32,7 @@ type Probe = {
   viewOnly: boolean
 }
 type Sample = { sample_id?: string; value: number | null; source: string; observedAt?: string }
-type Evaluation = {
-  triggers?: { sampleId: string; elapsedSeconds: number }[]
-  missing?: string[]
-  blocking?: unknown[]
-}
-type Report = { revision: number; readings: Sample[]; evaluation: Evaluation }
 type Preview = { id: string; recipient: string; csv: string; sha256: string; until: string }
-type Review = {
-  ready: boolean
-  sources?: { source: string; excerpt: string }[]
-  task: string
-  digest: string
-  current: Report
-  previous?: Report
-  comparison: Evaluation
-  rejections: number
-  pending?: { id: string; candidate: { reading: Sample; confirmation: { confirmedUntil: string } } }
-}
 type Profile = {
   capabilityIds?: string[]
   displayName?: string
@@ -85,7 +69,7 @@ type Share = {
 export type DeskNotice = { source: string; id: string; timer: string; title: string; at: number; read?: boolean; failed?: boolean }
 type GPUDevice = { uuid:string; index:number; name:string; total:number; free:number; busy:number }
 type VectorStatus = { enabled:boolean; gpu:boolean; supported:boolean; selected?:string; installing?:boolean; free?:number; batch?:number; device?:string; providers:number; indexed:number; pending:number; total:number; info?:string }
-export type DeskIndex = { knowledge?: Omit<import("./partners").Knowledge,"adoptedBy">[]; experience?:string[]; vectors?:VectorStatus; node: string; peers: { node: string; name?: string; online: boolean; allowed: boolean; chat?:boolean; routes?:boolean; hints?:string[]; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
+export type DeskIndex = { knowledge?: Omit<import("./partners").Knowledge,"adoptedBy">[]; experience?:string[]; vectors?:VectorStatus; node: string; peers: { node: string; name?: string; online: boolean; allowed: boolean; labReview?: boolean; chat?:boolean; routes?:boolean; hints?:string[]; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
 type Plan = {
   paused?: boolean
   parent?: string
@@ -597,7 +581,7 @@ function renderProbe() {
     probeBinding = binding
     clearPreview()
   }
-  el("labTransfer").hidden = !review?.task || !!review.pending || !sel("recipient").value
+  el("labTransfer").hidden = !!labPeer || !review?.task || !!review.pending || !sel("recipient").value
   el("toggleProbe").textContent = d ? "移除模拟探头" : "启用模拟温度探头"
   el("toggleProbe").hidden = d?.sample === "gpu-core"
   el("probeLabel").textContent = d ? probeName(d) : ""
@@ -624,56 +608,96 @@ function clearPreview() {
   el("labPreview").hidden = true
   el("labCSV").textContent = ""
 }
-function renderReview(v: Review) {
+let labPeer = "", labEpoch = 0, labBusy = false
+const labOpen = () => dlg().open && (el("labPanel") as HTMLDetailsElement).open && !el("deviceBoard").hidden
+function labSources() {
+  const peers = device?.desk?.peers?.filter(p=>p.allowed) ?? []
+  el("labSourceRow").hidden = !peers.length
+  const name = (peer:string) => (peer === labPeer && review?.sourceName) || deviceLabel(peer)
+  replace("labSource", '<option value="">本机</option>' + peers.map(p => `<option value="${esc(p.node)}">${esc(name(p.node))}</option>`).join(""))
+  if (labPeer && !peers.some(p=>p.node===labPeer)) {
+    resetLab("")
+    el("labMessage").textContent = "工作台授权已失效，已清除上次查看的内容。"
+  }
+  sel("labSource").value = labPeer
+  el("labGrants").hidden = !!labPeer || !review?.task || !peers.length
+  replace("labGrants", "<small>本次运行期间，单独允许自己的设备查看并更正这份报告。</small>" + peers.map(p=>
+    `<div class="row"><span>${esc(deviceLabel(p.node))}</span><button data-review-grant="${esc(p.node)}" data-enable="${!p.labReview}">${p.labReview?"撤回接续":"允许接续"}</button></div>`).join(""))
+}
+function resetLab(peer: string) {
+  labEpoch++
+  labBusy = false
+  labPeer = peer
+  review = undefined
   clearPreview()
+  ;(el("manualSample") as HTMLInputElement).value = ""
+  el("labMessage").textContent = ""
+  el("labLocal").hidden = el("useProbe").hidden = !!peer
+  for (const id of ["labEvidence","reviewStart","reviewChoice","reviseSample","labTransfer","labGrants"]) el(id).hidden = true
+  for (const id of ["labRows","labBasis","reportSummary","labRule","labRecord","labCompare","proposalText"]) el(id).replaceChildren()
+}
+function renderReview(v: Review) {
+  if (v.digest !== review?.digest || v.pending || v.rejections !== review?.rejections) clearPreview()
   review = v
-  el("reviewStart").hidden = !!v.task || !v.ready
-  el("labBasis").textContent = v.ready
-    ? (v.sources ?? []).map((c) => c.source + " · " + c.excerpt).join("　")
-    : "未加载实验 07 讲义和原始记录，暂不能复核。"
+  el("labMessage").textContent = ""
+  showReport(v,labPeer ? v.sourceName || deviceLabel(labPeer) : "")
+  labSources()
   renderProbe()
-  el("reviseSample").hidden = !v.task || v.current.revision !== 1 || !!v.pending
-  el("reviewChoice").hidden = !v.pending
-  const outcome = (e: Evaluation) =>
-    e.blocking?.length
-      ? "依据不足"
-      : e.triggers?.length
-        ? e.triggers.map((x) => x.sampleId + "（" + x.elapsedSeconds + " 秒）告警").join("、")
-        : "未触发"
-  const version = (r: Report) =>
-    "第 " +
-    r.revision +
-    " 版 · S3 " +
-    r.readings.find((x) => x.sample_id === "S3")?.value +
-    " °C · G2 " +
-    outcome(r.evaluation)
-  el("reportSummary").textContent = v.task
-    ? (v.previous ? version(v.previous) + " → " : "") +
-      version(v.current) +
-      "。同表按 G1 " +
-      outcome(v.comparison) +
-      "。缺测 " +
-      (v.current.evaluation.missing?.join("、") || "无") +
-      "。仅在本机保存。"
-    : ""
-  const p = v.pending?.candidate
-  el("proposalText").textContent = p
-    ? "S3 · " +
-      (p.reading.source === "simulated" ? "模拟补测" : "人工录入") +
-      " " +
-      p.reading.value +
-      " °C，确认后保留旧版并生成新版。有效至 " +
-      stamp(Date.parse(p.confirmation.confirmedUntil))
-    : ""
 }
 function bindLab() {
-  const update = async (op: string, data: object = {}) => {
-    renderReview(await call<Review>("lab07." + op, data))
-    refreshStation()
+  const update = async (op: string, data: {payload?:{base?:string;ref?:string;value?:number}; id?:string} = {}, background = false) => {
+    if (background && labBusy) return
+    const peer = labPeer, seq = ++labEpoch
+    labBusy = true
+    if (!background && !review) el("labMessage").textContent = "正在读取报告…"
+    try {
+      const v = peer
+        ? await call<Review & {unchanged?:boolean}>("desk.lab",{peer,payload:{action:op,version:review?.version,...data.payload}})
+        : await call<Review & {unchanged?:boolean}>("lab07."+op,data)
+      if (seq !== labEpoch || v.unchanged) return
+      if (!background || JSON.stringify(v)!==JSON.stringify(review)) renderReview(v)
+      if (op!=="status") refreshStation()
+    } catch (error) {
+      if (seq!==labEpoch) return
+      resetLab(peer)
+      el("labMessage").textContent = peer ? (op==="status"
+        ? "暂时无法读取。请确认设备在线，双方已开启工作台，并在原设备上允许接续。"
+        : "操作未核实。请刷新报告，核对最新版本和接续授权。") : userNotice(String(error))
+    } finally {
+      if (seq===labEpoch) labBusy=false
+    }
   }
+  const choose = () => {
+    resetLab(sel("labSource").value)
+    void update("status")
+  }
+  sel("labSource").onchange = choose
   el("labPanel").addEventListener("toggle", () => {
-    if ((el("labPanel") as HTMLDetailsElement).open) void update("status").catch((e) => note(e.message))
+    if (labOpen()) choose()
+    else resetLab(labPeer)
   })
+  dlg().addEventListener("close", () => {
+    if (labPeer) { resetLab(""); sel("labSource").value="" }
+    ;(el("labPanel") as HTMLDetailsElement).open=false
+  })
+  setInterval(()=>{
+    if (labOpen() && !document.hidden && review && (labPeer || review.pending || device?.desk?.peers?.some(p=>p.labReview)))
+      void update("status",{},true)
+  },5000)
+  el("labGrants").onclick=async e=>{
+    const b=(e.target as Element).closest<HTMLButtonElement>("[data-review-grant]")
+    if(!b)return
+    const enable=b.dataset.enable==="true", peer=b.dataset.reviewGrant!
+    if(enable && !await ask("允许“"+deviceLabel(peer)+"”查看、录入并确认这份报告的更正？重启原设备后需重新授权。"))return
+    try {
+      await call(enable?"desk.labAllow":"desk.labRevoke",{peer})
+      refreshStation()
+      if (!labPeer && labOpen()) {
+        await update("status")
+        if (review && !labPeer) el("labMessage").textContent = enable ? "已允许接续这份报告。" : "已撤回接续授权。"
+      }
+    } catch { note("授权未更新，请核对两端工作台权限。") }
+  }
   sel("probePoint").addEventListener("change", renderProbe)
   sel("recipient").addEventListener("change", renderProbe)
   on("toggleProbe", async () => {
@@ -707,9 +731,9 @@ function bindLab() {
     const recipient = sel("recipient").value
     const base = review?.digest
     const p = await call<Preview>("lab07.preview", { payload: { base, recipient } })
-    if (p.recipient !== sel("recipient").value || review?.digest !== base || review?.pending) return
+    if (labPeer || p.recipient !== sel("recipient").value || review?.digest !== base || review?.pending) return
     preview = p
-    el("labTarget").textContent = "发送给 " + p.recipient + " · 预览有效至 " + stamp(Date.parse(p.until))
+    el("labTarget").textContent = "发送给 " + deviceLabel(p.recipient) + " · 预览有效至 " + stamp(Date.parse(p.until))
     el("labCSV").textContent = p.csv
     el("labPreview").hidden = false
   })
@@ -729,8 +753,9 @@ function bindLab() {
   on("useManual", async () => {
     const input = el("manualSample") as HTMLInputElement
     if (!Number.isFinite(input.valueAsNumber)) throw new Error("请填写补测温度")
+    const source = labPeer
     await update("manual", { payload: { base: review?.digest, value: input.valueAsNumber } })
-    input.value = ""
+    if (source === labPeer && review?.pending) input.value = ""
   })
   on("confirmSample", () => update("confirm", { id: review?.pending?.id }))
   on("rejectSample", () => update("reject", { id: review?.pending?.id }))
@@ -1192,6 +1217,7 @@ function devices() {
       entry.textContent = "司南 · " + p.goal.slice(0, 42)
     }
   }
+  labSources()
   renderProbe()
   el("sharing").hidden = !peers.length
   replace(

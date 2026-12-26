@@ -747,3 +747,27 @@ dialog.decision{color:#eceef1;background:#141619;border:1px solid #393e45;border
 .pairTools button:disabled{opacity:.44}
 .pairTools small{display:block;color:#a1aab7;font-size:12px;margin:7px 0}
 .pairTools canvas:not([hidden]){display:block;width:min(100%,400px);height:auto;margin:10px auto;image-rendering:pixelated}
+
+#station #labPanel .row { align-items:center; gap:8px; flex-wrap:wrap; }
+#station #labPanel :is(input,select,label) { max-width:100%; min-width:0; box-sizing:border-box; }
+#station #labPanel #labSourceRow label { display:flex; align-items:center; gap:12px; }
+#station #labSource { flex:1; max-width:clamp(120px,38vw,300px); }
+#station #labPanel :is(#labBasis,#labMessage):empty { display:none; }
+#station #labEvidence { margin:16px 0 10px; border-block:1px solid #303339; padding-block:6px; }
+#station #labPanel #reportSummary { color:#edf0f4; font-size:15px; margin:5px 0; }
+#station #labRecord, #station #labBasis { color:#9ea6b2; overflow-wrap:anywhere; }
+#station #labRows { display:grid; padding:0; margin:10px 0; list-style:none; color:#ccd2db; font-variant-numeric:tabular-nums; }
+#station #labRows li { display:grid; grid-template-columns:2.8em 4em 5.5em 1fr; align-items:baseline; column-gap:10px; border-top:1px solid #25282c; padding:8px 0; font-size:13px; }
+#station #labRows b { font-weight:500; }
+#station #labRows time, #station #labRows small { color:#a2abb7; }
+#station #labRows [data-state="trigger"] :is(b,small) { color:#ecc491; }
+#station #labRows :is([data-state="unit-conflict"],[data-state="unusable"]) small { color:#e9a294; }
+#station #labGrants { margin-top:18px; border-top:1px solid #303339; padding-top:12px; }
+#station #labGrants .row { justify-content:space-between; overflow-wrap:anywhere; }
+@media(max-width:620px) {
+  #station #labRows li { grid-template-columns:2.6em 1fr auto; gap:2px 8px; }
+  #station #labRows small { grid-column:2/-1; }
+  #station #manualSample { flex:1; width:100px; }
+}
+#station #reportSummary strong { font-weight:500; }
+#station #reportSummary small { display:block; color:#a2abb7; }
