@@ -115,10 +115,18 @@ type WANStats struct {
 	Remapped     uint64 `json:"remapped"`
 	Fallbacks    uint64 `json:"tcpFallbacks"`
 	// Current QUIC paths only, including framing and retransmissions.
-	Sent     uint64 `json:"sent"`
-	Received uint64 `json:"received"`
-	Lost     uint64 `json:"lost"`
-	active   map[string]pathObservation
+	Sent         uint64 `json:"sent"`
+	Received     uint64 `json:"received"`
+	Lost         uint64 `json:"lost"`
+	Reserved     bool   `json:"reserved,omitempty"`
+	Observed     bool   `json:"observed,omitempty"`
+	Reservations uint64 `json:"reservations,omitempty"`
+	Renewals     uint64 `json:"renewals,omitempty"`
+	RelayStreams uint64 `json:"relayStreams,omitempty"`
+	SyncAttempts uint64 `json:"syncAttempts,omitempty"`
+	SyncSuccess  uint64 `json:"syncSuccess,omitempty"`
+	relays       map[string]pathObservation
+	active       map[string]pathObservation
 }
 
 type pathObservation struct {
@@ -149,6 +157,7 @@ type publicNet struct {
 	paths     map[*quic.Conn]*udpPath
 	flights   map[string]chan struct{}
 	stats     WANStats
+	light     *lightClient
 }
 
 type udpPath struct {
@@ -177,6 +186,14 @@ func (n *Node) WANStatus() *WANStats {
 	defer w.mu.Unlock()
 	s := w.stats
 	s.active = make(map[string]pathObservation)
+	if l := w.light; l != nil && l.link != nil && !l.link.IsClosed() {
+		s.Reserved = true
+		s.Observed = l.observed
+		s.relays = make(map[string]pathObservation, len(l.routes))
+		for id, via := range l.routes {
+			s.relays[id] = via
+		}
+	}
 	for conn, p := range w.paths {
 		if conn.Context().Err() != nil {
 			continue
@@ -212,7 +229,12 @@ func (n *Node) startPublic() error {
 		}
 	}()
 	endpoint := sock.LocalAddr().(*net.UDPAddr).AddrPort()
-	if n.cfg.STUNServer != "" {
+	if n.cfg.UDPAdvertise != "" {
+		endpoint, err = parseQUICAddress(n.cfg.UDPAdvertise)
+		if err != nil {
+			return err
+		}
+	} else if n.cfg.STUNServer != "" {
 		// Binding is a convenience, never a condition for starting a node.
 		// A paired public endpoint can receive our dial even if STUN is down.
 		if _, _, err := net.SplitHostPort(n.cfg.STUNServer); err != nil {
@@ -242,6 +264,14 @@ func (n *Node) startPublic() error {
 		transport: &quic.Transport{Conn: sock}, paths: make(map[*quic.Conn]*udpPath), flights: make(map[string]chan struct{})}
 	w.stats.OutboundOnly = !endpoint.IsValid()
 	w.stats.Mapped = n.cfg.STUNServer != "" && endpoint.IsValid() && endpoint != sock.LocalAddr().(*net.UDPAddr).AddrPort()
+	if path := n.cfg.LighthouseFile; path != "" {
+		config, err := readLight(path)
+		if err != nil {
+			cancel()
+			return err
+		}
+		w.light = &lightClient{w: w, config: config, routes: make(map[string]pathObservation), retry: make(map[string]time.Time), inbound: make(map[string]time.Time), hints: make(map[string]time.Time)}
+	}
 	server := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{quicProtocol}, ClientAuth: tls.RequireAnyClientCert,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 			cert, err := n.currentCertificate()
@@ -264,6 +294,9 @@ func (n *Node) startPublic() error {
 	ready = true
 	n.wg.Go(w.listen)
 	n.wg.Go(w.reap)
+	if w.light != nil {
+		n.wg.Go(w.light.run)
+	}
 	if n.cfg.STUNServer != "" || w.stats.OutboundOnly {
 		n.wg.Go(w.reconnect)
 	}
@@ -374,6 +407,12 @@ func (w *publicNet) register(conn *quic.Conn, expected *TrustedPeer) (*udpPath, 
 
 func (w *publicNet) disconnect(peer string) {
 	w.mu.Lock()
+	if w.light != nil {
+		delete(w.light.routes, peer)
+		delete(w.light.retry, peer)
+		delete(w.light.inbound, peer)
+		delete(w.light.hints, peer)
+	}
 	var closed []*quic.Conn
 	for conn, p := range w.paths {
 		if p.peer.Node == peer {
@@ -614,7 +653,7 @@ func quicCandidate(target TrustedPeer) (netip.AddrPort, bool) {
 	return netip.AddrPort{}, false
 }
 
-func (n *Node) openPeerStream(ctx context.Context, target TrustedPeer, kind byte) (meshStream, error) {
+func (n *Node) openDirectStream(ctx context.Context, target TrustedPeer, kind byte) (meshStream, error) {
 	dst, hasUDP := quicCandidate(target)
 	if !hasUDP {
 		for _, a := range target.Addresses {
@@ -627,7 +666,9 @@ func (n *Node) openPeerStream(ctx context.Context, target TrustedPeer, kind byte
 	if hasUDP {
 		target.Addresses = tcpCandidates(target.Addresses)
 	}
-	if w := n.publicNet(); w != nil && hasUDP {
+	// A paired legacy TCP record may now have a live QUIC path learned
+	// through the encrypted relay without an address-record update.
+	if w := n.publicNet(); w != nil && (hasUDP || w.light != nil && n.HasDirectPath(target.Node)) {
 		budget := min(2500*time.Millisecond, n.cfg.RPCTimeout)
 		if deadline, ok := ctx.Deadline(); ok && len(target.Addresses) > 0 {
 			budget = min(budget, time.Until(deadline)/2)

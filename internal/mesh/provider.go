@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
@@ -88,12 +89,29 @@ func (n *Node) probe(ctx context.Context, peer TrustedPeer) bool {
 		return false
 	}
 	frame := wireFrame{Version: uint32(c.Version), RPCID: rpcID, Kind: kindPing}
+	// A dead UDP mapping can still accept local writes. Give a liveness
+	// probe time to retire it and try the relay. Never duplicate user RPCs.
+	if w := n.publicNet(); w != nil && w.light != nil && w.light.current() != nil && n.HasDirectPath(peer.Node) {
+		limit := 700 * time.Millisecond
+		if deadline, ok := ctx.Deadline(); ok {
+			limit = min(limit, time.Until(deadline)/2)
+		}
+		first, stop := context.WithTimeout(ctx, limit)
+		_, err = n.rpc(first, peer, frame, 1)
+		stop()
+		if err == nil {
+			return true
+		}
+		if ctx.Err() != nil || n.HasDirectPath(peer.Node) {
+			return false
+		}
+	}
 	_, err = n.rpc(ctx, peer, frame, 1)
 	return err == nil
 }
 
 // Invoke handles mesh.peers. The returned VisiblePeer entries expose only the
-// pinned node label and an observed direct/offline state; they contain no
+// pinned node label and an observed direct/relay/offline state; they contain no
 // addresses, keys, file paths, task data or provider-internal details.
 func (p *Provider) Invoke(ctx context.Context, principal c.Principal, req c.Request) (c.Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -124,6 +142,9 @@ func (p *Provider) Invoke(ctx context.Context, principal c.Principal, req c.Requ
 			route := "offline"
 			if online {
 				route = "direct"
+				if p.node.relayRoute(peer) {
+					route = "relay"
+				}
 			}
 			peers[i] = c.VisiblePeer{Node: peer.Node, Online: online, Route: route}
 		}(i, peer)

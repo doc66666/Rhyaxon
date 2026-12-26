@@ -6,6 +6,7 @@ require github.com/tetratelabs/wazero v1.12.0
 
 require (
 	github.com/google/jsonschema-go v0.4.3
+	github.com/libp2p/go-yamux/v5 v5.1.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pion/stun/v3 v3.1.7
 	github.com/quic-go/quic-go v0.61.0
@@ -13,6 +14,7 @@ require (
 )
 
 require (
+	github.com/libp2p/go-buffer-pool v0.0.2 // indirect
 	github.com/pion/dtls/v3 v3.1.5 // indirect
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/transport/v4 v4.1.0 // indirect

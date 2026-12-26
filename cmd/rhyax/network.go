@@ -52,6 +52,8 @@ type station struct {
 	peripherals        deviceRegistry
 	lesson             reviewLedger
 	advertise          string
+	lighthouseFile     string
+	publicUDP          string
 	udpAddr            string
 	stunServer         string
 	discoveryAddr      string

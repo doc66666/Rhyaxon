@@ -34,6 +34,8 @@
 // Optional public IPv4 mode adds QUIC streams for paired peers, a STUN
 // binding on the same socket, bounded simultaneous opening, reuse of an
 // authenticated reverse path and TCP fallback before sending an operation.
-// This package does not provide a public directory, relay or guaranteed
-// double-NAT traversal. No local HTTP endpoint is opened or proxied here.
+// An optional authenticated lighthouse coordinates simultaneous opening
+// and relays opaque TLS streams for previously paired devices. There is no
+// public directory or guarantee of direct traversal. No local HTTP endpoint
+// is opened or proxied here.
 package mesh

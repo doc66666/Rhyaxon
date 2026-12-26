@@ -103,7 +103,11 @@ func (l *meshLink) localPeers() localNetwork {
 	if wan != nil {
 		net.WAN = wan
 		for _, id := range ids {
-			seen := wan.LastAuthenticated(current[id])
+			direct := wan.LastAuthenticated(current[id])
+			seen := direct
+			if via := wan.LastRelay(current[id]); via.After(seen) {
+				seen = via
+			}
 			if seen.IsZero() {
 				continue
 			}
@@ -111,7 +115,7 @@ func (l *meshLink) localPeers() localNetwork {
 			if seen.After(r.seen) {
 				r.seen, r.connected, r.failures, r.retry = seen, true, 0, time.Time{}
 			}
-			connected[id] = r.connected
+			connected[id] = r.connected && (connected[id] || !direct.IsZero())
 		}
 	}
 	ranked := p.rankLocked(ids, now)
@@ -134,6 +138,9 @@ func (l *meshLink) localPeers() localNetwork {
 				case r.connected:
 					peer.Online = true
 					peer.Route = "direct"
+					if wan.Relayed(current[id]) {
+						peer.Route = "relay"
+					}
 				default:
 					peer.Route = "offline"
 				}
@@ -271,6 +278,14 @@ func (t controlLink) Send(ctx context.Context, who c.Principal, r c.Request) (c.
 		p.stats.DirectoryBytes += int64(len(out.Result.Data))
 	}
 	if err == nil || errors.Is(err, c.ErrOffline) || errors.Is(err, context.DeadlineExceeded) {
+		if err != nil {
+			if h := p.history[r.To]; h != nil && h.connected && h.seen.After(start) {
+				return out, err
+			}
+			if fresh := t.Node.RelayActivity(r.To); fresh.After(start) {
+				return out, err
+			}
+		}
 		p.observeLocked(r.To, pin, err, time.Since(start))
 	}
 	return out, err

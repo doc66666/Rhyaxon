@@ -1283,7 +1283,9 @@ function devices() {
     )
 }
 export const peerState = (p: Peer) =>
-  p.connected ? "已连接" : p.route === "unknown" ? "待探测" : p.route === "stale" ? "观测已过期" : p.online ? "可连接" : "暂不可达"
+  p.online && p.route === "relay" ? "经中继连接" :
+  p.online && p.route === "direct" ? (p.connected ? "已直连" : "可直连") :
+  p.route === "unknown" ? "待探测" : p.route === "stale" ? "观测已过期" : p.online ? "可连接" : "暂不可达"
 
 export async function refreshPeer(peer: string) {
   if (!peer) return

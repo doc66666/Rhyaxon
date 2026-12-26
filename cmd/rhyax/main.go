@@ -59,6 +59,8 @@ func run() error {
 	extensions := flag.String("extensions", "", "trusted Skill, MCP server and hardware probe manifest (may start approved programs)")
 	listen := flag.String("mesh-listen", "127.0.0.1:0", "paired mesh TCP endpoint (loopback by default)")
 	udp := flag.String("mesh-udp", "", "optional UDP4 bind address for QUIC, e.g. 0.0.0.0:0")
+	publicUDP := flag.String("mesh-udp-advertise", "", "static reachable UDP IPv4:port independent of the TCP endpoint")
+	lighthouseFile := flag.String("mesh-lighthouse", "", "private lighthouse access file for coordinated direct connections and encrypted relay")
 	stunServer := flag.String("mesh-stun", "", "optional STUN host:port to discover the public candidate on the same UDP socket")
 	advertise := flag.String("mesh-advertise", "", "reachable TCP host:port for signed invitations (e.g. a public IP with a forwarded port)")
 	discovery := flag.String("mesh-discovery", "", "optional IPv4 multicast group:port for paired address changes")
@@ -173,6 +175,7 @@ func run() error {
 		if err := station.lesson.open(*db + ".lab07.json"); err != nil {
 			return nil, nil, nil, err
 		}
+		station.lighthouseFile, station.publicUDP = *lighthouseFile, *publicUDP
 		station.advertise, station.udpAddr, station.stunServer = *advertise, *udp, *stunServer
 		station.discoveryAddr, station.discoveryInterface = *discovery, *discoveryInterface
 		unmount := func() {}

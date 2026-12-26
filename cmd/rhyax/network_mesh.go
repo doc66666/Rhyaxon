@@ -58,7 +58,7 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	}
 	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: chatExecutor{h, s},
 		ProjectReader: h.ResolveProjectReader,
-		UDPAddr:       s.udpAddr, STUNServer: s.stunServer,
+		UDPAddr:       s.udpAddr, STUNServer: s.stunServer, LighthouseFile: s.lighthouseFile, UDPAdvertise: s.publicUDP,
 		AdvertiseAddresses: advertise, DiscoveryAddr: s.discoveryAddr, DiscoveryInterface: s.discoveryInterface,
 		MuxHandler: func(sess *mesh.Session) {
 			sess.ServeHost(pool.ctx, func(ctx context.Context, st *mesh.Stream) {

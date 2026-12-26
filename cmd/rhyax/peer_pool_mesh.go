@@ -168,6 +168,12 @@ retry:
 		p.retireLocked(peer, v)
 		v = nil
 	}
+	// Upgrade on the next acquisition, only after all previous callers
+	// released the relayed session. Never replay a write or reset a transfer.
+	if v != nil && v.route == nil && v.session != nil && v.users == 0 && v.session.Relayed() && l.HasDirectPath(peer) {
+		p.retireLocked(peer, v)
+		v = nil
+	}
 	if v != nil && v.session != nil {
 		select {
 		case <-v.session.Done():
@@ -342,8 +348,45 @@ func (l *meshLink) OpenArtifact(ctx context.Context, o c.StreamOpen, offset int6
 	if o.To != l.station.host.Node || o.Kind != c.StreamArtifact {
 		return nil, c.ErrDenied
 	}
-	open, cancel := context.WithTimeout(ctx, 5*time.Second)
+	open, cancel := context.WithDeadline(ctx, minTimeForArtifact(o.ExpiresAt))
 	defer cancel()
+	if l.station.lighthouseFile == "" || offset == 0 {
+		return l.openArtifactOnce(open, ctx, o, offset)
+	}
+	// The peer's registration may lag ours after a lighthouse restart. Wait
+	// only inside the normal stream-open budget, and only for an already
+	// checkpointed file read. Do not retry an action or extend a grant.
+	epoch := l.coopPin(o.From)
+	if epoch == "" {
+		return l.openArtifactOnce(open, ctx, o, offset)
+	}
+	for delay := 100 * time.Millisecond; ; delay = min(delay*2, 800*time.Millisecond) {
+		if l.coopPin(o.From) != epoch || !time.Now().Before(o.ExpiresAt) {
+			return nil, c.ErrDenied
+		}
+		reader, err := l.openArtifactOnce(open, ctx, o, offset)
+		if !errors.Is(err, c.ErrOffline) {
+			return reader, err
+		}
+		select {
+		case <-l.pool.ctx.Done():
+			return nil, c.ErrOffline
+		case <-open.Done():
+			return nil, artifactError(ctx, open.Err())
+		case <-time.After(delay):
+		}
+	}
+}
+
+func minTimeForArtifact(expiry time.Time) time.Time {
+	limit := time.Now().Add(5 * time.Second)
+	if !expiry.IsZero() && expiry.Before(limit) {
+		return expiry
+	}
+	return limit
+}
+
+func (l *meshLink) openArtifactOnce(open, ctx context.Context, o c.StreamOpen, offset int64) (bridge.ArtifactReader, error) {
 	sess, release, err := l.acquire(open, o.From)
 	if err != nil {
 		return nil, err

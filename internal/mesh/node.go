@@ -56,6 +56,8 @@ type Config struct {
 	// UDPAddr opts in to public QUIC. STUNServer, if set, discovers a
 	// candidate using the actual listener socket. It never carries mesh data.
 	UDPAddr, STUNServer string
+	UDPAdvertise        string // explicit reachable UDP4 endpoint, independent of TCP
+	LighthouseFile      string // optional owner-distributed rendezvous configuration
 	Executor            c.Executor
 	OfferPolicy         OfferPolicy
 	// MuxHandler receives each authenticated multiplexed session opened by a
@@ -160,6 +162,14 @@ func NewNode(cfg Config) (*Node, error) {
 	if cfg.RPCTimeout < 0 {
 		return nil, fmt.Errorf("%w: negative RPC timeout", c.ErrInvalid)
 	}
+	if cfg.LighthouseFile != "" {
+		if cfg.UDPAddr == "" {
+			cfg.UDPAddr = "0.0.0.0:0"
+		}
+		if cfg.ProbeTimeout == 0 {
+			cfg.ProbeTimeout = 2500 * time.Millisecond
+		}
+	}
 	if cfg.ProbeTimeout == 0 {
 		cfg.ProbeTimeout = defaultProbeTimeout
 	}
@@ -171,6 +181,9 @@ func NewNode(cfg Config) (*Node, error) {
 	}
 	if cfg.ClockSkew < 0 || cfg.ClockSkew > 5*time.Minute {
 		return nil, fmt.Errorf("%w: invalid clock skew", c.ErrInvalid)
+	}
+	if cfg.UDPAdvertise != "" && (cfg.STUNServer != "" || cfg.UDPAddr == "") {
+		return nil, fmt.Errorf("%w: static UDP requires a listener and no STUN", c.ErrInvalid)
 	}
 	if cfg.STUNServer != "" && cfg.UDPAddr == "" {
 		return nil, fmt.Errorf("%w: STUN requires a UDP listener", c.ErrInvalid)
