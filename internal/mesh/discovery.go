@@ -63,6 +63,9 @@ func validateDiscoveryConfig(cfg *Config) error {
 		if err != nil {
 			return err
 		}
+		if len(tcpCandidates(addrs)) != len(addrs) {
+			return fmt.Errorf("%w: advertise requires TCP addresses", c.ErrInvalid)
+		}
 		if len(addrs) == 0 {
 			return fmt.Errorf("%w: advertise addresses cannot be empty", c.ErrInvalid)
 		}

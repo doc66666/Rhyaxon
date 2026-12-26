@@ -33,6 +33,9 @@ func (l *meshLink) Close() error {
 }
 
 func (s *station) connect(dir, addr string) error {
+	if s.advertise != "" {
+		return s.listenMesh(dir, addr, []string{s.advertise})
+	}
 	return s.listenMesh(dir, addr, nil)
 }
 
@@ -54,7 +57,8 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 		return ok && who.Subject == h.Owner && mesh.Fingerprint(key) == pin && l.AllowsProjectEdge(peer, key)
 	}
 	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: chatExecutor{h, s},
-		ProjectReader:      h.ResolveProjectReader,
+		ProjectReader: h.ResolveProjectReader,
+		UDPAddr:       s.udpAddr, STUNServer: s.stunServer,
 		AdvertiseAddresses: advertise, DiscoveryAddr: s.discoveryAddr, DiscoveryInterface: s.discoveryInterface,
 		MuxHandler: func(sess *mesh.Session) {
 			sess.ServeHost(pool.ctx, func(ctx context.Context, st *mesh.Stream) {
@@ -212,11 +216,37 @@ func (l *meshLink) Pair(op string, b json.RawMessage) (any, error) {
 	return nil, c.ErrInvalid
 }
 func (l *meshLink) Directory(ctx context.Context) ([]c.VisiblePeer, error) {
+	started := time.Now()
 	v, err := l.station.read(ctx, localRead{Provider: "mesh", Capability: mesh.CapabilityPeers, Version: 1})
 	if err != nil {
 		return nil, err
 	}
 	var peers []c.VisiblePeer
 	err = json.Unmarshal(v.Result.Data, &peers)
-	return peers, err
+	if err != nil {
+		return nil, err
+	}
+	// A user-requested probe is newer than the cached directory hint, unless
+	// another session already reported activity or pairing changed mid-flight.
+	pinned := make(map[string]string)
+	for _, p := range l.TrustedPeers() {
+		if !p.PairedAt.After(started) {
+			pinned[p.Node] = mesh.Fingerprint(p.PublicKey)
+		}
+	}
+	l.pool.mu.Lock()
+	defer l.pool.mu.Unlock()
+	for _, p := range peers {
+		pin := pinned[p.Node]
+		r := l.pool.history[p.Node]
+		if pin == "" || r != nil && r.seen.After(started) {
+			continue
+		}
+		var outcome error
+		if !p.Online {
+			outcome = c.ErrOffline
+		}
+		l.pool.observeLocked(p.Node, pin, outcome, 0)
+	}
+	return peers, nil
 }

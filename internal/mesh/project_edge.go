@@ -42,6 +42,7 @@ func (n *Node) DialProjectMux(ctx context.Context, id string, key []byte, addrs 
 	if err != nil {
 		return nil, err
 	}
+	target.Addresses = tcpCandidates(target.Addresses)
 	conn, err := n.dialPeerMux(ctx, target)
 	if err != nil {
 		return nil, err

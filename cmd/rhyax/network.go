@@ -51,6 +51,9 @@ type station struct {
 	card               nodeCard
 	peripherals        deviceRegistry
 	lesson             reviewLedger
+	advertise          string
+	udpAddr            string
+	stunServer         string
 	discoveryAddr      string
 	discoveryInterface string
 	plans              planBook

@@ -31,8 +31,9 @@
 // State/Reserve/CloseIfIdle let the host atomically retire an idle session
 // without racing a just-started or in-flight stream.
 //
-// Not implemented here: mDNS-compatible advertisements, libp2p, NAT traversal,
-// relays/Lighthouses, QUIC, offline store-and-forward queues, WebRTC/ICE media
-// capture/transport, Android or host UI wiring. Those belong to later role 2
-// milestones. No local Rhyax HTTP endpoint is opened or proxied by this package.
+// Optional public IPv4 mode adds QUIC streams for paired peers, a STUN
+// binding on the same socket, bounded simultaneous opening, reuse of an
+// authenticated reverse path and TCP fallback before sending an operation.
+// This package does not provide a public directory, relay or guaranteed
+// double-NAT traversal. No local HTTP endpoint is opened or proxied here.
 package mesh

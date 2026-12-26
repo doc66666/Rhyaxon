@@ -84,6 +84,9 @@ func (n *Node) RevokePeer(node string) error {
 	if _, err := n.trust.revoke(node, n.now().UTC()); err != nil {
 		return err
 	}
+	if w := n.publicNet(); w != nil {
+		w.disconnect(node)
+	}
 	n.emitPeerRevoked(node)
 	n.closeSessionsForPeer(node)
 	return nil

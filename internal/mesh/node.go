@@ -53,8 +53,11 @@ type Config struct {
 	// empty, a bound wildcard listener is expanded to local IPv4 interface
 	// addresses and otherwise the bound address is used.
 	AdvertiseAddresses []string
-	Executor           c.Executor
-	OfferPolicy        OfferPolicy
+	// UDPAddr opts in to public QUIC. STUNServer, if set, discovers a
+	// candidate using the actual listener socket. It never carries mesh data.
+	UDPAddr, STUNServer string
+	Executor            c.Executor
+	OfferPolicy         OfferPolicy
 	// MuxHandler receives each authenticated multiplexed session opened by a
 	// paired peer. It should call Session.Accept (usually in a loop) until the
 	// session closes. Nil disables mux connections and rejects their streams.
@@ -116,6 +119,7 @@ type Node struct {
 	subscribers map[chan NodeEvent]struct{}
 
 	mu       sync.Mutex
+	wan      *publicNet
 	listener net.Listener
 	addr     string
 	closed   bool
@@ -167,6 +171,9 @@ func NewNode(cfg Config) (*Node, error) {
 	}
 	if cfg.ClockSkew < 0 || cfg.ClockSkew > 5*time.Minute {
 		return nil, fmt.Errorf("%w: invalid clock skew", c.ErrInvalid)
+	}
+	if cfg.STUNServer != "" && cfg.UDPAddr == "" {
+		return nil, fmt.Errorf("%w: STUN requires a UDP listener", c.ErrInvalid)
 	}
 	if err := validateDiscoveryConfig(&cfg); err != nil {
 		return nil, err
@@ -252,7 +259,16 @@ func (n *Node) Start() error {
 	n.listener = ln
 	n.addr = ln.Addr().String()
 	n.mu.Unlock()
+	if err := n.startPublic(); err != nil {
+		n.mu.Lock()
+		n.listener = nil
+		n.addr = ""
+		_ = ln.Close()
+		n.mu.Unlock()
+		return err
+	}
 	if err := n.startDiscovery(); err != nil {
+		n.stopPublic()
 		n.mu.Lock()
 		if n.listener == ln {
 			n.listener = nil
@@ -315,6 +331,25 @@ func (n *Node) Addr() string {
 func (n *Node) Addresses() []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	list := n.tcpAddressesLocked()
+	if n.wan == nil {
+		return list
+	}
+	// Never export a loopback control address as a NAT fallback.
+	if len(list) == 1 && len(n.cfg.AdvertiseAddresses) == 0 {
+		host, _, _ := net.SplitHostPort(list[0])
+		if net.ParseIP(host).IsLoopback() && !n.wan.candidate.Addr().IsLoopback() {
+			list = nil
+		}
+	}
+	udp := returnOnly
+	if n.wan.candidate.IsValid() {
+		udp = quicPrefix + n.wan.candidate.String()
+	}
+	return append([]string{udp}, list[:min(7, len(list))]...)
+}
+
+func (n *Node) tcpAddressesLocked() []string {
 	if len(n.cfg.AdvertiseAddresses) > 0 {
 		return append([]string(nil), n.cfg.AdvertiseAddresses...)
 	}
@@ -389,6 +424,7 @@ func (n *Node) Close() error {
 		_ = conn.Close()
 	}
 	n.mu.Unlock()
+	n.stopPublic()
 	n.stopDiscovery()
 	n.closeAllSessions()
 	n.wg.Wait()
@@ -437,7 +473,11 @@ func (n *Node) serveConn(raw net.Conn) {
 		n.acceptMux(tlsConn, peer)
 		return
 	}
-	frame, err := readFrame(tlsConn)
+	n.serveRPC(ctx, peer, tlsConn)
+}
+
+func (n *Node) serveRPC(ctx context.Context, peer TrustedPeer, conn meshStream) {
+	frame, err := readFrame(conn)
 	if err != nil {
 		return
 	}
@@ -447,7 +487,7 @@ func (n *Node) serveConn(raw net.Conn) {
 			return
 		}
 	}
-	_ = writeReply(tlsConn, reply)
+	_ = writeReply(conn, reply)
 }
 
 func (n *Node) dispatch(ctx context.Context, peer TrustedPeer, frame wireFrame) wireReply {
@@ -618,7 +658,7 @@ func (n *Node) dialPeer(ctx context.Context, target TrustedPeer) (*tls.Conn, err
 }
 
 func (n *Node) attemptRPC(ctx context.Context, target TrustedPeer, frame wireFrame) (wireReply, error) {
-	conn, err := n.dialPeer(ctx, target)
+	conn, err := n.openPeerStream(ctx, target, streamRPC)
 	if err != nil {
 		return wireReply{}, err
 	}
@@ -634,6 +674,11 @@ func (n *Node) attemptRPC(ctx context.Context, target TrustedPeer, frame wireFra
 	}
 	reply, err := readReply(conn)
 	if err != nil {
+		if s, ok := conn.(*udpStream); ok && frame.Kind == kindPing && ctx.Err() != context.Canceled {
+			if w := n.publicNet(); w != nil {
+				w.retireIdle(s.path, 1)
+			}
+		}
 		if errors.Is(err, ErrProtocol) {
 			return wireReply{}, err
 		}

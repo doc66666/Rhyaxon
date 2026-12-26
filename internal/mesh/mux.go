@@ -31,7 +31,7 @@ func (e *ResetError) Error() string { return "mesh stream reset: " + e.Code }
 // are unchanged.
 type Session struct {
 	node      *Node
-	conn      *tls.Conn
+	conn      meshStream
 	peer      TrustedPeer
 	localNode string
 	server    bool
@@ -57,7 +57,7 @@ type queuedFrame struct {
 	kind  c.StreamKind
 }
 
-func newSession(node *Node, conn *tls.Conn, peer TrustedPeer, server bool) *Session {
+func newSession(node *Node, conn meshStream, peer TrustedPeer, server bool) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Session{
 		node: node, conn: conn, peer: peer, localNode: node.identity.Node,
@@ -927,7 +927,7 @@ func (n *Node) DialMux(ctx context.Context, peerNode string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn, err := n.dialPeerMux(ctx, target)
+	conn, err := n.openPeerStream(ctx, target, streamMux)
 	if err != nil {
 		return nil, err
 	}
@@ -939,7 +939,7 @@ func (n *Node) DialMux(ctx context.Context, peerNode string) (*Session, error) {
 	return sess, nil
 }
 
-func (n *Node) acceptMux(conn *tls.Conn, peer TrustedPeer) {
+func (n *Node) acceptMux(conn meshStream, peer TrustedPeer) {
 	sess := newSession(n, conn, peer, true)
 	if err := n.trackSession(sess); err != nil {
 		_ = sess.Close()

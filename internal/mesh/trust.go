@@ -62,6 +62,23 @@ func normalizeAddresses(input []string) ([]string, error) {
 		if raw == "" || len(raw) > 255 {
 			return nil, fmt.Errorf("%w: invalid address", c.ErrInvalid)
 		}
+		if raw == returnOnly {
+			if !slices.Contains(out, raw) {
+				out = append(out, raw)
+			}
+			continue
+		}
+		if strings.HasPrefix(raw, quicPrefix) {
+			a, err := parseQUICAddress(raw)
+			if err != nil {
+				return nil, err
+			}
+			addr := quicPrefix + a.String()
+			if !slices.Contains(out, addr) {
+				out = append(out, addr)
+			}
+			continue
+		}
 		host, portText, err := net.SplitHostPort(raw)
 		if err != nil || host == "" {
 			return nil, fmt.Errorf("%w: invalid address", c.ErrInvalid)

@@ -37,6 +37,7 @@ type localPeer struct {
 	Shares     []bridge.Share `json:"shares,omitempty"`
 }
 type localNetwork struct {
+	WAN       any             `json:"wan,omitempty"`
 	Transfers []transferView  `json:"transfers,omitempty"`
 	Mirrors   []localPeer     `json:"mirrors,omitempty"`
 	Peers     []localPeer     `json:"peers"`

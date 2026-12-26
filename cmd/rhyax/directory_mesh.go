@@ -99,6 +99,21 @@ func (l *meshLink) localPeers() localNetwork {
 		}
 	}
 	net := localNetwork{Peers: make([]localPeer, 0, len(ids)), Stats: p.stats}
+	wan := l.WANStatus()
+	if wan != nil {
+		net.WAN = wan
+		for _, id := range ids {
+			seen := wan.LastAuthenticated(current[id])
+			if seen.IsZero() {
+				continue
+			}
+			r := p.recordFor(id, pins[id])
+			if seen.After(r.seen) {
+				r.seen, r.connected, r.failures, r.retry = seen, true, 0, time.Time{}
+			}
+			connected[id] = r.connected
+		}
+	}
 	ranked := p.rankLocked(ids, now)
 	add := func(id, tier string) {
 		peer := localPeer{VisiblePeer: c.VisiblePeer{Node: id, Route: "unknown"}, Subject: current[id].Subject, Tier: tier, Connected: connected[id]}
@@ -114,7 +129,7 @@ func (l *meshLink) localPeers() localNetwork {
 			if !r.seen.IsZero() {
 				peer.ObservedAt = r.seen.UnixMilli()
 				switch {
-				case now.Sub(r.seen) > directoryTTL:
+				case now.Sub(r.seen) > directoryTTL && wan.LastAuthenticated(current[id]).IsZero():
 					peer.Route = "stale"
 				case r.connected:
 					peer.Online = true
