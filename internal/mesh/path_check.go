@@ -199,7 +199,7 @@ func (w *publicNet) tryReflexive(p TrustedPeer, src netip.AddrPort) {
 	ctx, cancel := context.WithTimeout(w.ctx, 2500*time.Millisecond)
 	defer cancel()
 	path, err := w.dial(ctx, p, src)
-	if err == nil && !path.inbound && path.conn.RemoteAddr().(*net.UDPAddr).AddrPort() == src {
+	if err == nil && !path.inbound && path.endpoint() == src {
 		w.mu.Lock()
 		w.stats.ReflexiveWins++
 		w.mu.Unlock()

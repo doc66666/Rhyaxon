@@ -366,8 +366,8 @@ func (r *iceRound) run(other ICEExchange, lead bool, notify ICENotify) {
 			stop()
 			if err == nil && path != nil {
 				report.QUIC = "other-direct"
-				if seen := path.conn.RemoteAddr().(*net.UDPAddr).AddrPort(); seen.Addr().Unmap() == dst.Addr() && seen.Port() == dst.Port() {
-					if r.alternate == nil || !dst.Addr().Is6() || path.conn.LocalAddr().(*net.UDPAddr).AddrPort() == r.alternate.bound {
+				if seen := path.endpoint(); seen.Addr().Unmap() == dst.Addr() && seen.Port() == dst.Port() {
+					if r.alternate == nil || !dst.Addr().Is6() || path.bound == r.alternate.bound {
 						report.QUIC = "authenticated"
 					}
 				}

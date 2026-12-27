@@ -355,6 +355,7 @@ func serveArtifact(ctx context.Context, h *bridge.Host, peer string, st *mesh.St
 }
 
 type meshReader struct {
+	peerFailed func()
 	*mesh.Stream
 	session *mesh.Session
 	id      string
@@ -411,12 +412,36 @@ func (l *meshLink) openArtifactOnce(open, ctx context.Context, o c.StreamOpen, o
 	if err != nil {
 		return nil, err
 	}
-	handed := false
-	defer func() {
-		if !handed {
-			release()
+	if sess.Relayed() && o.Artifact != nil && o.Artifact.Bytes-offset >= 256<<10 && ctx.Value(dependencyKey{}) == nil && !l.HasDirectPath(o.From) {
+		if helper, finish := l.fileHelper(o.From); helper != "" {
+			attempt, cancel := context.WithTimeout(open, 1500*time.Millisecond)
+			defer cancel()
+			borrowed, problem := l.DialPeerFile(attempt, o.From, helper)
+			if problem == nil {
+				done := sync.OnceFunc(func() { _ = borrowed.Close(); finish(false) })
+				r, e := l.startReader(attempt, ctx, o, offset, borrowed, done, func() { finish(true) })
+				if e == nil {
+					release()
+					return r, nil
+				}
+				finish(true)
+				done()
+				if !errors.Is(e, c.ErrOffline) && !errors.Is(e, io.EOF) && !errors.Is(e, context.DeadlineExceeded) {
+					release()
+					return nil, e
+				}
+			} else {
+				finish(true)
+			}
 		}
-	}()
+	}
+	r, err := l.startReader(open, ctx, o, offset, sess, release, nil)
+	if err != nil {
+		release()
+	}
+	return r, err
+}
+func (l *meshLink) startReader(open, ctx context.Context, o c.StreamOpen, offset int64, sess *mesh.Session, release, failed func()) (bridge.ArtifactReader, error) {
 	// The durable cursor is bound to the logical operation. Each attempt has
 	// a unique wire ID so a delayed reset cannot terminate its replacement.
 	id := o.StreamID
@@ -432,15 +457,21 @@ func (l *meshLink) openArtifactOnce(open, ctx context.Context, o c.StreamOpen, o
 		st.Reset("resume")
 		return nil, artifactError(ctx, err)
 	}
-	handed = true
-	return &meshReader{st, sess, id, release, l.pool}, nil
+	return &meshReader{Stream: st, session: sess, id: id, release: release, pool: l.pool, peerFailed: failed}, nil
 }
 
 func (r *meshReader) Next(ctx context.Context) (c.ArtifactChunk, error) {
-	read, stop := context.WithTimeout(ctx, 15*time.Second)
+	budget := 15 * time.Second
+	if r.peerFailed != nil {
+		budget = 2 * time.Second
+	}
+	read, stop := context.WithTimeout(ctx, budget)
 	defer stop()
 	f, err := r.Recv(read)
 	if err != nil {
+		if r.peerFailed != nil && ctx.Err() == nil {
+			r.peerFailed()
+		}
 		select {
 		case <-r.session.Done():
 			if ctx.Err() == nil {

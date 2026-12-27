@@ -2,7 +2,6 @@ package mesh
 
 import (
 	"crypto/tls"
-	"net"
 	"net/netip"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
@@ -53,7 +52,7 @@ func (r *iceRound) openAlternate() bool {
 			w.mu.Lock()
 			var done []<-chan struct{}
 			for conn, path := range w.paths {
-				if samePair(peer, path.peer) && conn.LocalAddr().(*net.UDPAddr).AddrPort() == v.bound {
+				if samePair(peer, path.peer) && path.bound == v.bound {
 					done = append(done, conn.Context().Done())
 				}
 			}

@@ -837,7 +837,7 @@ func (l *lightClient) punch(p TrustedPeer, addr netip.AddrPort, prepare bool) {
 	g, ok := gate[p.Node]
 	if path := w.existingLocked(p); path != nil {
 		// A simultaneous LAN or IPv6 upgrade may have canceled this dial.
-		if path.conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Unmap() == addr.Addr() {
+		if path.endpoint().Addr().Unmap() == addr.Addr() {
 			w.stats.SyncSuccess++
 		}
 		return

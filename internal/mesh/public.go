@@ -106,6 +106,12 @@ func mappedAddress(sock *net.UDPConn, server string) (netip.AddrPort, error) {
 
 // Counts only, for local diagnostics. No public addresses or bearer data.
 type WANStats struct {
+	Migrations      uint64   `json:"migrations,omitempty"`
+	MigrationMisses uint64   `json:"migrationMisses,omitempty"`
+	PeerCircuits    uint64   `json:"peerCircuits,omitempty"`
+	PeerPeak        int      `json:"peerPeak,omitempty"`
+	PeerBytes       uint64   `json:"peerBytes,omitempty"`
+	PeerBusy        uint64   `json:"peerBusy,omitempty"`
 	ICE             ICEStats `json:"ice"`
 	IPv6Ready       bool     `json:"ipv6Ready,omitempty"`
 	IPv6Connections int      `json:"ipv6Connections,omitempty"`
@@ -200,39 +206,42 @@ func (s *WANStats) LastAuthenticated(peer TrustedPeer) time.Time {
 }
 
 type publicNet struct {
-	labUntil  time.Time
-	ice       iceState
-	v6        *ipv6PathService
-	node      *Node
-	socket    *net.UDPConn
-	candidate netip.AddrPort
-	transport *quic.Transport
-	listener  *quic.Listener
-	ctx       context.Context
-	cancel    context.CancelFunc
-	mu        sync.Mutex
-	paths     map[*quic.Conn]*udpPath
-	flights   map[dialKey]*dialFlight
-	checks    map[string][]*pathCheck
-	tokens    map[checkToken]*pathCheck
-	routes    map[string]routeMemory
-	stats     WANStats
-	probes    map[string]probeSummary
-	lights    []*lightClient
-	ready     chan struct{}
-	preferred map[string]*lightClient
+	forwarding int
+	labUntil   time.Time
+	ice        iceState
+	v6         *ipv6PathService
+	node       *Node
+	socket     *net.UDPConn
+	candidate  netip.AddrPort
+	transport  *quic.Transport
+	listener   *quic.Listener
+	ctx        context.Context
+	cancel     context.CancelFunc
+	mu         sync.Mutex
+	paths      map[*quic.Conn]*udpPath
+	flights    map[dialKey]*dialFlight
+	checks     map[string][]*pathCheck
+	tokens     map[checkToken]*pathCheck
+	routes     map[string]routeMemory
+	stats      WANStats
+	probes     map[string]probeSummary
+	lights     []*lightClient
+	ready      chan struct{}
+	preferred  map[string]*lightClient
 }
 
 type udpPath struct {
-	conn     *quic.Conn
-	peer     TrustedPeer
-	inbound  bool
-	anchor   bool
-	draining bool
-	seen     time.Time
-	started  time.Time
-	active   int
-	last     time.Time
+	destination, bound netip.AddrPort
+	migrations         uint64
+	conn               *quic.Conn
+	peer               TrustedPeer
+	inbound            bool
+	anchor             bool
+	draining           bool
+	seen               time.Time
+	started            time.Time
+	active             int
+	last               time.Time
 }
 
 func (n *Node) publicNet() *publicNet {
@@ -276,7 +285,7 @@ func (n *Node) WANStatus() *WANStats {
 			continue
 		}
 		s.Connections++
-		if conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Is6() {
+		if p.endpoint().Addr().Is6() {
 			s.IPv6Connections++
 		}
 		stats := conn.ConnectionStats()
@@ -290,7 +299,7 @@ func (n *Node) WANStatus() *WANStats {
 				v = probeSummary{peer: p.peer}
 			}
 			v.family = "IPv4"
-			if conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Is6() {
+			if p.endpoint().Addr().Is6() {
 				v.family = "IPv6"
 			}
 			s.probes[p.peer.Node] = v
@@ -465,7 +474,14 @@ func (w *publicNet) register(conn *quic.Conn, expected *TrustedPeer) (*udpPath, 
 		return nil, c.ErrDenied
 	}
 	now := time.Now()
-	p := &udpPath{conn: conn, peer: peer, last: now, started: now, seen: now, inbound: expected == nil}
+	dst := conn.RemoteAddr().(*net.UDPAddr).AddrPort()
+	bind := conn.LocalAddr().(*net.UDPAddr).AddrPort()
+	var source netip.Addr
+	monitor := expected != nil && bind.Addr().IsUnspecified() && !dst.Addr().IsLoopback()
+	if monitor {
+		source = routeSource(dst)
+	}
+	p := &udpPath{conn: conn, destination: dst, bound: bind, peer: peer, last: now, started: now, seen: now, inbound: expected == nil}
 	// A private own-device endpoint may have no other way back. Its public
 	// partner must not tear down the only return path every idle minute.
 	p.anchor = p.inbound && peer.Audience == "own-device" && peer.Subject == w.node.cfg.Subject && len(tcpCandidates(peer.Addresses)) == 0
@@ -525,6 +541,9 @@ func (w *publicNet) register(conn *quic.Conn, expected *TrustedPeer) (*udpPath, 
 		w.stats.Dialed++
 	}
 	w.mu.Unlock()
+	if monitor {
+		n.wg.Go(func() { w.watchSource(p, source) })
+	}
 	n.wg.Go(func() {
 		for _, old := range superseded {
 			w.retireIdle(old, 0)
@@ -612,10 +631,12 @@ type udpStream struct {
 // Do not expose peer addresses or infer the active path from global counters.
 func (s *Session) DeliveryPath() string {
 	switch v := s.conn.(type) {
+	case *peerFile:
+		return "peer"
 	case *relayed:
 		return "relay"
 	case *udpStream:
-		if v.path.conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Unmap().Is6() {
+		if v.path.endpoint().Addr().Unmap().Is6() {
 			return "quic6"
 		}
 		return "quic4"
@@ -754,6 +775,10 @@ func (w *publicNet) serve(p *udpPath) {
 				return
 			}
 			switch kind[0] {
+			case streamPeerRequest:
+				w.forwardFile(link, current)
+			case streamPeerDelivery:
+				w.receiveFile(link, current)
 			case streamMux:
 				_ = link.SetDeadline(time.Time{})
 				w.node.acceptMux(link, current)

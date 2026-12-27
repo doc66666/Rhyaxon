@@ -72,6 +72,8 @@ type Config struct {
 	// paired peer. It should call Session.Accept (usually in a loop) until the
 	// session closes. Nil disables mux connections and rejects their streams.
 	MuxHandler func(*Session)
+	// Nil disables lending existing paths to same-owner file transfers.
+	FileRelayAvailable func() bool
 	// ProjectReader resolves a temporary reader's authenticated TLS key.
 	// An empty ticket checks admission only. Each RPC checks its own ticket.
 	// No reader is added to the paired directory or admitted to ordinary RPC.

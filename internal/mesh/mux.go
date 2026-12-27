@@ -255,6 +255,10 @@ func (s *Session) handleFrame(f muxFrame) error {
 			s.sendOpenReject(f.StreamID, errorCode(c.ErrInvalid))
 			return nil
 		}
+		if !s.fileAllowed(open, true) {
+			s.sendOpenReject(f.StreamID, errorCode(c.ErrDenied))
+			return nil
+		}
 		if open.StreamID != f.StreamID {
 			s.sendOpenReject(f.StreamID, errorCode(c.ErrInvalid))
 			return nil
@@ -365,6 +369,9 @@ func (s *Session) handleFrame(f muxFrame) error {
 // remote MuxHandler to Accept (or reject) the StreamOpen. Existing logical
 // stream IDs cannot be reused within the same session.
 func (s *Session) OpenStream(ctx context.Context, open c.StreamOpen) (*Stream, error) {
+	if !s.fileAllowed(open, false) {
+		return nil, c.ErrDenied
+	}
 	if err := open.Validate(s.node.now()); err != nil {
 		return nil, err
 	}

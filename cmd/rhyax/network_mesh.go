@@ -81,6 +81,7 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 		UDPAddr:        s.udpAddr, STUNServer: s.stunServer, UDPAdvertise: s.publicUDP,
 		LighthouseFile: s.lighthouseFile, LighthouseBackups: s.lighthouseBackups,
 		AdvertiseAddresses: advertise, DiscoveryAddr: s.discoveryAddr, DiscoveryInterface: s.discoveryInterface,
+		FileRelayAvailable: func() bool { return s.engine != nil && s.engine.FreeSlots() > 0 },
 		MuxHandler: func(sess *mesh.Session) {
 			sess.ServeHost(pool.ctx, func(ctx context.Context, st *mesh.Stream) {
 				serveArtifact(ctx, h, sess.PeerNode(), st)

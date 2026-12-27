@@ -59,7 +59,7 @@ func mappingDelta(a, b netip.AddrPort) string {
 // Only used for the echo to the authenticated peer in an opted-in trial.
 func (s *Session) TrialObservedIPv4() netip.AddrPort {
 	if link, ok := s.conn.(*udpStream); ok && time.Now().Before(link.owner.labUntil) {
-		ap := link.path.conn.RemoteAddr().(*net.UDPAddr).AddrPort()
+		ap := link.path.endpoint()
 		if ip := ap.Addr().Unmap(); publicICE4(ip) {
 			return netip.AddrPortFrom(ip, ap.Port())
 		}
@@ -75,7 +75,7 @@ func (s *Session) TrialPortComparison(ctx context.Context, echoed netip.AddrPort
 		return "unknown"
 	}
 	self, observer := link.owner.observedSelf(ctx)
-	server := link.path.conn.RemoteAddr().(*net.UDPAddr).AddrPort()
+	server := link.path.endpoint()
 	if server.Addr().Unmap() != observer.Addr() || server.Port() == observer.Port() {
 		return "unknown"
 	}
