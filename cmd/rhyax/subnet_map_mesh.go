@@ -45,16 +45,32 @@ type mapReport struct {
 	at    time.Time
 	rows  []mapRow
 }
+
+func (l *meshLink) mapUpdates() <-chan struct{} {
+	v := &l.view
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.updates == nil {
+		v.updates = make(chan struct{}, 1)
+	}
+	return v.updates
+}
+
 type subnetMap struct {
-	mu         sync.Mutex
-	legacy     map[string]time.Time
-	names      map[string]mapIdentity
-	reports    map[string]mapReport
-	next       map[string]time.Time
-	active     int
-	signature  string
-	lastChange time.Time
-	urgent     map[string]bool
+	updates                     chan struct{}
+	registered, lostReservation bool
+	ledger                      mapLedger
+	oldVersion                  map[string]time.Time
+	flying                      map[string]bool
+	mu                          sync.Mutex
+	legacy                      map[string]time.Time
+	names                       map[string]mapIdentity
+	reports                     map[string]mapReport
+	next                        map[string]time.Time
+	active                      int
+	signature                   string
+	lastChange                  time.Time
+	urgent                      map[string]bool
 }
 
 func mapKey(id string) string {
@@ -70,6 +86,9 @@ func validMapKey(id string) bool {
 }
 
 func validateMap(rows []mapRow, expected string) bool {
+	return validateRows(rows, expected, mapOrigins, mapFanout, mapEdges, mapHops, mapExpiry)
+}
+func validateRows(rows []mapRow, expected string, mapOrigins, mapFanout, mapEdges, mapHops int, mapExpiry time.Duration) bool {
 	if len(rows) == 0 || len(rows) > mapOrigins || rows[0].ID != expected || rows[0].Hops != 0 || rows[0].Age != 0 {
 		return false
 	}
@@ -112,6 +131,7 @@ func (v *subnetMap) snapshot(own mapRow, epochs map[string]string, exclude strin
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	best := make(map[string]mapRow)
+	v.ledger.collect(best, epochs, exclude, now)
 	local := map[string]bool{own.ID: true}
 	for id := range epochs {
 		local[mapKey(id)] = true
@@ -139,9 +159,29 @@ func (v *subnetMap) snapshot(own mapRow, epochs map[string]string, exclude strin
 				continue
 			}
 			old, found := best[row.ID]
-			if !found || row.Age < old.Age || row.Age == old.Age && row.Hops < old.Hops {
+			if !found || old.Rev == 0 && (row.Age < old.Age || row.Age == old.Age && row.Hops < old.Hops) {
 				best[row.ID] = row
 			}
+		}
+	}
+	// Remove stale reverse advertisements before traversing, otherwise an
+	// obsolete bridge can pull its entire disconnected subtree into the view.
+	for id, r := range best {
+		if r.Rev == 0 {
+			continue
+		}
+		stale := func(e mapEdge) bool {
+			back, ok := best[e.To]
+			if e.To == own.ID {
+				back = own
+			} else if !ok || back.Rev == 0 {
+				return false
+			}
+			return !slices.ContainsFunc(back.Links, func(b mapEdge) bool { return b.To == id })
+		}
+		if slices.ContainsFunc(r.Links, stale) {
+			r.Links = slices.DeleteFunc(slices.Clone(r.Links), stale)
+			best[id] = r
 		}
 	}
 	// An unavailable edge may carry a label but never a live subtree.
@@ -150,14 +190,15 @@ func (v *subnetMap) snapshot(own mapRow, epochs map[string]string, exclude strin
 	// advertise arbitrary devices, nor can stale loops sustain themselves.
 	out := []mapRow{own}
 	count := len(own.Links)
-	for pos := 0; pos < len(out) && len(out) < mapOrigins; pos++ {
+	limit, edges := rosterLimit, rosterEdges
+	for pos := 0; pos < len(out) && len(out) < limit; pos++ {
 		for _, e := range out[pos].Links {
 			if e.Route == "offline" || e.Route == "pending" {
 				labels[e.To] = true
 				continue
 			}
 			row, ok := best[e.To]
-			if !ok || len(out) >= mapOrigins || len(row.Links)+count > mapEdges {
+			if !ok || len(out) >= limit || len(row.Links)+count > edges {
 				continue
 			}
 			delete(best, e.To)
@@ -166,14 +207,14 @@ func (v *subnetMap) snapshot(own mapRow, epochs map[string]string, exclude strin
 		}
 	}
 	for id := range labels {
-		if r, ok := best[id]; ok && r.Name != "" && len(out) < mapOrigins {
+		if r, ok := best[id]; ok && r.Name != "" && len(out) < limit {
 			r.Links = nil
 			out = append(out, r)
 		}
 	}
 	return out
 }
-func (l *meshLink) mapRows(net *localNetwork, epochs map[string]string, except string, now time.Time, full bool) []mapRow {
+func (l *meshLink) localRow(net *localNetwork, epochs map[string]string, full bool) mapRow {
 	s := l.station
 	self := mapRow{ID: mapKey(s.host.Node)}
 	s.card.mu.RLock()
@@ -187,7 +228,7 @@ func (l *meshLink) mapRows(net *localNetwork, epochs map[string]string, except s
 			continue
 		}
 		p.MapID = mapKey(p.Node)
-		if (!p.Online && !full) || len(self.Links) >= mapFanout {
+		if (!p.Online && !full) || len(self.Links) >= rosterLimit {
 			continue
 		}
 		route := p.Route
@@ -202,7 +243,24 @@ func (l *meshLink) mapRows(net *localNetwork, epochs map[string]string, except s
 		}
 		self.Links = append(self.Links, mapEdge{p.MapID, route})
 	}
+	slices.SortFunc(self.Links, func(a, b mapEdge) int { return strings.Compare(a.To, b.To) })
+	return self
+}
+func (l *meshLink) mapRows(net *localNetwork, epochs map[string]string, except string, now time.Time, full bool) []mapRow {
+	self := l.localRow(net, epochs, full)
 	rows := l.view.snapshot(self, epochs, except, now)
+	if except != "" {
+		total := 0
+		for i, r := range rows {
+			if i >= mapOrigins || total >= mapEdges || r.Hops >= mapHops || r.Age >= mapExpiry.Milliseconds() {
+				rows = rows[:i]
+				break
+			}
+			rows[i].Rev = 0
+			rows[i].Links = r.Links[:min(len(r.Links), mapFanout, mapEdges-total)]
+			total += len(rows[i].Links)
+		}
+	}
 	if !full {
 		for i := range rows {
 			rows[i].Links = slices.DeleteFunc(slices.Clone(rows[i].Links), func(e mapEdge) bool { return e.Route == "offline" || e.Route == "pending" })
@@ -222,11 +280,11 @@ func (l *meshLink) mapRows(net *localNetwork, epochs map[string]string, except s
 			}
 			if n, ok := l.view.names[p.Node]; ok && n.epoch == epochs[p.Node] {
 				p.DisplayName = n.name
-				if !present[p.MapID] && !p.Online && len(rows) < mapOrigins && n.name != "" {
+				if !present[p.MapID] && !p.Online && len(rows) < rosterLimit && n.name != "" {
 					rows = append(rows, mapRow{ID: p.MapID, Name: n.name, Hops: 1})
 				}
 			}
-			p.Legacy = l.view.legacy[p.Node].After(now)
+			p.Legacy = l.view.legacy[p.Node].After(now) || l.view.oldVersion[p.Node].After(now)
 		}
 	}
 	return rows
@@ -282,13 +340,23 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 	v := &l.view
 	now := time.Now()
 	v.mu.Lock()
-	ready := v.active < 2
+	ready := v.active < 8
 	v.mu.Unlock()
 	if !ready {
 		return
 	}
 	epochs := l.ownerEpochs()
 	if len(epochs) == 0 {
+		v.mu.Lock()
+		v.ledger = mapLedger{}
+		clear(v.reports)
+		clear(v.names)
+		clear(v.oldVersion)
+		clear(v.next)
+		clear(v.legacy)
+		clear(v.urgent)
+		v.signature = ""
+		v.mu.Unlock()
 		return
 	}
 	// Coalesce churn, but do not make a newly joined or renamed device
@@ -297,7 +365,15 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 	l.station.card.mu.RLock()
 	selfName := l.station.card.approved.Name
 	l.station.card.mu.RUnlock()
-	peers := l.localPeers().Peers
+	projection := l.localPeers()
+	peers := projection.Peers
+
+	chat := l.station.chatSummary("")
+	if vs := l.station.vectors; vs != nil {
+		if gpu := vs.gpu(); gpu != nil && gpu.Info().Ready() {
+			chat += ":gpu"
+		}
+	}
 	// Limit work across all tabs, use the normal peer backoff, and rotate
 	// through older observations before revisiting a recently synced edge.
 	type candidate struct {
@@ -308,18 +384,44 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 	v.mu.Lock()
 	if v.next == nil {
 		v.next = map[string]time.Time{}
+		v.oldVersion = map[string]time.Time{}
+		v.flying = map[string]bool{}
 		v.legacy = map[string]time.Time{}
 		v.urgent = map[string]bool{}
 	}
-	entries := []string{selfName}
+	v.ledger.prune(epochs, now)
+	v.ledger.balance(peers, epochs, v.reports, now)
+	// A new WAN reservation changes the evidence that caused our backoff.
+	// Recheck recent failed neighbours once, inside the existing control
+	// budget. Do not dial the roster or mark a peer up on registration.
+	restored := false
+	if wan, ok := projection.WAN.(*mesh.WANStats); ok && wan != nil {
+		if !wan.Reserved && v.registered {
+			v.lostReservation = true
+		}
+		restored = wan.Reserved && v.lostReservation
+		v.registered = wan.Reserved
+		if restored {
+			v.lostReservation = false
+		}
+	}
+	entries := []string{selfName, chat}
 	for _, p := range peers {
 		if ep := epochs[p.Node]; ep != "" {
 			name := v.names[p.Node]
+			if restored && !p.Online && now.UnixMilli()-p.ObservedAt < rosterLife.Milliseconds() {
+				v.urgent[p.Node] = true
+				v.next[p.Node] = time.Time{}
+			}
 			entries = append(entries, p.Node+"|"+ep+"|"+p.Route+"|"+name.name)
 		}
 	}
 	slices.Sort(entries)
-	if sig := strings.Join(entries, "\n"); sig != v.signature && now.Sub(v.lastChange) >= 3*time.Second {
+	settle := 3 * time.Second
+	if len(epochs) <= 2 {
+		settle = 500 * time.Millisecond
+	}
+	if sig := strings.Join(entries, "\n"); sig != v.signature && now.Sub(v.lastChange) >= settle {
 		v.signature = sig
 		v.lastChange = now
 		for id := range epochs {
@@ -330,6 +432,7 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 		if epochs[id] == "" {
 			delete(v.next, id)
 			delete(v.legacy, id)
+			delete(v.oldVersion, id)
 			delete(v.urgent, id)
 		}
 	}
@@ -342,7 +445,10 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 				due = next
 			}
 		}
-		if v.urgent[id] || !now.Before(due) {
+		if v.flying[id] {
+			continue
+		}
+		if v.urgent[id] || v.ledger.dirty(id, now) || !now.Before(due) {
 			queue = append(queue, candidate{id, due})
 		}
 	}
@@ -353,23 +459,28 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 		epoch := epochs[id]
 		l.pool.mu.Lock()
 		rec := l.pool.history[id]
+		if restored && rec != nil && !rec.connected && now.Sub(rec.seen) < rosterLife && rec.seen.Before(now) {
+			rec.retry = time.Time{}
+		}
 		deferProbe := rec != nil && (now.Before(rec.retry) || rec.syncing != nil)
 		l.pool.mu.Unlock()
 		if deferProbe {
 			continue
 		}
 		v.mu.Lock()
-		if v.active >= 2 {
+		if v.active >= 8 {
 			v.mu.Unlock()
 			break
 		}
 		v.active++
+		v.flying[id] = true
+		v3 := !v.oldVersion[id].After(now)
 		delete(v.urgent, id)
 		legacy := v.legacy[id].After(now)
 		v.next[id] = now.Add(mapInterval)
 		v.mu.Unlock()
 		go func() {
-			defer func() { v.mu.Lock(); v.active--; v.mu.Unlock() }()
+			defer func() { v.mu.Lock(); delete(v.flying, id); v.active--; v.mu.Unlock() }()
 			cctx, cancel := context.WithTimeout(ctx, 4200*time.Millisecond)
 			defer cancel()
 			if l.coopPin(id) != epoch {
@@ -378,7 +489,22 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 			net := l.localPeers()
 			var reply mapExchange
 			var err error
-			if !legacy {
+			modern := v3 && !legacy
+			if modern {
+				query := l.outbound(id, epoch, l.localRow(&net, l.ownerEpochs(), true))
+				answer, callErr := l.transferMap(cctx, id, epoch, query)
+				err = callErr
+				if errors.Is(err, c.ErrDenied) || errors.Is(err, c.ErrUnsupported) {
+					v.mu.Lock()
+					v.oldVersion[id] = time.Now().Add(10 * time.Minute)
+					v.mu.Unlock()
+					modern = false
+				} else if err == nil {
+					err = l.acceptDelta(id, epoch, answer)
+					reply = answer.mapExchange
+				}
+			}
+			if !modern && !legacy {
 				query := l.mapRows(&net, l.ownerEpochs(), id, time.Now(), true)
 				err = l.control(cctx, id, "directory.topology.v2", query, &reply)
 				if errors.Is(err, c.ErrDenied) || errors.Is(err, c.ErrUnsupported) {
@@ -396,8 +522,10 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 					return
 				}
 			}
-			if err == nil && validateMap(reply.Rows, mapKey(id)) && l.coopPin(id) == epoch {
-				v.remember(id, epoch, reply.Rows, time.Now())
+			if err == nil && (modern || validateMap(reply.Rows, mapKey(id))) && l.coopPin(id) == epoch {
+				if !modern {
+					v.remember(id, epoch, reply.Rows, time.Now())
+				}
 				if !legacy {
 					lan := l.TryLocalQUIC(cctx, id, reply.Local)
 					if len(reply.ICE) == 12 && (!lan || l.ICELab()) {

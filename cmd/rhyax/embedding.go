@@ -420,7 +420,11 @@ func (v *vectorService) discover(allow map[string]string) {
 		}
 	}
 	for id, e := range allow {
-		if e != "" && e == epochs[id] && time.Since(v.peers[id].checked) > 2500*time.Millisecond {
+		interval := 2500 * time.Millisecond
+		if !v.peers[id].info.Ready() {
+			interval = 30 * time.Second
+		}
+		if e != "" && e == epochs[id] && time.Since(v.peers[id].checked) > interval {
 			ids = append(ids, id)
 		}
 	}

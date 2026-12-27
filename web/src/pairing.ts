@@ -7,8 +7,9 @@ export function pairing(id:string, readonly=false) {
   const root=document.createElement("div")
   root.className="pairTools"
   root.innerHTML=`<div class="pairButtons">
+    <button type="button" data-save>保存配对文件</button>
     <button type="button" data-copy>复制配对码</button>
-    ${readonly?"":'<button type="button" data-scan>识别二维码</button><input type="file" hidden accept="image/png,image/jpeg,image/webp">'}
+    ${readonly?"":'<button type="button" data-scan>导入文件或二维码</button><input type="file" hidden accept=".rhyaxon,.txt,.json,image/png,image/jpeg,image/webp">'}
     <button type="button" data-show>显示二维码</button>
     </div><small role="status"></small><canvas aria-label="设备配对二维码" hidden></canvas>`
   field.after(root)
@@ -17,6 +18,19 @@ export function pairing(id:string, readonly=false) {
   const status=root.querySelector("small")!
   const show=root.querySelector<HTMLButtonElement>("[data-show]")!
   const copy=root.querySelector<HTMLButtonElement>("[data-copy]")!
+  const save=root.querySelector<HTMLButtonElement>("[data-save]")!
+  save.onclick=()=>{
+    try{
+      const data=JSON.parse(field.value)
+      if (!data?.inviter && !data?.accepter) throw Error()
+      const a=document.createElement("a")
+      a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/octet-stream"}))
+      a.download=data.inviter?"潮生邀请.rhyaxon":"配对回执.rhyaxon"
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+      status.textContent="文件含配对信息，请仅私发给目标设备"
+    }catch{status.textContent="请先生成或导入配对信息"}
+  }
   let timer=0
   function hide() {
     canvas.hidden=true
@@ -27,7 +41,9 @@ export function pairing(id:string, readonly=false) {
   }
   function ready(){
     hide()
-    show.disabled=copy.disabled=!field.value
+    save.hidden=show.hidden=copy.hidden=!field.value
+    save.disabled=show.disabled=copy.disabled=!field.value
+    save.textContent=field.value.includes('"accepter"')?"保存回执":"保存邀请"
     if(field.value)status.textContent="配对码已就绪，请核对设备后继续"
   }
   field.oninput=ready
@@ -69,6 +85,14 @@ export function pairing(id:string, readonly=false) {
       if(!image)return
       try{
         if(image.size>16*1024*1024)throw Error()
+        if(!image.type.startsWith("image/")){
+          if(image.size>64*1024)throw Error()
+          const data=JSON.parse(await image.text())
+          if(!data?.inviter&&!data?.accepter)throw Error()
+          field.value=JSON.stringify(data)
+          ready()
+          return
+        }
         const bmp=await createImageBitmap(image)
         const scale=Math.min(1,1800/Math.max(bmp.width,bmp.height))
         const c=document.createElement("canvas")
@@ -81,7 +105,7 @@ export function pairing(id:string, readonly=false) {
         if(!data?.inviter&&!data?.accepter)throw Error()
         field.value=JSON.stringify(data)
         ready()
-      }catch{status.textContent="未识别到配对码，请选择清晰的二维码图片"}
+      }catch{status.textContent="未识别到配对信息，请选择邀请文件、回执或清晰的二维码图片"}
     }
   }
   field.closest("details")?.addEventListener("toggle",()=>{if(!field.closest("details")?.open)hide()})

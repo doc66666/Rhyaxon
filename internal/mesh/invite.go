@@ -262,6 +262,7 @@ func (n *Node) CreateInvitation(ttl time.Duration, joinerAudience string) (*Invi
 	for id, old := range n.pending {
 		if !nowWall.Before(old.ExpiresAt) {
 			delete(n.pending, id)
+			delete(n.autoReply, id)
 		}
 	}
 	n.pending[inv.ID] = inv
@@ -385,6 +386,7 @@ func (n *Node) CompletePair(acc *Acceptance, allow func(audience, node, subject 
 	n.emitPeerTrusted(peer)
 	n.punch(peer)
 	delete(n.pending, acc.InvitationID)
+	delete(n.autoReply, acc.InvitationID)
 	saved, ok := n.trust.get(peer.Node)
 	if !ok {
 		return TrustedPeer{}, fmt.Errorf("%w: saved peer disappeared", c.ErrConflict)

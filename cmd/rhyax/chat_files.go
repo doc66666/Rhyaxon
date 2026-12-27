@@ -256,7 +256,11 @@ func (s *station) chatAPI(w http.ResponseWriter, r *http.Request) {
 	switch op {
 	case "read":
 		n, _ := strconv.Atoi(q.Get("count"))
-		respond(w, true, t.markRead(n, ""))
+		err := t.markRead(n, "")
+		if err == nil {
+			s.mirrorReadChanged()
+		}
+		respond(w, true, err)
 	case "retry":
 		respond(w, true, s.chat.retry(t, q.Get("id")))
 	case "history":

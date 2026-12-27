@@ -27,6 +27,7 @@ type ICEExchange struct {
 	Network string    `json:"network"`
 }
 type ICEOutcome struct {
+	Learned4                           int    `json:"learned4,omitempty"`
 	Reflexive                          bool   `json:"reflexive,omitempty"`
 	State                              string `json:"state"`
 	Pairs                              int    `json:"pairs"`
@@ -149,7 +150,10 @@ func (a *iceAgent) check(ctx context.Context, remote ICEOffer, lead bool, hint n
 	}
 	lan := privateInterfaces()
 	loop := [2]bool{}
+	var have4, have6 bool
 	for _, ap := range a.offer.Host {
+		have4 = have4 || ap.Addr().Is4()
+		have6 = have6 || ap.Addr().Is6()
 		if ap.Addr().IsLoopback() {
 			if ap.Addr().Is4() {
 				loop[0] = true
@@ -164,6 +168,11 @@ func (a *iceAgent) check(ctx context.Context, remote ICEOffer, lead bool, hint n
 	allowed := map[netip.Addr]bool{}
 	add := func(ap netip.AddrPort, srflx bool) {
 		ip := ap.Addr()
+		// A remote address with no matching local transport cannot form
+		// a pair. Don't burn the entire check window on a phantom timeout.
+		if ip.Is4() && !have4 || ip.Is6() && !have6 {
+			return
+		}
 		if !ap.IsValid() || ap.Port() < 1024 || ip.Zone() != "" || slices.Contains(a.offer.Host, ap) || slices.Contains(a.offer.Reflexive, ap) {
 			return
 		}
@@ -197,12 +206,16 @@ func (a *iceAgent) check(ctx context.Context, remote ICEOffer, lead bool, hint n
 	for _, ap := range remote.Reflexive {
 		add(ap, true)
 	}
-	if len(allowed) == 0 {
+	// The peer may be able to send us an authenticated request even if
+	// it could only gather a private host candidate.
+	canLearn := len(a.mux) > 0 && have4 && !loop[0] && slices.ContainsFunc(remote.Host, func(ap netip.AddrPort) bool { return ap.Addr().Is4() && ap.Addr().IsPrivate() })
+	if len(allowed) == 0 && !canLearn {
 		return
 	}
 	for _, wire := range a.mux {
 		wire.w.mu.Lock()
 		wire.remote = map[netip.Addr]bool{}
+		wire.username, wire.password = a.offer.Ufrag+":"+remote.Ufrag, a.offer.Password
 		for ip := range allowed {
 			if ip.Is6() == wire.local.Addr().Is6() {
 				wire.remote[ip] = true
@@ -218,11 +231,23 @@ func (a *iceAgent) check(ctx context.Context, remote ICEOffer, lead bool, hint n
 	} else {
 		conn, err = a.a.Accept(ctx, remote.Ufrag, remote.Password)
 	}
+	learned := map[netip.AddrPort]bool{}
+	for _, wire := range a.mux {
+		wire.w.mu.Lock()
+		for addr := range wire.learned {
+			learned[addr] = true
+		}
+		wire.w.mu.Unlock()
+	}
+	out.Learned4 = len(learned)
+	if len(allowed) == 0 && len(learned) == 0 {
+		out.State = "no-pair"
+	}
 	if err == nil {
 		if endpoint, ok := conn.RemoteAddr().(*net.UDPAddr); ok {
 			ap := endpoint.AddrPort()
 			ip := ap.Addr().Unmap()
-			if ap.Port() >= 1024 && allowed[ip] {
+			if ap.Port() >= 1024 && (allowed[ip] || learned[netip.AddrPortFrom(ip, ap.Port())]) {
 				dst = netip.AddrPortFrom(ip, ap.Port())
 				out.State = "selected"
 				out.Reflexive = slices.Contains(remote.Reflexive, dst) && !slices.Contains(remote.Host, dst)

@@ -355,7 +355,7 @@ func (n *Node) startPublic() error {
 	w.stats.OutboundOnly = !endpoint.IsValid()
 	w.stats.Mapped = n.cfg.STUNServer != "" && endpoint.IsValid() && endpoint != sock.LocalAddr().(*net.UDPAddr).AddrPort()
 	if n.cfg.ICEDiagnostics != "" {
-		w.labUntil = time.Now().Add(25 * time.Minute)
+		w.labUntil = time.Now().Add(TrialWindow)
 	}
 	if n.cfg.LighthouseFile != "" {
 		if err := w.configureLights(append([]string{n.cfg.LighthouseFile}, n.cfg.LighthouseBackups...)); err != nil {
@@ -605,6 +605,25 @@ type udpStream struct {
 	finish  func()
 	writeMu sync.Mutex
 	closed  bool
+}
+
+// DeliveryPath describes this particular session. A concurrent ICE promotion
+// can change WANStatus without moving a transfer already using the relay.
+// Do not expose peer addresses or infer the active path from global counters.
+func (s *Session) DeliveryPath() string {
+	switch v := s.conn.(type) {
+	case *relayed:
+		return "relay"
+	case *udpStream:
+		if v.path.conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Unmap().Is6() {
+			return "quic6"
+		}
+		return "quic4"
+	case *tls.Conn:
+		return "tcp"
+	default:
+		return "unknown"
+	}
 }
 
 // A NAT mapping can disappear while QUIC still accepts local writes. Count

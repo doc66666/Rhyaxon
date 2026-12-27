@@ -141,6 +141,50 @@ func TestProjectBriefConditionalAndRevoke(t *testing.T) {
 	}
 	t.Log("conditional reads", m.events)
 }
+func TestProjectDiscoveryExpiredSnapshot(t *testing.T) {
+	a, b, d := planNode(t, "lead", offline{}), planNode(t, "builder", offline{}), planNode(t, "other", offline{})
+	pool := a.link.(*meshLink).pool
+	expire := func(id string) {
+		pool.mu.Lock()
+		defer pool.mu.Unlock()
+		r := pool.history[id]
+		r.synced = time.Now().Add(-2 * directoryTTL)
+		r.seen = r.synced
+	}
+	for _, node := range []*station{b, d} {
+		grantProject(t, a, node, "builder")
+		mustPlan(t, a.link.refresh(t.Context(), node.host.Node))
+		expire(node.host.Node)
+	}
+	checks := func() int { return a.link.localPeers().Stats.DirectChecks }
+	before := checks()
+	if _, _, err := a.projectScope(nil); !errors.Is(err, c.ErrDenied) || checks() != before {
+		t.Fatal("automatic selection probed expired peers or used a stale grant", err)
+	}
+	selected := []string{b.host.Node}
+	_, grants, err := a.projectScope(selected)
+	mustPlan(t, err)
+	if grants[b.host.Node] == "" || checks() <= before {
+		t.Fatal("explicit selection did not renew")
+	}
+	after := checks()
+	ids, _, err := a.projectScope(nil)
+	mustPlan(t, err)
+	if len(ids) != 1 || ids[0] != b.host.Node {
+		t.Fatal("renewed a peer outside of selection")
+	}
+	_, _, err = a.projectScope(selected)
+	mustPlan(t, err)
+	if checks() != after {
+		t.Fatal("re-probed fresh peer")
+	}
+	b.host.Revoke(grants[b.host.Node])
+	expire(b.host.Node)
+	if _, _, err = a.projectScope(selected); !errors.Is(err, c.ErrDenied) {
+		t.Fatal("expired snapshot hid revocation", err)
+	}
+}
+
 func TestProjectDiscoveryGrantBoundary(t *testing.T) {
 	a := planNode(t, "boss", offline{})
 	b, d := planNode(t, "builder", offline{}), planNode(t, "editor", offline{})

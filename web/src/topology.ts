@@ -47,6 +47,7 @@ function systemName(profile?: Profile) {
 // Only draw this device's observations. An owner identity is not proof
 // that any two of their paired devices can reach one another.
 function route(peer: Peer): Route {
+  if (!peer.online || ["offline","pending","unknown","stale"].includes(peer.route)) return "unknown"
   if (peer.connected) return "connected"
   if (peer.online && peer.route !== "unknown" && peer.route !== "stale") return "available"
   return "unknown"
@@ -96,30 +97,54 @@ function expandMap(entries:Entry[], rows:MapRow[]):ReportedLink[] {
     known.set(id,e)
     if (!e.card?.displayName && labels.get(id)) e.name=labels.get(id)!
   }
-  const edges:ReportedLink[]=[], drawn=new Set<string>()
+  // Select the most recent report before traversing the graph. Replay order
+  // must not choose the route or hide a reachable subtree.
+  type Observation = {from:string;to:string;route:string;age:number}
+  const latest=new Map<string,Observation>()
+  const down=(r:string)=>["offline","pending","stale","unknown"].includes(r)
   for (const row of rows.slice(1)) {
-    const src=known.get(row.id)
-    if (!src || src.state==="unknown") continue
     for(const link of row.links??[]) {
       if(link.to===rows[0].id || link.to===row.id) continue
       const key=[link.to,row.id].sort().join("/")
-      if(drawn.has(key)) continue
-      drawn.add(key)
-      const unavailable=link.route==="pending"||link.route==="offline"
-      const routeName=link.route==="relay"?"中继":link.route==="direct"?"直连":link.route==="offline"?"暂不可达":unavailable?"等待回应":"可达"
-      let target=known.get(link.to)
-      if(!target) {
-        target={key:"via-"+link.to,name:labels.get(link.to)||"设备 "+link.to.slice(-6),
-          state:unavailable?"unknown":"available",indirect:true,members:[],subtitle:src.name+" 观测 · "+routeName}
+      const prev=latest.get(key), age=row.age??0
+      if (prev && (prev.age<age || (prev.age===age &&
+        (down(prev.route)!==down(link.route) ? down(prev.route) : prev.from<=row.id)))) continue
+      latest.set(key,{from:row.id,to:link.to,route:link.route,age})
+    }
+  }
+  const adjacency=new Map<string,Observation[]>()
+  for(const e of latest.values()) {
+    for(const id of [e.from,e.to]){
+      if(!adjacency.has(id))adjacency.set(id,[])
+      adjacency.get(id)!.push(e)
+    }
+  }
+  const queue=Array.from(known.keys()).filter(id=>known.get(id)!.state!=="unknown").sort()
+  for(let pos=0;pos<queue.length;pos++){
+    const id=queue[pos],src=known.get(id)!
+    for(const e of adjacency.get(id)??[]){
+      const other=e.from===id?e.to:e.from
+      const unavailable=down(e.route)
+      const routeName=e.route==="relay"?"中继":e.route==="direct"?"直连":e.route==="offline"?"暂不可达":unavailable?"等待回应":"可达"
+      let target=known.get(other)
+      if(!target){
+        target={key:"via-"+other,name:labels.get(other)||"设备 "+other.slice(-6),
+          state:"unknown",indirect:true,members:[],subtitle:src.name+" 观测 · "+routeName}
         entries.push(target)
-        known.set(link.to,target)
+        known.set(other,target)
       }
-      if (target.indirect && !unavailable && target.state==="unknown") {
+      if(target.indirect && !unavailable && target.state==="unknown"){
         target.state="available"
         target.subtitle=src.name+" 观测 · "+routeName
+        queue.push(other)
       }
-      if (!unavailable && target.state!=="unknown") edges.push({from:src.key,to:target.key,route:link.route})
     }
+  }
+  const edges:ReportedLink[]=[]
+  for(const e of latest.values()){
+    const a=known.get(e.from),b=known.get(e.to)
+    if(!down(e.route)&&a&&b&&a.state!=="unknown"&&b.state!=="unknown")
+      edges.push({from:a.key,to:b.key,route:e.route})
   }
   return edges
 }
@@ -240,7 +265,17 @@ export function topology(input: MapInput) {
   if(own){
     const counts=new Map<string,number>()
     for(const e of entries)counts.set(e.name,(counts.get(e.name)??0)+1)
-    for(const e of entries)if((counts.get(e.name)??0)>1||e.name===localName)e.name+=" · "+e.key.slice(-4)
+    // Even the last four digits may collide when a lab reuses one name.
+    const occupied=new Set([localName,...counts.keys()])
+    for(const e of [...entries].sort((a,b)=>a.key.localeCompare(b.key))){
+      if((counts.get(e.name)??0)<2 && e.name!==localName)continue
+      const suffix=e.key.slice(-4)
+      const base=e.name+" · "+suffix
+      let name=base
+      for(let i=2;occupied.has(name);i++)name=base+" ("+i+")"
+      occupied.add(name)
+      e.name=name
+    }
   }
   const indirect=entries.filter(e=>e.indirect).length
   const q = nav.query.trim().toLowerCase()
@@ -278,7 +313,7 @@ export function topology(input: MapInput) {
   const heading = own ? "我的子网" : upper ? "子网互联" : subnetName(group[0])
   const info = !device ? "正在读取设备" : !device.enabled ? "本机独立运行"
     : upper ? `外部子网 ${entries.length} · 可见设备 ${peers.length} 台`
-    : entries.length ? `已配对 ${entries.length-indirect} 台 · ${indirect?"间接可见 "+indirect+" 台 · ":""}可达 ${entries.filter(e=>!e.indirect&&e.state!=="unknown").length} 台` : "当前仅有本机"
+    : entries.length ? `已配对 ${entries.length-indirect} 台 · ${indirect?"间接可见 "+indirect+" 台 · ":""}本机可达 ${entries.filter(e=>!e.indirect&&e.state!=="unknown").length} 台${own&&(peers.some(p=>p.legacy)||entries.some(e=>e.state==="unknown"))?" · 部分连接待确认":""}` : "当前仅有本机"
   const tabs = group.length
     ? btn("map", "people", icon("back") + "子网互联") + `<b>${esc(heading)}</b>`
     : [["own","我的子网"], ["people","子网互联"]].map(([id,title]) =>

@@ -44,11 +44,13 @@ func (f OfferPolicyFunc) Decide(ctx context.Context, p c.Principal, offer c.Offe
 // Executor is required only for receiving Send/Query and is always injected by
 // the host; this package ships no default executor and never opens local files.
 type Config struct {
-	Dir           string
-	Node          string
-	Subject       string
-	OwnerAudience string
-	ListenAddr    string
+	// AcceptOwnReply is set by the interactive same-owner enrollment flow only.
+	AcceptOwnReply func(Acceptance) error
+	Dir            string
+	Node           string
+	Subject        string
+	OwnerAudience  string
+	ListenAddr     string
 	// AdvertiseAddresses optionally overrides the dialing candidates published
 	// in invitations, signed address records and LAN discovery beacons. When
 	// empty, a bound wildcard listener is expanded to local IPv4 interface
@@ -116,6 +118,7 @@ type Node struct {
 
 	pendingMu sync.Mutex
 	pending   map[string]Invitation
+	autoReply map[string]bool
 
 	sessionsMu sync.Mutex
 	sessions   map[*Session]struct{}
@@ -487,12 +490,20 @@ func (n *Node) serveConn(raw net.Conn) {
 	if err != nil {
 		return
 	}
-	tlsConn := tls.Server(raw, serverTLSConfig(cert))
+	conf := serverTLSConfig(cert)
+	if n.cfg.AcceptOwnReply != nil {
+		conf.NextProtos = append(conf.NextProtos, pairProtocol)
+	}
+	tlsConn := tls.Server(raw, conf)
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		return
 	}
 	pub, err := peerPublicKey(tlsConn.ConnectionState(), n.now())
 	if err != nil {
+		return
+	}
+	if tlsConn.ConnectionState().NegotiatedProtocol == pairProtocol {
+		n.receivePairReply(tlsConn, pub)
 		return
 	}
 	peer, ok := n.trust.byKey(pub)

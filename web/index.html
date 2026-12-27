@@ -260,9 +260,9 @@
           <p>子网自动查找已启用的 GPU。正文与索引保留在本机。</p>
         </details>
         <details id="pair"><summary>配对设备</summary>
-          <p>只与已核对身份的设备交换配对信息。邀请在 5 分钟后过期。</p>
-          <input type="password" id="pairData" autocomplete="off" aria-label="设备配对码" placeholder="粘贴邀请或回执，也可从二维码图片导入">
-          <div class="row"><button id="inviteOwn" hidden>添加我的设备</button><button id="invite">创建邀请</button><button id="accept">接受邀请</button><button id="complete">完成配对</button></div>
+          <p>添加自己的设备时，将邀请文件私下发到新设备，保持本机运行。邀请仅能用一次，24 小时内有效。</p>
+          <input type="password" id="pairData" autocomplete="off" aria-label="设备配对码" placeholder="也可粘贴邀请或回执">
+          <div class="row"><button id="inviteOwn" hidden>添加我的设备</button><button id="cancelInvite" hidden>撤销设备邀请</button><button id="invite">创建邀请</button><button id="accept">接受邀请</button><button id="complete">完成配对</button></div><small id="pairHint" role="status"></small>
         </details>
         <div id="peers"></div>
         <details id="planBoard" hidden>

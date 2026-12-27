@@ -1,6 +1,10 @@
 .lighthouse/
 /lighthouse
 lighthouse.json
+natlab.json
+trial.json
+Rhyaxon-Grok.zip
+Rhyaxon-Dot.zip
 node_modules/
 web/dist/
 .local/

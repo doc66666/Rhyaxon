@@ -400,6 +400,56 @@ func (l *lightClient) candidate(st io.Reader) (netip.AddrPort, error) {
 	return parseQUICAddress(a.String())
 }
 
+// A missing UDP reservation or an older lighthouse simply yields no candidate.
+func (l *lightClient) observedSelf(ctx context.Context) netip.AddrPort {
+	var zero netip.AddrPort
+	link := l.current()
+	if link == nil {
+		return zero
+	}
+	st, err := link.OpenStream(ctx)
+	if err != nil {
+		return zero
+	}
+	defer st.Close()
+	until, _ := ctx.Deadline()
+	_ = st.SetDeadline(until)
+	if _, err = st.Write([]byte{lightSelf}); err != nil || !readOK(st) {
+		return zero
+	}
+	addr, _ := l.candidate(st)
+	return addr
+}
+
+func (w *publicNet) observedSelf(parent context.Context) (netip.AddrPort, netip.AddrPort) {
+	ctx, cancel := context.WithTimeout(parent, 1200*time.Millisecond)
+	defer cancel()
+	// The client can finish the QUIC handshake just before the server
+	// attaches the socket to the TCP reservation. Retry only at startup.
+	for _, delay := range []time.Duration{0, 50 * time.Millisecond, 150 * time.Millisecond} {
+		if delay > 0 && sleepContext(ctx, delay) != nil {
+			break
+		}
+		starting := false
+		for _, l := range w.lights {
+			w.mu.Lock()
+			recent := l.currentLocked() != nil && time.Since(l.registered) < time.Second
+			w.mu.Unlock()
+			if delay > 0 && !recent {
+				continue
+			}
+			if ap := l.observedSelf(ctx); ap.IsValid() {
+				return ap, netip.MustParseAddrPort(l.config.Address)
+			}
+			starting = starting || recent
+		}
+		if !starting {
+			break
+		}
+	}
+	return netip.AddrPort{}, netip.AddrPort{}
+}
+
 func (l *lightClient) incoming(parent context.Context, s *yamux.Session, st *yamux.Stream) {
 	defer st.Close()
 	ctx, cancel := context.WithTimeout(parent, lightHandshake)
@@ -408,6 +458,31 @@ func (l *lightClient) incoming(parent context.Context, s *yamux.Session, st *yam
 	_ = st.SetDeadline(deadline)
 	var header [33]byte
 	if _, err := io.ReadFull(st, header[:]); err != nil {
+		return
+	}
+	if header[0] == lightPair {
+		n := l.w.node
+		if n.cfg.AcceptOwnReply == nil {
+			return
+		}
+		cert, err := n.currentCertificate()
+		if err != nil {
+			return
+		}
+		cfg := serverTLSConfig(cert)
+		cfg.NextProtos = []string{pairProtocol}
+		if _, err = st.Write([]byte{lightOK}); err != nil {
+			return
+		}
+		conn := tls.Server(st, cfg)
+		if conn.HandshakeContext(ctx) != nil {
+			return
+		}
+		defer conn.Close()
+		pub, err := peerPublicKey(conn.ConnectionState(), n.now())
+		if err == nil && bytes.Equal(pub, header[1:]) {
+			n.receivePairReply(conn, pub)
+		}
 		return
 	}
 	if header[0] == lightProject {

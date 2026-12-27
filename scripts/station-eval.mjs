@@ -5,7 +5,7 @@ import { chromium } from "playwright-core"
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
 import { once } from "node:events"
-import { mkdtemp, mkdir, writeFile, unlink, rmdir } from "node:fs/promises"
+import { mkdtemp, mkdir, writeFile, readFile, unlink, rmdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -194,7 +194,7 @@ async function node(id, owner = "lab") {
     resolve(process.argv.includes("--client")
       ? ".local/clients/" + (process.platform === "win32" ? "windows-amd64/rhyaxon.exe" :
         "linux-" + (process.arch === "arm64" ? "arm64" : "amd64") + "/rhyaxon")
-      : ".local/rhyax-mesh.exe"),
+       : process.env.RHYAX_EVAL_BINARY || ".local/rhyax-mesh.exe"),
     [
       "-state",
       resolve(dir, "node.json"),
@@ -239,7 +239,7 @@ async function checkAutomaticWork() {
   await a.post({mode:"create"},"/api/enroll")
   const inv=await a.post({op:"inviteOwn"})
   const pair=await b.post({mode:"join",invitation:inv},"/api/enroll")
-  await a.post({op:"complete",payload:pair.acceptance})
+  assert.ok(!pair.acceptance)
   const B=await b.flows()
   for (const item of [await a.flows(),B]){
     assert.ok(item.resources.profileVersion>0)
@@ -291,6 +291,10 @@ async function checkEnrollment(browser) {
   await first.click("#pair summary")
   await first.click("#inviteOwn")
   await wait(async()=> (await first.inputValue("#pairData")).length > 0)
+  await first.click("#cancelInvite")
+  await wait(async()=> (await first.inputValue("#pairData"))==="")
+  await first.click("#inviteOwn")
+  await wait(async()=> (await first.inputValue("#pairData")).length>0)
   await other.goto(joiner.url)
   await other.locator(".enrollment .rx-sign .rx-symbol").waitFor()
   // Round-trip actual signed credentials as images, never upload the image.
@@ -302,17 +306,19 @@ async function checkEnrollment(browser) {
     await from.locator(".pairTools:visible [data-show]").click()
   }
   await scan(first,other,"#invitation")
+  const file=first.waitForEvent("download")
+  await first.click("#pair [data-save]")
+  await other.fill("#invitation","")
+  const inviteFile=await file
+  await other.locator(".pairTools:visible input[type=file]").setInputFiles({name:inviteFile.suggestedFilename(),mimeType:"application/octet-stream",buffer:await readFile(await inviteFile.path())})
+  await wait(async()=> (await other.inputValue("#invitation")).length>0)
   assert.equal(await other.inputValue("#invitation"),await first.inputValue("#pairData"))
   await answerNext(other)
   await other.click("#join")
-  await other.waitForSelector("#receipt")
-  await first.fill("#pairData","")
-  await scan(other,first,"#pairData")
-  assert.equal(await first.inputValue("#pairData"),await other.inputValue("#receipt"))
-  await answerNext(first)
-  await first.click("#complete")
+  await other.waitForSelector("#cardName")
+  assert.equal(await other.locator("#receipt").count(),0)
   await wait(async()=> (await primary.post({op:"network"})).peers.length === 1)
-  await other.click("#enter")
+  await wait(async()=> (await first.inputValue("#pairData"))==="")
   await other.fill("#cardName","备份机")
   await other.fill("#cardDescription","帮忙整理要留存的文件")
   await other.fill("#cardTags","历史备份")
@@ -340,7 +346,7 @@ async function checkEnrollment(browser) {
   const desk = await node("referral","auto")
   const own = await primary.post({op:"inviteOwn"})
   const enrolled = await desk.post({mode:"join",invitation:own},"/api/enroll")
-  await primary.post({op:"complete",payload:enrolled.acceptance})
+  assert.ok(!enrolled.acceptance)
   const review=await desk.post({op:"profile.review"})
   await desk.post({op:"profile.save",payload:{scan:review.scan,draft:review.draft}})
   assert.equal((await desk.post({op:"network"})).peers.length,1)

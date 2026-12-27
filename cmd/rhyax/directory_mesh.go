@@ -81,6 +81,14 @@ func (l *meshLink) localPeers() localNetwork {
 	for _, sess := range snap.Sessions {
 		if !sess.Closed && !sess.ReadOnly {
 			connected[sess.Peer] = true
+			// An authenticated inbound mux is visible before its first RPC.
+			// A later failure must still supersede this handshake.
+			if sess.Inbound && pins[sess.Peer] != "" && !sess.StartedAt.Before(current[sess.Peer].PairedAt) {
+				r := p.recordFor(sess.Peer, pins[sess.Peer])
+				if sess.StartedAt.After(r.seen) {
+					r.confirmLocked(sess.StartedAt)
+				}
+			}
 		}
 	}
 	for id, v := range p.peers {
@@ -114,7 +122,7 @@ func (l *meshLink) localPeers() localNetwork {
 			}
 			r := p.recordFor(id, pins[id])
 			if seen.After(r.seen) {
-				r.seen, r.connected, r.failures, r.retry = seen, true, 0, time.Time{}
+				r.confirmLocked(seen)
 			}
 			connected[id] = r.connected && (connected[id] || !direct.IsZero())
 		}
@@ -147,7 +155,8 @@ func (l *meshLink) localPeers() localNetwork {
 					peer.Route = "offline"
 				}
 			}
-			if peer.Online && now.Sub(r.synced) < directoryTTL && r.dirty == 0 {
+			peer.directoryStale = !r.synced.IsZero() && (now.Sub(r.synced) >= directoryTTL || r.dirty != 0)
+			if peer.Online && !r.synced.IsZero() && !peer.directoryStale {
 				for _, g := range r.shares {
 					if g.Peer == l.station.host.Node && g.Expires.After(now) {
 						peer.Shares = append(peer.Shares, g)
@@ -155,6 +164,7 @@ func (l *meshLink) localPeers() localNetwork {
 				}
 			}
 		}
+		peer.Connected = peer.Connected && peer.Online
 		net.Peers = append(net.Peers, peer)
 	}
 	for i, e := range ranked {
@@ -226,6 +236,8 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 			return nil, c.ErrInvalid
 		}
 		return l.BeginIPv6(p.Node, candidates, nil), nil
+	case "directory.topology.v5", "directory.topology.v4", "directory.topology.v3":
+		return l.exchangeDelta(p, r.Arguments, r.Capability)
 	case "directory.topology.v2":
 		return l.exchangeMap(p, r.Arguments, true)
 	case "directory.topology":
@@ -489,6 +501,14 @@ func (l *meshLink) maintain(ctx context.Context) {
 		}
 		p.mu.Lock()
 		r := p.history[id]
+		if r != nil && r.pin == pin && !r.verifyAfter.IsZero() && !now.Before(r.verifyAfter) {
+			r.verifyAfter = time.Time{}
+			jobs = append(jobs, func() {
+				probe, cancel := context.WithTimeout(ctx, 2200*time.Millisecond)
+				defer cancel()
+				_ = l.control(probe, id, "share.list", bridge.DirectoryFilter{Kind: "heartbeat"}, nil)
+			})
+		}
 		if key != "" {
 			r = p.recordFor(id, pin)
 		}

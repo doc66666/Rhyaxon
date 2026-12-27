@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
@@ -12,9 +14,42 @@ import (
 // Freeze the owner's consent at submission. An introduction, a fresh grant
 // replacing the original, or a device paired later cannot expand this task.
 func (s *station) projectScope(selected []string) ([]string, map[string]string, error) {
+	if len(selected) > 16 {
+		return nil, nil, c.ErrInvalid
+	}
+	peers := s.link.localPeers().Peers
+	// A long selection or pairing session may outlive the local directory.
+	// Renew only previously observed, explicitly selected peers. Never fan
+	// out during automatic discovery or reuse a stale offer on an error.
+	if len(selected) != 0 {
+		var stale []string
+		for _, p := range peers {
+			if p.Subject == s.host.Owner && p.directoryStale && p.Tier != "cooldown" && slices.Contains(selected, p.Node) {
+				stale = append(stale, p.Node)
+			}
+		}
+		if len(stale) != 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			var group sync.WaitGroup
+			slots := make(chan struct{}, 4)
+			for _, id := range stale {
+				group.Go(func() {
+					select {
+					case slots <- struct{}{}:
+						defer func() { <-slots }()
+						_ = s.link.refresh(ctx, id)
+					case <-ctx.Done():
+					}
+				})
+			}
+			group.Wait()
+			cancel()
+			peers = s.link.localPeers().Peers
+		}
+	}
 	ids := []string{}
 	grants := map[string]string{}
-	for _, peer := range s.link.localPeers().Peers {
+	for _, peer := range peers {
 		if peer.Subject != s.host.Owner || len(selected) > 0 && !slices.Contains(selected, peer.Node) {
 			continue
 		}

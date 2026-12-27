@@ -1268,6 +1268,16 @@ export async function refreshPeer(peer: string) {
   }
 }
 
+let currentInvite="", expiresAt=0
+function clearInvite(message:string){
+  if(box("pairData").value.includes(currentInvite)){
+    box("pairData").value=""
+    box("pairData").dispatchEvent(new Event("input"))
+  }
+  currentInvite=""
+  el("cancelInvite").hidden=true
+  el("pairHint").textContent=message
+}
 async function poll() {
   if (!device?.enabled || polling || document.hidden) return
   polling = true
@@ -1275,6 +1285,12 @@ async function poll() {
   const gen = epoch
   let received = false
   try {
+    if(currentInvite){
+      const id=currentInvite
+      void call<boolean>("invitePending",{id}).then(pending=>{
+        if(id===currentInvite && !pending)clearInvite(Date.now()>=expiresAt?"邀请已过期，请重新添加":"邀请已结束，请在设备列表核对新设备")
+      }).catch(()=>{})
+    }
     const { peers: list, mirrors,transfers:wire,topology } = await call<{ peers: Peer[]; mirrors?: Peer[];transfers?:WireTransfer[];topology?:MapRow[] }>("network",{id:"visible"})
     const views: View[] = [],
       items: typeof offers = []
@@ -1351,12 +1367,12 @@ async function poll() {
     remote = []
     offers = []
     frames.clear()
-    peers = []
-    subnetRows = []
+    peers = peers.map(p=>({...p,online:false,connected:false,route:"stale",shares:[]}))
+    subnetRows = subnetRows.map(r=>({...r,links:r.links?.map(e=>({...e,route:"pending"}))}))
     chatMirrors = []
     devices()
     draw()
-    note("连接中断，已清空远端视图")
+    note("正在重新确认设备，已保留上次看到的成员")
   } finally {
     polling = false
     refreshWorkspace()
@@ -1501,6 +1517,12 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
   on("saveNote", () => annotate("note"))
   on("guide", () => annotate("guide"))
   on("extendStep", () => annotate("continue"))
+  on("cancelInvite",async()=>{
+    if(!currentInvite)return
+    const id=currentInvite
+    const cancelled=await call<boolean>("cancelInvite",{id})
+    if(id===currentInvite)clearInvite(cancelled?"设备邀请已撤销":"邀请已结束")
+  })
   for (const op of ["invite", "inviteOwn", "accept", "complete"])
     on(op, async () => {
       let payload
@@ -1512,10 +1534,20 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
       const other = payload?.inviter ?? payload?.accepter
       if (payload && !await ask("请在对端核对用户与设备身份。\n" + identity(other.node) +
         (device.managed && other?.subject === device.resources.subject ? "\n仅在两台设备均属于你时确认。" : ""))) return
-      const value = await call(op, { payload })
+      if(op==="inviteOwn" && currentInvite){
+        await call("cancelInvite",{id:currentInvite})
+        clearInvite("之前的邀请已撤销")
+      }
+      const value = await call<{id:string;expiresAt:string}>(op, { payload })
+      if(op==="inviteOwn"){
+        currentInvite=value.id
+        expiresAt=Date.parse(value.expiresAt)
+        el("cancelInvite").hidden=false
+        el("pairHint").textContent="请保存邀请并私发到新设备。新设备选择「加入已有子网」，回执会自动送回。请保持本机运行至配对结束。"
+      }
       box("pairData").value = op === "complete" ? "" : JSON.stringify(value)
       updatePair()
-      note(op === "complete" ? "设备已配对" : op === "inviteOwn" ? "请在自己的新设备上选择「加入已有子网」并粘贴邀请" : "请复制给配对方")
+      note(op === "complete" ? "设备已配对" : op === "inviteOwn" ? "请在新设备导入邀请，核对身份后加入" : "请复制给配对方")
       if (payload) {
         if (!device.resources.profileVersion && op === "complete") (el("myCard") as HTMLDetailsElement).open = true
         if ((el("myCard") as HTMLDetailsElement).open) await loadCard()

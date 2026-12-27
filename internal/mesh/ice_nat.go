@@ -13,6 +13,9 @@ import (
 // Values are observations of a network path, not permanent device traits.
 // Never send an IP, port, network name or ICE credential to telemetry.
 type NATReport struct {
+	Lighthouse         bool   `json:"lighthouse,omitempty"`
+	STUN               bool   `json:"stun,omitempty"`
+	Destinations       string `json:"destinations,omitempty"`
 	Mapping            string `json:"mapping"`
 	Filtering          string `json:"filtering"`
 	Repeat             bool   `json:"repeat"`
@@ -20,6 +23,63 @@ type NATReport struct {
 	ChangedPort        bool   `json:"changedPort"`
 	AlternateReachable bool   `json:"alternateReachable"`
 	IPv6               string `json:"ipv6"`
+}
+
+func (r *iceRound) failureEvidence() NATReport {
+	report := NATReport{Lighthouse: publicICE4(r.light.Addr()), STUN: publicICE4(r.external.Addr()), Mapping: "unknown", Filtering: "unknown", Destinations: mappingDelta(r.light, r.external)}
+	if report.Lighthouse && !report.STUN {
+		ctx, cancel := context.WithTimeout(r.ctx, 450*time.Millisecond)
+		defer cancel()
+		for _, l := range r.w.lights {
+			if netip.MustParseAddrPort(l.config.Address) == r.lightServer {
+				continue
+			}
+			if d := mappingDelta(r.light, l.observedSelf(ctx)); d != "unknown" {
+				report.Destinations = d
+				break
+			}
+		}
+	}
+	return report
+}
+
+func mappingDelta(a, b netip.AddrPort) string {
+	if !publicICE4(a.Addr()) || !publicICE4(b.Addr()) || a.Port() == 0 || b.Port() == 0 {
+		return "unknown"
+	}
+	if a.Addr() != b.Addr() {
+		return "different-ip"
+	}
+	if a.Port() != b.Port() {
+		return "different-port"
+	}
+	return "same-endpoint"
+}
+
+// Only used for the echo to the authenticated peer in an opted-in trial.
+func (s *Session) TrialObservedIPv4() netip.AddrPort {
+	if link, ok := s.conn.(*udpStream); ok && time.Now().Before(link.owner.labUntil) {
+		ap := link.path.conn.RemoteAddr().(*net.UDPAddr).AddrPort()
+		if ip := ap.Addr().Unmap(); publicICE4(ip) {
+			return netip.AddrPortFrom(ip, ap.Port())
+		}
+	}
+	return netip.AddrPort{}
+}
+
+// Compare two real observations of the business socket. Only report a
+// same-host port test if the two remote destinations actually meet that rule.
+func (s *Session) TrialPortComparison(ctx context.Context, echoed netip.AddrPort) string {
+	link, ok := s.conn.(*udpStream)
+	if !ok || !echoed.IsValid() || !time.Now().Before(link.owner.labUntil) {
+		return "unknown"
+	}
+	self, observer := link.owner.observedSelf(ctx)
+	server := link.path.conn.RemoteAddr().(*net.UDPAddr).AddrPort()
+	if server.Addr().Unmap() != observer.Addr() || server.Port() == observer.Port() {
+		return "unknown"
+	}
+	return mappingDelta(self, echoed)
 }
 
 func resolveObserver(ctx context.Context, server, network string) netip.AddrPort {

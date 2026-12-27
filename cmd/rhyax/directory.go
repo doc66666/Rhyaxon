@@ -24,17 +24,18 @@ type networkCounters struct {
 	FileBytes      int64 `json:"fileBytes"`
 }
 type localPeer struct {
-	DirectFamily  string `json:"directFamily,omitempty"`
-	PunchAttempts uint64 `json:"punchAttempts,omitempty"`
-	PunchTimeouts uint64 `json:"punchTimeouts,omitempty"`
-	DisplayName   string `json:"displayName,omitempty"`
-	Legacy        bool   `json:"legacy,omitempty"`
-	MapID         string `json:"mapId,omitempty"`
-	ChatEpoch     string `json:"chatEpoch,omitempty"`
-	ChatVersion   uint64 `json:"chatVersion,omitempty"`
-	NodeVersion   uint64 `json:"nodeVersion,omitempty"`
-	ReadCount     uint64 `json:"readCount,omitempty"`
-	Incoming      uint64 `json:"incoming,omitempty"`
+	directoryStale bool   // private hint for targeted renewal at submission
+	DirectFamily   string `json:"directFamily,omitempty"`
+	PunchAttempts  uint64 `json:"punchAttempts,omitempty"`
+	PunchTimeouts  uint64 `json:"punchTimeouts,omitempty"`
+	DisplayName    string `json:"displayName,omitempty"`
+	Legacy         bool   `json:"legacy,omitempty"`
+	MapID          string `json:"mapId,omitempty"`
+	ChatEpoch      string `json:"chatEpoch,omitempty"`
+	ChatVersion    uint64 `json:"chatVersion,omitempty"`
+	NodeVersion    uint64 `json:"nodeVersion,omitempty"`
+	ReadCount      uint64 `json:"readCount,omitempty"`
+	Incoming       uint64 `json:"incoming,omitempty"`
 	c.VisiblePeer
 	Subject    string         `json:"subject"`
 	ObservedAt int64          `json:"observedAt,omitempty"`
@@ -57,6 +58,7 @@ type mapEdge struct {
 	Route string `json:"route"`
 }
 type mapRow struct {
+	Rev   uint64    `json:"rev,omitempty"`
 	ID    string    `json:"id"`
 	Name  string    `json:"name,omitempty"`
 	Links []mapEdge `json:"links,omitempty"`

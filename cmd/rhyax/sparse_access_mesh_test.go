@@ -283,8 +283,16 @@ func TestSparseSnapshotChangedRoute(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no inbound session notification")
 	}
-	if !other.link.localPeers().Peers[0].Connected {
-		t.Fatal("missing inbound connection")
+	in := other.link.(*meshLink)
+	fresh := in.localPeers().Peers[0]
+	if !fresh.Connected || !fresh.Online || fresh.ObservedAt == 0 {
+		t.Fatal("missing inbound connection", fresh)
+	}
+	in.pool.mu.Lock()
+	in.pool.observeLocked(fresh.Node, in.Pin(fresh.Node), c.ErrOffline, 0)
+	in.pool.mu.Unlock()
+	if old := in.localPeers().Peers[0]; old.Online || old.Connected || old.Tier != "cooldown" {
+		t.Fatal("stale handshake masked a newer outage", old)
 	}
 	mustPlan(t, l.RevokePeer(b.host.Node))
 	if len(l.localPeers().Peers) != 0 {

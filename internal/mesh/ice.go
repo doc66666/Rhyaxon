@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
@@ -106,6 +107,30 @@ func (w *publicNet) iceLocal() (list []netip.AddrPort, tag string) {
 	return list, w.ice.tag
 }
 
+// A node co-located with its lighthouse may reserve it over loopback.
+// For a wildcard business socket only, ask the OS how it would route to
+// the configured public STUN observer. No packet is sent by DialUDP.
+func observerSource(local []netip.AddrPort, bound, observer netip.AddrPort) {
+	if !bound.Addr().IsUnspecified() || !observer.IsValid() || !observer.Addr().Is4() {
+		return
+	}
+	for i, ap := range local {
+		if !ap.Addr().Is4() || !ap.Addr().IsLoopback() {
+			continue
+		}
+		conn, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(observer))
+		if err != nil {
+			return
+		}
+		ip := conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+		conn.Close()
+		if ip.IsGlobalUnicast() {
+			local[i] = netip.AddrPortFrom(ip, ap.Port())
+		}
+		return
+	}
+}
+
 // A volatile random label tells a paired peer to reconsider its backoff
 // when the route changes. The label does not encode a device or IP address.
 func (n *Node) ICENetwork() string {
@@ -120,21 +145,22 @@ func (n *Node) ICENetwork() string {
 type ICECoordinate func(context.Context, ICEExchange) (ICEExchange, error)
 type ICENotify func(context.Context, ICEReport)
 type iceRound struct {
-	checked           bool
-	fresh, retryFresh bool
-	alternate         *ipv6PathService
-	lead              bool
-	w                 *publicNet
-	peer              TrustedPeer
-	ctx               context.Context
-	cancel            context.CancelFunc
-	local             []netip.AddrPort
-	offer             ICEExchange
-	remoteTag         string
-	next              time.Time
-	active            bool
-	main, control     *iceAgent
-	observation       chan NATReport
+	light, lightServer, external netip.AddrPort
+	checked                      bool
+	fresh, retryFresh            bool
+	alternate                    *ipv6PathService
+	lead                         bool
+	w                            *publicNet
+	peer                         TrustedPeer
+	ctx                          context.Context
+	cancel                       context.CancelFunc
+	local                        []netip.AddrPort
+	offer                        ICEExchange
+	remoteTag                    string
+	next                         time.Time
+	active                       bool
+	main, control                *iceAgent
+	observation                  chan NATReport
 }
 
 func (n *Node) newICERound(id, tag, round string, lead bool) *iceRound {
@@ -174,7 +200,12 @@ func (n *Node) newICERound(id, tag, round string, lead bool) *iceRound {
 			return nil
 		}
 	}
-	ctx, cancel := context.WithTimeout(w.ctx, 14*time.Second)
+	roundBudget := 14 * time.Second
+	if time.Now().Before(w.labUntil) {
+		// The lab also collects a second candidate set on each end.
+		roundBudget = 32 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(w.ctx, roundBudget)
 	r := &iceRound{w: w, peer: p, ctx: ctx, cancel: cancel, local: addrs, offer: ICEExchange{Network: own, Round: round}, active: true, lead: lead, remoteTag: tag}
 	if old := w.ice.rounds[id]; old != nil && !old.active && old.remoteTag == tag && w.existingLocked(p) == nil {
 		r.fresh = old.retryFresh
@@ -205,18 +236,30 @@ func (r *iceRound) prepare() error {
 			v6 = r.alternate
 		}
 	}
+	var server netip.AddrPort
+	// Resolve early only for a loopback route to a local lighthouse.
+	if observer != "" && len(r.local) > 0 && r.local[0].Addr().Is4() && r.local[0].Addr().IsLoopback() {
+		server = resolveObserver(ctx, observer, "ip4")
+		observerSource(r.local, w.socket.LocalAddr().(*net.UDPAddr).AddrPort(), server)
+	}
 	r.main, err = w.gather(ctx, r.local, netip.AddrPort{}, netip.AddrPort{}, false, v6)
 	if err != nil {
 		return err
 	}
 	r.offer.Main = r.main.offer
-	var server netip.AddrPort
+	self := make(chan [2]netip.AddrPort, 1)
+	go func() {
+		ap, addr := w.observedSelf(ctx)
+		self <- [2]netip.AddrPort{ap, addr}
+	}()
 	var first *stun.Message
 	ready := make(chan struct{})
 	go func() {
 		defer close(ready)
 		if observer != "" {
-			server = resolveObserver(ctx, observer, "ip4")
+			if !server.IsValid() {
+				server = resolveObserver(ctx, observer, "ip4")
+			}
 			if server.IsValid() {
 				first = w.binding(ctx, server, nil)
 			}
@@ -227,12 +270,23 @@ func (r *iceRound) prepare() error {
 		r.offer.Main.Reflexive = append(r.offer.Main.Reflexive, mapped6)
 	}
 	<-ready
-	if addr := stunMapped(first); addr.IsValid() {
-		r.offer.Main.Reflexive = append(r.offer.Main.Reflexive, addr)
+	observation := <-self
+	light, external := observation[0], stunMapped(first)
+	r.light, r.lightServer, r.external = light, observation[1], external
+	for _, addr := range []netip.AddrPort{light, external} {
+		if publicICE4(addr.Addr()) && addr.Port() >= 1024 && !slices.Contains(r.offer.Main.Host, addr) && !slices.Contains(r.offer.Main.Reflexive, addr) {
+			r.offer.Main.Reflexive = append(r.offer.Main.Reflexive, addr)
+		}
 	}
 	if lab {
 		r.observation = make(chan NATReport, 1)
-		go func() { r.observation <- w.diagnose(r.ctx, server, first, status6) }()
+		go func() {
+			report := w.diagnose(r.ctx, server, first, status6)
+			report.Lighthouse = publicICE4(light.Addr())
+			report.STUN = publicICE4(external.Addr())
+			report.Destinations = mappingDelta(light, external)
+			r.observation <- report
+		}()
 		if server.IsValid() {
 			r.control, _ = w.gather(ctx, r.local, server, observer6, true, nil)
 			if r.control != nil {
@@ -279,7 +333,11 @@ func (r *iceRound) run(other ICEExchange, lead bool, notify ICENotify) {
 	if !samePair(hint.peer, r.peer) || time.Since(hint.at) > 25*time.Second {
 		hint.addr = netip.AddrPort{}
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+	checkBudget := 5 * time.Second
+	if time.Now().Before(w.labUntil) {
+		checkBudget = 11 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, checkBudget)
 	defer cancel()
 	baseline := make(chan ICEOutcome, 1)
 	if r.control != nil && other.Control != nil {
@@ -320,6 +378,11 @@ func (r *iceRound) run(other ICEExchange, lead bool, notify ICENotify) {
 	if r.observation != nil {
 		report.NAT = <-r.observation
 		r.observation = nil
+	} else if !dst.IsValid() && report.Main.State == "timeout" {
+		// Compare the UDP socket already used for ICE with a second
+		// observer. No new public service or test socket. A matching pair
+		// does not establish that traffic aimed at a peer is preserved.
+		report.NAT = r.failureEvidence()
 	}
 	w.mu.Lock()
 	if w.ice.rounds[r.peer.Node] != r || r.ctx.Err() != nil {
@@ -358,7 +421,11 @@ func (n *Node) BeginICE(id, tag string, exchange ICECoordinate, notify ICENotify
 		if r.prepare() != nil {
 			return
 		}
-		call, cancel := context.WithTimeout(r.ctx, 4*time.Second)
+		exchangeBudget := 4 * time.Second
+		if time.Now().Before(r.w.labUntil) {
+			exchangeBudget = 10 * time.Second
+		}
+		call, cancel := context.WithTimeout(r.ctx, exchangeBudget)
 		other, err := exchange(call, r.offer)
 		cancel()
 		if err == nil && other.Round == r.offer.Round && other.Main.valid() {

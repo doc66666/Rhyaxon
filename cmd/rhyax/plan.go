@@ -1023,6 +1023,14 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 		delete(v.active, step.ID)
 		v.mu.Unlock()
 	}()
+	recoveryLink, canWait := s.link.(interface {
+		TransferEpoch(string) string
+		WaitForPeer(context.Context, string, string) error
+	})
+	epoch := ""
+	if canWait {
+		epoch = recoveryLink.TransferEpoch(request.To)
+	}
 	var receipt c.Receipt
 	var err error
 	if resuming {
@@ -1038,6 +1046,9 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 	}
 	lost, unreachable := 0, 0
 	for {
+		if canWait && epoch != "" && recoveryLink.TransferEpoch(request.To) != epoch {
+			return "", c.ErrDenied
+		}
 		if ctx.Err() != nil && work.Swarm != nil && work.Requires.Sample != "" {
 			return "", errUncertain
 		}
@@ -1076,6 +1087,20 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 						}
 					}
 					return "", errProjectLost
+				}
+				// The worker may already have committed. Only query its saved
+				// operation. Never extend a project lease or send work twice.
+				if !work.Project && unreachable == lost && canWait && epoch != "" &&
+					s.link.Pin(request.To) == v.recovery.Pins[request.To] && ctx.Err() == nil {
+					if recoveryLink.WaitForPeer(ctx, request.To, epoch) == nil {
+						receipt, err = s.link.Query(ctx, who, request.Operation())
+						if err == nil {
+							continue
+						}
+						if unavailable(err) {
+							continue
+						}
+					}
 				}
 				return "", errUncertain
 			}

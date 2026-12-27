@@ -30,6 +30,7 @@ type chatRoom struct {
 	thread *chatThread
 }
 type chatMirrors struct {
+	hints   map[string]roomHint
 	mu      sync.Mutex
 	sources map[string]chatSource
 	busy    map[string]bool
@@ -249,22 +250,7 @@ func (s *station) ownerChatRPC(ctx context.Context, p c.Principal, r c.Request) 
 		if len(r.Arguments) > 0 && (decodeLocal(r.Arguments, &known) != nil || len(known) > 64) {
 			return nil, c.ErrInvalid
 		}
-		rooms := s.shareableRooms(p.Node)
-		list := make([]chatRoute, 0, len(rooms))
-		for _, v := range rooms {
-			item := v.chatRoute
-			t := v.thread
-			t.Lock()
-			item.Read = t.markerLocked()
-			item.Count = len(t.published)
-			item.Tip = ""
-			if item.Count > 0 {
-				item.Tip = t.tips[item.Count-1]
-			}
-			t.Unlock()
-			list = append(list, item)
-		}
-		slices.SortFunc(list, func(a, b chatRoute) int { return strings.Compare(a.Key, b.Key) })
+		list := s.roomList(p.Node)
 		if known == coopSum(list) {
 			return []chatRoute(nil), nil
 		}
@@ -495,6 +481,11 @@ func (s *station) syncChat(ctx context.Context, peer string) error {
 				break
 			}
 		}
+		if cur.Count < want.Count && firstErr == nil {
+			// The bounded page batch stopped before the published tip.
+			// Do not mark its digest complete.
+			firstErr = c.ErrGap
+		}
 	}
 	return firstErr
 }
@@ -519,24 +510,120 @@ func (s *station) importChat(ctx context.Context, r chatRoom, items []chatEntry)
 	return nil
 }
 
+func (s *station) roomList(peer string) []chatRoute {
+	rooms := s.shareableRooms(peer)
+	list := make([]chatRoute, 0, len(rooms))
+	for _, v := range rooms {
+		item := v.chatRoute
+		t := v.thread
+		t.Lock()
+		item.Read = t.markerLocked()
+		item.Count = len(t.published)
+		item.Tip = ""
+		if item.Count > 0 {
+			item.Tip = t.tips[item.Count-1]
+		}
+		t.Unlock()
+		list = append(list, item)
+	}
+	slices.SortFunc(list, func(a, b chatRoute) int { return strings.Compare(a.Key, b.Key) })
+
+	return list
+}
+func (s *station) chatSummary(peer string) string {
+	list := s.roomList(peer)
+	if len(list) == 0 {
+		return "-"
+	}
+	return coopSum(list)
+}
+
+type roomHint struct {
+	epoch, digest, applied string
+	revision               uint64
+	at                     time.Time
+}
+
+func (s *station) roomHint(peer, epoch, digest string) {
+	b := &s.chat.mirrors
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.hints == nil {
+		b.hints = map[string]roomHint{}
+	}
+	old := b.hints[peer]
+	if old.epoch != epoch {
+		old = roomHint{epoch: epoch}
+	}
+	if old.digest != digest {
+		delete(b.next, peer)
+	}
+	old.at = time.Now()
+	old.digest = digest
+	b.hints[peer] = old
+}
+
+// Advance read markers without waiting for the periodic legacy refresh.
+// An in-flight fetch of an earlier marker cannot retire this change.
+func (s *station) mirrorReadChanged() {
+	b := &s.chat.mirrors
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for peer, h := range b.hints {
+		if len(b.sources[peer].Rooms) == 0 {
+			continue
+		}
+		h.revision++
+		h.applied = ""
+		delete(b.next, peer)
+		b.hints[peer] = h
+	}
+}
 func (s *station) wakeMirrors(ctx context.Context) {
 	b := &s.chat.mirrors
-	for peer := range s.chatGrants() {
-		b.mu.Lock()
-		if !b.busy[peer] && time.Now().After(b.next[peer]) {
-			b.busy[peer] = true
-			go func() {
-				err := s.syncChat(ctx, peer)
-				delay := 2 * time.Second
-				if err != nil {
-					delay = 8 * time.Second
-				}
-				b.mu.Lock()
-				b.busy[peer] = false
-				b.next[peer] = time.Now().Add(delay)
-				b.mu.Unlock()
-			}()
+	grants := s.chatGrants()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for peer := range b.hints {
+		if grants[peer] == "" {
+			delete(b.hints, peer)
 		}
-		b.mu.Unlock()
+	}
+	for peer, pin := range grants {
+		if b.busy[peer] || time.Now().Before(b.next[peer]) {
+			continue
+		}
+		hint, ok := b.hints[peer]
+		// Allow the first heartbeat to supply its digest before querying legacy peers.
+		if !ok && b.next[peer].IsZero() {
+			b.next[peer] = time.Now().Add(12 * time.Second)
+			continue
+		}
+		fresh := ok && hint.epoch == pin && time.Since(hint.at) < 55*time.Second
+		if fresh && hint.digest == "-" && len(b.sources[peer].Rooms) == 0 {
+			continue
+		}
+		if fresh && hint.digest != "" && hint.applied == hint.digest && time.Since(b.next[peer]) < 45*time.Second {
+			continue
+		}
+		b.busy[peer] = true
+		go func() {
+			err := s.syncChat(ctx, peer)
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.busy[peer] = false
+			cur := b.hints[peer]
+			if cur.epoch != hint.epoch || cur.digest != hint.digest || cur.revision != hint.revision {
+				return
+			}
+			delay := 2 * time.Second
+			if err != nil {
+				delay = 8 * time.Second
+			} else if fresh {
+				cur.applied = hint.digest
+				b.hints[peer] = cur
+			}
+			b.next[peer] = time.Now().Add(delay)
+		}()
 	}
 }

@@ -33,6 +33,9 @@ const (
 	lightSync      byte = 5
 	lightProject   byte = 6 // read-only circuit, never a rendezvous
 	lightDenied    byte = 7
+	lightEndTrial  byte = 8
+	lightSelf      byte = 9
+	lightPair      byte = 10
 	lightLease          = 45 * time.Second
 	lightHandshake      = 5 * time.Second
 	lightLimit          = 32
@@ -98,17 +101,20 @@ func readOK(s io.Reader) bool {
 
 type reservation struct {
 	key      ed25519.PublicKey
+	trial    *TrialEnrollment
 	link     *yamux.Session
 	observed *quic.Conn
 	expires  time.Time
 	slots    chan struct{}
 }
 type lighthouse struct {
-	mu      sync.Mutex
-	members map[string]*reservation
-	access  lightAccess
-	id      *Identity
-	wg      sync.WaitGroup
+	mu        sync.Mutex
+	members   map[string]*reservation
+	access    lightAccess
+	trial     *TrialEnrollment
+	trialFile string
+	id        *Identity
+	wg        sync.WaitGroup
 }
 
 func ServeLighthouse(ctx context.Context, dir, listen string, udp bool) error {
@@ -128,6 +134,15 @@ func ServeLighthouse(ctx context.Context, dir, listen string, udp bool) error {
 		return err
 	}
 	h := &lighthouse{members: make(map[string]*reservation), access: a, id: id}
+	// Only a local administrator can install this optional short-lived
+	// roster. Existing client registrations don't depend on the trial.
+	if data, e := os.ReadFile(filepath.Join(dir, "natlab.json")); e == nil {
+		var t TrialEnrollment
+		if decodeStrict(data, &t) == nil && t.valid(time.Now()) {
+			h.trial = &t
+			h.trialFile = filepath.Join(dir, "natlab.json")
+		}
+	}
 	return h.serve(ctx, ln, udp)
 }
 
@@ -230,8 +245,17 @@ func (h *lighthouse) register(ctx context.Context, conn *tls.Conn) {
 		return
 	}
 	var code [32]byte
-	if _, err = io.ReadFull(conn, code[:]); err != nil || subtle.ConstantTimeCompare(code[:], h.access.Access) != 1 {
+	if _, err = io.ReadFull(conn, code[:]); err != nil {
 		return
+	}
+	var trial *TrialEnrollment
+	if subtle.ConstantTimeCompare(code[:], h.access.Access) != 1 {
+		h.mu.Lock()
+		trial = h.trial
+		h.mu.Unlock()
+		if !trial.admits(key, code[:], time.Now()) {
+			return
+		}
 	}
 	if _, err = conn.Write([]byte{lightOK}); err != nil {
 		return
@@ -242,8 +266,16 @@ func (h *lighthouse) register(ctx context.Context, conn *tls.Conn) {
 		return
 	}
 	defer session.Close()
-	r := &reservation{key: key, link: session, expires: time.Now().Add(lightLease), slots: make(chan struct{}, lightLimit)}
+	if trial != nil {
+		timer := time.AfterFunc(time.Until(trial.Until), func() { _ = session.Close() })
+		defer timer.Stop()
+	}
+	r := &reservation{key: key, trial: trial, link: session, expires: time.Now().Add(lightLease), slots: make(chan struct{}, lightLimit)}
 	h.mu.Lock()
+	if trial != nil && (h.trial != trial || !time.Now().Before(trial.Until)) {
+		h.mu.Unlock()
+		return
+	}
 	old := h.members[string(key)]
 	h.members[string(key)] = r
 	h.mu.Unlock()
@@ -319,14 +351,39 @@ func (h *lighthouse) request(parent context.Context, from *reservation, src *yam
 		h.mu.Unlock()
 		return
 	}
+	if op[0] == lightSelf {
+		// Only return the caller's own live, authenticated UDP observation.
+		addr := observed(from)
+		h.mu.Unlock()
+		if addr.Addr().Is4() {
+			b, _ := addr.MarshalBinary()
+			_, _ = src.Write(append([]byte{lightOK}, b...))
+		}
+		return
+	}
 	if op[0] == lightRenew {
 		from.expires = time.Now().Add(lightLease)
 		h.mu.Unlock()
 		_, _ = src.Write([]byte{lightOK})
 		return
 	}
+	if op[0] == lightEndTrial {
+		closing, err := h.endTrialLocked(from)
+		h.mu.Unlock()
+		if err != nil {
+			return
+		}
+		_, _ = src.Write([]byte{lightOK})
+		// Wait for the controller to consume its acknowledgement.
+		_ = src.CloseWrite()
+		_, _ = src.Read(op[:])
+		for _, r := range closing {
+			_ = r.link.Close()
+		}
+		return
+	}
 	h.mu.Unlock()
-	if op[0] != lightMeet && op[0] != lightRelay && op[0] != lightProject {
+	if op[0] != lightMeet && op[0] != lightRelay && op[0] != lightProject && op[0] != lightPair {
 		return
 	}
 	var key [32]byte
@@ -335,12 +392,15 @@ func (h *lighthouse) request(parent context.Context, from *reservation, src *yam
 	}
 	h.mu.Lock()
 	to := h.members[string(key[:])]
-	if to == nil || to == from || time.Now().After(to.expires) {
+	if to == nil || to == from || to.trial != from.trial || time.Now().After(to.expires) {
 		h.mu.Unlock()
 		return
 	}
 	a, b := observed(from), observed(to)
 	h.mu.Unlock()
+	if op[0] == lightPair && from.trial != nil {
+		return
+	}
 	if op[0] == lightMeet && (!a.IsValid() || !b.IsValid()) {
 		return
 	}
@@ -378,6 +438,16 @@ func (h *lighthouse) request(parent context.Context, from *reservation, src *yam
 		return
 	}
 	if _, err = src.Write(reply); err != nil {
+		return
+	}
+	if op[0] == lightPair {
+		// Only a small bounded handshake/receipt, with both deadlines intact.
+		done := make(chan struct{})
+		go func() { _, _ = io.Copy(dst, io.LimitReader(src, 32<<10)); _ = dst.CloseWrite(); close(done) }()
+		_, _ = io.Copy(src, io.LimitReader(dst, 32<<10))
+		_ = src.CloseWrite()
+		_ = src.SetReadDeadline(time.Now())
+		<-done
 		return
 	}
 	if op[0] == lightMeet {

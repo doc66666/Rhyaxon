@@ -59,7 +59,23 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 		return ok && who.Subject == h.Owner && mesh.Fingerprint(key) == pin && l.AllowsProjectEdge(peer, key)
 	}
 	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: chatExecutor{h, s},
-		ProjectReader:  h.ResolveProjectReader,
+		ProjectReader: h.ResolveProjectReader,
+		AcceptOwnReply: func(acc mesh.Acceptance) error {
+			if !managedOwner(h.Owner) || acc.Accepter.Subject != h.Owner || !validManagedNode(acc.Accepter.Node, h.Owner) {
+				return c.ErrDenied
+			}
+			_, err := l.CompletePair(&acc, func(aud, node, owner string) bool {
+				return aud == "own-device" && owner == h.Owner && validManagedNode(node, owner)
+			})
+			if err != nil {
+				return err
+			}
+			if err = s.syncOwnDevices(); err != nil {
+				return err
+			}
+			s.refreshOnPair()
+			return nil
+		},
 		UDP6Addr:       s.udp6Addr,
 		ICEDiagnostics: os.Getenv("RHYAXON_ICE_DIAGNOSTICS"),
 		UDPAddr:        s.udpAddr, STUNServer: s.stunServer, UDPAdvertise: s.publicUDP,
@@ -209,9 +225,9 @@ func (l *meshLink) Pair(op string, b json.RawMessage) (any, error) {
 		if !managedOwner(owner) {
 			return nil, c.ErrInvalid
 		}
-		return l.CreateInvitation(5*time.Minute, "own-device")
+		return l.OwnInvitation()
 	case "invite":
-		return l.CreateInvitation(5*time.Minute, "member")
+		return l.CreateInvitation(24*time.Hour, "member")
 	case "accept":
 		var inv mesh.Invitation
 		if json.Unmarshal(b, &inv) != nil {
@@ -265,4 +281,10 @@ func (l *meshLink) Directory(ctx context.Context) ([]c.VisiblePeer, error) {
 		l.pool.observeLocked(p.Node, pin, outcome, 0)
 	}
 	return peers, nil
+}
+
+func (l *meshLink) returnEnrollment(ctx context.Context, raw json.RawMessage, value any) bool {
+	var inv mesh.Invitation
+	acc, ok := value.(*mesh.Acceptance)
+	return ok && acc != nil && json.Unmarshal(raw, &inv) == nil && l.ReturnAcceptance(ctx, inv, *acc) == nil
 }

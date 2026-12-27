@@ -19,13 +19,42 @@ type stunPacket struct {
 	data []byte
 }
 type iceWire struct {
-	w      *publicNet
-	t      *quic.Transport
-	local  netip.AddrPort
-	input  chan stunPacket
-	done   chan struct{}
-	once   sync.Once
-	remote map[netip.Addr]bool // under w.mu; never populated from inbound packets
+	w                  *publicNet
+	t                  *quic.Transport
+	local              netip.AddrPort
+	input              chan stunPacket
+	done               chan struct{}
+	once               sync.Once
+	remote             map[netip.Addr]bool // under w.mu; never populated from inbound packets
+	username, password string
+	learned            map[netip.AddrPort]bool
+}
+
+// A NAT pool may use a different public IP for each destination. The
+// authenticated ICE check is then our first contact with that exact tuple.
+// Give only this round's Pion agent a chance to validate it. Neither QUIC
+// nor the trust store inherits this permission. Called under w.mu.
+func (c *iceWire) admits(b []byte, src netip.AddrPort) bool {
+	if c.remote[src.Addr()] || c.learned[src] {
+		return true
+	}
+	if c.username == "" || c.password == "" || len(c.learned) >= 4 || len(b) > 1500 || src.Port() < 1024 ||
+		!publicICE4(src.Addr()) || !c.local.Addr().Is4() || c.local.Addr().IsLoopback() {
+		return false
+	}
+	var msg stun.Message
+	if stun.Decode(b, &msg) != nil || msg.Type != stun.BindingRequest {
+		return false
+	}
+	user, err := msg.Get(stun.AttrUsername)
+	if err != nil || string(user) != c.username || stun.MessageIntegrity([]byte(c.password)).Check(&msg) != nil {
+		return false
+	}
+	if c.learned == nil {
+		c.learned = make(map[netip.AddrPort]bool)
+	}
+	c.learned[src] = true
+	return true
 }
 
 func (w *publicNet) receiveSTUN(t *quic.Transport, b []byte, src netip.AddrPort) {
@@ -46,7 +75,7 @@ func (w *publicNet) receiveSTUN(t *quic.Transport, b []byte, src netip.AddrPort)
 		return
 	}
 	for wire := range w.ice.wires {
-		if t == wire.t && wire.remote[src.Addr()] {
+		if t == wire.t && wire.admits(b, src) {
 			select {
 			case wire.input <- stunPacket{src, append([]byte(nil), b...)}:
 			default:
@@ -95,7 +124,9 @@ func (c *iceWire) WriteTo(buf []byte, addr net.Addr) (int, error) {
 		return 0, net.ErrWriteToConnected
 	}
 	c.w.mu.Lock()
-	allow := c.w.ice.wires[c] && c.remote[dst.AddrPort().Addr().Unmap()]
+	ap := dst.AddrPort()
+	ip := ap.Addr().Unmap()
+	allow := c.w.ice.wires[c] && (c.remote[ip] || c.learned[netip.AddrPortFrom(ip, ap.Port())])
 	c.w.mu.Unlock()
 	if !allow {
 		return 0, net.ErrClosed

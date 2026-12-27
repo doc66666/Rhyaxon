@@ -6,6 +6,14 @@
 
 ## 本轮交付
 
+[稀疏拓扑自适应与断网回放](network-adaptive.md)记录中心迁移、长链传播、偶发重拨对照及四轮异网实验。
+
+[稀疏组网的流量与公网复测](network-followup.md)记录 384 节点对照、两轮 768 节点实测、跨网直连证据和工程提交修复。
+
+[网络恢复与拓扑验收](network-recovery.md)记录稀疏组网、断网接续、设备加入和跨网失败对照。
+
+[四端 NAT 联测与路径对照](natlab.md)记录同机灯塔选址修正、双向文件验收和云端接入条件。
+
 [12 月 26–27 日实机联测与复盘](field-1226/README.md) · [双端 ICE 观测](field-1226/ice.csv) · [三轮工程结果](field-1226/engineering.csv) · [桌面版使用说明](client-access.md)
 
 [多端客户端构建与联测](client-platforms.md)涵盖 Windows 与 Linux 构建、服务器终端查询、手机视图和平台验证范围。

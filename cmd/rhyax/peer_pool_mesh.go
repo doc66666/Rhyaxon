@@ -116,7 +116,14 @@ func (l *meshLink) dial(id string, v *peerConn) {
 	if p.peers[id] == v && v.reaping == nil {
 		delete(p.peers, id)
 		if p.ctx.Err() == nil {
-			p.observeLocked(id, v.pin, c.ErrOffline, 0)
+			// A closed session can just mean a lighthouse handoff or idle eviction.
+			// Confirm reachability independently before changing the device state.
+			r := p.recordFor(id, v.pin)
+			now := time.Now()
+			p.coolDownLocked(id, r, now)
+			if r.connected {
+				r.verifyAfter = now.Add(500 * time.Millisecond)
+			}
 		}
 	}
 	p.mu.Unlock()

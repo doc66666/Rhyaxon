@@ -85,12 +85,19 @@ func (d *sparseDesk) disconnect(t *testing.T, k int) {
 // occasional reads and physically interrupt one worker in each district.
 // Only pool age and cooldown are accelerated. RPCs, sockets and authorization are real.
 func TestSparseScale(t *testing.T) {
+	runSparseScale(t, []int{30, 55, 85}, 65, 155)
+}
+func runSparseScale(t *testing.T, periods []int, scan1, scan2 int) {
 	if testing.Short() {
 		t.Skip("48-node loopback exercise")
 	}
+	// Building 48 isolated workspaces includes platform tool scans. Count
+	// the same two minutes of actual traffic regardless of setup latency.
+	setup := time.Now()
+	groups := sparseDistricts(t)
+	t.Logf("district setup=%s", time.Since(setup))
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	groups := sparseDistricts(t)
 	var hot, aux sparseSamples
 	var resets [3]int
 	var cuts, returns, refills, auxFirst, auxRepeat, auxRedial, bursts, peak, live, samples, drained, dials int
@@ -137,13 +144,13 @@ func TestSparseScale(t *testing.T) {
 				active = append(active, r)
 			}
 			batch = append(batch, active...)
-			// Three distinct revisit intervals plus simultaneous nine-way scans.
+			// Distinct revisit intervals plus simultaneous nine-way scans.
 			var extra []sparseRead
-			if offset == 65 || offset == 155 {
+			if offset == scan1 || offset == scan2 {
 				bursts++
 				extra = d.aux
 			} else {
-				for j, interval := range []int{30, 55, 85} {
+				for j, interval := range periods {
 					if sec%interval == 0 {
 						extra = append(extra, d.aux[(phase+j)%len(d.aux)])
 					}

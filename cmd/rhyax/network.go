@@ -107,6 +107,17 @@ func (s *station) watch(ctx context.Context) {
 	}); ok {
 		changes = events.networkChanges(ctx)
 	}
+	// Only new remote revisions on a narrow path trigger a short,
+	// coalesced forwarding pass. Keep full maintenance on the usual tick.
+	var updates <-chan struct{}
+	var forward <-chan time.Time
+	maps, ok := s.link.(interface {
+		mapUpdates() <-chan struct{}
+		maintainMap(context.Context)
+	})
+	if ok {
+		updates = maps.mapUpdates()
+	}
 	last := ""
 	s.link.maintain(ctx)
 	for {
@@ -118,6 +129,15 @@ func (s *station) watch(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-updates:
+			if forward == nil {
+				forward = time.After(140 * time.Millisecond)
+			}
+			continue
+		case <-forward:
+			forward = nil
+			maps.maintainMap(ctx)
+			continue
 		case <-changes:
 			// Only rebuild the local projection. A burst of session events
 			// must never schedule more network maintenance or probes.
@@ -366,10 +386,24 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		return true, s.resumePlan(a.ID)
 	case "stopPlan":
 		return true, s.plans.stop(a.ID)
+	case "invitePending":
+		if l, ok := s.link.(interface{ OwnInvitationPending(string) bool }); ok {
+			return l.OwnInvitationPending(a.ID), nil
+		}
+		return false, c.ErrUnsupported
+	case "cancelInvite":
+		if l, ok := s.link.(interface{ CancelOwnInvitation(string) bool }); ok {
+			return l.CancelOwnInvitation(a.ID), nil
+		}
+		return false, c.ErrUnsupported
 	case "invite", "inviteOwn", "accept", "complete":
 		result, err := s.link.Pair(a.Op, a.Payload)
 		if err == nil && (a.Op == "accept" || a.Op == "complete") {
-			s.rescan()
+			// Only the joining device needs a fresh inventory. Completing a
+			// receipt must not invalidate an open profile on the inviter.
+			if a.Op == "accept" {
+				s.rescan()
+			}
 			if err = s.syncOwnDevices(); err != nil {
 				return nil, err
 			}

@@ -5,7 +5,25 @@ import (
 	"net/netip"
 	"testing"
 	"time"
+
+	"github.com/pion/stun/v4"
 )
+
+func TestICEPeerReflexiveAdmission(t *testing.T) {
+	wire := iceWire{local: netip.MustParseAddrPort("10.0.0.1:22222"), username: "local:peer", password: "random-per-round-password"}
+	src := netip.MustParseAddrPort("192.0.2.4:55555")
+	packet := func(name, pass string) []byte {
+		return stun.MustBuild(stun.TransactionID, stun.BindingRequest, stun.NewUsername(name), stun.NewShortTermIntegrity(pass), stun.Fingerprint).Raw
+	}
+	valid := packet(wire.username, wire.password)
+	if wire.admits(packet("local:old", wire.password), src) || wire.admits(packet(wire.username, "wrong"), src) ||
+		wire.admits(valid, netip.MustParseAddrPort("192.168.1.2:2222")) || wire.admits(valid, netip.MustParseAddrPort("192.0.2.4:80")) || len(wire.learned) != 0 {
+		t.Fatal("accepted invalid checks or unsafe destinations")
+	}
+	if !wire.admits(valid, src) || len(wire.learned) != 1 || wire.admits(nil, netip.MustParseAddrPort("192.0.2.4:55556")) || len(wire.remote) != 0 {
+		t.Fatal("did not confine an authenticated observation to the exact tuple")
+	}
+}
 
 func pairedICENodes(t *testing.T) (*Node, *Node) {
 	t.Helper()
@@ -32,6 +50,17 @@ func pairedICENodes(t *testing.T) (*Node, *Node) {
 	}
 	return a, b
 }
+func TestPionNoPairAcrossDisjointFamilies(t *testing.T) {
+	for _, addresses := range [][2]string{{"192.0.2.12:23908", "[2606:4700:4700::1111]:3456"}, {"[2606:4700:4700::1111]:3456", "192.0.2.12:23908"}} {
+		agent := iceAgent{offer: ICEOffer{Host: []netip.AddrPort{netip.MustParseAddrPort(addresses[0])}}}
+		remote := ICEOffer{Ufrag: "test", Password: "test-credentials-not-used", Host: []netip.AddrPort{netip.MustParseAddrPort(addresses[1])}}
+		result, dst := agent.check(t.Context(), remote, true, netip.AddrPort{})
+		if result.State != "no-pair" || dst.IsValid() || result.Candidates4+result.Candidates6 != 0 {
+			t.Fatalf("incompatible local and remote transports: %+v", result)
+		}
+	}
+}
+
 func TestPionSharedSocketPromotesQUIC(t *testing.T) {
 	a, b := pairedICENodes(t)
 	if !a.BeginICE("A/two", b.ICENetwork(), func(ctx context.Context, o ICEExchange) (ICEExchange, error) {

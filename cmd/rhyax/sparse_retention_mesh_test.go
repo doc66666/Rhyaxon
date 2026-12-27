@@ -63,6 +63,35 @@ func TestSparseRetention(t *testing.T) {
 	}
 }
 
+func TestSparseReturnedPeer(t *testing.T) {
+	now := time.Now()
+	for _, returned := range []bool{false, true} {
+		p := &peerPool{peers: map[string]*peerConn{}, history: map[string]*peerRecord{}, policy: defaultPolicy()}
+		p.policy.low, p.policy.high = 2, 4
+		add := func(id string, age int, touches ...int) {
+			v := &peerConn{session: &mesh.Session{}, retire: make(chan struct{}), opened: now.Add(-time.Duration(age) * time.Second)}
+			p.peers[id] = v
+			for _, sec := range touches {
+				p.touchLocked(id, v, now.Add(-time.Duration(sec)*time.Second))
+			}
+		}
+		add("hot", 90, 4)
+		add("cooled", 120, 50, 30)
+		if returned {
+			add("periodic", 20, 55, 15)
+		} else {
+			add("periodic", 90, 55, 15)
+		}
+		add("regular", 90, 40, 20)
+		add("scan", 18, 18)
+		applyIdlePolicy(p, now)
+		if p.peers["hot"] == nil || p.peers["regular"] == nil || p.peers["periodic"] == nil ||
+			p.peers["scan"] != nil || (p.peers["cooled"] != nil) != returned {
+			t.Fatal("spare slot must depend on a real return, never displacing recent traffic", returned)
+		}
+	}
+}
+
 func TestSparseRefillDeadline(t *testing.T) {
 	now := time.Now()
 	p := &peerPool{peers: map[string]*peerConn{}, history: map[string]*peerRecord{}, policy: defaultPolicy()}

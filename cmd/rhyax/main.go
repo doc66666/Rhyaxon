@@ -269,6 +269,11 @@ func run(args []string) error {
 					return nil, nil, nil, err
 				}
 				reply = acc
+				if back, ok := station.link.(interface {
+					returnEnrollment(context.Context, json.RawMessage, any) bool
+				}); ok && back.returnEnrollment(ctx, invitation, acc) {
+					reply = nil
+				}
 			}
 		}
 		watchCtx, done := context.WithCancel(ctx)

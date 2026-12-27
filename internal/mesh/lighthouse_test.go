@@ -5,12 +5,18 @@ import (
 	"context"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
 func startLight(t *testing.T, udp bool) (*lighthouse, string, func()) {
+	t.Helper()
+	return startLightWithTrial(t, udp, nil)
+}
+
+func startLightWithTrial(t *testing.T, udp bool, trial *TrialEnrollment) (*lighthouse, string, func()) {
 	t.Helper()
 	dir := t.TempDir()
 	var ln net.Listener
@@ -47,7 +53,7 @@ func startLight(t *testing.T, udp bool) (*lighthouse, string, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &lighthouse{members: make(map[string]*reservation), id: id, access: cfg}
+	h := &lighthouse{members: make(map[string]*reservation), id: id, access: cfg, trial: trial}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- h.serve(ctx, ln, udp) }()
@@ -83,6 +89,26 @@ func lightNode(t *testing.T, name, file string) *Node {
 		cfg.ProbeTimeout = 2 * time.Second
 	})
 }
+func TestLighthouseOwnObservation(t *testing.T) {
+	_, file, _ := startLight(t, true)
+	a, b := lightNode(t, "A/first", file), lightNode(t, "A/second", file)
+	for _, n := range []*Node{a, b} {
+		lightAwait(t, func() bool { return n.WANStatus().Observed })
+		w := n.publicNet()
+		got, host := w.observedSelf(t.Context())
+		if !got.Addr().IsLoopback() || int(got.Port()) != w.socket.LocalAddr().(*net.UDPAddr).Port || host.String() != w.lights[0].config.Address {
+			t.Fatal("wrong observation for caller", got, host)
+		}
+	}
+}
+func TestMappingDelta(t *testing.T) {
+	base := netip.MustParseAddrPort("192.0.2.3:1234")
+	for other, want := range map[string]string{"192.0.2.3:1234": "same-endpoint", "192.0.2.3:1235": "different-port", "192.0.2.4:1234": "different-ip", "10.0.0.1:1234": "unknown", "0.0.0.0:0": "unknown"} {
+		if got := mappingDelta(base, netip.MustParseAddrPort(other)); got != want {
+			t.Errorf("%s got %s", other, got)
+		}
+	}
+}
 func TestLighthouseRelayAndRevoke(t *testing.T) {
 	_, file, _ := startLight(t, false)
 	a, b := lightNode(t, "A/a", file), lightNode(t, "A/b", file)
@@ -93,7 +119,7 @@ func TestLighthouseRelayAndRevoke(t *testing.T) {
 		t.Fatal("relay probe")
 	}
 	s := dialMuxTest(t, a, b)
-	if !s.Relayed() {
+	if !s.Relayed() || s.DeliveryPath() != "relay" {
 		t.Fatal("unexpected direct connection")
 	}
 	if err := soakHeartbeat(t.Context(), s, a.identity.Node, b.identity.Node, 1); err != nil {
@@ -128,7 +154,7 @@ func TestLighthouseUpgradeAndServiceLoss(t *testing.T) {
 		t.Fatal("upgrade interrupted original stream", err)
 	}
 	direct := dialMuxTest(t, a, b)
-	if direct.Relayed() {
+	if direct.Relayed() || direct.DeliveryPath() != "quic4" || s.DeliveryPath() != "relay" {
 		t.Fatal("no direct upgrade")
 	}
 	stop()

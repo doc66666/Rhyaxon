@@ -629,6 +629,36 @@ func (h *Host) Receive(ctx context.Context, tr c.Transport, peer c.Principal, s 
 // ReceiveProgress reports offsets requested by the verified inbox. Only a
 // successful return confirms the final digest and grant.
 func (h *Host) ReceiveProgress(ctx context.Context, tr c.Transport, peer c.Principal, s Share, progress func(int64)) (c.Receipt, error) {
+	// Only immutable file pulls may be replayed. A live mesh owns reconnection;
+	// ordinary transports keep the existing fail-fast contract.
+	link, ok := tr.(interface {
+		TransferEpoch(string) string
+		WaitForPeer(context.Context, string, string) error
+	})
+	if !ok {
+		return h.receiveOnce(ctx, tr, peer, s, progress, nil)
+	}
+	epoch := link.TransferEpoch(peer.Node)
+	if epoch == "" {
+		return c.Receipt{}, c.ErrDenied
+	}
+	ctx, cancel := context.WithDeadline(ctx, s.Expires)
+	defer cancel()
+	valid := func() bool { return link.TransferEpoch(peer.Node) == epoch }
+	for {
+		if !valid() {
+			return c.Receipt{}, c.ErrDenied
+		}
+		receipt, err := h.receiveOnce(ctx, tr, peer, s, progress, valid)
+		if err == nil || ctx.Err() != nil || (!errors.Is(err, c.ErrOffline) && !errors.Is(err, context.DeadlineExceeded)) {
+			return receipt, err
+		}
+		if err = link.WaitForPeer(ctx, peer.Node, epoch); err != nil {
+			return c.Receipt{}, err
+		}
+	}
+}
+func (h *Host) receiveOnce(ctx context.Context, tr c.Transport, peer c.Principal, s Share, progress func(int64), valid func() bool) (c.Receipt, error) {
 	if h.Inbox == nil || peer.Node == "" || s.Kind != "file" || s.Peer != h.Node || s.Task != s.ID || s.Artifact == nil || s.Artifact.Ref != s.ID || s.Artifact.Bytes > MaxFile || s.Artifact.Bytes < 0 || !s.Expires.After(time.Now()) {
 		return c.Receipt{}, c.ErrInvalid
 	}
@@ -647,6 +677,9 @@ func (h *Host) ReceiveProgress(ctx context.Context, tr c.Transport, peer c.Princ
 	}
 	stream := c.StreamOpen{StreamID: fingerprint([]string{"file", peer.Node, h.Node, s.ID}), Kind: c.StreamArtifact, From: peer.Node, To: h.Node, TaskID: s.Task, AttemptID: r.AttemptID, OperationID: r.OperationID, GrantRef: s.ID, ViewVersion: version, ExpiresAt: s.Expires, Artifact: s.Artifact, ChunkSize: ChunkSize}
 	check := func(ctx context.Context) error {
+		if valid != nil && !valid() {
+			return c.ErrDenied
+		}
 		var shares []Share
 		if s.Branch {
 			var item Share
@@ -661,7 +694,7 @@ func (h *Host) ReceiveProgress(ctx context.Context, tr c.Transport, peer c.Princ
 			return err
 		}
 		for _, live := range shares {
-			if live.ID == s.ID && live.Kind == "file" && live.Peer == h.Node && live.Task == s.Task && live.Expires.Equal(s.Expires) && live.ViewVersion == s.ViewVersion && live.Artifact != nil && *live.Artifact == *s.Artifact {
+			if live.ID == s.ID && live.Kind == "file" && live.Peer == h.Node && live.Task == s.Task && live.Expires.Equal(s.Expires) && live.ViewVersion == s.ViewVersion && live.Artifact != nil && *live.Artifact == *s.Artifact && (valid == nil || valid()) {
 				return nil
 			}
 		}
@@ -671,6 +704,9 @@ func (h *Host) ReceiveProgress(ctx context.Context, tr c.Transport, peer c.Princ
 	pull := artifactPull{tr: transport, open: stream}
 	defer pull.close()
 	grant, err := h.Inbox.StageStream(ctx, peer, r, stream, check, func(ctx context.Context, cursor c.ArtifactCursor) (c.ArtifactChunk, error) {
+		if valid != nil && !valid() {
+			return c.ArtifactChunk{}, c.ErrDenied
+		}
 		if progress != nil {
 			progress(cursor.NextOffset)
 		}

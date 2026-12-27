@@ -30,6 +30,8 @@ func defaultPolicy() linkPolicy {
 }
 
 type peerRecord struct {
+	recovered                        chan struct{}
+	verifyAfter                      time.Time
 	routes                           map[string]routeExperience // standard capability -> recently successful direction
 	pin                              string
 	seen, retry, lastWork, lastTouch time.Time
@@ -68,24 +70,32 @@ func (p *peerPool) connectedLocked() int {
 	}
 	return n
 }
+
+// Limit background dials even when a lost stream has not yet been
+// confirmed as a device outage. Keep any longer backoff already in force.
+func (p *peerPool) coolDownLocked(id string, r *peerRecord, now time.Time) {
+	wait := time.Second << max(1, r.failures)
+	until := now.Add(wait + time.Duration(maphash.String(p.policy.seed, id)%uint64(wait/3)))
+	if until.After(r.retry) {
+		r.retry = until
+	}
+}
+
 func (p *peerPool) observeLocked(id, pin string, err error, latency time.Duration) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
 	r := p.recordFor(id, pin)
 	now := time.Now()
-	r.seen = now
-	r.connected = err == nil
 	if err != nil {
+		r.verifyAfter, r.seen, r.connected = time.Time{}, now, false
 		r.failures = min(7, r.failures+1)
-		wait := time.Second << r.failures
-		r.retry = now.Add(wait + time.Duration(maphash.String(p.policy.seed, id)%uint64(wait/3)))
+		p.coolDownLocked(id, r, now)
 		r.shares = nil
 		r.digest = ""
 		return
 	}
-	r.failures = 0
-	r.retry = time.Time{}
+	r.confirmLocked(now)
 	if latency > 0 {
 		if r.latency == 0 {
 			r.latency = latency
@@ -94,6 +104,17 @@ func (p *peerPool) observeLocked(id, pin string, err error, latency time.Duratio
 		}
 	}
 }
+
+// Replaying a local snapshot must never refresh an old observation.
+func (r *peerRecord) confirmLocked(at time.Time) {
+	r.seen, r.connected = at, true
+	r.verifyAfter, r.retry, r.failures = time.Time{}, time.Time{}, 0
+	if r.recovered != nil {
+		close(r.recovered)
+		r.recovered = nil
+	}
+}
+
 func (r *peerRecord) value(now time.Time) float64 {
 	return r.heat * math.Exp2(-now.Sub(r.lastTouch).Minutes()/10)
 }
@@ -293,8 +314,22 @@ func (p *peerPool) idleCandidatesLocked(now time.Time) []idleCandidate {
 	type candidate struct {
 		id       string
 		limit    int
-		previous time.Time
+		recent   bool
+		midpoint time.Time
 		score    float64
+	}
+	// A rapid return after a close is evidence that the spare slot would
+	// avoid another dial. Use only the two independent business touches
+	// across the session boundary. A scan or a maintenance refill cannot
+	// buy more capacity on its own.
+	recurringLimit := max(p.policy.low, p.policy.high-1)
+	for _, e := range order {
+		r, v := p.history[e.id], p.peers[e.id]
+		if keep[e.id] && r != nil && !r.previousTouch.IsZero() && r.previousTouch.Before(v.opened) && !r.lastTouch.Before(v.opened) &&
+			now.Sub(r.previousTouch) < p.policy.warm && now.Sub(r.lastTouch) < p.policy.transient {
+			recurringLimit = p.policy.high
+			break
+		}
 	}
 	var idle []candidate
 	for _, e := range order {
@@ -306,18 +341,25 @@ func (p *peerPool) idleCandidatesLocked(now time.Time) []idleCandidate {
 			age := now.Sub(r.lastWork)
 			switch {
 			case age < p.policy.grace:
+				c.recent = true
 				c.limit = p.policy.high
 			case age < p.policy.warm && r.value(now) > 1.2:
-				c.limit = max(c.limit, p.policy.high-1)
-				c.previous = r.previousTouch
+				c.limit = recurringLimit
+				c.midpoint = r.previousTouch.Add(r.lastTouch.Sub(r.previousTouch) / 2)
 			}
 		}
 		idle = append(idle, c)
 	}
-	// Within the spare capacity use LRU-2 so a scan cannot promote
-	// every peer equally or let a former hotspot keep its place forever.
+	// Use the midpoint of two independent visits: a returning peer can
+	// overtake a cooling hotspot, but a single scan has no second vote.
 	slices.SortFunc(idle, func(a, b candidate) int {
-		return cmp.Or(cmp.Compare(a.limit, b.limit), a.previous.Compare(b.previous), cmp.Compare(a.score, b.score))
+		if a.recent != b.recent {
+			if a.recent {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(cmp.Compare(a.limit, b.limit), a.midpoint.Compare(b.midpoint), cmp.Compare(a.score, b.score))
 	})
 	for _, c := range idle {
 		if n <= c.limit {

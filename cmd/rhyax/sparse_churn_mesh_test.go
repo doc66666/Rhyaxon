@@ -109,6 +109,19 @@ waitCold:
 		}
 	}
 	elapsed := time.Since(start)
+	// CloseIfIdle signals Done before TLS shutdown finishes. Observe the
+	// same pool barrier as acquire, keeping the original expiry deadline.
+	rare.from.pool.mu.Lock()
+	reaping := once.reaping
+	rare.from.pool.mu.Unlock()
+	if reaping != nil {
+		select {
+		case <-reaping:
+			t.Log("idle session closed before pool removal")
+		case <-time.After(time.Until(start.Add(57 * time.Second))):
+			t.Fatal("idle session remained in pool after shutdown")
+		}
+	}
 	if elapsed < 44*time.Second || elapsed > 57*time.Second || rare.conn() != nil || a.link.Pin(rare.to) == "" {
 		t.Fatal("unexpected expiry", elapsed)
 	}
