@@ -1,0 +1,42 @@
+/* Loaded in the top-level local WebView2 document only. The window buttons are
+   native controls, so they remain usable over modal dialogs and during reloads. */
+body > header {
+  -webkit-app-region: drag;
+  padding-right: 146px;
+}
+body > header :is(button, a, input, select, textarea, [role="button"]) {
+  -webkit-app-region: no-drag;
+}
+
+/* The web UI wraps the room into its own row below 811px. Above that,
+   make room for the extra controls that appear during screen sharing. */
+@media (min-width: 811px) and (max-width: 1060px) {
+  body > header:has(#screenStop:not([hidden])) :is(#connection, #roomHead small) { display: none; }
+}
+@media (min-width: 811px) and (max-width: 930px) {
+  body > header:has(#screenStop:not([hidden])) .brand { width: 124px; }
+  body > header #roomHead { gap: 7px; padding-left: 10px; }
+}
+@media (max-width: 1160px) {
+  body > header:has(#back:not([hidden])) {
+    padding-right: 8px;
+    padding-top: 32px;
+  }
+}
+@media (max-width: 740px) {
+  body > header {
+    padding-right: 8px;
+    padding-top: 32px;
+  }
+}
+body.enrollment::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 32px;
+  z-index: 1;
+  background: #0c0d0e;
+  -webkit-app-region: drag;
+}
+body.enrollment main { margin-top: max(32px, 6vh); }
+body dialog[open] { max-height: calc(100dvh - 72px); }

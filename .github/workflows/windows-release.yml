@@ -1,0 +1,38 @@
+name: Windows desktop release
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download the published installer and check SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download "$env:RELEASE_TAG" --pattern 'Rhyaxon-Setup-x64.*' --dir .local/release
+          if ($LASTEXITCODE) { throw 'Release download failed' }
+          $expected = (Get-Content -Raw .local/release/Rhyaxon-Setup-x64.sha256).Split(' ')[0]
+          $actual = (Get-FileHash .local/release/Rhyaxon-Setup-x64.exe -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw 'Checksum mismatch' }
+          Write-Output "SHA256 $actual"
+      - name: Isolated setup, browser fallback, bundled tools, npm MCP and Skill
+        shell: pwsh
+        run: python scripts/desktop-window-eval.py --release --installer .local/release/Rhyaxon-Setup-x64.exe

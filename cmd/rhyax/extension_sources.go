@@ -35,7 +35,7 @@ func (b *extensionBook) installPackage(ctx context.Context, address string) (str
 	folder := filepath.Base(dir)
 	if err = mc.InstallPackage(ctx, dir, address); err != nil {
 		b.clean(folder)
-		return "", errors.New("下载失败，请检查 Node.js、npm、网络和包版本。原服务未变更。")
+		return "", errors.New("未能下载 MCP 服务。请检查网络、包名和版本，原有配置未改动。")
 	}
 	return folder, nil
 }

@@ -1,5 +1,6 @@
 """Windows x64 desktop. No account data is included in the general installer."""
-import argparse, base64, hashlib, io, ipaddress, json, pathlib, os, shutil, struct, subprocess, urllib.request, zipfile
+import windows_toolchain as tc
+import argparse, base64, hashlib, ipaddress, json, pathlib, os, shutil, subprocess, urllib.request, zipfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
 os.chdir(root)
@@ -21,60 +22,74 @@ if hashlib.sha256(sdk.read_bytes()).hexdigest() != 'a570cb0767db31c525040c4f889a
     raise ValueError('unexpected WebView2 package')
 def run(*args):
     subprocess.run([str(s) for s in args],check=True)
-tools = root / '.local/tonight/Tools-Windows-x64.zip'
-if not tools.is_file():
-    run('powershell.exe','-NoProfile','-File',root/'scripts/night-tools.ps1')
 if not args.reuse_client:
     run('npm.cmd','run','build')
     run('go','build','-trimpath','-tags=mesh,client','-ldflags=-s -w','-o',package/'rhyaxon-node.exe','./cmd/rhyax')
 with zipfile.ZipFile(sdk) as z:
-    for src in ['lib/net462/Microsoft.Web.WebView2.Core.dll','lib/net462/Microsoft.Web.WebView2.WinForms.dll','runtimes/win-x64/native/WebView2Loader.dll','LICENSE.txt']:
+    for src in ['lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll','lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.WinForms.dll','runtimes/win-x64/native/WebView2Loader.dll','LICENSE.txt']:
         (package / ('WebView2-LICENSE.txt' if src=='LICENSE.txt' else pathlib.Path(src).name)).write_bytes(z.read(src))
-if not (cache/'brand.ico').exists():
-    png=subprocess.check_output(['node','--input-type=module','-e',"""
-    import {chromium} from 'playwright-core';import {readFileSync} from 'node:fs'
-    const b=await chromium.launch({channel:'chrome',headless:true})
-    const p=await b.newPage({viewport:{width:256,height:256}})
-    const svg=readFileSync('assets/rhyaxon.svg','utf8')
-    await p.setContent('<style>body{margin:0;background:transparent}svg{width:1414px;height:256px;color:#d0e2fa;background:#101b29;border-radius:50px}</style>'+svg)
-    process.stdout.write(await p.screenshot({omitBackground:true}));await b.close()
-    """])
-    (cache/'brand.ico').write_bytes(struct.pack('<HHHBBBBHHII',0,1,1,0,0,0,0,1,32,len(png),22)+png)
-signature=cache/'signature.png'
-signature.write_bytes(subprocess.check_output(['node','--input-type=module','-e',"""
-import {chromium} from 'playwright-core'
-import {readFileSync} from 'node:fs'
-const b=await chromium.launch({channel:'chrome',headless:true})
-const p=await b.newPage({viewport:{width:884,height:160}})
-await p.setContent('<style>body{margin:0}svg{display:block;color:#e5ebf4}</style>'+readFileSync('assets/rhyaxon.svg','utf8'))
-process.stdout.write(await p.screenshot({omitBackground:true}));await b.close()
-"""]))
-csc = pathlib.Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-def compile_cs(src, target, *flags):
-    common=['/win32manifest:'+str(root/'desktop/windows/app.manifest'),root/'desktop/windows/ClientForm.cs']
-    if src=='Setup.cs':
-        common.append('/resource:'+str(signature)+',signature.png')
-    run(csc,'/nologo','/platform:x64','/target:winexe','/codepage:65001','/optimize+','/win32icon:'+str(cache/'brand.ico'),'/out:'+str(target),'/r:System.IO.Compression.dll','/r:System.Web.Extensions.dll',*flags,*common,root/'desktop/windows'/src)
-compile_cs('Desktop.cs',package/'Rhyaxon.exe',*['/r:'+str(package/('Microsoft.Web.WebView2.'+v+'.dll')) for v in ('Core','WinForms')])
-compile_cs('Setup.cs',package/'Removal.exe')
+# Regenerate both shell resources even when reusing a compiled web client.
+run('node',root/'scripts/windows-icons.mjs',cache)
+dotnet = tc.dotnet()
+
+
+def publish(dest, bundle=None):
+    cmd = [dotnet,'publish',root/'desktop/windows/Rhyaxon.csproj','-c','Release','-o',cache/dest,
+           '--artifacts-path', cache/('obj-'+dest), '--source', 'https://api.nuget.org/v3/index.json']
+    if bundle:
+        cmd += ['-p:IsSetup=true', '-p:Bundle='+bundle.name]
+    run(*cmd)
+
+
+publish('publish')
+shutil.copyfile(cache/'publish/Rhyaxon.exe',package/'Rhyaxon.exe')
 payload=cache/'client.zip'
+# Copy from the verified upstream archives, never a developer's active installation.
+sources = ['Rhyaxon Windows x64 · bundled tools', 'Go cmd/go for AppContainer: scripts/windows_toolchain.py',
+           'MinGit source: https://github.com/git-for-windows/git/tree/v2.56.1.windows.2',
+           'Node.js source: https://nodejs.org/dist/v24.24.0/node-v24.24.0.tar.gz']
 with zipfile.ZipFile(payload,'w',zipfile.ZIP_DEFLATED,compresslevel=3) as w:
-    for name in ['rhyaxon-node.exe','Rhyaxon.exe','Removal.exe','WebView2Loader.dll','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2-LICENSE.txt']:
+    for name in ['rhyaxon-node.exe','Rhyaxon.exe','WebView2Loader.dll','WebView2-LICENSE.txt']:
         w.write(package/name,name)
-    with zipfile.ZipFile(tools) as z:
-        for item in z.infolist():
-            if item.is_dir():continue
-            name=item.filename
-            if name.startswith('Tools/git/') or name in ['Tools/node/node.exe','Tools/node/LICENSE']:
-                w.writestr(name,z.read(item))
-    if not {'Tools/node/node.exe','Tools/git/cmd/git.exe'} <= set(w.namelist()):raise ValueError("Incomplete tools")
+    w.write(tc.fetch('WebView2Setup.exe'),'WebView2Setup.exe')
+    for name in ['LICENSE.txt','ThirdPartyNotices.txt']:
+        w.write(dotnet.parent/name,'Tools/dotnet/'+name)
+    for archive, prefix, strip in [(tc.NODE,'node',tc.NODE[:-4]+'/'),(tc.GIT,'git',''),
+                                   (tc.PYTHON,'python',''),(tc.GO,'go','go/')]:
+        url,digest = tc.URLS[archive]
+        sources.extend([url, 'SHA256 '+digest])
+        with zipfile.ZipFile(tc.fetch(archive)) as z:
+            for item in z.infolist():
+                if item.is_dir(): continue
+                if not item.filename.startswith(strip):
+                    raise ValueError('Invalid root: '+item.filename)
+                path=item.filename[len(strip):]
+                if path.startswith('/') or '\\' in path or ':' in path or '..' in path.split('/'):
+                    raise ValueError('Invalid archive path: '+path)
+                w.writestr('Tools/'+prefix+'/'+path,z.read(item))
+    w.write(tc.sandbox_go(),'Tools/go/bin/rhyaxon-go.exe')
+    w.writestr('Tools/SOURCES.txt','\n'.join(sources)+'\n')
+    required={'node/node.exe','node/node_modules/npm/bin/npm-cli.js','node/npm.cmd','git/cmd/git.exe',
+              'go/bin/go.exe','go/bin/rhyaxon-go.exe','go/src/os/exec/exec.go','python/python.exe',
+              'python/python313.zip','python/python313.dll'}
+    if not {'Tools/'+v for v in required} <= set(w.namelist()):
+        raise ValueError('Incomplete Windows runtime bundle')
+    if len(w.namelist())!=len(set(n.casefold() for n in w.namelist())):
+        raise ValueError('Ambiguous Windows paths')
     w.writestr('install.manifest','\n'.join(w.namelist()+['team-entry'])+'\n')
+
+
 def build(name, archive):
     exe=out/name
-    compile_cs('Setup.cs',exe,'/resource:'+str(archive)+',client.zip')
+    # Separate intermediate paths prevent private entry data leaking into a general build.
+    dest='installer-'+archive.stem
+    publish(dest,archive)
+    shutil.copyfile(cache/dest/'Rhyaxon-Setup.exe',exe)
     digest=hashlib.sha256(exe.read_bytes()).hexdigest()
     exe.with_suffix('.sha256').write_text(digest+'  '+exe.name+'\n',encoding='ascii')
     print(exe.name,exe.stat().st_size,digest)
+
+
 build('Rhyaxon-Setup-x64.exe',payload)
 if args.private_entry:
     value=json.loads(args.private_entry.read_text(encoding='utf-8-sig'))

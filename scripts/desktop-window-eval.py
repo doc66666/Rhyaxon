@@ -1,0 +1,92 @@
+"""Verify the packaged Windows app with system PATH only, with and without WebView2.
+
+The installer and shell run in isolated self-check mode. No real profile, default
+browser, repair installer or public network entry is opened. Keep the extraction
+and UI evidence under .local for follow-up checks, including on failure.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def check(exe, out, mode):
+    out.mkdir()
+    env = os.environ.copy()
+    # Test the packaged tools rather than those supplied by a developer shell.
+    windows = Path(env["SYSTEMROOT"])
+    env.update(PATH=os.pathsep.join(map(str, (windows / "System32", windows))),
+               TEMP=str(out), TMP=str(out), RHYAXON_TEST_KEEP="1",
+               RHYAXON_TEST_CAPTURE=str(out), RHYAXON_TEST_EXPECT=mode)
+    for key in ("DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_X86", "DOTNET_ROOT(x86)"):
+        env[key] = str(out / "no-system-dotnet")
+    env["DOTNET_MULTILEVEL_LOOKUP"] = "0"
+    env["DOTNET_BUNDLE_EXTRACT_BASE_DIR"] = str(out / "runtime")
+    env.pop("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", None)
+    if mode == "browser":
+        empty = out / "empty-runtime"
+        empty.mkdir()
+        env["WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"] = str(empty)
+    proc = subprocess.run([exe, "--self-check"], cwd=out, env=env, timeout=300)
+    if proc.returncode:
+        raise SystemExit(f"{mode} check exited {proc.returncode}. Inspect {out}")
+    if mode == "embedded" or (mode == "auto" and (out / "metrics.json").is_file()):
+        metrics = json.loads((out / "metrics.json").read_text(encoding="utf-8-sig"))
+        if not (out / "enroll.png").stat().st_size or metrics["doc"] > metrics["width"]:
+            raise SystemExit(f"Enrollment page missing or overflows. Inspect {out}")
+    else:
+        proof = json.loads((out / "fallback.json").read_text(encoding="utf-8-sig"))
+        if proof["mode"] != "browser" or not proof["loopback"] or not proof["reason"]:
+            raise SystemExit(f"Missing loopback fallback proof. Inspect {out}")
+    print(f"OK {mode} -> {out}", flush=True)
+
+
+def main():
+    root = Path(__file__).resolve().parents[1] / ".local"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--installer", type=Path,
+                        default=root / "clients/windows-amd64/Rhyaxon-Setup-x64.exe")
+    parser.add_argument("--browser-only", action="store_true",
+                        help="Run just the fallback check on a host without WebView2")
+    parser.add_argument("--release", action="store_true",
+                        help="Also test offline npm and the built-in toolchain on a clean runner")
+    args = parser.parse_args()
+    if os.name != "nt":
+        parser.error("Run on Windows x64")
+    installer = args.installer.resolve(strict=True)
+    root.mkdir(exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="wv-", dir=root))
+    print(f"Evidence: {work}", flush=True)
+    if args.browser_only:
+        check(installer, work / "browser", "browser")
+        return
+    check(installer, work / "embedded", "auto" if args.release else "embedded")
+    apps = list((work / "embedded").glob("Rhyaxon-Installer-Test-*/Rhyaxon.exe"))
+    if len(apps) != 1:
+        raise SystemExit(f"Expected one isolated installation under {work / 'embedded'}")
+    check(apps[0], work / "browser", "browser")
+    if args.release:
+        import sys
+        app = apps[0].parent
+        if (app / "team-entry").exists():
+            raise SystemExit("Private network entry in public installer")
+        tools = app / "Tools"
+        env = {**os.environ, "PATH": os.pathsep.join([os.environ["SystemRoot"] + r"\System32",
+                                                       os.environ["SystemRoot"]]),
+               "GOENV": "off", "GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off"}
+        for key in ("GOROOT", "GOFLAGS", "PYTHONHOME", "PYTHONPATH"):
+            env.pop(key, None)
+        for exe in ("go", "rhyaxon-go"):
+            subprocess.run([tools / ("go/bin/" + exe + ".exe"), "version"], env=env,
+                           cwd=work, check=True, timeout=30)
+        subprocess.run([tools / "python/python.exe", "-I", "-c",
+                        "import unittest, json, sqlite3, ssl, sys; print(sys.version)"],
+                       env=env, cwd=work, check=True, timeout=30)
+        subprocess.run([sys.executable, Path(__file__).with_name("desktop-mcp-eval.py"), app],
+                       check=True, timeout=180)
+
+
+if __name__ == "__main__":
+    main()

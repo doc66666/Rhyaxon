@@ -17,3 +17,5 @@ web/dist/
 *.gguf
 __pycache__/
 coverage.out
+/desktop/windows/obj/
+/desktop/windows/bin/

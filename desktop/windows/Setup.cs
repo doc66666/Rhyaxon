@@ -32,7 +32,7 @@ class Installer : ClientForm {
         root=check?Path.Combine(Path.GetTempPath(),"Rhyaxon-Installer-Test-"+Guid.NewGuid()):Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Rhyaxon");
         Text="安装潮生"; StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
-        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        ShowIcon=false;
         BackColor=Color.FromArgb(13,15,18); ForeColor=Color.White;
         ClientSize=new Size(528,266);
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("signature.png"))
@@ -79,7 +79,17 @@ class Installer : ClientForm {
         try{
             using(Stream payload=Assembly.GetExecutingAssembly().GetManifestResourceStream("client.zip"))
             using(ZipArchive zip=new ZipArchive(payload,ZipArchiveMode.Read)){
+                int count=0, displayed=-1;
                 foreach(ZipArchiveEntry item in zip.Entries){
+                    int percent=100*count++/zip.Entries.Count;
+                    if(percent!=displayed){
+                        displayed=percent;
+                        BeginInvoke(new Action(()=>{
+                            bar.Style=ProgressBarStyle.Continuous;
+                            bar.Value=percent;
+                            message.Text="正在安装潮生和内置工具　"+percent+"%";
+                        }));
+                    }
                     string full=Path.GetFullPath(Path.Combine(stage,item.FullName));
                     if(!full.StartsWith(stage+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException();
                     if(item.Name=="")continue;
@@ -103,6 +113,7 @@ class Installer : ClientForm {
         var list=Path.Combine(dir,"install.manifest");
         if(!File.Exists(list))return;
         foreach(string name in File.ReadAllLines(list)){
+            if(String.IsNullOrEmpty(name))continue;
             string path=Path.GetFullPath(Path.Combine(dir,name));
             if(!path.StartsWith(dir+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))continue;
             if(File.Exists(path))File.Delete(path);
@@ -118,7 +129,7 @@ class Installer : ClientForm {
         if(!File.Exists(Path.Combine(root,"install.manifest")))return;
         if(MessageBox.Show("卸载潮生？设备身份、工作区和聊天记录会保留。","潮生",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
         RemovePackage(root);
-        foreach(var menu in Menus())File.Delete(Path.Combine(menu,"Rhyaxon 潮生.lnk"));
+        foreach(var menu in Menus())if(!String.IsNullOrEmpty(menu))File.Delete(Path.Combine(menu,"Rhyaxon 潮生.lnk"));
         Registry.CurrentUser.DeleteSubKeyTree(Key,false);
     }
     async Task Install(){
@@ -126,18 +137,24 @@ class Installer : ClientForm {
         busy=true;next.Enabled=false;message.Text="正在安装潮生、工程工具与桌面组件…";bar.Style=ProgressBarStyle.Marquee;bar.Visible=true;
         try{
             await Task.Run((Action)Extract);
+            bar.Value=100;message.Text="正在打开工作台…";
             string exe=Path.Combine(root,"Rhyaxon.exe");
             if(test){
                 var p=Process.Start(exe,"--self-check");
                 bool done=await Task.Run(()=>p.WaitForExit(75000));
                 Environment.ExitCode=done?p.ExitCode:88;
-                if(done&&p.ExitCode==0)RemovePackage(root);
+                if(done&&p.ExitCode==0&&Environment.GetEnvironmentVariable("RHYAXON_TEST_KEEP")!="1")RemovePackage(root);
             }else{
-                foreach(var menu in Menus())Shortcut(menu,exe);
+                foreach(var menu in Menus()){
+                    // Shell policies may prohibit shortcuts. Keep the installed app usable.
+                    try { if(!String.IsNullOrEmpty(menu))Shortcut(menu,exe); }
+                    catch(Exception ex) when (ex is UnauthorizedAccessException || ex is IOException ||
+                        ex is System.Runtime.InteropServices.COMException || ex is ArgumentException) { }
+                }
                 string uninstaller=Path.Combine(Path.GetDirectoryName(root),"Rhyaxon-Uninstall.exe");
-                File.Copy(Path.Combine(root,"Removal.exe"),uninstaller,true);
+                File.Copy(exe,uninstaller,true);
                 using(var key=Registry.CurrentUser.CreateSubKey(Key)){
-                    key.SetValue("DisplayName","Rhyaxon · 潮生");key.SetValue("DisplayVersion","0.3.1");
+                    key.SetValue("DisplayName","Rhyaxon · 潮生");key.SetValue("DisplayVersion","0.4.0");
                     key.SetValue("DisplayIcon",exe);key.SetValue("InstallLocation",root);
                     key.SetValue("UninstallString","\""+uninstaller+"\" --uninstall");
                     key.SetValue("NoModify",1);key.SetValue("NoRepair",1);
@@ -146,18 +163,19 @@ class Installer : ClientForm {
             }
             busy=false;Close();
         }catch(Exception ex){
+            if(test)File.WriteAllText(Path.Combine(Path.GetTempPath(),"install-failure.log"),ex.ToString());
             busy=false; next.Enabled=true;next.Text="重新尝试";bar.Visible=false;
             message.Text="安装未完成。若潮生仍在运行，请先从托盘退出。\n"+ex.Message;
             if(test){Environment.ExitCode=2;Close();}
         }
     }
+    internal static void Remove(){
+        try{Uninstall();}catch(Exception e){MessageBox.Show("请先退出潮生，再重试。\n"+e.Message);}
+    }
     [STAThread] static void Main(string[] args){
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        if(args.Length==1 && args[0]=="--uninstall"){
-            try{Uninstall();}catch(Exception e){MessageBox.Show("请先退出潮生，再重试。\n"+e.Message);}
-            return;
-        }
         bool test=args.Length==1&&args[0]=="--self-check";
         if(test)Environment.ExitCode=1;
         Application.Run(new Installer(test));

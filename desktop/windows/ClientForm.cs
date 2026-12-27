@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -12,12 +13,15 @@ class ClientForm : Form {
     protected override void OnHandleCreated(EventArgs e) {
         base.OnHandleCreated(e);
         if(BackColor.GetBrightness()<0.4f){
-            int dark=1;
+            int dark=1, none=unchecked((int)0xfffffffe);
             DwmSetWindowAttribute(Handle,20,ref dark,sizeof(int));
+            // DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE. Older Windows ignores it.
+            DwmSetWindowAttribute(Handle,34,ref none,sizeof(int));
         }
     }
     readonly Dictionary<Control,Rectangle> layout=new Dictionary<Control,Rectangle>();
     Font ui;
+    Icon windowIcon;
     int scale;
     Size minimum;
     protected int Px(int value){ return (int)Math.Round(value*scale/96.0); }
@@ -36,12 +40,20 @@ class ClientForm : Form {
     void UpdateDpi(int dpi){
         scale=dpi;
         UseFont();
+        var old=windowIcon;
+        Icon=windowIcon=BrandIcon(32);
+        if(old!=null)old.Dispose();
         MinimumSize=Pixels(minimum);
         foreach(var entry in layout){
             var r=entry.Value;
             entry.Key.Bounds=Rectangle.FromLTRB(Px(r.Left),Px(r.Top),Px(r.Right),Px(r.Bottom));
         }
         Invalidate(true);
+    }
+    protected Icon BrandIcon(int logicalSize){
+        int size=Px(logicalSize);
+        using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("brand.ico"))
+            return new Icon(stream,size,size);
     }
     protected override void OnLoad(EventArgs e) {
         Size logical=ClientSize;
@@ -82,5 +94,6 @@ class ClientForm : Form {
     protected override void Dispose(bool disposing) {
         base.Dispose(disposing);
         if(disposing&&ui!=null){ui.Dispose();ui=null;}
+        if(disposing&&windowIcon!=null){windowIcon.Dispose();windowIcon=null;}
     }
 }

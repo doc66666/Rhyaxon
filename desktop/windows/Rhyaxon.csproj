@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <Version>0.4.0</Version>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWindowsForms>true</UseWindowsForms>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <Stage>$(MSBuildProjectDirectory)/../../.local/desktop-build</Stage>
+    <ApplicationIcon>$(Stage)/brand.ico</ApplicationIcon>
+    <StartupObject>Desktop</StartupObject>
+    <StartupObject Condition="'$(IsSetup)'=='true'">Installer</StartupObject>
+    <AssemblyName Condition="'$(IsSetup)'=='true'">Rhyaxon-Setup</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="ClientForm.cs;Setup.cs"/>
+    <EmbeddedResource Include="$(Stage)/brand.ico" LogicalName="brand.ico"/>
+  </ItemGroup>
+  <ItemGroup Condition="'$(IsSetup)'=='true'">
+    <EmbeddedResource Include="$(Stage)/signature.png" LogicalName="signature.png"/>
+    <EmbeddedResource Include="$(Stage)/$(Bundle)" LogicalName="client.zip"/>
+  </ItemGroup>
+  <ItemGroup Condition="'$(IsSetup)'!='true'">
+    <Compile Include="Desktop.cs;DesktopFrame.cs"/>
+    <EmbeddedResource Include="frame.css" LogicalName="frame.css"/>
+    <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(Stage)/app/Microsoft.Web.WebView2.Core.dll"/>
+    <Reference Include="Microsoft.Web.WebView2.WinForms" HintPath="$(Stage)/app/Microsoft.Web.WebView2.WinForms.dll"/>
+  </ItemGroup>
+</Project>
