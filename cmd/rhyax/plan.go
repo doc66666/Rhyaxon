@@ -209,7 +209,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 			return "", c.ErrInvalid
 		}
 		var err error
-		in.Peers, grants, err = s.projectScope(in.Peers)
+		in.Peers, grants, err = s.projectScope(in.Peers, projectLanguage(in.Goal))
 		if err != nil {
 			return "", err
 		}
@@ -721,6 +721,9 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 	if len(roster) == 0 && !allowLookup {
 		if extension != nil {
 			return nil, errAwaitPeer
+		}
+		if v.view.Project {
+			return nil, noProjectWorker{projectLanguage(v.view.Goal)}
 		}
 		return nil, errors.New("没有可用的空闲设备，请检查设备连接和模型状态。")
 	}

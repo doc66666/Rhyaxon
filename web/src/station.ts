@@ -110,6 +110,7 @@ type Plan = {
   events: string[] | null
 }
 type Device = {
+  pendingReceipt?: boolean
   desk?: DeskIndex
   managed?: boolean
   plans?: Plan[] | null
@@ -177,8 +178,9 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) throw new Error(await res.text())
   return res.json()
 }
-const call = <T = unknown>(op: string, data: object = {}) =>
+const call = <T = unknown>(op: string, data: object = {}, signal?:AbortSignal) =>
   json<T>("/api/station", {
+    signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ op, ...data }),
@@ -251,12 +253,17 @@ export function swarmStepName(id:string, dependencies:number) {
   if (id.endsWith(".r")) return dependencies > 1 ? "汇合处理" : "接续处理"
   return "协助处理"
 }
-const deviceLabel = (node:string) => {
+// Names are presentation only. Keep the full node key for routing and selections.
+export function deviceLabel(node: string) {
   if (node === device?.node) return device.resources.displayName || "本机"
-  const name = peers.find(p=>p.node===node)?.displayName || device?.desk?.peers?.find(p=>p.node===node)?.name
-  if (name) return name
-  const id = node.split("/").pop()!
-  return /^d-[a-f0-9]{32}$/.test(id) ? "设备 "+id.slice(-6) : id
+  const p = peers.find(p=>p.node===node)
+  const shared = p?.shares?.find(s => s.profile?.displayName && s.peer === device?.node && !s.boundTask && Date.parse(s.expires) > Date.now())
+  const name = p?.displayName || shared?.profile?.displayName || device?.desk?.peers?.find(p=>p.node===node)?.name
+  const id = node.split("/").pop() || node
+  if (!name) return /^d-[a-f0-9]{32}$/.test(id) ? "未命名设备 · " + id.slice(-6) : id
+  const duplicate = peers.some(x=>x.node!==node && x.displayName===name) ||
+    device?.desk?.peers?.some(x=>x.node!==node && x.name===name) || device?.resources.displayName===name
+  return duplicate ? name + " · " + id.slice(-6) : name
 }
 export const flowMode = (v: View) =>
   (v.plan?.parent ? "跨子网分支 · " : "") + (v.plan?.swarm ? "蜂群" : v.plan ? "司南计划" : v.peer ? "共享任务" : "本机任务")
@@ -398,7 +405,7 @@ function draw() {
       ...deps.map((id) => info("来自 " + taskTitle(id,"前序步骤"), plan.partial?.[id] || title(plan.state[id]))),
       result ? info(s.state === "completed" ? "本步交付" : "上轮交付", result) : "",
       downstream.length ? info("交给", downstream.map((x) => taskTitle(x.id,"后续步骤") + " · " + deviceLabel(x.node) + "（" + title(plan.state[x.id]) + "）").join("、")) : "",
-      ...(plan.changes || []).filter((c) => c.affected?.includes(selected)).map((c) => info(`v${c.revision} · ${c.author ? identity(c.author) : "补充"}`, c.text)),
+      ...(plan.changes || []).filter((c) => c.affected?.includes(selected)).map((c) => info(`v${c.revision} · ${c.author ? deviceLabel(c.author) : "补充"}`, c.text)),
       plan.pendingStep ? info("等待接续", taskTitle(plan.pendingStep,"当前步骤") + "，先核对已接单的工作") :
         v.peer && !v.share?.guide ? info("只读", "此设备没有修改权限") :
         !canEdit ? info("当前进度", title(f.phase) + "，暂不可修改") : "",
@@ -928,7 +935,6 @@ function planView(plan: Plan, peer: string, share?: Share): View {
   }
 }
 const deskName = (n:string) => n===device?.node ? "本机" : deviceLabel(n)
-let leaderOffers: typeof offers = [], offerOwner = "", nextOfferCheck = 0
 function deskSettings(){
   const d = device.desk
   el("deskSettings").hidden = !device.managed || !d
@@ -961,7 +967,11 @@ function deskSettings(){
     el("gpuToggle").toggleAttribute("disabled",!!v.installing)
     el("gpuToggle").textContent = v.gpu ? "停用本机 GPU" : "启用本机 GPU"
   }
-  replace("deskPermissions",list.map(p=>`<div class="row"><span>${esc(deskName(p.node))} · ${p.online ? "在线" : "暂离"}</span></div>`).join(""))
+  replace("deskPermissions",list.map(p=>{
+    const name = deskName(p.node), code = p.node.slice(-6)
+    const suffix = name.endsWith(code) ? "" : `<small>${esc(code)}</small>`
+    return `<div class="row"><b>${esc(name)}</b>${suffix}<span class="spacer"></span><small>${p.online ? "在线" : "暂离"}</small></div>`
+  }).join(""))
   const options = [device.node,...list.filter(p=>p.allowed).map(p=>p.node)]
   const leader=sel("leader"), prev=leader.value
   replace("leader",options.map(n=>`<option value="${esc(n)}">${esc(deskName(n))}</option>`).join(""))
@@ -972,55 +982,33 @@ function deskSettings(){
   const candidate=list.filter(p=>p.allowed&&p.online&&p.slots>0).sort((a,b)=>b.slots-a.slots)[0]
   el("leaderHint").textContent = "当前司南 · " + deskName(d.choice.node) + "　更换只影响新计划，已有任务仍由原设备负责。" + (candidate && candidate.node!==d.choice.node ? " 可选空闲设备 · "+deskName(candidate.node) : "")
 }
-function issuerOffers(){
-  const n=device.desk?.choice.node
-  if(!n||n===device.node||swarmMode()) return offers
-  if(offerOwner!==n){leaderOffers=[];offerOwner=n;nextOfferCheck=0}
-  if(dlg().open && (el("planBoard") as HTMLDetailsElement).open && Date.now()>nextOfferCheck){
-    nextOfferCheck=Date.now()+5000
-    void call<typeof offers>("desk.offers",{peer:n}).then(rows=>{
-      if(offerOwner===n){leaderOffers=rows??[];drawPlans()}
-    }).catch(()=>{if(offerOwner===n){leaderOffers=[];note("司南暂不可用，请检查设备连接");drawPlans()}})
+// All plan starts go through the composer. The existing coordinator chooses
+// workers from the subnet, and swarm discovery needs exactly one entry node.
+export async function submitPlan(goal: string, mode: string, id: string, preferred = "") {
+  if (!device?.enabled || !["plan", "project", "swarm"].includes(mode))
+    throw Error("请先连接子网")
+  const payload: { goal: string; discover: boolean; project?: boolean; backup?: string;
+    swarm?: boolean; peers?: string[]; entry?: string } = { goal, discover: true }
+  if (mode === "project") {
+    payload.project = true
+    const backup = sel("projectBackup").value
+    if (backup && !el("backupRow").hidden && !el("deskSettings").hidden) payload.backup = backup
   }
-  return leaderOffers
-}
-export async function stagePlan(goal:string,mode:string){
-  const draft=box("planGoal")
-  if(draft.value.trim()&&draft.value.trim()!==goal.trim()&&!await ask("替换未提交的计划草稿？"))return false
-  draft.value=goal
-  ;(el("planSwarm") as HTMLInputElement).checked=mode==="swarm"
-  ;(el("planProject") as HTMLInputElement).checked=false
-  ;(el("findByGoal") as HTMLInputElement).checked=mode==="plan"
-  replace("planChoices","")
-  showStation("plans")
-  drawPlans()
-  return true
-}
-const projectMode = () => (el("planProject") as HTMLInputElement).checked
-const autoProject = () => projectMode() && (el("projectPool") as HTMLInputElement).checked
-function projectEligible(peer: string, grant: Share) {
-  return !!grant.profile?.tools?.some(x=>["python","node","go"].includes(x)) && (grant.profile?.subject === device.resources.subject || peers.some(p => p.node === peer && p.subject === device.resources.subject))
-}
-const swarmMode = () => (el("planSwarm") as HTMLInputElement).checked
-const autoSwarm = () => swarmMode() && (el("swarmFind") as HTMLInputElement).checked
-const autoText = () => !swarmMode() && !projectMode() && (el("findByGoal") as HTMLInputElement).checked
-function chosenPeers() {
-  return Array.from(
-    el("planChoices").querySelectorAll<HTMLInputElement>("input:checked"),
-    (i) => i.value,
-  )
-}
-function syncSwarmEntry() {
-  const peers = swarmMode() ? chosenPeers() : []
-  const entry = sel("swarmEntry")
-  const previous = entry.value
-  replace(
-    "swarmEntry",
-    peers.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join("") ||
-      '<option value="">请先勾选设备</option>',
-  )
-  if (peers.includes(previous)) entry.value = previous
-  entry.disabled = !peers.length
+  if (mode === "swarm") {
+    const candidates = offers.filter(({ peer, share }) =>
+      share.kind === "swarm" && !share.boundTask && Date.parse(share.expires) > Date.now() &&
+      peer.split("/")[0] === device.node.split("/")[0] && (share.profile?.slots ?? 1) > 0)
+    const leader = device.desk?.choice.node
+    const score = (peer: string) => peer === preferred ? 2 : peer === leader ? 1 : 0
+    candidates.sort((a,b) => score(b.peer) - score(a.peer) ||
+      (b.share.profile?.slots ?? 0) - (a.share.profile?.slots ?? 0) || a.peer.localeCompare(b.peer))
+    const entry = candidates[0]?.peer
+    if (!entry) throw Error("暂无空闲的蜂群设备，请确认子网内有其他设备在线并已启用模型。")
+    Object.assign(payload, { swarm: true, peers: [entry], entry })
+  }
+  const result = await call<string>("plan", { id, payload })
+  refreshStation()
+  return result
 }
 function planSteps(p: Plan) {
   return (p.steps ?? [])
@@ -1042,77 +1030,13 @@ function planSteps(p: Plan) {
     .join("")
 }
 function drawPlans() {
-  el("planBoard").hidden = !device.enabled
-  if (!device.enabled) return
-  const swarm = swarmMode()
-  el("swarmEntryRow").hidden = !swarm
-  el("swarmFindOption").hidden = !swarm
-  el("projectHint").hidden = !projectMode()
-  el("poolOption").hidden = !projectMode()
-  const remote = !!device.desk?.choice.node && device.desk.choice.node !== device.node
-  const backups = device.desk?.peers?.filter(x=>x.allowed && x.node!==device.node) ?? []
+  el("planBoard").hidden = !device.plans?.length
   const backup = sel("projectBackup")
   const prior = backup.value
+  const backups = device.desk?.peers?.filter(x=>x.allowed && x.node!==device.node) ?? []
   replace("projectBackup", '<option value="">仅保存在本机</option>' + backups.map(x=>`<option value="${esc(x.node)}">${esc(deskName(x.node))}</option>`).join(""))
   if (backups.some(x=>x.node===prior)) backup.value = prior
-  el("backupRow").hidden = !projectMode() || remote || !backups.length
-  el("backupHint").hidden = !projectMode()
-  el("backupHint").textContent = remote
-    ? "本机保留工程进度，请保持在线。若司南离线，可在这里指定新司南接管。"
-    : backups.length
-      ? "选定备份设备后，请保持该设备在线。司南离线时，可从备份设备接管。"
-      : "子网中有其他在线设备时可设置接管。"
-  el("findOption").hidden = swarm || projectMode()
-  el("planChoices").hidden = autoText()
-  el("planHint").textContent = autoSwarm()
-    ? "首台设备可以独立完成。需要协作时，按能力查找本人子网内可用的设备。"
-    : swarm
-    ? "请勾选子网内的设备。首位设备按需咨询、委托或交接。支持文本、已登记的资料和测点。"
-    : autoText()
-    ? "直接写目标。先按能力查找，再确认设备状态。邻居只收到查询标识。"
-    : "选择参与设备。补充要求会同步到依赖该步骤的后续工作。"
-  el("runPlan").textContent = swarm ? "启动蜂群" : "启动计划"
-  el("planCost").textContent = swarm ? "由参与设备按需调用模型" : "会调用所选设备和本机的模型"
-  const choices = el("planChoices")
-  const checked = new Set(chosenPeers())
-  el("planIssuer").textContent=swarm ? "从本机发起 · 设备按需接力" : "本次司南 · "+deskName(device.desk?.choice.node||device.node)
-  const list = issuerOffers().filter(
-    (o) =>
-      o.share.kind === (swarm ? "swarm" : "plan") &&
-      !!o.share.project === projectMode() &&
-      !o.share.boundTask &&
-      Date.parse(o.share.expires) > Date.now(),
-  )
-  replace(
-    "planChoices",
-    list
-      .map(
-        ({ peer, share }) =>
-          `<label><input type="checkbox" value="${esc(peer)}"> ${esc(share.profile?.displayName || identity(peer))} <small>${esc([share.profile?.role, share.profile?.profileVersion ? "档案 v" + share.profile.profileVersion : "", share.profile?.displayName ? peer.slice(-6) : "", ...(share.profile?.tags ?? [])].filter(Boolean).join(" · "))} · ${share.profile?.slots ? "可接单 · 空闲 " + Number(share.profile.slots) : "暂无可用执行位，请对方检查模型或占用情况"}${esc(share.profile?.devices?.map((d) => " · " + (d.sample ?? "lab07.S3") + " " + probeStatus(d) + (d.viewOnly ? "（仅查看）" : "")).join(""))}${share.profile?.material ? " · " + esc(share.profile.material) : ""}${share.profile?.peerReads ? " · 支持直取" : ""}</small></label>`,
-      )
-      .join("") ||
-      `<small>暂时没有可用的协作设备。请检查对方是否在线并启用了模型。${projectMode() ? "工程任务还需要可用的开发工具和沙箱。" : ""}</small>`,
-  )
-  choices.querySelectorAll("input").forEach((i) => {
-    i.disabled = autoProject()
-    i.checked = autoProject()
-      ? list.some(o => o.peer === i.value && projectEligible(o.peer, o.share))
-      : checked.has(i.value)
-  })
-  syncSwarmEntry()
-  const target = sel("planTarget")
-  const prev = target.value
-  const tasks = (device.plans ?? []).flatMap((p) =>
-    (p.steps ?? [])
-      .filter((s) => p.phase === "running" && p.state[s.id] === "running" && p.targets?.[s.id])
-      .map(
-        (s) =>
-          `<option value="${esc(JSON.stringify([p.id, s.id, s.node, p.targets?.[s.id]]))}">${esc(p.goal.slice(0, 24))} · ${esc(s.id)} · ${esc(deviceLabel(s.node))}</option>`,
-      ),
-  )
-  replace("planTarget", '<option value="">选择要补充的步骤</option>' + tasks.join(""))
-  if (prev) target.value = prev
-  el("planAdjust").hidden = !tasks.length && !box("planGuide").value
+  el("backupRow").hidden = !backups.length || device.desk?.choice.node !== device.node
   replace(
     "planHistory",
     [...(device.plans ?? [])]
@@ -1131,19 +1055,18 @@ function drawPlans() {
       .join(""),
   )
 }
-function peerLabel(p: Peer) {
-  const shared = p.shares?.find(s => s.profile?.displayName && !s.boundTask && Date.parse(s.expires) > Date.now())
-  if (p.displayName) return p.displayName
-  if (shared?.profile?.displayName) return shared.profile.displayName
-  return /^u-[a-f0-9]{32}\/d-[a-f0-9]{32}$/.test(p.node) ? "设备 " + p.node.slice(-6) : p.node
-}
 function devices() {
   if (!device) return
   deskSettings()
   drawPlans()
   el("hostName").textContent = device.resources.displayName || identity(device.node)
   el("myCard").hidden = !device.enabled
-  el("inviteOwn").hidden = !device.managed
+  el("firstCard").hidden = el("firstPair").hidden = !device.enabled
+  el("returnReceipt").hidden = !device.pendingReceipt
+  el("inviteOwn").hidden = !device.managed || !!currentInvite
+  el("firstPair").textContent = device.pendingReceipt ? "回执待送达" : "连接设备"
+  if (!el("pairHint").textContent && device.managed && !device.pendingReceipt)
+    el("pairHint").textContent = "只给自己的设备发送入网邀请。与其他人协作，请选择「邀请其他用户」。"
   el("invite").textContent = device.managed ? "邀请其他用户" : "创建邀请"
   el("myCardTitle").textContent = "本机身份与能力 · " + (device.resources.profileVersion ? "v" + device.resources.profileVersion : "待确认")
   if (device.enabled && !openingCard && (location.hash === "#my-device" || (device.managed && !device.resources.profileVersion))) {
@@ -1157,13 +1080,12 @@ function devices() {
     : "本机独立运行。启动网络节点后可配对其他设备。"
   el("pair").hidden = !device.enabled
   el("localResources").textContent = describe(device.resources)
-  el("profileTools").hidden = !peers.length
   replace(
     "peers",
     peers
       .map(
         (p) =>
-          `<button class="peer" data-peer="${esc(p.node)}" data-online="${p.online}" title="${esc(peerLabel(p))} · 仅刷新这台设备">${esc(peerLabel(p))} · ${peerState(p)}${p.observedAt ? " · " + stamp(p.observedAt) : ""}</button>`,
+          `<button class="peer" data-peer="${esc(p.node)}" data-online="${p.online}" title="${esc(deviceLabel(p.node))} · 仅刷新这台设备">${esc(deviceLabel(p.node))} · ${peerState(p)}${p.observedAt ? " · " + stamp(p.observedAt) : ""}</button>`,
       )
       .join(""),
   )
@@ -1171,10 +1093,6 @@ function devices() {
     "recipient",
     peers.map((p) => p.node),
   )
-  for (const item of Array.from(sel("recipient").options)) {
-    const peer = peers.find(p => p.node === item.value)
-    if (peer) { item.textContent = peerLabel(peer); item.title = peerLabel(peer) }
-  }
   options(
     "shareFlow",
     [...(device.flows ?? []).map((f) => f.taskId), ...(device.plans ?? []).filter(p=>!p.coordinator || p.coordinator===device.node).map((p) => p.id)],
@@ -1190,12 +1108,13 @@ function devices() {
   renderProbe()
   renderGrantStatus()
   el("sharing").hidden = !peers.length
+  el("shareProgress").hidden = !sel("shareFlow").options.length
   replace(
     "grants",
     device.shares
       .map(
         (v) =>
-          `<div class="row">${v.kind === "task" ? "任务 " + esc(taskTitle(v.task)) : v.kind === "plan" || v.kind === "swarm" ? (v.kind === "swarm" ? "蜂群协作" : v.project ? "工程协作" : "文本协作") + (v.boundTask ? " · 已使用" : "") : title(v.kind)}${v.profile?.profileVersion ? " · 档案 v" + Number(v.profile.profileVersion) : ""} → ${esc(identity(v.peer))}${v.profile?.devices?.length ? (v.kind === "plan" || v.kind === "swarm" ? " · 可读取测点" : " · 仅查看探头状态") : ""}${v.profile?.material ? " · " + esc(v.profile.material) : ""}${v.profile?.peerReads ? " · 可直取" : ""} · 至 ${stamp(Date.parse(v.expires))}<button class="revokeGrant">撤回</button>${(v.profile?.devices ?? []).map((d) => `<button data-withdraw="${esc(v.id)}" data-ref="${esc(d.ref)}">撤回测点 ${esc(d.sample)}</button>`).join("")}</div>`,
+          `<div class="row">${v.kind === "task" ? "任务 " + esc(taskTitle(v.task)) : v.kind === "plan" || v.kind === "swarm" ? (v.kind === "swarm" ? "蜂群协作" : v.project ? "工程协作" : "文本协作") + (v.boundTask ? " · 已使用" : "") : title(v.kind)}${v.profile?.profileVersion ? " · 档案 v" + Number(v.profile.profileVersion) : ""} → ${esc(deviceLabel(v.peer))}${v.profile?.devices?.length ? (v.kind === "plan" || v.kind === "swarm" ? " · 可读取测点" : " · 仅查看探头状态") : ""}${v.profile?.material ? " · " + esc(v.profile.material) : ""}${v.profile?.peerReads ? " · 可直取" : ""} · 至 ${stamp(Date.parse(v.expires))}<button class="revokeGrant">撤回</button>${(v.profile?.devices ?? []).map((d) => `<button data-withdraw="${esc(v.id)}" data-ref="${esc(d.ref)}">撤回测点 ${esc(d.sample)}</button>`).join("")}</div>`,
       )
       .join(""),
   )
@@ -1226,7 +1145,7 @@ function devices() {
     files
       .map(
         ({ peer, share: s }) =>
-          `<div class="row">来自 ${esc(identity(peer))} · ${Number(s.artifact!.bytes)} 字节<button>接收并保存</button></div>`,
+          `<div class="row">来自 ${esc(deviceLabel(peer))} · ${Number(s.artifact!.bytes)} 字节<button>接收并保存</button></div>`,
       )
       .join(""),
   )
@@ -1268,30 +1187,49 @@ export async function refreshPeer(peer: string) {
   }
 }
 
-let currentInvite="", expiresAt=0
+let currentInvite="", ownInviteData="", expiresAt=0
 function clearInvite(message:string){
-  if(box("pairData").value.includes(currentInvite)){
+  const id=currentInvite
+  currentInvite=ownInviteData=""
+  el("inviteOwn").hidden = !device.managed
+  el("invite").hidden=false
+  if(box("pairData").value.includes(id)){
     box("pairData").value=""
     box("pairData").dispatchEvent(new Event("input"))
   }
-  currentInvite=""
   el("cancelInvite").hidden=true
   el("pairHint").textContent=message
+}
+// Keep names and the last map during a local interruption. Stale data must
+// never authorize remote operations or keep a live screen preview visible.
+const waitingForNetwork="正在重新确认设备，已保留上次看到的成员"
+function markNetworkStale(){
+  el("screens").replaceChildren()
+  remote = []
+  offers = []
+  frames.clear()
+  peers = peers.map(p=>({...p,online:false,connected:false,route:"stale",shares:[]}))
+  subnetRows = subnetRows.map(r=>({...r,links:r.links?.map(e=>({...e,route:"pending"}))}))
+  chatMirrors = []
+  devices()
+  draw()
+  note(waitingForNetwork)
 }
 async function poll() {
   if (!device?.enabled || polling || document.hidden) return
   polling = true
   lastPoll = Date.now()
   const gen = epoch
+  const signal = AbortSignal.timeout(12000)
   let received = false
   try {
     if(currentInvite){
       const id=currentInvite
-      void call<boolean>("invitePending",{id}).then(pending=>{
+      void call<boolean>("invitePending",{id},signal).then(pending=>{
         if(id===currentInvite && !pending)clearInvite(Date.now()>=expiresAt?"邀请已过期，请重新添加":"邀请已结束，请在设备列表核对新设备")
       }).catch(()=>{})
     }
-    const { peers: list, mirrors,transfers:wire,topology } = await call<{ peers: Peer[]; mirrors?: Peer[];transfers?:WireTransfer[];topology?:MapRow[] }>("network",{id:"visible"})
+    const { peers: list, mirrors,transfers:wire,topology } = await call<{ peers: Peer[]; mirrors?: Peer[];transfers?:WireTransfer[];topology?:MapRow[] }>("network",{id:"visible"},signal)
     const views: View[] = [],
       items: typeof offers = []
     const screens: { peer: string; data: string }[] = []
@@ -1308,10 +1246,10 @@ async function poll() {
                 if (share.peer !== device.node || !(Date.parse(share.expires) > Date.now())) return
                 items.push({ peer, share })
                 if (share.kind === "sinan") {
-                  const p = await call<Plan>("planGraph", { peer, share })
+                  const p = await call<Plan>("planGraph", { peer, share },signal)
                   if (p.id === share.task && p.steps?.length) views.push(planView(p, peer, share))
                 } else if (share.kind === "task") {
-                  const flow = await call<Flow>("flow", { peer, share })
+                  const flow = await call<Flow>("flow", { peer, share },signal)
                   if (
                     flow.taskId === share.task &&
                     Array.isArray(flow.steps) &&
@@ -1324,7 +1262,7 @@ async function poll() {
                   share.kind === "screen" &&
                   ((dlg().open && !el("deviceBoard").hidden) || viewScreen(peer))
                 ) {
-                  const data = await call<string>("preview", { peer, share })
+                  const data = await call<string>("preview", { peer, share },signal)
                   if (typeof data === "string" && data.startsWith("/9j/")) screens.push({ peer, data })
                 }
               })
@@ -1342,6 +1280,7 @@ async function poll() {
     offers = items.sort((a, b) => a.share.id.localeCompare(b.share.id))
     remote = views.sort((a, b) => key(a).localeCompare(key(b)))
     received = true
+    if(el("stationStatus").textContent===waitingForNetwork)note("设备信息已更新")
     devices()
     draw()
     el("screens").replaceChildren(
@@ -1363,16 +1302,7 @@ async function poll() {
       note("部分视图暂时无法显示，已保留连接信息")
       return
     }
-    el("screens").replaceChildren()
-    remote = []
-    offers = []
-    frames.clear()
-    peers = peers.map(p=>({...p,online:false,connected:false,route:"stale",shares:[]}))
-    subnetRows = subnetRows.map(r=>({...r,links:r.links?.map(e=>({...e,route:"pending"}))}))
-    chatMirrors = []
-    devices()
-    draw()
-    note("正在重新确认设备，已保留上次看到的成员")
+    markNetworkStale()
   } finally {
     polling = false
     refreshWorkspace()
@@ -1382,7 +1312,6 @@ export async function chooseLeader(peer:string, current:Device) {
   if (!peer || !current.desk) throw new Error("请先连接设备。")
   if (peer !== current.node) await call("desk.offers",{peer})
   await call("desk.choose",{peer,afterSeq:current.desk.choice.version})
-  replace("planChoices","")
   refreshStation()
 }
 
@@ -1392,7 +1321,7 @@ export function refreshStation() {
     return
   }
   refreshing = true
-  void json<Device>("/api/flows")
+  void json<Device>("/api/flows",{signal:AbortSignal.timeout(12000)})
     .then((data) => {
       snapshotStale = false
       device = data
@@ -1403,15 +1332,8 @@ export function refreshStation() {
       if (!peers.length && Date.now() - lastPoll > 1400) void poll()
     }, () => {
       epoch++
-      peers = []
-      subnetRows = []
-      chatMirrors = []
-      offers = []
-      remote = []
-      frames.clear()
       snapshotStale = true
-      note("同步失败")
-      draw()
+      markNetworkStale()
       refreshWorkspace()
     })
     .catch((err) => {
@@ -1443,9 +1365,44 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
     catch(e){ status.textContent=userNotice(e) }
   }
   sel("recipient").addEventListener("change", renderGrantStatus)
-  el("profileTools").addEventListener("toggle", renderGrantStatus)
   el("grantModel").onclick = () => { dlg().close(); modelSettings() }
-  const updatePair=pairing("pairData")
+  const pairActions=el("pairActions") as HTMLFieldSetElement
+  const pairField=box("pairData")
+  const updatePair=pairing("pairData",false,{
+    dropZone:pairActions,
+    change(data,reading){
+      const input=data as {inviter?:{node:string};accepter?:{node:string};joinerAudience?:string}
+      const own=input?.joinerAudience==="own-device"
+      const incoming=!input?.accepter && typeof input?.inviter?.node==="string"
+      const receipt=!input?.inviter && typeof input?.accepter?.node==="string"
+      el("accept").hidden=!incoming || own
+      el("complete").hidden=!receipt
+      el("resetPair").hidden=pairField.value===ownInviteData || reading
+      pairField.hidden=!!pairField.value
+      if (reading) el("pairHint").textContent=""
+      else if (incoming && own) el("pairHint").textContent="请在新设备首次启动时导入这份邀请。当前设备已经有子网。"
+      else if (incoming || receipt) el("pairHint").textContent=(receipt?"收到回执 · ":"收到邀请 · ")+identity((input.accepter ?? input.inviter)!.node)
+      else if(pairField.value && data!==undefined)el("pairHint").textContent="未识别到邀请或回执。请重新导入。"
+      else if(!pairField.value)el("pairHint").textContent=currentInvite?"正在等待新设备加入。":""
+      else if(pairField.value===ownInviteData)el("pairHint").textContent=identity(device.node)+" · 邀请限一台设备，24 小时内有效。请私发给新设备，保持本机运行，等待自动接入。"
+      el("resetPair").textContent=currentInvite?"返回我的邀请":"清除"
+    }
+  })
+  on("resetPair",()=>{pairField.value=ownInviteData;updatePair();if(!pairField.hidden)pairField.focus()})
+  on("returnReceipt",async()=>{
+    if(pairActions.disabled)return
+    pairActions.disabled=true
+    try{
+      el("pairHint").textContent="正在连接原设备…"
+      const reply=await call("enroll.receipt")
+      pairField.value=reply?JSON.stringify(reply):""
+      updatePair()
+      el("pairHint").textContent=reply?"暂未送达。可以保存回执，在原设备「连接设备」导入。":"已连接原设备"
+      refreshStation()
+    }catch{
+      el("pairHint").textContent="未能送回，请检查邀请是否有效，并确认原设备仍在运行。"
+    }finally{pairActions.disabled=false}
+  })
   bindCard()
   el("gpuScan").onclick=async()=>{
     try {
@@ -1494,9 +1451,9 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
   on("stationOpen", () => showStation("tasks"))
   on("closeStation", () => dlg().close())
   dlg().onclose = () => {
-    el("matches").replaceChildren()
     el("screens").replaceChildren()
-    box("pairData").value = ""
+    pairField.value=ownInviteData
+    updatePair()
   }
   on("tasksTab", () => tab(true))
   bindLab()
@@ -1534,19 +1491,23 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
       const other = payload?.inviter ?? payload?.accepter
       if (payload && !await ask("请在对端核对用户与设备身份。\n" + identity(other.node) +
         (device.managed && other?.subject === device.resources.subject ? "\n仅在两台设备均属于你时确认。" : ""))) return
-      if(op==="inviteOwn" && currentInvite){
-        await call("cancelInvite",{id:currentInvite})
-        clearInvite("之前的邀请已撤销")
-      }
-      const value = await call<{id:string;expiresAt:string}>(op, { payload })
+      if(pairActions.disabled || (op==="inviteOwn" && currentInvite))return
+      pairActions.disabled=true
+      let value
+      try{
+        value=await call<{id:string;expiresAt:string}>(op, { payload })
+      }finally{pairActions.disabled=false}
       if(op==="inviteOwn"){
         currentInvite=value.id
         expiresAt=Date.parse(value.expiresAt)
         el("cancelInvite").hidden=false
-        el("pairHint").textContent="请保存邀请并私发到新设备。新设备选择「加入已有子网」，回执会自动送回。请保持本机运行至配对结束。"
-      }
-      box("pairData").value = op === "complete" ? "" : JSON.stringify(value)
+        el("inviteOwn").hidden=el("invite").hidden=true
+        ownInviteData=JSON.stringify(value)
+      }else if(op==="invite")el("pairHint").textContent="私发邀请给对方，收到回执后在这里导入。"
+      else if(op==="accept")el("pairHint").textContent="请将回执发回邀请方，由对方完成配对。"
+      box("pairData").value = op === "complete" ? ownInviteData : JSON.stringify(value)
       updatePair()
+      if(op==="complete") el("pairHint").textContent="设备已配对"
       note(op === "complete" ? "设备已配对" : op === "inviteOwn" ? "请在新设备导入邀请，核对身份后加入" : "请复制给配对方")
       if (payload) {
         if (!device.resources.profileVersion && op === "complete") (el("myCard") as HTMLDetailsElement).open = true
@@ -1568,88 +1529,6 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
   el("peers").addEventListener("click", (event) => {
     const peer = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-peer]")?.dataset.peer
     if (peer) void refreshPeer(peer).catch((e) => note(e.message))
-  })
-  let discoveryTimer = 0
-  on("discover", async () => {
-    const tags = tagsOf("discoverTags")
-    if (!tags.length || tags.length > 8) throw Error("请输入 1 至 8 个能力标签")
-    const kind = swarmMode() ? "swarm" : projectMode() ? "project" : "plan"
-    const result = await call<{status: string; hints: {node: string; status: string; expires: number}[]}>("discover", {payload: {tags, kind, limit: 3}})
-    const status: Record<string,string> = {
-      ready: "就绪", needs_pairing: "待配对", needs_grant: "能力暂不可用",
-      expired: "查询已过期", denied: "设备暂不可用", unreachable: "暂不可达", not_found: "当前范围未找到",
-    }
-    clearTimeout(discoveryTimer)
-    const output = el("discoveryStatus")
-    output.textContent = result.hints.map(h => deviceLabel(h.node) + " · " + status[h.status]).join("　") || status[result.status]
-    if (result.hints.length) discoveryTimer = window.setTimeout(() => {
-      output.textContent = "本次观测已过期，可重新查找"
-    }, Math.min(30000, ...result.hints.map(h => h.expires - Date.now())))
-    await poll()
-  })
-  el("planChoices").addEventListener("change", syncSwarmEntry)
-  el("findByGoal").addEventListener("change", drawPlans)
-  el("swarmFind").addEventListener("change", drawPlans)
-  el("projectPool").addEventListener("change", () => {
-    replace("planChoices", "")
-    drawPlans()
-  })
-  for (const [id, other] of [["planProject", "planSwarm"], ["planSwarm", "planProject"]]) {
-    el(id).addEventListener("change", () => {
-      if ((el(id) as HTMLInputElement).checked) (el(other) as HTMLInputElement).checked = false
-      ;(el("projectPool") as HTMLInputElement).checked = false
-      ;(el("findByGoal") as HTMLInputElement).checked = false
-      ;(el("swarmFind") as HTMLInputElement).checked = false
-      replace("planChoices", "")
-      drawPlans()
-    })
-  }
-  let planKey="", previousSubmission=""
-  on("runPlan", async () => {
-    const byGoal = autoText()
-    const checked = byGoal ? [] : chosenPeers()
-    const goal = box("planGoal").value.trim()
-    const discover = autoProject() || byGoal || autoSwarm()
-    if (autoProject() && !checked.length) throw Error("没有可用的工程设备，请检查对方的模型和工程环境")
-    if (discover && checked.length > 16) throw Error("超过单次计划的 16 台设备范围，请手动勾选")
-    if (!goal) throw Error("请填写计划目标")
-    if (!byGoal && !checked.length) throw Error("请勾选参与设备或启用按需查找")
-    const project = projectMode()
-    const backup = project && !el("backupRow").hidden ? sel("projectBackup").value : ""
-    const swarm = swarmMode()
-    const entry = swarm ? sel("swarmEntry").value : undefined
-    if (swarm && (!entry || !checked.includes(entry))) throw Error("请选择首位接单设备")
-    if (autoSwarm() && checked.length !== 1) throw Error("按需查找时只需勾选首台设备")
-    const button = el("runPlan") as HTMLButtonElement
-    button.disabled = true
-    try {
-      const payload=byGoal ? { goal, discover } : { goal, peers: checked, project, discover, swarm, entry, ...(backup ? {backup} : {}) }
-      const signature=JSON.stringify(payload)
-      if(previousSubmission!==signature){planKey=crypto.randomUUID();previousSubmission=signature}
-      await call("plan", { id:planKey,payload })
-      previousSubmission=""
-      if (box("planGoal").value.trim() === goal) box("planGoal").value = ""
-      note(swarm ? "蜂群已启动，可以继续对话" : "计划已启动，可以继续对话")
-      refreshStation()
-    } finally {
-      button.disabled = false
-    }
-  })
-  on("sendPlanGuide", async () => {
-    const target = sel("planTarget").value
-    const text = box("planGuide").value.trim()
-    if (!target || !text) throw Error("请选择正在执行的步骤并填写补充要求")
-    const [id, task, peer, attempt] = JSON.parse(target)
-    const button = el("sendPlanGuide") as HTMLButtonElement
-    button.disabled = true
-    try {
-      await call("guidePlan", { id, task, peer, payload: { attempt, text } })
-      if (box("planGuide").value.trim() === text) box("planGuide").value = ""
-      note("补充已送达")
-      refreshStation()
-    } finally {
-      button.disabled = false
-    }
   })
   el("planHistory").addEventListener("click", async (e) => {
     const button = (e.target as HTMLElement).closest<HTMLButtonElement>("button")
@@ -1691,52 +1570,9 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
         .catch((err) => note(String(err)))
     }
   })
-  on("matchNodes", async () => {
-    const needs = {
-      tags: tagsOf("needTags"),
-      tools: tagsOf("needTools"),
-      cpu: Number(box("needCPU").value),
-      sha256: tagsOf("needFile"),
-    }
-    const found = await call<Profile[]>("match", { needs })
-    const matches = el("matches")
-    matches.textContent = found.length
-      ? "选择接收设备"
-      : "暂无满足全部条件且有空闲槽的在线节点"
-    for (const p of found) {
-      const btn = document.createElement("button")
-      btn.textContent = describe(p)
-      btn.onclick = () => {
-        if (peers.some((v) => v.node === p.node && v.online)) {
-          sel("recipient").value = p.node
-          note("已选择 " + (p.displayName||identity(p.node)))
-        } else note("请重新筛选")
-      }
-      matches.append(btn)
-    }
-  })
   on("screenStop", stop)
   on("shareScreen", startScreen)
   window.addEventListener("pagehide", stop)
-  on("shareFile", () => el("outgoing").click())
-  const picker = el("outgoing") as HTMLInputElement
-  picker.onchange = async () => {
-    const f = picker.files?.[0]
-    picker.value = ""
-    if (!f) return
-    const peer = sel("recipient").value
-    if (f.size > 64 * 1024 * 1024) {
-      note("单个文件最大 64 MiB")
-      return
-    }
-    try {
-      if (device.desk?.peers?.some(p=>p.node===peer) || await ask(`向 ${deviceLabel(peer)} 发送 ${f.name}（${f.size} 字节）？`)) {
-        await offerFile(peer, f)
-      }
-    } catch (e) {
-      note(String(e))
-    }
-  }
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       refreshStation()
@@ -1744,10 +1580,13 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
     }
   })
   setInterval(() => {
-    if (!document.hidden && device?.enabled) {
-      void poll()
-      refreshStation()
-    }
+    if (document.hidden || device?.enabled===false) return
+    // A first failed /api/flows read has no device yet. Keep retrying.
+    const idle=device && !snapshotStale && !dlg().open && !currentInvite && !peers.length &&
+      !device.flows?.length && !device.plans?.length && !device.desk?.peers?.length
+    if(idle && Date.now()-lastPoll<5500)return
+    void poll()
+    refreshStation()
   }, 1500)
 }
 
@@ -1776,11 +1615,12 @@ export const stationView = () => ({
   capture: capture?.stream,
 })
 export function showStation(
-  section: "tasks" | "lab" | "devices" | "pair" | "files" | "profile" | "plans" | "routes",
+  section: "tasks" | "lab" | "devices" | "pair" | "files" | "routes",
   peer = "",
 ) {
   if (!dlg().open) dlg().showModal()
   el(section === "tasks" ? "tasksTab" : "devicesTab").click()
+  if (section === "files" && !peers.length) section = "pair"
   if (peer && peers.some((p) => p.node === peer)) sel("recipient").value = peer
   renderGrantStatus()
   renderProbe()
@@ -1788,9 +1628,7 @@ export function showStation(
     tasks: "taskBoard",
     devices: "deviceBoard",
     routes: "routeSettings",
-    profile: "profileTools",
     lab: "labPanel",
-    plans: "planBoard",
     files: "sharing",
     pair: "pair",
   }[section]

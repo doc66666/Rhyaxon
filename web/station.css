@@ -432,20 +432,6 @@ task-scene.condensed .taskZoom { display:none; }
 #station #annotation {
   margin-top: 20px;
 }
-#planChoices label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-  cursor: pointer;
-}
-#planChoices input {
-  accent-color: var(--signal);
-}
-#planBoard #runPlan {
-  background: var(--bright);
-  color: var(--ink);
-}
 #planHistory article {
   border-top: 1px solid var(--edge);
   margin-top: 18px;
@@ -522,27 +508,12 @@ task-scene.condensed .taskZoom { display:none; }
   border-radius: 10px;
   margin-bottom: 12px;
 }
-#localResources,
-#matches {
+#localResources {
   font-size: 13px;
   line-height: 1.8;
   overflow-wrap: anywhere;
   color: #b9c4cf;
   margin: 8px 0 14px;
-}
-#profileTools input {
-  flex: 1;
-  min-width: 130px;
-  background: #101216;
-  border: 1px solid #34363a;
-  border-radius: 6px;
-  padding: 6px 10px;
-}
-#matches button {
-  display: block;
-  width: 100%;
-  margin-top: 8px;
-  overflow-wrap: anywhere;
 }
 #station #screens {
   display: grid;
@@ -794,3 +765,40 @@ dialog.decision{color:#eceef1;background:#141619;border:1px solid #393e45;border
 }
 #station #reportSummary strong { font-weight:500; }
 #station #reportSummary small { display:block; color:#a2abb7; }
+
+/* First launch and device pairing */
+.enrollment [hidden], #station #pair [hidden] { display:none; }
+.enrollment fieldset, #station #pairActions { margin:0; padding:0; min-width:0; border:0; }
+.enrollment h2:first-child { margin:0 0 16px; padding:0; border:0; }
+.enrollment h2 + p { margin:0 0 18px; font-size:14px; }
+.enrollment #choices, #station #pairActions { transition:background-color .15s; }
+.enrollment #choices.dragging, #station #pairActions.dragging { background:#15212c; outline:1px dashed #92b4d7; }
+.enrollment #importArea { position:relative; }
+.enrollment #enrollActions:has(#preview:not([hidden])) > :is(h2:first-child,#create) { display:none; }
+.enrollment #enrollActions:has(#preview:not([hidden])) > h2 { padding:0; border:0; margin-top:0; }
+.enrollment #importArea:has(#resetInvite:not([hidden])) .pairTools { padding-right:76px; }
+.enrollment #importArea .pairTools:has(+ #preview:not([hidden])) { margin-bottom:14px; }
+.enrollment #importArea #preview { margin-bottom:16px; }
+.enrollment #importArea .pairButtons button { width:100%; min-height:44px; font-size:14px; }
+.enrollment #importArea:has(#resetInvite:not([hidden])) .pairButtons button { width:auto; }
+.enrollment #importArea #resetInvite { position:absolute; top:0; right:0; color:#b8c6d4; min-height:44px; border:0; background:none; }
+.enrollment #join, #station #inviteOwn, #station #complete, #station #accept { background:#c2d9ef; color:#101820; }
+.enrollment #create:disabled, .enrollment #join:disabled { opacity:.42; cursor:default; }
+.enrollment #preview { padding:15px 17px; background:#121b24; border:1px solid #2d4152; border-radius:11px; }
+.enrollment #preview strong { color:#c2d9ef; font-size:15px; font-weight:550; overflow-wrap:anywhere; }
+.enrollment #preview small { display:block; color:#a0b0c2; }
+.enrollment #preview p { margin:8px 0 0; font-size:13px; }
+.enrollment #status { margin-block:8px 0; }
+.enrollment #reply .pairButtons { margin-top:16px; }
+.enrollment #enter { width:100%; }
+#station #pair .row { flex-wrap:wrap; }
+#station #pairHint { color:#b4c4d4; font-size:14px; line-height:1.75; }
+#station #pairHint:empty, .pairTools small:empty { display:none; }
+#station #pair .pairTools .pairButtons button { min-height:40px; }
+@media (max-width:540px) {
+ .enrollment main { margin:0 auto; padding:30px 22px; }
+ .enrollment header .rx-sign { width:174px; }
+ .enrollment h1 { margin:32px 0 8px; font-size:26px; }
+ .enrollment h2 { margin-top:25px; padding-top:20px; }
+ .enrollment .enrollIntro p { margin:0 0 28px; font-size:14px; }
+}

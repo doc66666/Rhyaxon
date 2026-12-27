@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	clientassets "github.com/doc66666/Rhyaxon"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
@@ -88,4 +90,77 @@ func (b *stationBoot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var acc any
 	b.running, acc, b.stop, err = b.open(id, q.Invitation)
 	respond(w, map[string]any{"node": id, "acceptance": acc}, err)
+}
+
+// Keep only a failed first-start reply in this process. Retrying it never
+// accepts a new invitation or lets a caller choose a destination.
+type enrollmentReceipt struct {
+	mu      sync.Mutex
+	until   time.Time
+	peer    string
+	reply   any
+	send    func(context.Context) bool
+	sending bool
+}
+
+func (s *station) keepReceipt(raw json.RawMessage, acc any, deliver func(context.Context, json.RawMessage, any) bool) {
+	var inv struct {
+		ExpiresAt time.Time
+		Inviter   struct{ Node string }
+	}
+	if json.Unmarshal(raw, &inv) != nil || inv.Inviter.Node == "" || !time.Now().Before(inv.ExpiresAt) {
+		return
+	}
+	s.receipt.mu.Lock()
+	defer s.receipt.mu.Unlock()
+	s.receipt.until, s.receipt.peer, s.receipt.reply = inv.ExpiresAt, inv.Inviter.Node, acc
+	s.receipt.send = func(ctx context.Context) bool { return deliver(ctx, raw, acc) }
+}
+
+// A prior manual delivery or a lost acknowledgement can leave a valid session.
+// Only a live authenticated link to the pinned inviter counts as confirmation.
+func (r *enrollmentReceipt) observe(peers []localPeer) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.reply == nil {
+		return
+	}
+	for _, p := range peers {
+		if p.Node == r.peer && p.Online && p.Connected {
+			r.reply, r.send = nil, nil
+			return
+		}
+	}
+}
+
+func (r *enrollmentReceipt) pending() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.sending && r.reply != nil && !time.Now().Before(r.until) {
+		r.reply, r.send = nil, nil
+	}
+	return r.reply != nil
+}
+
+func (r *enrollmentReceipt) retry(ctx context.Context) (any, error) {
+	r.mu.Lock()
+	if r.sending || !time.Now().Before(r.until) {
+		r.mu.Unlock()
+		return nil, c.ErrConflict
+	}
+	if r.reply == nil {
+		r.mu.Unlock()
+		return nil, nil
+	}
+	r.sending = true
+	send := r.send
+	r.mu.Unlock()
+	delivered := send(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sending = false
+	if delivered {
+		r.reply, r.send = nil, nil
+	}
+	return r.reply, nil
 }

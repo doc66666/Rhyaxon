@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -13,7 +14,7 @@ import (
 
 // Freeze the owner's consent at submission. An introduction, a fresh grant
 // replacing the original, or a device paired later cannot expand this task.
-func (s *station) projectScope(selected []string) ([]string, map[string]string, error) {
+func (s *station) projectScope(selected []string, tool string) ([]string, map[string]string, error) {
 	if len(selected) > 16 {
 		return nil, nil, c.ErrInvalid
 	}
@@ -47,26 +48,51 @@ func (s *station) projectScope(selected []string) ([]string, map[string]string, 
 			peers = s.link.localPeers().Peers
 		}
 	}
-	ids := []string{}
-	grants := map[string]string{}
+	type worker struct {
+		id, grant string
+		slots     int
+	}
+	var workers []worker
+	seen := 0
 	for _, peer := range peers {
 		if peer.Subject != s.host.Owner || len(selected) > 0 && !slices.Contains(selected, peer.Node) {
 			continue
 		}
+		hasOffer := false
 		for _, g := range peer.Shares {
 			if g.Kind != "plan" || !g.Project || g.Profile == nil || g.ID == "" || g.Peer != s.host.Node || g.BoundTask != "" || !g.Expires.After(time.Now()) || !supportsProjects(g.Profile.Tools) {
 				continue
 			}
-			ids = append(ids, peer.Node)
-			grants[peer.Node] = g.ID
+			hasOffer = true
+			if !slices.Contains(g.Profile.Tools, tool) {
+				continue
+			}
+			workers = append(workers, worker{peer.Node, g.ID, g.Profile.Slots})
 			break
 		}
+		if hasOffer {
+			seen++
+		}
 	}
-	if len(ids) == 0 || len(selected) > 0 && len(ids) != len(selected) {
+	if len(selected) > 0 && seen != len(selected) {
 		return nil, nil, c.ErrDenied
 	}
-	if len(ids) > 16 {
-		return nil, nil, c.ErrInvalid
+	if len(workers) == 0 {
+		return nil, nil, noProjectWorker{tool}
+	}
+	// Apply the plan limit after matching the language. Keep free workers
+	// first in a large subnet, with a stable order across directory updates.
+	if len(workers) > 16 {
+		slices.SortFunc(workers, func(a, b worker) int {
+			return cmp.Or(cmp.Compare(b.slots, a.slots), strings.Compare(a.id, b.id))
+		})
+		workers = workers[:16]
+	}
+	ids := make([]string, 0, len(workers))
+	grants := map[string]string{}
+	for _, w := range workers {
+		ids = append(ids, w.id)
+		grants[w.id] = w.grant
 	}
 	return ids, grants, nil
 }

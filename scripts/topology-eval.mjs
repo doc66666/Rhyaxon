@@ -196,6 +196,8 @@ async function checkGestures(page, map, archive) {
   assert.equal(await sample(),reduced)
   await page.emulateMedia({reducedMotion:"no-preference"})
   await page.setViewportSize({width:390,height:844})
+  // Wait for ResizeObserver and auto-fit before measuring the two touch points.
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
   const mid = await pos(root)
   const client = await page.context().newCDPSession(page)
   const touch = (type, gap) => client.send("Input.dispatchTouchEvent",{type,
@@ -205,7 +207,8 @@ async function checkGestures(page, map, archive) {
   await touch("touchMove",54)
   await touch("touchMove",75)
   await touch("touchEnd",0)
-  assert.ok(parseInt(await percent.innerText()) > initial*1.5)
+  const final = parseInt(await percent.innerText())
+  assert.ok(final > initial*1.5,JSON.stringify({mid,initial,final}))
   await client.detach()
   await page.setViewportSize({width:1366,height:850})
   await map.locator('[data-cam="reset"]').click()

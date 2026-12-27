@@ -14,7 +14,8 @@ const v6=process.argv.includes("--ipv6")
 const root=await mkdtemp(resolve(tmpdir(),"rhyax-lab-"))
 const out=resolve(".local/desktop-check",new Date().toISOString().replace(/[:.]/g,"-"))
 await mkdir(out,{recursive:true})
-const home=resolve(".local/clients/windows-amd64"),light=resolve(home,"isolated-light.exe")
+const home=resolve(".local/clients/windows-amd64"),light=resolve(root,"isolated-light.exe")
+const app=process.argv.includes("--desktop") ? resolve(".local/desktop-build/app/rhyaxon-node.exe") : resolve(home,"rhyaxon.exe")
 const children=[],log=[],errors=[]
 const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^(RHYAX|OPENAI|DEEPSEEK)/i.test(k)))
 const options={windowsHide:true,env,stdio:"ignore"}
@@ -47,7 +48,7 @@ const nodes=[]
 async function client(i){
  const dir=resolve(root,"client"+i),p=await port(),url="http://127.0.0.1:"+p
  await mkdir(dir,{recursive:true})
- const proc=launch(resolve(home,"rhyaxon.exe"),["-node","auto","-workspace",dir,"-state",resolve(dir,"state.json"),"-port",String(p),"-mesh-udp","127.0.0.1:0",...(v6?["-mesh-udp6","[::1]:0"]:[]),"-mesh-stun","127.0.0.1:1","-mesh-lighthouse",resolve(root,"light/lighthouse.json")])
+ const proc=launch(app,["-node","auto","-workspace",dir,"-state",resolve(dir,"state.json"),"-port",String(p),"-mesh-udp","127.0.0.1:0",...(v6?["-mesh-udp6","[::1]:0"]:[]),"-mesh-stun","127.0.0.1:1","-mesh-lighthouse",resolve(root,"light/lighthouse.json")])
  await until(async()=>{if(proc.exitCode!=null)throw Error("startup "+i+" exit "+proc.exitCode);return fetch(url).then(r=>r.ok,()=>false)})
  const post=async(data,path="/api/station")=>{
    const r=await fetch(url+path,{method:"POST",headers:{"Content-Type":"application/json","Origin":url,"X-Rhyaxon-Local":"settings"},body:JSON.stringify(data)})
@@ -81,11 +82,32 @@ async function modelTest(){
  const b=nodes[1],local="/api/local-model"
  const page=await pageFor(1)
  try {
- await page.click('button[title="本机设置"]')
- await page.click('nav [data-id="provider"]')
+ await page.locator("#firstModel").waitFor()
+ await screenshot(page,"home")
+ await page.fill("#input","保留这份草稿")
+ await page.locator("#send").click()
  const form=page.locator("#providerForm")
+ const key=form.locator("[name=key]"),keyState=form.locator("#providerKeyState")
+ const assertMasked=async()=>{
+   await keyState.waitFor()
+   assert.match(await keyState.innerText(),/已配置/)
+   assert.equal(await key.inputValue(),"")
+   assert.match(await key.getAttribute("placeholder"),/^•{6,}/)
+ }
+ await form.waitFor()
+ assert.equal(await page.inputValue("#input"),"保留这份草稿")
+ assert.ok(!await form.locator("[name=base]").isVisible())
+ assert.ok(await form.locator("[name=key]").isVisible())
+ await form.locator('[name="provider"]').selectOption("OpenAI")
+ assert.match(await form.locator("#providerTarget").innerText(),/api\.openai\.com/)
+ await sleep(350)
+ await screenshot(page,"model-preset")
+ await form.locator("[name=key]").fill("local-test-only")
  await form.locator('[name="provider"]').selectOption("custom")
- await form.locator('[name="base"]').fill("http://127.0.0.1:"+await listen(stub))
+ assert.equal(await form.locator('[name="key"]').inputValue(),"")
+ assert.ok(await form.locator("[name=base]").isVisible())
+ const base="http://127.0.0.1:"+await listen(stub)
+ await form.locator('[name="base"]').fill(base)
  await form.locator('[name="name"]').fill("demo-model")
  await form.locator('[name="save"]').check()
  await screenshot(page,"model")
@@ -94,22 +116,46 @@ async function modelTest(){
  await page.getByText(/目录中有指定模型/).waitFor()
  await form.locator('button[type=submit]').click()
  await page.getByText(/配置已应用/).waitFor()
- assert.equal(await form.locator('[name=key]').inputValue(),"")
+ await page.locator("#firstModel").waitFor({state:"hidden"})
+ await assertMasked()
+ await screenshot(page,"model-applied")
+ await page.keyboard.press("Escape")
+ await page.locator("#panel").waitFor({state:"hidden"})
+ await page.click("header [data-act=settings]")
+ await page.click("#panel nav [data-act=settingTab][data-id=provider]")
+ await assertMasked()
+ await form.locator("[name=base]").fill(base+"/other")
+ assert.ok(await keyState.isHidden())
+ assert.ok(!/•/.test(await key.getAttribute("placeholder")))
+ await form.locator("[name=provider]").selectOption("OpenAI")
+ assert.ok(await keyState.isHidden())
+ await form.locator("[name=provider]").selectOption("custom")
+ await assertMasked()
+ await form.locator("[name=effort]").selectOption("low")
+ await form.locator("[data-model=check]").click()
+ await page.getByText(/目录中有指定模型/).waitFor()
+ await form.locator("button[type=submit]").click()
+ await page.getByText(/配置已应用/).waitFor()
+ await assertMasked()
+ assert.equal(await page.inputValue("#input"),"保留这份草稿")
  assert.equal(calls,0)
  const status=await b.post({action:"status"},local)
- assert.ok(status.saved&&!JSON.stringify(status).includes(tag))
+ assert.ok(status.saved&&status.keyRef&&status.config.effort==="low"&&!JSON.stringify(status).includes(tag))
  assert.equal((await fetch(b.url+local,{method:"POST",body:"{}"})).status,403)
  for(const path of ["/api/flows","/api/state"])assert.ok(!(await (await fetch(b.url+path)).text()).includes(tag))
  assert.ok(!(await readFile(resolve(b.dir,"state.json.provider"))).includes(tag))
  await b.post({op:"chat",text:"你好，请回复收到。"},"/api/command")
  await until(()=>calls>0)
  await until(async()=>(await (await fetch(b.url+"/api/state")).text()).includes("已收到本机设置验证"))
- record("B settings + catalog + chat",{calls})
+ record("B masked settings + catalog + edit without re-entry + chat",{calls})
  }catch(e){await screenshot(page,"model-error");throw e}finally{await page.close()}
 }
 try{
  console.log(out)
  const address="127.0.0.1:"+await port(),state=resolve(root,"light")
+ // Pair return is part of the lighthouse protocol. Never test today's client
+ // against an arbitrary cached binary or silently supply a manual receipt.
+ execFileSync("go",["build","-tags=mesh","-o",light,"./cmd/lighthouse"],{...options,stdio:"inherit"})
  execFileSync(light,["-init",address,"-state",state],options)
  // The lighthouse's TCP-only flag disables its UDP observations. Peers
  // on loopback still exchange ICE host candidates and should upgrade.
@@ -117,15 +163,51 @@ try{
  const udpObservation=process.argv.includes("--udp")&&!v6
  const family=v6?"IPv6":"IPv4"
  const connected=(n,i)=>complete(n,i)&&n.peers.every(p=>p.route==="direct"&&p.directFamily===family)
- launch(light,["-listen",address,"-state",state,...(udpObservation?[]:["-tcp-only"])])
+ const startLight=()=>launch(light,["-listen",address,"-state",state,...(udpObservation?[]:["-tcp-only"])])
+ const beacon=startLight()
  const a=await client(0)
  await a.post({mode:"create"},"/api/enroll")
+ browser=await chromium.launch({channel:"chrome",headless:true})
+ if(!process.argv.includes("--short")){
+   const solo=await pageFor(0)
+   let reads=0
+   solo.on("request",req=>{
+     if(req.url().endsWith("/api/flows") || req.url().endsWith("/api/station") && req.postDataJSON()?.op==="network")reads++
+   })
+   await sleep(12000)
+   record("solo idle reads in 12s",reads)
+   assert.ok(reads>=2 && reads<=6)
+   await solo.close()
+ }
  for(let i=0;i<4;i++){
   const n=nodes[i]||await client(i)
   if(i){
    const invitation=await a.post({op:"inviteOwn"})
-   const member=await n.post({mode:"join",invitation},"/api/enroll")
-   await a.post({op:"complete",payload:member.acceptance})
+   if(i===1 && process.argv.includes("--interrupt")){
+     // No manual fallback: the browser must deliver the same signed reply
+     // after an outage, without a second enrollment or a copied response.
+     const p=await browser.newPage()
+     try {
+       await p.goto(n.url)
+       await p.fill("#invitation",JSON.stringify(invitation))
+       await stop(beacon)
+       await p.click("#join")
+       await p.locator("#reply").waitFor()
+       const before=await n.post({op:"network"})
+       assert.equal(before.peers.length,1)
+       assert.equal(await a.post({op:"invitePending",id:invitation.id}),true)
+       startLight()
+       await p.locator("#firstModel").waitFor({timeout:22000})
+       await until(async()=>!(await a.post({op:"invitePending",id:invitation.id})))
+       assert.equal((await n.post({op:"network"})).peers[0].node,before.peers[0].node)
+       record("automatic recovery after lighthouse restart",i)
+     }finally{await p.close()}
+   }else{
+     const member=await n.post({mode:"join",invitation},"/api/enroll")
+     assert.ok(!member.acceptance,"automatic receipt failed on "+i)
+   }
+   assert.equal(await a.post({op:"invitePending",id:invitation.id}),false)
+   record("automatic receipt",i)
   }
   const {scan,draft}=await n.post({op:"profile.review"})
   await n.post({op:"profile.save",payload:{scan,draft:{...draft,name:roleNames[i]}}})
@@ -141,7 +223,6 @@ try{
   const idle=await snapshot("idle 66s, no page open")
   assert.ok(idle.every(connected))
  }
- browser=await chromium.launch({channel:"chrome",headless:true})
  for(let i=0;i<4;i++){
   const page=await pageFor(i)
   try{
@@ -156,6 +237,53 @@ try{
    assert.equal(await page.locator(".netWires > path[data-from][d]").count(),i?2:0)
    assert.equal(edges,3)
    await screenshot(page,roleNames[i][0]+"-map")
+   if(i===0){
+     let fail=true
+     await page.route("**/api/flows",route=>fail?route.abort():route.continue())
+     await page.route("**/api/station",route=>fail && route.request().postDataJSON()?.op==="network"?route.abort():route.continue())
+     await page.waitForFunction(()=>document.querySelectorAll("#peers .peer[data-online=false]").length===3)
+     assert.equal(await page.locator(".netMachine").count(),4)
+     assert.equal(await page.locator(".netMachine").filter({hasText:"已直连"}).count(),0)
+     fail=false
+     await page.waitForFunction(()=>document.querySelectorAll("#peers .peer[data-online=true]").length===3)
+     record("local read failure retained names and recovered",true)
+     await page.click('#dock [data-ui="collapse"]')
+     await page.click('#channels [data-ui="deskManage"]')
+     await page.locator('#deskPermissions').filter({hasText:roleNames[3]}).waitFor()
+     for (const name of roleNames.slice(1)) {
+       for(const scope of ["#deskPermissions","#recipient","#leader","#projectBackup"])
+         assert.ok((await page.locator(scope).textContent()).includes(name),scope+" missing "+name)
+     }
+     assert.equal(await page.locator("#planGoal,#planChoices,#profileTools,#matchNodes").count(),0)
+     assert.ok(await page.locator("#shareProgress").isHidden())
+     await sleep(250)
+     await screenshot(page,"device-names")
+     await page.click("#closeStation")
+     await page.fill("#input","检查课程资料中的关键结论")
+     for(const mode of ["swarm","plan","project","device"]){
+       await page.selectOption("#execScope",mode)
+       assert.equal(await page.inputValue("#input"),"检查课程资料中的关键结论")
+       assert.ok(await page.isHidden("#station"))
+       assert.equal(await page.isVisible("#workMode"),mode==="device")
+     }
+     assert.equal(await page.locator("#channelsList .deviceChannel").count(),3)
+     for(const name of roleNames.slice(1))
+       assert.equal(await page.locator("#channelsList .channel").filter({hasText:name}).count(),1)
+     await screenshot(page,"chat")
+     await page.click('#dockTabs [data-value="transfers"]')
+     await page.locator("#transferTo").waitFor()
+     assert.ok(await page.locator("#dockBody").evaluate(el=>el.clientHeight>innerHeight*.7))
+     assert.ok(!await page.isVisible("#station"))
+     const picker = page.waitForEvent("filechooser")
+     const recipient=await page.locator("#transferTo option").filter({hasText:roleNames[1]}).getAttribute("value")
+     await page.selectOption("#transferTo",recipient)
+     await (await picker).setFiles({name:"课程目录.txt",mimeType:"text/plain",buffer:Buffer.from("local fixture")})
+     await page.locator('#dockBody [data-ui="revoke"]').first().waitFor()
+     await screenshot(page,"transfers")
+     await page.keyboard.press("Escape")
+     assert.equal(await page.inputValue("#input"),"检查课程资料中的关键结论")
+     record("named recipients, composer modes, full workspace and direct upload",true)
+   }
    record("render "+roleNames[i][0],{labels:labels.map(s=>s.trim()),edges})
   }catch(e){await screenshot(page,"error-"+i);throw e}finally{await page.close()}
  }
@@ -171,7 +299,7 @@ try{
  record("B offline visible on C",true)
  const fresh=await client(1)
  const restored=await fresh.post({action:"status"},"/api/local-model")
- assert.ok(restored.saved&&restored.config.name==="demo-model")
+ assert.ok(restored.saved&&restored.keyRef&&restored.config.name==="demo-model"&&restored.config.effort==="low")
  await until(all,50000)
  await until(async()=>{
   const nets=await Promise.all(nodes.map(n=>n.net()))
@@ -184,7 +312,8 @@ try{
   try {await fresh.post({action:"clear"},"/api/local-model");return true}
   catch(e){if(!e.message.includes("正在执行"))throw e;return false}
  })
- assert.equal((await fresh.post({action:"status"},"/api/local-model")).saved,false)
+ const cleared=await fresh.post({action:"status"},"/api/local-model")
+ assert.ok(!cleared.saved&&!cleared.keyRef)
  assert.deepEqual(errors,[])
  record("passed",{calls})
 } catch(e){

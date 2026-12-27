@@ -35,6 +35,7 @@ type link interface {
 	Close() error
 }
 type station struct {
+	receipt            enrollmentReceipt
 	workGate           ownWorkGate
 	chat               chatBook
 	addons             extensionBook
@@ -330,7 +331,8 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	case "routes.allow", "routes.revoke", "routes.clear", "routes.forget":
 		return true, s.routeAction(a)
 	case "network":
-		net := s.link.localPeers()
+		net := s.deviceNetwork()
+		s.receipt.observe(net.Peers)
 		if a.ID == "visible" {
 			if viewer, ok := s.link.(interface{ projectMap(*localNetwork) }); ok {
 				viewer.projectMap(&net)
@@ -347,7 +349,7 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		if err := s.link.refresh(ctx, a.Peer); err != nil {
 			return nil, err
 		}
-		return s.link.localPeers(), nil
+		return s.deviceNetwork(), nil
 	case "discover":
 		var q searchSpec
 		if decodeLocal(a.Payload, &q) != nil {
@@ -386,6 +388,11 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		return true, s.resumePlan(a.ID)
 	case "stopPlan":
 		return true, s.plans.stop(a.ID)
+	case "enroll.receipt":
+		if a.Peer != "" || a.Task != "" || a.ID != "" || len(a.Payload) != 0 {
+			return nil, c.ErrInvalid
+		}
+		return s.receipt.retry(ctx)
 	case "invitePending":
 		if l, ok := s.link.(interface{ OwnInvitationPending(string) bool }); ok {
 			return l.OwnInvitationPending(a.ID), nil
@@ -427,12 +434,17 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		// is for display, never a substitute for the per-device grant.
 		type peerView struct {
 			c.VisiblePeer
-			Subject string `json:"subject"`
+			Subject     string `json:"subject"`
+			DisplayName string `json:"displayName,omitempty"`
+		}
+		names := make(map[string]string, len(list))
+		for _, p := range s.deviceNetwork().Peers {
+			names[p.Node] = p.DisplayName
 		}
 		out := make([]peerView, 0, len(list))
 		for _, item := range list {
 			if principal, ok := s.link.Identity(item.Node); ok && principal.Node == item.Node {
-				out = append(out, peerView{item, principal.Subject})
+				out = append(out, peerView{item, principal.Subject, names[item.Node]})
 			}
 		}
 		return out, nil
@@ -552,7 +564,7 @@ func (s *station) mount(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/extensions", s.extensionAPI)
 	mux.HandleFunc("GET /api/delivery", s.coopDownload)
 	mux.HandleFunc("GET /api/flows", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, map[string]any{"desk": s.deskIndex(), "guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.allPlans(), "node": s.host.Node, "managed": managedOwner(s.host.Owner), "enabled": s.link != nil, "workPaused": s.ownWorkPaused(), "shares": slices.DeleteFunc(userShares(s.host.List("")), func(g bridge.Share) bool { return g.Automatic })}, nil)
+		respond(w, map[string]any{"pendingReceipt": s.receipt.pending(), "desk": s.deskIndex(), "guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.allPlans(), "node": s.host.Node, "managed": managedOwner(s.host.Owner), "enabled": s.link != nil, "workPaused": s.ownWorkPaused(), "shares": slices.DeleteFunc(userShares(s.host.List("")), func(g bridge.Share) bool { return g.Automatic })}, nil)
 	})
 	mux.HandleFunc("POST /api/station", func(w http.ResponseWriter, r *http.Request) {
 		if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {

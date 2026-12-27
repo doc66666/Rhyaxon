@@ -24,6 +24,50 @@ func testView(t *testing.T) View {
 	}
 	return v
 }
+
+func TestFindToolSkipsWindowsAliases(t *testing.T) {
+	tmp := t.TempDir()
+	store := filepath.Join(tmp, "WindowsApps")
+	if err := os.Mkdir(store, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", store+";"+tmp)
+	for path, data := range map[string]string{
+		filepath.Join(store, "python.exe"): "store alias",
+		filepath.Join(tmp, "go.exe"):       "",
+		filepath.Join(tmp, "node.exe"):     "packaged tool",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"python", "python.exe", "go"} {
+		if path, err := FindTool(name); err == nil {
+			t.Fatal("advertised placeholder", path)
+		}
+	}
+	if _, err := FindTool("node"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNodeProjectDoesNotStageGo(t *testing.T) {
+	if _, err := FindTool("node"); err != nil {
+		t.Skip(err)
+	}
+	cache := t.TempDir()
+	t.Setenv("LOCALAPPDATA", cache)
+	v := testView(t)
+	v.ProjectTool = "node"
+	out, code, err := v.Run(t.Context(), "node --version")
+	if err != nil || code != 0 || !strings.HasPrefix(out, "v") {
+		t.Fatal(err, code, out)
+	}
+	entries, err := os.ReadDir(filepath.Join(cache, "Rhyaxon", "sandbox-sdk"))
+	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "node-") {
+		t.Fatal("unrelated SDK prepared", entries, err)
+	}
+}
 func TestGoInAppContainer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("compiler integration")

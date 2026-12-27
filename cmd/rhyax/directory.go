@@ -25,6 +25,7 @@ type networkCounters struct {
 }
 type localPeer struct {
 	directoryStale bool   // private hint for targeted renewal at submission
+	ownerEpoch     string // same-owner pairing at the time of this snapshot
 	DirectFamily   string `json:"directFamily,omitempty"`
 	PunchAttempts  uint64 `json:"punchAttempts,omitempty"`
 	PunchTimeouts  uint64 `json:"punchTimeouts,omitempty"`

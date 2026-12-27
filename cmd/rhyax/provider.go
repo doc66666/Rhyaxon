@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -28,11 +29,23 @@ type localProvider struct {
 	mu     sync.Mutex
 	path   string
 	active providerConfig // display fields only
+	key    string         // local settings only, never import credentials from the environment
+	keyRef string         // random per selection, independent of the key
 	source string
 	saved  bool
 }
 
 func (q providerConfig) display() providerConfig { q.Key = ""; return q }
+
+func (p *localProvider) setActive(q providerConfig) {
+	p.active = q.display()
+	p.key = q.Key
+	p.keyRef = ""
+	if q.Key != "" {
+		p.keyRef = rand.Text()
+	}
+}
+
 func (q providerConfig) model() (*rhyax.ChatModel, error) {
 	if q.Protocol != "chat" && q.Protocol != "responses" || len(q.Name) > 180 || len(q.Worker) > 180 || len(q.Base) > 1500 || strings.ContainsAny(q.Key+q.Name+q.Worker, "\r\n") {
 		return nil, errors.New("请检查模型名称与接口类型")
@@ -71,7 +84,7 @@ func (p *localProvider) restore() (*rhyax.ChatModel, error) {
 	}
 	m, err := q.model()
 	if err == nil {
-		p.active = q.display()
+		p.setActive(q)
 		p.source = "Windows 加密配置"
 	}
 	return m, err
@@ -169,6 +182,7 @@ func (p *localProvider) handler(e *rhyax.Engine, addr string, next http.Handler)
 		}
 		var q struct {
 			providerConfig
+			KeyRef string `json:"keyRef"`
 			Action string
 			Save   bool
 		}
@@ -191,6 +205,15 @@ func (p *localProvider) handler(e *rhyax.Engine, addr string, next http.Handler)
 		case "check", "apply", "clear":
 			var selected rhyax.Model = gatewayModel{}
 			if q.Action != "clear" {
+				// Require an explicit selection and the exact same API root. A
+				// stale settings tab cannot silently pick up a replacement key.
+				if q.KeyRef != "" {
+					if q.Key != "" || q.KeyRef != p.keyRef || q.Base != p.active.Base {
+						err = errors.New("密钥或服务地址已变更，请重新打开设置或输入新密钥")
+						break
+					}
+					q.Key = p.key
+				}
 				m, problem := q.model()
 				if problem != nil {
 					err = problem
@@ -215,7 +238,7 @@ func (p *localProvider) handler(e *rhyax.Engine, addr string, next http.Handler)
 			}
 			err = e.SwitchModel(selected, func() error { return p.store(q.providerConfig, q.Save) })
 			if err == nil {
-				p.active = q.display()
+				p.setActive(q.providerConfig)
 				p.source = "仅本次运行"
 				msg = "配置已应用，后续对话和任务将使用新模型。"
 				if p.saved {
@@ -234,6 +257,7 @@ func (p *localProvider) handler(e *rhyax.Engine, addr string, next http.Handler)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"config": p.active.display(), "source": p.source, "saved": p.saved, "canSave": canSaveProvider, "message": msg})
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]any{"config": p.active.display(), "keyRef": p.keyRef, "source": p.source, "saved": p.saved, "canSave": canSaveProvider, "message": msg})
 	})
 }

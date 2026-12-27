@@ -142,16 +142,29 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 			}
 			env[3] += ";" + py
 		}
-		if goDir, e := sdk(ctx, "go.exe", []string{"bin", "src", "lib", "pkg/tool", "pkg/include", "go.env", "VERSION", "LICENSE"}); e == nil {
-			env[3] += ";" + filepath.Join(goDir, "bin")
-			env = append(env, "GOROOT="+goDir, "GOCACHE="+filepath.Join(v.temp(), "gocache"))
-		} else if strings.Contains(command, "go ") {
-			return "", -1, e
+		if v.ProjectTool == "" || v.ProjectTool == "go" {
+			goDir := v.projectGo
+			var e error
+			if goDir == "" {
+				goDir, e = goSDK(ctx)
+			}
+			if e == nil {
+				env[3] += ";" + filepath.Join(goDir, "bin")
+				env = append(env, "GOROOT="+goDir, "GOCACHE="+filepath.Join(v.temp(), "gocache"))
+			} else if strings.Contains(command, "go ") {
+				return "", -1, e
+			}
 		}
-		if nodeDir, e := sdk(ctx, "node.exe", []string{"node.exe", "npm.cmd", "node_modules/npm"}); e == nil {
-			env[3] += ";" + nodeDir
-		} else if strings.Contains(command, "node ") {
-			return "", -1, e
+		if v.ProjectTool == "" || v.ProjectTool == "node" {
+			items := []string{"node.exe"}
+			if v.ProjectTool == "" {
+				items = append(items, "npm.cmd", "node_modules/npm")
+			}
+			if nodeDir, e := sdk(ctx, "node.exe", items); e == nil {
+				env[3] += ";" + nodeDir
+			} else if strings.Contains(command, "node ") {
+				return "", -1, e
+			}
 		}
 		bootstrapping = true
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/sandbox"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
@@ -135,6 +136,40 @@ func intersection(selected, found []string) []string {
 	return out
 }
 
+func defaultToolTags(tools []string) []string {
+	return intersection([]string{"node", "go", "python", "java", "cargo", "ffmpeg", "docker"}, tools)
+}
+
+// The first desktop package shipped Git and Node. Upgrade only its untouched
+// machine-generated cards and only for SDKs actually supplied by this install.
+func (r *profileReview) addBundledTools(hostname, appDir string) bool {
+	d := &r.Draft
+	if d.Version != 1 || hostname == "" || d.Name != hostname || d.Role != "" || d.Description != "" ||
+		!slices.Contains(d.Tools, "git") || !slices.Contains(d.Tools, "node") || !slices.Equal(d.Tags, defaultToolTags(d.Tools)) {
+		return false
+	}
+	updated := false
+	for _, name := range []string{"go", "python"} {
+		if slices.Contains(d.Tools, name) || !slices.Contains(r.Found, name) {
+			continue
+		}
+		path, err := sandbox.FindTool(name)
+		expected := filepath.Join(appDir, "Tools", name, name+".exe")
+		if name == "go" {
+			expected = filepath.Join(appDir, "Tools", "go", "bin", "go.exe")
+		}
+		if err == nil && strings.EqualFold(path, expected) {
+			d.Tools = append(d.Tools, name)
+			updated = true
+		}
+	}
+	if updated {
+		d.Tools = intersection(d.Tools, r.Found)
+		d.Tags = defaultToolTags(d.Tools)
+	}
+	return updated
+}
+
 func (s *station) reviewCard() profileReview {
 	r := s.localResources()
 	card := &s.card
@@ -148,12 +183,7 @@ func (s *station) reviewCard() profileReview {
 			d.Name = "我的设备"
 		}
 		d.Tools = slices.Clone(card.found)
-		d.Tags = []string{}
-		for _, tool := range []string{"node", "go", "python", "java", "cargo", "ffmpeg", "docker"} {
-			if slices.Contains(card.found, tool) {
-				d.Tags = append(d.Tags, tool)
-			}
-		}
+		d.Tags = defaultToolTags(d.Tools)
 	}
 	return profileReview{d, card.scan, card.checked, slices.Clone(card.found), r}
 }

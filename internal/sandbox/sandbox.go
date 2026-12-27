@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -16,6 +18,26 @@ import (
 // Only bootstrap failures are eligible for a mode change. Program exits,
 // malformed requests, cancellation and timeouts do not grant host execution.
 var ErrUnavailable = errors.New("沙箱启动失败")
+
+// Inventory and execution must agree. A Windows Store activation alias may
+// resolve on PATH even when the interpreter is not installed. Don't launch it.
+func FindTool(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	if err != nil || runtime.GOOS != "windows" {
+		return path, err
+	}
+	switch strings.TrimSuffix(strings.ToLower(name), ".exe") {
+	case "python", "python3", "go", "node":
+		if strings.EqualFold(filepath.Base(filepath.Dir(path)), "WindowsApps") ||
+			!strings.EqualFold(filepath.Ext(path), ".exe") {
+			return "", exec.ErrNotFound
+		}
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return "", exec.ErrNotFound
+		}
+	}
+	return path, nil
+}
 
 // AppContainerError preserves only the HRESULT from CreateAppContainerProfile.
 // The rest of a bootstrap error can include private paths or process output.
@@ -82,11 +104,13 @@ func Probe(ctx context.Context) error {
 }
 
 type View struct {
-	probe  bool
-	Start  string // validated task directory or read-only project copy
-	Root   string // private staging area, contains tasks/ and tmp/
-	Home   string // relative to tasks/
-	Review bool
+	probe       bool
+	projectGo   string
+	ProjectTool string // Validated project command. Other shells retain the full environment.
+	Start       string // validated task directory or read-only project copy
+	Root        string // private staging area, contains tasks/ and tmp/
+	Home        string // relative to tasks/
+	Review      bool
 }
 
 func (v View) cwd() string {

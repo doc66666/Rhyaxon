@@ -32,7 +32,8 @@ type deskNotice struct {
 	Source string `json:"source"`
 }
 type deskState struct {
-	PauseOwnWork bool `json:",omitempty"`
+	DeviceNames  map[string]string `json:",omitempty"` // local labels scoped to Allow's pairing epochs
+	PauseOwnWork bool              `json:",omitempty"`
 	Methods      methodState
 	Chat         map[string]string `json:",omitempty"`
 	Routes       routeState
@@ -150,6 +151,7 @@ func (s *station) grantDesk(id string, yes bool) error {
 	delete(d.retry, id)
 	err := d.update(func(st *deskState) {
 		if !yes || st.Allow[id] != epoch {
+			delete(st.DeviceNames, id)
 			delete(st.Inbox, id)
 			delete(st.Ack, id)
 			for k, p := range st.Remote {
@@ -226,7 +228,7 @@ func (s *station) deskIndex() deskIndex {
 	epochs := s.ownerEpochs()
 	var peers []localPeer
 	if len(epochs) > 0 {
-		peers = s.link.localPeers().Peers
+		peers = s.deviceNetwork().Peers
 	}
 	d := &s.desk
 	d.mu.Lock()
@@ -246,7 +248,7 @@ func (s *station) deskIndex() deskIndex {
 		if epochs[p.Node] == "" {
 			continue
 		}
-		item := deskPeer{Node: p.Node, Online: p.Online || p.Connected, Allowed: epochs[p.Node] == d.state.Allow[p.Node]}
+		item := deskPeer{Node: p.Node, Name: p.DisplayName, Online: p.Online || p.Connected, Allowed: epochs[p.Node] == d.state.Allow[p.Node]}
 		item.LabReview = item.Allowed && s.lesson.hasAccess(p.Node, epochs[p.Node])
 		item.Embedding = epochs[p.Node] == d.state.Embedding[p.Node]
 		item.Chat = epochs[p.Node] == d.state.Chat[p.Node]
@@ -257,7 +259,6 @@ func (s *station) deskIndex() deskIndex {
 		}
 		for _, grant := range p.Shares {
 			if grant.Profile != nil {
-				item.Name = grant.Profile.DisplayName
 				item.Slots = grant.Profile.Slots
 				break
 			}

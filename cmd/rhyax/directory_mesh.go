@@ -53,7 +53,6 @@ func (l *meshLink) networkChanges(ctx context.Context) <-chan struct{} {
 func (l *meshLink) localPeers() localNetwork {
 	p := l.pool
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	snap := l.Snapshot()
 	known := snap.TrustedPeers
 	current := make(map[string]mesh.TrustedPeer, len(known))
@@ -131,7 +130,11 @@ func (l *meshLink) localPeers() localNetwork {
 	add := func(id, tier string) {
 		peer := localPeer{VisiblePeer: c.VisiblePeer{Node: id, Route: "unknown"}, Subject: current[id].Subject, Tier: tier, Connected: connected[id]}
 		peer.DirectFamily, peer.PunchAttempts, peer.PunchTimeouts = wan.DirectEvidence(current[id])
-		peer.ChatEpoch = l.station.chatEpoch(id, pairingPin(current[id]))
+		epoch := pairingPin(current[id])
+		peer.ChatEpoch = l.station.chatEpoch(id, epoch)
+		if current[id].Audience == "own-device" && peer.Subject == l.station.host.Owner && validManagedNode(id, peer.Subject) {
+			peer.ownerEpoch = epoch
+		}
 		if v, ok := l.station.chat.threads.Load(peer.ChatEpoch); ok {
 			t := v.(*chatThread)
 			peer.ChatVersion = t.version[0].Load()
@@ -179,6 +182,15 @@ func (l *meshLink) localPeers() localNetwork {
 			add(id, "cooldown")
 		}
 	}
+	p.mu.Unlock()
+	l.view.mu.Lock()
+	for i := range net.Peers {
+		peer := &net.Peers[i]
+		if n, ok := l.view.names[peer.Node]; ok && peer.ownerEpoch != "" && n.epoch == peer.ownerEpoch {
+			peer.DisplayName = n.name
+		}
+	}
+	l.view.mu.Unlock()
 	return net
 }
 

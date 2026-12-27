@@ -2,7 +2,7 @@ import { ask } from "./confirm"
 import { extension, openExtension, type ExtensionKey } from "./extensions"
 import type { State } from "./app"
 import { icon } from "./art"
-import { call, chooseLeader, esc, peerState, probeName, probeStatus, refreshStation, showStation, stationView, type Profile, type Share } from "./station"
+import { call, chooseLeader, deviceLabel, esc, peerState, probeName, probeStatus, refreshStation, showStation, stationView, type Profile, type Share } from "./station"
 import { avatar, button as btn, bytes, when } from "./ui"
 
 const pages = {
@@ -283,7 +283,7 @@ export class Centers {
       const p=peers.find(item=>item.node===id)
       const access=own.find(item=>item.node===id)
       const profile=here ? d.resources : incoming.find(o=>o.peer===id && o.share.profile)?.share.profile
-      const name=profile?.displayName || access?.name || (here ? "本机" : "设备 "+id.slice(-6))
+      const name=deviceLabel(id)
       const external=p?.subject && p.subject!==d.resources.subject && !access
       const status=here ? "本机" : p ? peerState(p) : access?.online ? "在线" : "未确认在线"
       return {name,id,here,profile,access,status:external?"跨子网 · "+status:status,online:here||!!(p?.connected||p?.online||access?.online)}
@@ -327,7 +327,7 @@ export class Centers {
       (desk && leader!==id && (here||access?.allowed && current.online) ? action("hubLeader",id,"设为司南","target"):"")
     return `<div class="hubSplit"><div class="hubList">${title("设备 · "+all.length,action("pair","","配对","plus"))}${list}</div>
     <article class="hubFocus"><div class="hubDevice">${avatar(id,current.online,true)}<div><h3>${esc(current.name)}</h3>
-      <small>${esc([current.status,id===leader?"默认司南":"",p?.role].filter(Boolean).join("　·　"))}</small></div></div>
+      <small>${esc([current.status,current.name.endsWith(id.slice(-6))?"":id.slice(-6),id===leader?"默认司南":"",p?.role].filter(Boolean).join("　·　"))}</small></div></div>
       ${p?this.profile(p):note("尚未收到这台设备的有效资源档案。")}
       <div class="hubButtons">${buttons}${here?phone:""}</div>
       ${desk?note("更换司南只影响新任务。进行中的任务继续由原司南负责。"):""}</article></div>`

@@ -245,7 +245,11 @@ async function run(width, height, fallback = false) {
     const loc = (s) => page.locator(s)
     const click = (s) => loc(s).click()
     const openTab = async (id) => {
-      if (width > 650) return click('#dockTabs [data-value="' + id + '"]')
+      if (width > 650) {
+        if (id === "memory") return click('#centerNav [data-value="memory"]')
+        if (id === "chat") return click('#dock [data-ui="collapse"]')
+        return click('#dockTabs [data-value="' + id + '"]')
+      }
       if (id === "results" || id === "memory") {
         await click('#handNav [data-value="more"]')
         return click('.handMenu [data-value="' + id + '"]')
@@ -253,8 +257,14 @@ async function run(width, height, fallback = false) {
       await click('#handNav [data-value="' + id + '"]')
     }
     const text = (s, value) => loc(s).filter({ hasText: value }).last().waitFor()
-    const send = async (q) => {
+    const send = async (q, strict = false) => {
       await loc("#input").fill(q)
+      if (strict) {
+        await click("#workMode")
+        await click("#strictWork")
+        await page.keyboard.press("Escape")
+        checks("strict mode preserves draft", await loc("#strictWork").isChecked() && await loc("#input").inputValue() === q)
+      }
       await click("#send")
       await page.waitForFunction(() => document.querySelector("#input").value === "")
     }
@@ -265,6 +275,18 @@ async function run(width, height, fallback = false) {
     await shot("home")
     checks("empty dock leaves room for the conversation", await loc("#dockBody").isHidden())
     if (width === 1366) {
+      checks("four distinct workspace tabs", await loc("#dockTabs [data-value]").evaluateAll(
+        buttons => buttons.map(b=>b.dataset.value).join(",") === "tasks,network,results,transfers"))
+      checks("no duplicate result or transfer links", !await loc("#quickLinks :is([data-ui=results],[data-ui=transfers])").count())
+      await openTab("transfers")
+      checks("transfers use full workspace", await loc("#center").isHidden() &&
+        await loc("#dockBody").evaluate(el => el.clientHeight > innerHeight * 0.7))
+      await openTab("transfers")
+      checks("repeat click restores chat", await loc("#dockBody").isHidden() && await loc("#input").isVisible())
+      await click("#alerts")
+      await loc("#dockBody .noticeFilters").waitFor()
+      await openTab("chat")
+      checks("notifications return to chat", await loc("#dockBody").isHidden() && await loc("#input").isVisible())
       const original = page.viewportSize()
       for (const w of [320, 768, 820, 1024, 1440, 2560]) {
         await page.setViewportSize({ width: w, height: 820 })
@@ -282,20 +304,24 @@ async function run(width, height, fallback = false) {
       await loc("#motion").waitFor({ state: "visible" })
     }
     checks("simple by default", (await loc("#workMode").innerText()) === "简约")
+    const modeDraft = "保留原来的任务内容"
+    await loc("#input").fill(modeDraft)
     await click("#workMode")
-    checks("usage warning", (await loc("#workWarning").innerText()).includes("缓存命中率"))
+    checks("usage warning and reset", /用量可能增加.*恢复简约/.test(await loc("#workWarning").innerText()))
     checks("task options fit", await loc("#workOptions").evaluate((el) => {
       const r = el.getBoundingClientRect()
       return r.x >= 0 && r.right <= innerWidth && r.top >= 0 && el.scrollWidth <= el.clientWidth + 1
     }))
     const noInternals = async () => !/\b(?:Axons?|Manager)\b/i.test(await loc("body").innerText())
-    checks("options use task language", await noInternals() && (await loc("#workOptions").innerText()).includes("减少并行处理"))
+    checks("options use task language", await noInternals() && /强约束[\s\S]*允许并行处理/.test(await loc("#workOptions").innerText()))
     await shot("options")
     await click("#parallelWork")
-    checks("parallel separate from strict", !(await loc("#strictWork").isChecked()))
+    checks("parallel separate from strict", await loc("#parallelWork").isChecked() && !(await loc("#strictWork").isChecked()))
+    checks("parallel mode preserves draft", await loc("#input").inputValue() === modeDraft)
     await click("#strictWork")
     checks("both options selected", await loc("#parallelWork").isChecked() && await loc("#strictWork").isChecked())
     await page.keyboard.press("Escape")
+    checks("combined options preserve draft", await loc("#input").inputValue() === modeDraft)
     if (fallback) {
       await send("每隔1分钟持续推进紧急拆分，整理报表，最多2轮")
       const form = loc("[data-kind=timer] form").last()
@@ -353,18 +379,12 @@ async function run(width, height, fallback = false) {
     await loc("#panel").waitFor({ state: "hidden" })
     await click("header [data-act=settings]")
     checks("restore automatic context window", (await loc("#contextTokens").inputValue()) === "")
-    await click("#panel .workRecipes summary")
-    await click("#panel [data-id=team]")
-    checks("collaboration starter", await loc("#parallelWork").isChecked() && !(await loc("#strictWork").isChecked()))
-    await loc("#input").fill("")
-    await click("header [data-act=settings]")
+    checks("work modes only in composer",
+      !await loc("#panel :is(.workRecipes,[data-id=team],[data-id=design],[data-id=verify])").count())
     await click("#panel [data-act=settingTab][data-id=timers]")
     await click("#panel [data-id=relay]")
     checks("settings template", (await loc("#input").inputValue()).includes("持续推进"))
-    await click("#workMode")
-    await click("#strictWork")
-    await page.keyboard.press("Escape")
-    await send("每隔10分钟持续推进接口测试，最多3轮")
+    await send("每隔10分钟持续推进接口测试，最多3轮", true)
     const form = loc("[data-kind=timer] form").last()
     await form.waitFor()
     checks("no model call until confirmed", reviews === 0)
@@ -383,12 +403,11 @@ async function run(width, height, fallback = false) {
     await text("#work", "下轮")
     checks("steering interrupted held worker", firstWorker && reviews === 2)
     await loc("#notice").waitFor({ state: "hidden" })
-    if (width <= 650) await openTab("tasks")
+    checks("active tasks do not cover chat", await loc("#input").isVisible())
+    await openTab("tasks")
     await loc("#miniGraph .phase").first().waitFor()
-    if (width <= 650) {
-      await shot("tasks")
-      await openTab("chat")
-    }
+    await shot("tasks")
+    await openTab("chat")
     checks("chat radius", await loc(".mine .bubble").last().evaluate(el =>
       getComputedStyle(el).borderRadius === "17px"))
     await shot("waiting")
@@ -450,10 +469,8 @@ async function run(width, height, fallback = false) {
     checks("verified workspace output", await loc("#studio textarea").inputValue()==="使用中文")
     await click("[data-preview=close]")
     await openTab("tasks")
-    if (width <= 650) {
-      checks("full-height task view", await loc("#center").isHidden() && await loc("#dockBody").isVisible())
-      await openTab("chat")
-    }
+    checks("full-height task view", await loc("#center").isHidden() && await loc("#dockBody").isVisible())
+    await openTab("chat")
     await loc("#documents").setInputFiles({
       name: "draft.html",
       mimeType: "text/html",
@@ -491,10 +508,8 @@ async function run(width, height, fallback = false) {
     await openTab("network")
     await page.locator(".netMap").waitFor()
     await openTab("tasks")
-    if (width <= 650) {
-      checks("full-height task view", await loc("#center").isHidden() && await loc("#dockBody").isVisible())
-      await openTab("chat")
-    }
+    checks("full-height tasks after switching tabs", await loc("#center").isHidden() && await loc("#dockBody").isVisible())
+    await openTab("chat")
     await page.evaluate(() => {
       const canvas = document.createElement("canvas")
       canvas.width = 120
@@ -534,12 +549,7 @@ async function run(width, height, fallback = false) {
       "decline creates no schedule",
       !(await (await fetch(url + "/api/state")).json()).timers?.length,
     )
-    await click("header [data-act=settings]")
-    await click("#panel .workRecipes summary")
-    await click("#panel [data-id=design]")
-    const starter = await loc("#input").inputValue()
-    checks("natural language project starter", starter.includes("多模块 Go 项目"))
-    await send(starter + "实现本地数据处理库。")
+    await send("请从零自主开发一个多模块 Go 项目，实现本地数据处理库。", true)
     checks("strict selection is one-shot", (await loc("#workMode").innerText()) === "简约")
     await text("#messages .md", "先确定接口和测试用例")
     await loc("[data-kind=timer] form").last().waitFor()
@@ -549,11 +559,7 @@ async function run(width, height, fallback = false) {
     )
     await loc("[data-kind=timer] [data-act=no]").last().click()
     await loc("[data-kind=timer]").waitFor({ state: "hidden" })
-    await click("header [data-act=settings]")
-    await click("#panel .workRecipes summary")
-    await click("#panel [data-id=verify]")
-    checks("verification starter", (await loc("#input").inputValue()).includes("Go 自动验收"))
-    await send("每隔1分钟持续推进 Go 自动验收[price]，实现价格翻倍，最多2轮")
+    await send("每隔1分钟持续推进 Go 自动验收[price]，实现价格翻倍，最多2轮", true)
     const verifyCard = loc("[data-kind=timer] form").last()
     await verifyCard.locator("input").fill("可以")
     await verifyCard.locator("button.primary").click()

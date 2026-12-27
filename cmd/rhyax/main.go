@@ -59,7 +59,7 @@ func run(args []string) error {
 	node := flag.String("node", defaultNode, "auto for subnet setup, or an existing alias such as lab/pc")
 	guides := flag.String("guides", "", "optional local guide manifest (JSON, owner read only)")
 	extensions := flag.String("extensions", "", "trusted Skill, MCP server and hardware probe manifest (may start approved programs)")
-	listen := flag.String("mesh-listen", "127.0.0.1:0", "paired mesh TCP endpoint (loopback by default)")
+	listen := flag.String("mesh-listen", "127.0.0.1:0", "paired mesh TCP endpoint (loopback by default, lan selects a private IPv4 interface)")
 	udp := flag.String("mesh-udp", "", "optional UDP4 bind address for QUIC, e.g. 0.0.0.0:0")
 	publicUDP := flag.String("mesh-udp-advertise", "", "reachable UDP IPv4:port (binds the same UDP port unless -mesh-udp is set)")
 	var lighthouseFiles []string
@@ -271,8 +271,12 @@ func run(args []string) error {
 				reply = acc
 				if back, ok := station.link.(interface {
 					returnEnrollment(context.Context, json.RawMessage, any) bool
-				}); ok && back.returnEnrollment(ctx, invitation, acc) {
-					reply = nil
+				}); ok {
+					if back.returnEnrollment(ctx, invitation, acc) {
+						reply = nil
+					} else {
+						station.keepReceipt(invitation, acc, back.returnEnrollment)
+					}
 				}
 			}
 		}

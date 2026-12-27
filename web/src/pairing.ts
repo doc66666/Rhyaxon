@@ -2,7 +2,12 @@ import qrcode from "qrcode-generator"
 import jsQR from "jsqr"
 
 // Receipts stay local. QR input is never submitted automatically.
-export function pairing(id:string, readonly=false) {
+type PairOptions = {
+  inputOnly?: boolean
+  dropZone?: HTMLElement
+  change?: (data:unknown, reading:boolean) => void
+}
+export function pairing(id:string, readonly=false, options:PairOptions={}) {
   const field=document.getElementById(id) as HTMLInputElement
   const root=document.createElement("div")
   root.className="pairTools"
@@ -39,22 +44,31 @@ export function pairing(id:string, readonly=false) {
     status.textContent=""
     clearTimeout(timer)
   }
-  function ready(){
+  // Only the most recent paste, drop, or selection may populate the form.
+  let revision=0
+  function ready(reading=false, generated=true){
+    revision++
     hide()
-    save.hidden=show.hidden=copy.hidden=!field.value
-    save.disabled=show.disabled=copy.disabled=!field.value
-    save.textContent=field.value.includes('"accepter"')?"保存回执":"保存邀请"
-    if(field.value)status.textContent="配对码已就绪，请核对设备后继续"
+    let data
+    try { data=JSON.parse(field.value) } catch {}
+    const output=generated && !options.inputOnly && !!(data?.inviter || data?.accepter)
+    save.hidden=show.hidden=copy.hidden=!output
+    save.disabled=show.disabled=copy.disabled=!output
+    save.textContent=data?.accepter?"保存回执":"保存邀请"
+    if(reading)status.textContent="正在识别…"
+    else if(output)status.textContent="请将配对信息私发给对方"
+    options.change?.(generated?undefined:data??null,reading)
   }
-  field.oninput=ready
-  field.addEventListener("paste",e=>{
-    const s=e.clipboardData?.getData("text")
-    if(s){e.preventDefault();field.value=s.trim();ready()}
-  })
+  field.oninput=()=>ready(false,false)
   copy.onclick=async()=>{
-    field.select()
-    try{await navigator.clipboard.writeText(field.value);status.textContent="配对码已复制"}
-    catch{status.textContent="请手动复制选中的配对码"}
+    const value=field.value
+    try{await navigator.clipboard.writeText(value);status.textContent="配对码已复制"}
+    catch{
+      if (field.value!==value) return
+      field.hidden=false
+      field.select()
+      status.textContent="请手动复制选中的配对码"
+    }
   }
   show.onclick=()=>{
     if(!canvas.hidden)return hide()
@@ -79,18 +93,19 @@ export function pairing(id:string, readonly=false) {
   const file=root.querySelector("input")
   if(file){
     root.querySelector<HTMLButtonElement>("[data-scan]")!.onclick=()=>file.click()
-    file.onchange=async()=>{
-      const image=file.files?.[0]
-      file.value=""
-      if(!image)return
+    async function read(image:File){
+      field.value=""
+      ready(true,false)
+      const seq=revision
       try{
         if(image.size>16*1024*1024)throw Error()
         if(!image.type.startsWith("image/")){
           if(image.size>64*1024)throw Error()
           const data=JSON.parse(await image.text())
           if(!data?.inviter&&!data?.accepter)throw Error()
+          if(seq!==revision)return
           field.value=JSON.stringify(data)
-          ready()
+          ready(false,false)
           return
         }
         const bmp=await createImageBitmap(image)
@@ -103,13 +118,52 @@ export function pairing(id:string, readonly=false) {
         const result=jsQR(ctx.getImageData(0,0,c.width,c.height).data,c.width,c.height)
         const data=JSON.parse(result?.data??"")
         if(!data?.inviter&&!data?.accepter)throw Error()
+        if(seq!==revision)return
         field.value=JSON.stringify(data)
-        ready()
-      }catch{status.textContent="未识别到配对信息，请选择邀请文件、回执或清晰的二维码图片"}
+        ready(false,false)
+      }catch{
+        if(seq!==revision)return
+        ready(false,false)
+        status.textContent="无法识别，请选择潮生配对文件或清晰的二维码图片"
+      }
     }
+    file.onchange=()=>{
+      const image=file.files?.[0]
+      file.value=""
+      if(image)void read(image)
+    }
+    const zone=options.dropZone ?? field
+    function receive(e:Event, transfer:DataTransfer|null){
+      e.preventDefault()
+      e.stopPropagation()
+      if(field.disabled || field.matches(":disabled"))return
+      const image=transfer?.files[0]
+      if(image){void read(image);return}
+      const s=transfer?.getData("text").trim() ?? ""
+      field.value=s.length<=65536?s:""
+      ready(false,false)
+      if(!field.value)status.textContent="请使用完整的邀请或回执"
+    }
+    zone.addEventListener("paste",e=>receive(e,e.clipboardData))
+    // Ctrl+V also works before the user focuses a field. Never capture a
+    // paste into a chat, another form, or a hidden dialog.
+    document.addEventListener("paste",e=>{
+      if (!e.defaultPrevented && e.target===document.body && zone.getClientRects().length)
+        receive(e,e.clipboardData)
+    })
+    zone.addEventListener("dragover",e=>{
+      e.preventDefault()
+      e.stopPropagation()
+      zone.classList.add("dragging")
+    })
+    zone.addEventListener("dragleave",()=>zone.classList.remove("dragging"))
+    zone.addEventListener("drop",e=>{
+      zone.classList.remove("dragging")
+      receive(e,e.dataTransfer)
+    })
   }
   field.closest("details")?.addEventListener("toggle",()=>{if(!field.closest("details")?.open)hide()})
   document.addEventListener("visibilitychange",()=>{if(document.hidden)hide()})
   ready()
-  return ready
+  return ()=>ready()
 }

@@ -1,9 +1,10 @@
 package workspace
 
 import (
-	"os/exec"
 	"runtime"
 	"testing"
+
+	"github.com/doc66666/Rhyaxon/internal/sandbox"
 )
 
 func TestNativeProjectTools(t *testing.T) {
@@ -16,7 +17,7 @@ func TestNativeProjectTools(t *testing.T) {
 			if runtime.GOOS != "windows" && exe == "python" {
 				exe = "python3"
 			}
-			if _, err := exec.LookPath(exe); err != nil {
+			if _, err := sandbox.FindTool(exe); err != nil {
 				t.Skip(err)
 			}
 			cmd := ProjectTest(tool)

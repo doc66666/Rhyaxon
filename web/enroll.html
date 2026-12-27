@@ -14,7 +14,7 @@
     <div class="enrollIntro">
       <header>rhyaxon · 潮生</header>
       <h1>连接我的设备</h1>
-      <p>每台设备都有独立身份。加入子网后，你可以查看检测到的资源，说明这台设备擅长的工作。</p>
+      <p>潮生会自动识别这台设备的资源。先打开工作台，模型和分工可以稍后设置。</p>
       <svg class="tidalMesh" viewBox="0 0 444 214" aria-hidden="true" fill="none" stroke="currentColor" stroke-width=".85">
         <defs>
           <path id="meshLine" d="M0 91C86 91 100 26 166 66S246 185 312 123S393 52 444 52"/>
@@ -31,18 +31,30 @@
       </svg>
     </div>
     <section id="choices">
-      <button id="create" type="button">首台设备 · 创建我的子网</button>
-      <h2>已有其他设备</h2>
-      <label for="invitation">在原设备打开「配对设备」并点「添加我的设备」。在这里导入邀请文件或二维码图片，核对后加入，回执会自动送回。</label>
-      <input type="password" autocomplete="off" id="invitation" spellcheck="false" placeholder="也可粘贴原设备的邀请">
-      <button id="join" type="button">加入已有子网</button>
+      <fieldset id="enrollActions">
+        <h2>这是我的第一台设备</h2>
+        <button id="create" type="button">创建我的子网</button>
+        <h2>加入已有子网</h2>
+        <p>在原设备点「连接设备」→「添加我的设备」，将邀请发到这里。</p>
+        <div id="importArea">
+          <input type="password" autocomplete="off" id="invitation" spellcheck="false" maxlength="65536" aria-label="粘贴邀请" placeholder="粘贴邀请，或将文件拖到这里">
+          <div id="preview" hidden>
+            <strong id="sender"></strong>
+            <small id="expiry"></small>
+            <p>请核对原设备短码。加入后，这些设备可互相查看消息、分派任务和传输文件。</p>
+          </div>
+          <button id="resetInvite" type="button" hidden>清除</button>
+        </div>
+        <button id="join" type="button" hidden>确认是我的设备并加入</button>
+      </fieldset>
     </section>
     <section id="reply" hidden>
       <h2>还差一步</h2>
-      <p>暂时无法自动送回。请保存回执，在原设备「配对设备」里导入，点「完成配对」。</p>
-      <input type="password" readonly autocomplete="off" aria-label="配对回执" id="receipt">
+      <p>本机已就绪。请保持原设备在线，潮生会重试。也可以把回执发到原设备，在「连接设备」导入后点「完成配对」。</p>
+      <button id="retryReceipt" type="button">重新连接原设备</button>
+      <input type="password" hidden readonly autocomplete="off" aria-label="配对回执" id="receipt">
 
-      <button id="enter">查看本机档案</button>
+      <button id="enter">先进入工作台</button>
     </section>
     <p id="status" role="status"></p>
   </main>

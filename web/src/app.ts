@@ -3,7 +3,7 @@ import { providerSection, mountProvider } from "./provider"
 import { ask } from "./confirm"
 import { createShell, studio } from "./shell"
 import { setupCoop } from "./coop"
-import { setupStation, refreshStation } from "./station"
+import { setupStation, refreshStation, showStation } from "./station"
 import { beacons, icon } from "./art"
 import { mountBrand } from "./brand"
 import { threads } from "./threads"
@@ -237,6 +237,11 @@ let preview = { text: "", id: "", session: "" }
 function draft() {
   return composing
 }
+const execScope = $("execScope") as HTMLSelectElement
+execScope.onchange = () => {
+  showWorkOptions(false)
+  controls()
+}
 const workMode = $("workMode"),
   workOptions = $("workOptions"),
   strictWork = $("strictWork") as HTMLInputElement,
@@ -321,7 +326,8 @@ documents.onchange = () => {
 }
 
 function controls() {
-  workMode.hidden = !!target
+  workMode.hidden = !!target || execScope.value !== "device"
+  execScope.disabled = busy || !!target || !$("localQuote").hidden
   strictWork.disabled = parallelWork.disabled = busy
   if (target || busy) showWorkOptions(false)
   send.disabled =
@@ -332,6 +338,9 @@ function controls() {
     (!!target && !currentTask()) ||
     (!input.value.trim() && !draft().images.length && !pendingFiles.length)
   if (!state) return
+  const noModel=state.model?.includes("本机无模型") ?? false
+  $("modelHint").hidden=$("firstModel").hidden=!noModel
+  $("startActions").hidden=!(noModel || !timeline.size)
   const x = state,
     n = workItems().length
   const waiting = x.messages?.filter((m) => m.pending).length ?? 0
@@ -513,7 +522,7 @@ function tasks() {
   if (target)
     box.innerHTML = `${icon("steer")}<span>${a ? (a.status === "paused" ? "补充给已暂停的任务 · " : "补充给 · ") + esc(taskTitle(a.goal)) : "任务已结束，草稿已保留。关闭标签后可独立发送。"}</span>${iconButton("untarget", "close", "取消定向补充", "")}`
   placeholder()
-  $("modelName").textContent = state.model.replace(
+  $("modelName").textContent = state.model.includes("本机无模型") ? "仅联网" : state.model.replace(
     /^deepseek-(.+)$/i,
     (_, name: string) => "DeepSeek " + name.replace(/^[a-z]/, (ch) => ch.toUpperCase()),
   )
@@ -523,7 +532,7 @@ function tasks() {
 }
 function choose(id: string) {
   panel.close()
-  if (id) setWorkMode()
+  if (id) { setWorkMode(); execScope.value = "device" }
   target = id
   tasks()
   controls()
@@ -769,11 +778,6 @@ function settings(page = "general") {
  <b>${icon("folder")}工作目录</b><form id="workform"><input aria-label="工作目录" name="path" required value="${esc(state.workspace)}"><button class="primary">应用</button></form>
  <small>新文件默认存入工作目录下的任务文件夹。切换目录会保留历史并暂停原目录的持续任务。</small>
  ${contextWindowForm()}
- <details class="workRecipes"><summary>其他工作方式</summary>
- ${button("example", "允许并行处理", "team", "row")}<small>适合耗时且彼此独立的工作。</small>
- ${button("example", "强约束 · 多模块 Go 项目", "design", "row")}<small>先设计和复核用例，再实现和编译。</small>
- ${button("example", "强约束 · Go 自动验收", "verify", "row")}<small>自动编译、测试和返工，支持使用标准库的单包项目。</small>
- <small>开启强约束或并行可能显著增加 Token 消耗并降低缓存命中率。</small></details>
  </section>
  <section data-section="history" hidden>
  <b>${icon("pool")}历史记录</b><small>已用 ${mb(state.used)} · 含工作版本、对话与暂存</small><progress max="${state.limit}" value="${state.used}"></progress>
@@ -1061,19 +1065,10 @@ async function action(act: string, id: string) {
       return
     }
     if (target) choose("")
-    setWorkMode(id === "design" || id === "verify", id === "team")
-    input.value =
-      id === "design"
-        ? "请从零自主开发一个多模块 Go 项目，"
-        : id === "team"
-          ? "请处理以下工作，"
-          : id === "verify"
-            ? "每隔 5 分钟持续推进 Go 自动验收[项目目录]，最多 6 轮。目标是"
-            : id === "relay"
-              ? "每隔 10 分钟持续推进，最多 8 轮。目标是"
-              : id === "timer"
-                ? "每天早上九点提醒我"
-                : "查看当前工作目录"
+    if (!["relay", "timer", "workspace"].includes(id)) return
+    input.value = id === "relay"
+      ? "每隔 10 分钟持续推进，最多 8 轮。目标是"
+      : id === "timer" ? "每天早上九点提醒我" : "查看当前工作目录"
     draft().text = input.value
     controls()
     input.focus()
@@ -1278,7 +1273,7 @@ async function attach(files: File[]) {
   }
 }
 document.addEventListener("paste", (ev) => {
-  if (!shell.local()) return
+  if (!shell.local() || document.querySelector("dialog[open]")) return
   const files = Array.from(ev.clipboardData?.files ?? [])
   if (files.length) {
     ev.preventDefault()
@@ -1287,17 +1282,22 @@ document.addEventListener("paste", (ev) => {
 })
 document.addEventListener("dragover", (ev) => {
   ev.preventDefault()
-  if (shell.local()) $("compose").classList.add("drag")
+  if (shell.local() && !document.querySelector("dialog[open]")) $("compose").classList.add("drag")
 })
 document.addEventListener("dragleave", () => $("compose").classList.remove("drag"))
 document.addEventListener("drop", (ev) => {
   ev.preventDefault()
   $("compose").classList.remove("drag")
-  if (shell.local()) attachAll(Array.from(ev.dataTransfer?.files ?? []))
+  if (shell.local() && !document.querySelector("dialog[open]")) attachAll(Array.from(ev.dataTransfer?.files ?? []))
 })
 picker.onchange = () => {
   void attach(Array.from(picker.files ?? []))
   picker.value = ""
+}
+$("firstPair").onclick=()=>showStation("pair")
+$("firstCard").onclick=()=>{
+  showStation("devices")
+  ;($("myCard") as HTMLDetailsElement).open=true
 }
 setupStation(() => state?.model?.includes("本机无模型") ?? false, () => settings("provider"))
 setupCoop(studio)
@@ -1351,9 +1351,15 @@ $("compose").onsubmit = async (ev) => {
   try {
     const request = target
     const root = state.workspace
-    if(await shell.special(text,!request&&!pendingFiles.length&&!d.images.length&&!strictWork.checked&&!parallelWork.checked)){
+    if(await shell.special(text,!request&&!pendingFiles.length&&!d.images.length)){
       if(input.value===text){d.text="";input.value=""}
+      setWorkMode()
       await refresh()
+      return
+    }
+    if(!request && state.model?.includes("本机无模型")){
+      settings("provider")
+      notify("消息和附件已保留，设置模型后可继续发送。")
       return
     }
     const paths = await uploadDocuments(root)

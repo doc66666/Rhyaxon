@@ -279,7 +279,9 @@ func (l *meshLink) mapRows(net *localNetwork, epochs map[string]string, except s
 				continue
 			}
 			if n, ok := l.view.names[p.Node]; ok && n.epoch == epochs[p.Node] {
-				p.DisplayName = n.name
+				if n.name != "" {
+					p.DisplayName = n.name
+				}
 				if !present[p.MapID] && !p.Online && len(rows) < rosterLimit && n.name != "" {
 					rows = append(rows, mapRow{ID: p.MapID, Name: n.name, Hops: 1})
 				}
@@ -367,6 +369,7 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 	l.station.card.mu.RUnlock()
 	projection := l.localPeers()
 	peers := projection.Peers
+	l.station.deviceNames(peers)
 
 	chat := l.station.chatSummary("")
 	if vs := l.station.vectors; vs != nil {

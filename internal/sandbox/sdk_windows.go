@@ -12,21 +12,62 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 )
 
 var pythonDLL = regexp.MustCompile(`^(python3[0-9]*t?|vcruntime140(_1)?)\.dll$`)
+var pythonArchive = regexp.MustCompile(`^python3[0-9]+t?\.zip$`)
+
+// The Windows embeddable distribution puts compiled standard modules next
+// to python.exe. An arbitrary .pyd, .dll or ._pth can belong to the host app.
+var pythonEmbeddedModules = []string{
+	"pyexpat.pyd", "select.pyd", "unicodedata.pyd", "winsound.pyd",
+	"_asyncio.pyd", "_bz2.pyd", "_ctypes.pyd", "_decimal.pyd", "_elementtree.pyd",
+	"_hashlib.pyd", "_lzma.pyd", "_multiprocessing.pyd", "_overlapped.pyd",
+	"_queue.pyd", "_socket.pyd", "_sqlite3.pyd", "_ssl.pyd", "_uuid.pyd",
+	"_wmi.pyd", "_zoneinfo.pyd", "libcrypto-3.dll", "libssl-3.dll", "libffi-8.dll", "sqlite3.dll",
+}
 
 // Only SDK distribution files are copied. Giving an AppContainer access to
 // PATH or granting permissions on a user's tool installation would expose
 // unrelated executables, user configuration and adjacent workspaces.
-var cacheMu sync.Mutex
+// Preparing a cold Go SDK can take longer than a complete Node/Python task.
+var cacheLocks = map[string]chan struct{}{"python.exe": make(chan struct{}, 1), "go.exe": make(chan struct{}, 1), "node.exe": make(chan struct{}, 1)}
+
+func goSDK(ctx context.Context) (string, error) {
+	return sdk(ctx, "go.exe", []string{"bin/go.exe", "bin/gofmt.exe", "src", "lib", "pkg/tool", "pkg/include", "go.env", "VERSION", "LICENSE"})
+}
+
+// Separate the one-time SDK preparation from the per-command execution limit.
+func (v *View) PrepareProjectGo(ctx context.Context) error {
+	var err error
+	v.projectGo, err = goSDK(ctx)
+	return err
+}
+
+func bundledGo(src string) string {
+	app, err := os.Executable()
+	if err != nil || !strings.EqualFold(filepath.Clean(src), filepath.Join(filepath.Dir(app), "Tools", "go")) {
+		return ""
+	}
+	bin := filepath.Join(src, "bin", "rhyaxon-go.exe")
+	if st, err := os.Lstat(bin); err == nil && st.Mode().IsRegular() && st.Size() > 0 {
+		return bin
+	}
+	return ""
+}
 
 func sdk(ctx context.Context, exe string, items []string) (string, error) {
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
-	bin, err := exec.LookPath(exe)
+	lock := cacheLocks[exe]
+	select {
+	case lock <- struct{}{}:
+		defer func() { <-lock }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	bin, err := FindTool(exe)
 	if err != nil {
 		return "", err
 	}
@@ -35,10 +76,12 @@ func sdk(ctx context.Context, exe string, items []string) (string, error) {
 		return "", err
 	}
 	src := filepath.Dir(bin)
+	var archive string
 	if exe == "python.exe" {
 		// Resolve launchers (including uv) outside the task in an isolated
 		// interpreter, without loading site packages or any task code.
-		cmd := exec.CommandContext(ctx, bin, "-I", "-S", "-c", "import sys;print(sys.base_prefix)")
+		cmd := exec.CommandContext(ctx, bin, "-I", "-S", "-X", "utf8", "-c", "import sys;print(sys.base_prefix)")
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		cmd.Env = []string{"SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "PATH=" + os.Getenv("PATH"), "USERPROFILE=" + os.Getenv("USERPROFILE"), "LOCALAPPDATA=" + os.Getenv("LOCALAPPDATA")}
 		b, err := cmd.Output()
 		if err != nil {
@@ -57,10 +100,25 @@ func sdk(ctx context.Context, exe string, items []string) (string, error) {
 			if pythonDLL.MatchString(entry.Name()) {
 				items = append(items, entry.Name())
 			}
+			if pythonArchive.MatchString(entry.Name()) && entry.Type().IsRegular() {
+				base := strings.TrimSuffix(entry.Name(), ".zip")
+				if st, e := os.Lstat(filepath.Join(src, base+".dll")); e == nil && st.Mode().IsRegular() {
+					archive = entry.Name()
+				}
+			}
+		}
+		if archive != "" {
+			items = append(items, archive)
+			items = append(items, pythonEmbeddedModules...)
 		}
 	}
+	var prepared string
 	if exe == "go.exe" {
 		src = filepath.Dir(src)
+		prepared = bundledGo(src)
+		if prepared != "" {
+			bin = prepared
+		}
 	}
 	st, err := os.Stat(bin)
 	if err != nil {
@@ -118,6 +176,11 @@ func sdk(ctx context.Context, exe string, items []string) (string, error) {
 			if !d.Type().IsRegular() || strings.HasSuffix(d.Name(), "_test.go") {
 				return nil
 			}
+			if p == path {
+				if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+					return err
+				}
+			}
 			files = append(files, rel)
 			return ctx.Err()
 		})
@@ -139,7 +202,11 @@ func sdk(ctx context.Context, exe string, items []string) (string, error) {
 				if workers.Err() != nil {
 					return
 				}
-				data, e := os.ReadFile(filepath.Join(src, rel))
+				source := filepath.Join(src, rel)
+				if prepared != "" && rel == filepath.Join("bin", "go.exe") {
+					source = prepared
+				}
+				data, e := os.ReadFile(source)
 				if e == nil {
 					e = os.WriteFile(filepath.Join(tmp, rel), data, 0600)
 				}
@@ -154,7 +221,14 @@ func sdk(ctx context.Context, exe string, items []string) (string, error) {
 	if err := context.Cause(workers); err != nil {
 		return "", err
 	}
-	if exe == "go.exe" {
+	if archive != "" {
+		// Preserve isolated import semantics, without host paths or site hooks.
+		filename := strings.TrimSuffix(archive, ".zip") + "._pth"
+		if err = os.WriteFile(filepath.Join(tmp, filename), []byte(archive+"\n.\n"), 0600); err != nil {
+			return "", err
+		}
+	}
+	if exe == "go.exe" && prepared == "" {
 		if err = buildSandboxGo(ctx, src, tmp); err != nil {
 			return "", err
 		}
@@ -195,6 +269,7 @@ func buildSandboxGo(ctx context.Context, src, dst string) error {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, filepath.Join(src, "bin", "go.exe"), "build", "-overlay", config, "-o", filepath.Join(dst, "bin", "go.exe"), "cmd/go")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.Dir = dir
 	cmd.Env = []string{"GOROOT=" + src, "GOENV=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off", "CGO_ENABLED=0", "GOMAXPROCS=4"}
 	for _, key := range []string{"SystemRoot", "WINDIR", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP"} {

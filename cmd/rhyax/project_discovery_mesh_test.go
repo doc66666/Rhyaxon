@@ -25,6 +25,36 @@ type projectDirectoryFixture struct {
 
 func (d projectDirectoryFixture) localPeers() localNetwork { return localNetwork{Peers: d.peers} }
 
+func TestProjectScopeMatchesLanguageBeforeLimit(t *testing.T) {
+	d := projectDirectoryFixture{}
+	for i := 0; i < 20; i++ {
+		id := fmt.Sprintf("lab/node%02d", i)
+		r := &c.Resources{Slots: 1, Tools: []string{"node"}}
+		if i == 19 {
+			r.Slots = 3
+			r.Tools = append(r.Tools, "python")
+		}
+		d.peers = append(d.peers, localPeer{Subject: "lab", VisiblePeer: c.VisiblePeer{Node: id}, Shares: []bridge.Share{
+			{ID: id, Kind: "plan", Peer: "lab/boss", Project: true, Profile: r, Expires: time.Now().Add(time.Minute)},
+		}})
+	}
+	s := station{link: d, host: &bridge.Host{Owner: "lab", Node: "lab/boss"}}
+	ids, grants, err := s.projectScope(nil, "python")
+	if err != nil || len(ids) != 1 || ids[0] != "lab/node19" || len(grants) != 1 || grants[ids[0]] != ids[0] {
+		t.Fatal(ids, grants, err)
+	}
+	ids, grants, err = s.projectScope(nil, "node")
+	if err != nil || len(ids) != 16 || ids[0] != "lab/node19" || len(grants) != 16 {
+		t.Fatal(ids, grants, err)
+	}
+	if _, _, err = s.projectScope([]string{"lab/node00"}, "python"); !errors.Is(err, c.ErrDenied) || !strings.Contains(projectDiagnostic(err), "Python") {
+		t.Fatal("scope widened or missing diagnostic", err)
+	}
+	if _, _, err = s.projectScope(nil, "go"); !errors.Is(err, c.ErrDenied) || !strings.Contains(projectDiagnostic(err), "Go") {
+		t.Fatal("no compatible peer", err)
+	}
+}
+
 func TestProjectDiscoverySpecialistBeyondBatch(t *testing.T) {
 	pins, grants := map[string]string{}, map[string]string{}
 	d := projectDirectoryFixture{}
@@ -158,29 +188,29 @@ func TestProjectDiscoveryExpiredSnapshot(t *testing.T) {
 	}
 	checks := func() int { return a.link.localPeers().Stats.DirectChecks }
 	before := checks()
-	if _, _, err := a.projectScope(nil); !errors.Is(err, c.ErrDenied) || checks() != before {
+	if _, _, err := a.projectScope(nil, "node"); !errors.Is(err, c.ErrDenied) || checks() != before {
 		t.Fatal("automatic selection probed expired peers or used a stale grant", err)
 	}
 	selected := []string{b.host.Node}
-	_, grants, err := a.projectScope(selected)
+	_, grants, err := a.projectScope(selected, "node")
 	mustPlan(t, err)
 	if grants[b.host.Node] == "" || checks() <= before {
 		t.Fatal("explicit selection did not renew")
 	}
 	after := checks()
-	ids, _, err := a.projectScope(nil)
+	ids, _, err := a.projectScope(nil, "node")
 	mustPlan(t, err)
 	if len(ids) != 1 || ids[0] != b.host.Node {
 		t.Fatal("renewed a peer outside of selection")
 	}
-	_, _, err = a.projectScope(selected)
+	_, _, err = a.projectScope(selected, "node")
 	mustPlan(t, err)
 	if checks() != after {
 		t.Fatal("re-probed fresh peer")
 	}
 	b.host.Revoke(grants[b.host.Node])
 	expire(b.host.Node)
-	if _, _, err = a.projectScope(selected); !errors.Is(err, c.ErrDenied) {
+	if _, _, err = a.projectScope(selected, "node"); !errors.Is(err, c.ErrDenied) {
 		t.Fatal("expired snapshot hid revocation", err)
 	}
 }
@@ -195,7 +225,7 @@ func TestProjectDiscoveryGrantBoundary(t *testing.T) {
 		mustPlan(t, err)
 		mustPlan(t, a.link.refresh(t.Context(), p.host.Node))
 	}
-	ids, grants, err := a.projectScope([]string{b.host.Node})
+	ids, grants, err := a.projectScope([]string{b.host.Node}, "node")
 	mustPlan(t, err)
 	if len(ids) != 1 || grants[d.host.Node] != "" {
 		t.Fatal(ids)

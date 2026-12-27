@@ -38,11 +38,30 @@ func probeProject(ctx context.Context) error {
 	}
 	return nil
 }
+
 var errProjectTools = fmt.Errorf("project tools: %w", c.ErrUnsupported)
 
+type noProjectWorker struct{ tool string }
+
+func (e noProjectWorker) Unwrap() error { return c.ErrDenied }
+func (e noProjectWorker) Error() string {
+	label := "Node.js"
+	switch e.tool {
+	case "python":
+		label = "Python"
+	case "go":
+		label = "Go"
+	}
+	return "暂时没有可接单的 " + label + " 设备。请确认同一子网有其他设备在线，已启用模型并完成工程环境自检。"
+}
+
 func projectDiagnostic(err error) string {
+	var missing noProjectWorker
+	if errors.As(err, &missing) {
+		return missing.Error()
+	}
 	if errors.Is(err, errProjectTools) {
-		return "工程工具未就绪。请在本机档案中确认至少一种可用工具（Python、Go 或 Node.js）。"
+		return "工程工具未就绪。请使用完整桌面版，或选择已具备工程环境的设备。聊天和文件传输仍可使用。"
 	}
 	if !errors.Is(err, sandbox.ErrUnavailable) {
 		return ""

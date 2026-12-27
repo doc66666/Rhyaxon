@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +35,38 @@ func (l *meshLink) Close() error {
 	return l.Node.Close()
 }
 
+// The desktop without a lighthouse needs a reachable signed return address.
+// Ask the OS which local address it would use for discovery, without sending
+// a packet. Do not bind a wildcard, public IP, or the workbench HTTP port.
+func lanListener(group string) string {
+	const fallback = "127.0.0.1:0"
+	if group == "" {
+		group = "239.255.48.31:47832"
+	}
+	dst, err := net.ResolveUDPAddr("udp4", group)
+	if err != nil || !dst.IP.IsMulticast() {
+		return fallback
+	}
+	sock, err := net.DialUDP("udp4", nil, dst)
+	if err != nil {
+		return fallback
+	}
+	defer sock.Close()
+	ip := sock.LocalAddr().(*net.UDPAddr).IP.To4()
+	if ip == nil || !ip.IsPrivate() {
+		return fallback
+	}
+	return net.JoinHostPort(ip.String(), "0")
+}
+
 func (s *station) connect(dir, addr string) error {
+	if addr == "lan" {
+		addr = lanListener(s.discoveryAddr)
+		if addr == "127.0.0.1:0" {
+			// Offline first launch should still allow a local workstation.
+			s.discoveryAddr = ""
+		}
+	}
 	if s.advertise != "" {
 		return s.listenMesh(dir, addr, []string{s.advertise})
 	}

@@ -1,9 +1,9 @@
 import { summary,taskTitle } from "./presentation"
 import { md } from "./markup"
 import { icon } from "./art"
-import { call, esc, refreshStation, showStation, stagePlan, stationView } from "./station"
+import { call, esc, refreshStation, showStation, submitPlan, stationView } from "./station"
 import type { DeskNotice, Profile } from "./station"
-import { avatar, baseName, button as btn, el, patch, when } from "./ui"
+import { baseName, button as btn, el, patch, when } from "./ui"
 
 type Message = {
   id: string
@@ -113,6 +113,10 @@ export function createDesk(
         .join(""),
     )
   }
+  function describeMode(n: string) {
+    status.textContent = draft(n).mode === "device" ? "仅在 " + label(n) + " 执行" :
+      draft(n).mode === "swarm" ? "子网内按需接力" : "由默认司南分工"
+  }
   async function read(n: string) {
     const stamp = String(++generation)
     loading = stamp
@@ -128,7 +132,7 @@ export function createDesk(
         token = data.token
         messages(n)
       }
-      status.textContent = "仅在 " + label(n) + " 执行"
+      describeMode(n)
       next = Date.now() + 3000
       update()
     } catch {
@@ -276,7 +280,10 @@ export function createDesk(
     }
   }
   select("deskMode").onchange = () => {
-    if (current) draft(current).mode = select("deskMode").value
+    if (!current) return
+    draft(current).mode = select("deskMode").value
+    draft(current).key = undefined
+    describeMode(current)
   }
   input.onkeydown = (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -290,22 +297,24 @@ export function createDesk(
       text = input.value.trim()
     if (!text || !n || busy) return
     const d = draft(n)
-    if (d.mode !== "device") {
-      await stagePlan(text, d.mode)
-      return
-    }
-    if (!view) {
+    if (d.mode === "device" && !view) {
       notify("设备未连接，消息尚未发送")
       return
     }
     busy = true
     const key = (d.key ??= crypto.randomUUID())
     try {
-      await call("desk.send", { peer: n, payload: { key, text, run: d.run?.id, steer: d.steer } })
-      if (d.key === key) {
+      if (d.mode !== "device") {
+        await submitPlan(text, d.mode, key, n)
+        notify("已提交，可在「任务流程」查看进度")
+      } else {
+        await call("desk.send", { peer: n, payload: { key, text, run: d.run?.id, steer: d.steer } })
+      }
+      if (drafts.get(n) === d && d.key === key) {
         drafts.delete(n)
         if (current === n) {
           input.value = ""
+          select("deskMode").value = "device"
           quote(n)
         }
       }
@@ -331,7 +340,14 @@ export function createDesk(
       drafts.delete(n)
       quote(n)
     } else {
-      if (!await stagePlan(text, mode.value)) throw Error("计划草稿已保留")
+      if (d.text !== text || d.mode !== mode.value) {
+        d.text = text
+        d.mode = mode.value
+        d.key = undefined
+      }
+      await submitPlan(text, mode.value, (d.key ??= crypto.randomUUID()))
+      drafts.delete(n)
+      notify("已提交，可在「任务流程」查看进度")
       mode.value = "device"
     }
     return true
@@ -343,23 +359,5 @@ export function createDesk(
     special,
     canUse,
     notices,
-    channels: (active: string) => {
-      const d = index()
-      if (!d || !stationView().device?.managed) return ""
-      return (
-        (d.peers ?? [])
-          .filter((p) => p.allowed)
-          .map((p) =>
-            btn(
-              "desk",
-              p.node,
-              avatar(p.node, p.online) +
-                `<span class="caption"><b>${esc(label(p.node))}</b><small>${p.online ? "在线" : "未确认在线"} · ${p.node === d.choice.node ? "司南" : "设备工作台"}</small></span>`,
-              "channel" + (active === p.node ? " current" : ""),
-            ),
-          )
-          .join("") + btn("deskManage", "", icon("settings") + "设备与司南", "connect")
-      )
-    },
   }
 }

@@ -29,7 +29,7 @@
       <button id="activity" data-act="activity" title="查看本机工作">
         <i id="dot"></i><span id="connection">连接中</span><span data-icon="down"></span>
       </button>
-      <button data-ui="inbox" id="alerts" data-icon="bell" aria-label="待处理" title="待处理"></button>
+      <button data-ui="inbox" id="alerts" data-icon="bell" aria-label="通知" title="通知"></button>
       <button data-ui="aside" id="asideToggle" data-icon="side" aria-label="桌面与日程" title="桌面与日程"></button>
       <button id="motion" aria-label="暂停动效" title="暂停动效"></button>
       <button
@@ -39,7 +39,7 @@
         data-icon="settings"
       ></button>
     </header>
-    <div id="shell">
+    <div id="shell" class="collapsed">
       <button id="veil" data-ui="dismiss" aria-label="关闭侧栏" hidden></button>
       <aside id="channels" aria-label="对话与网络">
         <nav id="scope" class="segments" aria-label="网络范围">
@@ -59,7 +59,7 @@
           <form id="deskCompose">
             <div id="deskQuote" hidden></div>
             <textarea id="deskText" maxlength="6000" rows="2" aria-label="发给当前设备" placeholder="在这台设备上处理…"></textarea>
-            <div class="row"><select id="deskMode" aria-label="执行范围"><option value="device">当前设备</option><option value="plan">司南计划</option><option value="swarm">蜂群协作</option></select><span class="spacer"></span><small id="deskStatus" role="status"></small><button id="deskSubmit">发送</button></div>
+            <div class="row"><select id="deskMode" aria-label="执行范围"><option value="device">当前设备</option><option value="plan">司南计划</option><option value="swarm">蜂群协作</option><option value="project">工程协作</option></select><span class="spacer"></span><small id="deskStatus" role="status"></small><button id="deskSubmit">发送</button></div>
           </form>
         </section>
         <section id="privateRoom" hidden aria-label="私聊"></section>
@@ -72,6 +72,12 @@
         <div id="welcome" hidden>
           <canvas id="loom" aria-hidden="true"></canvas>
           <div class="greeting"><h1 id="hello">你好</h1><time id="today"></time></div>
+        </div>
+        <div id="startActions" hidden>
+          <span id="modelHint" hidden>本机尚未配置模型</span>
+          <button type="button" data-act="settings" data-id="provider" id="firstModel">设置模型</button>
+          <button type="button" id="firstPair" hidden>连接设备</button>
+          <button type="button" id="firstCard" hidden>本机档案</button>
         </div>
         <div id="work" aria-label="进行中的工作" hidden></div>
         <div id="approvals" role="status" hidden></div>
@@ -107,12 +113,11 @@
             <button type="button" id="root" data-act="settings" aria-label="工作目录">
               <span data-icon="folder"></span><span id="folderName"></span>
             </button>
-            <select id="execScope" aria-label="执行范围" hidden><option value="device">本机</option><option value="plan">司南计划</option><option value="swarm">蜂群协作</option></select>
+            <select id="execScope" aria-label="执行范围" hidden><option value="device">本机</option><option value="plan">司南计划</option><option value="swarm">蜂群协作</option><option value="project">工程协作</option></select>
             <button type="button" id="workMode" aria-expanded="false"
               aria-controls="workOptions" title="本次任务选项">简约</button>
             <div id="workOptions" role="group" aria-label="本次任务选项" hidden>
-              <strong>本次任务</strong>
-              <p>默认简约，减少并行处理。</p>
+              <strong>本次对话</strong>
               <label>
                 <input type="checkbox" id="strictWork" />
                 <span>强约束<small>先规划，完成后按要求逐项复核。</small></span>
@@ -121,7 +126,7 @@
                 <input type="checkbox" id="parallelWork" />
                 <span>允许并行处理<small>适合多项互不依赖的耗时工作。</small></span>
               </label>
-              <p id="workWarning">开启任一项都可能显著增加 Token 消耗并降低缓存命中率。发送后恢复简约。</p>
+              <p id="workWarning">开启后用量可能增加。发送后恢复简约。</p>
             </div>
             <div class="spacer"></div>
             <span id="pending" role="status"></span>
@@ -155,7 +160,6 @@
       <section id="dock" aria-label="全局面板">
         <div class="dockHead">
           <nav id="dockTabs" aria-label="全局视图"></nav>
-          <button data-ui="expand" aria-label="展开全局面板" title="展开全局面板" data-icon="expand"></button>
           <button data-ui="collapse" aria-label="收起全局面板" title="收起全局面板" data-icon="down"></button>
         </div>
         <div id="handTitle"></div>
@@ -197,12 +201,24 @@
             <textarea id="note" maxlength="1000" placeholder="记录判断，或把补充要求交给当前任务"></textarea>
             <div class="row"><button id="pin">标记步骤</button><button id="saveNote">留批注</button><button id="extendStep" hidden>让司南续做</button><button id="guide">发送引导</button></div>
           </section>
+          <details id="planBoard" hidden>
+            <summary>协作记录与接管</summary>
+            <div id="planHistory"></div>
+          </details>
         </article>
       </section>
       <section id="deviceBoard" hidden>
         <p id="connectHint"></p>
         <div class="row"><strong id="grantStatus" role="status"></strong><button id="grantModel" hidden>模型与 API</button><button id="probeRuntime">检查运行环境</button></div>
         <small id="workFeedback" role="status"></small>
+        <details id="pair"><summary>连接设备</summary>
+          <fieldset id="pairActions">
+            <div class="row"><button id="inviteOwn" hidden>添加我的设备</button><button id="invite">创建邀请</button><button id="cancelInvite" hidden>撤销设备邀请</button><button id="returnReceipt" hidden>重新送回回执</button></div>
+            <p id="pairHint" role="status"></p>
+            <input type="password" id="pairData" autocomplete="off" aria-label="设备配对码" maxlength="65536" placeholder="粘贴邀请或回执，也可拖入文件">
+            <div class="row"><button id="accept" hidden>接受邀请</button><button id="complete" hidden>完成配对</button><button id="resetPair" hidden>清除</button></div>
+          </fieldset>
+        </details>
         <details id="myCard" hidden>
           <summary id="myCardTitle">本机身份与能力</summary>
           <details id="cardIdentity"><summary>配对时核对设备</summary><p id="identityText"></p></details>
@@ -233,6 +249,7 @@
           <summary>我的设备与默认司南</summary>
           <p>同一子网的设备自动同步工作台、任务与消息。切换司南只影响新任务。</p>
           <div id="deskPermissions"></div>
+          <label id="backupRow" hidden>工程进度备份 <select id="projectBackup"></select></label>
           <div class="row"><select id="leader" aria-label="默认司南"></select><button id="saveLeader">设为司南</button></div>
           <p id="leaderHint"></p>
         </details>
@@ -259,37 +276,8 @@
           <p>仅用 GPU 编码。没有可用设备时使用基础检索，恢复后自动补齐索引。</p>
           <p>子网自动查找已启用的 GPU。正文与索引保留在本机。</p>
         </details>
-        <details id="pair"><summary>配对设备</summary>
-          <p>添加自己的设备时，将邀请文件私下发到新设备，保持本机运行。邀请仅能用一次，24 小时内有效。</p>
-          <input type="password" id="pairData" autocomplete="off" aria-label="设备配对码" placeholder="也可粘贴邀请或回执">
-          <div class="row"><button id="inviteOwn" hidden>添加我的设备</button><button id="cancelInvite" hidden>撤销设备邀请</button><button id="invite">创建邀请</button><button id="accept">接受邀请</button><button id="complete">完成配对</button></div><small id="pairHint" role="status"></small>
-        </details>
         <div id="peers"></div>
-        <details id="planBoard" hidden>
-          <summary>司南 · 多节点协作</summary>
-          <p id="planHint">选择参与设备。补充要求会同步到依赖该步骤的后续工作。</p>
-          <label><input id="planSwarm" type="checkbox"> 蜂群协作 · 试用</label>
-          <label id="swarmFindOption" hidden><input id="swarmFind" type="checkbox"> 只选首台设备，按需查找子网协作者</label>
-          <label><input id="planProject" type="checkbox"> 工程协作 · 在需求里注明 Python、Go 或 Node.js</label>
-          <label id="findOption"><input id="findByGoal" type="checkbox"> 让司南根据需求查找我的设备</label>
-          <label id="poolOption" hidden><input id="projectPool" type="checkbox"> 让司南从子网内可运行工程的设备中按需选择，允许依赖设备临时直连和失联接管</label>
-          <small id="projectHint" hidden>依赖文件按需读取，设备间优先直传。沙箱验收通过后，成果写入工作区的新目录。</small>
-          <label id="backupRow" hidden>工程进度备份<select id="projectBackup"></select></label>
-          <small id="backupHint" hidden></small>
-          <div class="row"><input id="discoverTags" placeholder="能力标签，如 财务" aria-label="查找协作能力"><button id="discover">按需查找</button></div>
-          <small id="discoveryStatus" role="status">先查已配对设备。需要时仅向同一用户下的邻居转询标签，最多两跳。</small>
-          <p id="planIssuer"></p>
-          <div id="planChoices"></div>
-          <label id="swarmEntryRow" hidden>首位接单设备 <select id="swarmEntry"></select></label>
-          <textarea id="planGoal" maxlength="5000" aria-label="计划目标" placeholder="这次想让设备一起完成什么？"></textarea>
-          <div class="row"><button id="runPlan">启动计划</button><small id="planCost">会调用所选设备和本机的模型</small></div>
-          <div id="planAdjust" hidden>
-            <div class="row"><select id="planTarget" aria-label="补充给哪个步骤"></select><button id="sendPlanGuide">发送补充</button></div>
-            <textarea id="planGuide" maxlength="1200" aria-label="给执行中步骤补充要求" placeholder="补充给正在工作的设备，保留之前的进度"></textarea>
-          </div>
-          <div id="planHistory"></div>
-        </details>
-        <details id="labPanel"><summary>外设与报告 · 实验 07</summary>
+        <details id="labPanel"><summary>外设与实验报告</summary>
           <div class="row" id="labSourceRow" hidden><label>报告所在设备 <select id="labSource"><option value="">本机</option></select></label></div>
           <div id="labLocal"><p>本机任务可读取已启用的测点。S3、S5 是教学模拟数据，重启后需重新启用。真实测点由本机配置载入，不能用于实验补测。</p>
           <div class="row"><select id="probePoint" aria-label="温度测点"><option value="S3">S3 · 20 秒</option><option value="S5">S5 · 40 秒</option></select><button id="toggleProbe">启用模拟温度探头</button><button id="checkProbe" hidden>重新检测</button><button id="readProbe" hidden>读取一次</button></div>
@@ -304,23 +292,20 @@
             <p id="labCompare"></p>
           </section>
           <p id="labBasis"></p>
-          <div id="labTransfer" hidden><div class="row"><button id="previewLab">预览 S2、S3 复核片段</button><small>仅向下方选定的接收节点共享</small></div>
+          <div id="labTransfer" hidden><div class="row"><button id="previewLab">预览 S2、S3 复核片段</button><small>在「共享窗口与进度」中选择接收方</small></div>
           <div id="labPreview" hidden><p id="labTarget"></p><pre id="labCSV"></pre><button id="sendLab">确认共享这两行</button></div></div>
           <div id="reviseSample" hidden><div class="row"><button id="useProbe">模拟补测</button><input id="manualSample" aria-label="补测温度" type="number" step="any"><button id="useManual">人工录入</button></div></div>
           <div id="reviewChoice" hidden><p id="proposalText"></p><div class="row"><button id="confirmSample">确认更正</button><button id="rejectSample">保留原报告</button></div></div>
           <div id="labGrants" hidden></div>
         </details>
-        <section id="sharing" hidden>
-          <div class="row"><label>接收节点 <select id="recipient"></select></label><button id="shareScreen">共享窗口</button>
-          <button id="shareFile">发送文件</button><input type="file" hidden id="outgoing"></div>
-          <div class="row"><select id="shareFlow" aria-label="要共享的任务"></select><button id="publishFlow">共享进度</button></div>
-          <p>选择要发送的文件或窗口。子网内的计划与进度自动同步。</p>
-        </section>
-        <details id="profileTools"><summary>能力与运行环境</summary>
-          <p>同一子网自动按需分工。与其他用户协作时，请在对话中发起委托。</p>
-          <div class="row"><input id="needTags" placeholder="需要的能力标签" aria-label="需要的能力标签"/><input id="needTools" placeholder="依赖，如 go、git" aria-label="所需工具"/><input type="number" id="needCPU" placeholder="最少 CPU 线程" min="0" aria-label="最少 CPU 线程"/></div>
-          <div class="row"><input id="needFile" placeholder="已共享文件的 SHA256（选填）" aria-label="所需文件摘要"/><button id="matchNodes">筛选可用节点</button></div>
-          <div id="matches"></div>
+        <details id="sharing" hidden>
+          <summary>共享窗口与进度</summary>
+          <div class="row"><label>发送给 <select id="recipient"></select></label>
+            <button id="shareScreen">共享窗口</button>
+          </div>
+          <div class="row" id="shareProgress" hidden>
+            <label>任务 <select id="shareFlow"></select></label><button id="publishFlow">共享进度</button>
+          </div>
         </details>
         <div id="grants"></div><div id="incoming"></div><div id="screens"></div>
       </section>

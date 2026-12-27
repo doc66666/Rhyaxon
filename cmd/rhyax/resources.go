@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/sandbox"
 )
 
 var _ c.Directory = (*station)(nil)
@@ -32,7 +32,7 @@ func (s *station) localResources() c.Resources {
 func discoverTools() []string {
 	tools := []string{}
 	for _, name := range []string{"git", "go", "node", "python", "python3", "java", "cargo", "docker", "ffmpeg", "cmake", "gcc", "nvidia-smi"} {
-		if _, err := exec.LookPath(name); err == nil {
+		if _, err := sandbox.FindTool(name); err == nil {
 			tools = append(tools, name)
 		}
 	}

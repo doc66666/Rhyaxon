@@ -122,7 +122,7 @@ func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, err
 	if len(f) == 0 {
 		return "", -1, errors.New("工程尚无文件")
 	}
-	view := sandbox.View{Root: dir, Home: "work", Review: true}
+	view := sandbox.View{Root: dir, Home: "work", Review: true, ProjectTool: args[0]}
 	if args[0] == "node" && args[1] == "--test" {
 		// The Node 22 Linux image only accepts the experimental spelling.
 		// Node 24 also supports it, keeping both sandboxes single-process.
@@ -137,6 +137,12 @@ func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, err
 		args = append([]string{"node", "--permission", "--allow-fs-read=."}, args[1:]...)
 	}
 	if args[0] == "go" {
+		prep, stop := context.WithTimeout(ctx, 3*time.Minute)
+		err := view.PrepareProjectGo(prep)
+		stop()
+		if err != nil {
+			return "", -1, fmt.Errorf("准备 Go 工程环境失败：%w", err)
+		}
 		timeout = 85 * time.Second
 	}
 	run, cancel := context.WithTimeout(ctx, timeout)
