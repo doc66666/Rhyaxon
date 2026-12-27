@@ -77,6 +77,7 @@ def experiment(
     sites=3,
     roam=False,
     routes=None,
+    bounded=False,
 ):
     # Require an isolated netns, no host interfaces, and no default route.
     original = os.readlink("/proc/self/ns/net")
@@ -137,6 +138,9 @@ def experiment(
         Path("route.key").write_bytes(os.urandom(32))
         Path("routes").write_text(routes)
         event("routes", routes)
+        if bounded:
+            Path("bounded").touch()
+            event("bounded", True)
     event("fabric", "unique", unique, "mapping", mapping, "drop_input", drop_input)
     routers = {}
     children = {}
@@ -316,7 +320,7 @@ add rule ip router local iifname "in{i}" meta l4proto udp ct state new counter d
                         event("pair-filter-lifted")
                     time.sleep(16)
                 event("phase", phase)
-                Path("nextphase").write_text(str((seed + phase) % 2))
+                Path("nextphase").write_text(str((seed + phase) % (3 if bounded else 2)))
                 Path("nextphase").rename(f"phase.{phase}")
                 wait_for(lambda: Path(f"done.{phase}").exists(), seconds=60)
             for n, p in routers.items():
@@ -427,7 +431,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--seed", type=int, default=1227)
     parser.add_argument("--roam", action="store_true")
-    parser.add_argument("--routes", choices=("open","filtered"), help="paired route comparison on nine clients")
+    parser.add_argument("--bounded", action="store_true", help="include the short-route policy")
+    parser.add_argument("--routes", choices=("open", "filtered"), help="paired route comparison on nine clients")
     parser.add_argument("--static", action="store_true", help="one-to-one UDP NAT")
     parser.add_argument("--sites", type=int, choices=(3, 4, 5, 6, 8), default=3)
     parser.add_argument("--unique", action="store_true")
@@ -444,6 +449,8 @@ if __name__ == "__main__":
     parser.add_argument("--cut-seconds", choices=(3, 12, 24, 60), type=int, default=24)
     parser.add_argument("--retry-after", choices=(5, 25), type=int, default=5)
     args = parser.parse_args()
+    if args.bounded and not args.routes:
+        parser.error("--bounded requires --routes")
     if args.routes and (args.sites != 3 or args.roam or args.probe or args.static):
         parser.error("route experiment requires three dynamic, stationary sites")
     if args.static and args.roam:
@@ -468,4 +475,5 @@ if __name__ == "__main__":
             sites=args.sites,
             roam=args.roam,
             routes=args.routes,
+            bounded=args.bounded,
         )

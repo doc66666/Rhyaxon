@@ -192,13 +192,27 @@ func (x *routeExperiment) drive(ctx context.Context, t *testing.T, ready func(st
 			t.Error("phase", err)
 			return
 		}
-		for turn := 0; turn < 2; turn++ {
-			mode := (turn + int(order[0]-'0')) % 2
+		modes := 2
+		if ready("bounded") {
+			modes = 3
+		}
+		for turn := 0; turn < modes; turn++ {
+			mode := (turn + int(order[0]-'0')) % modes
 			path := []int{1, 4}
-			if mode == 1 {
+			if mode != 0 {
 				path = x.route(ctx, 0)
+				if mode == 2 && len(path) > 3 {
+					path = []int{1, 4}
+				}
 			}
+			preferred := path
 			for k := 0; k < 12; k++ {
+				if mode == 2 {
+					path = preferred
+					if k < 4 {
+						path = []int{1, 4}
+					}
+				}
 				n := 32768
 				if k < 4 {
 					n = 768
@@ -215,6 +229,9 @@ func (x *routeExperiment) drive(ctx context.Context, t *testing.T, ready func(st
 					budget := 3500 * time.Millisecond
 					if len(path) > 2 {
 						budget = 1100 * time.Millisecond
+						if mode == 2 {
+							budget = 150 * time.Millisecond
+						}
 					}
 					call, cancel := context.WithTimeout(ctx, budget)
 					ans, via, err := x.send(call, path[1], routePiece{path, id, sealed})
@@ -228,7 +245,10 @@ func (x *routeExperiment) drive(ctx context.Context, t *testing.T, ready func(st
 						t.Error("no verified acknowledgement", id, err)
 						break
 					}
-					if attempt == 0 && len(path) > 2 {
+					if mode == 2 {
+						preferred = []int{1, 4}
+						path = preferred
+					} else if attempt == 0 && len(path) > 2 {
 						path = x.route(ctx, path[1])
 					} else {
 						path = []int{1, 4}
