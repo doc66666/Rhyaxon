@@ -61,6 +61,103 @@ def attach(router, bridge, port, other, address, gateway=None):
         in_net(other, "ip", "route", "add", "default", "via", gateway)
 
 
+def continuity_run(mode, sites, routers, children, send, event):
+    # Count both directions at the actual pair of lighthouse sockets.
+    nft(os.getpid(), """table inet wire {
+chain rx { type filter hook input priority 0; policy accept;
+ip daddr 198.18.0.1 meta l4proto { tcp, udp } th dport { 43001,43002 } counter
+}
+chain tx { type filter hook output priority 0; policy accept;
+ip saddr 198.18.0.1 meta l4proto { tcp, udp } th sport { 43001,43002 } counter
+}
+}""")
+
+    def meter(phase):
+        table = json.loads(run("nft", "-j", "list", "table", "inet", "wire"))
+        counts = {}
+        for obj in table["nftables"]:
+            if "rule" in obj:
+                rule = obj["rule"]
+                counts[rule["chain"]] = rule["expr"][-1]["counter"]["bytes"]
+        event("meter", phase, counts["rx"], counts["tx"])
+
+    def finish(keys):
+        wait_for(lambda: all(Path(k + ".result").exists() for k in keys), 115)
+
+    time.sleep(16)
+    meter("warm")
+    # All sites send bytes. Each cross-site ring leg has a paired recipient.
+    batch = []
+    for a in range(1, sites*3, 3):
+        batch.extend([send(a, a+1, 131072), send(a+1, a+2, 131072)])
+        if a+3 <= sites*3:
+            batch.append(send(a+2, a+5, 131072))
+    finish(batch)
+    time.sleep(2)
+    meter("start")
+    finish([send(a, a+3, 2 << 20) for a in (1, 2, 3)])
+    meter("pre")
+    a, b = (1, 2) if mode == "move" else (3, 6)
+    Path("task.begin").touch()
+    wait_for(lambda: Path("task.started").exists())
+    event("executing", a, b)
+    focal = send(a, b, 6 << 20, cut=True)
+    wait_for(lambda: Path("checkpoint").exists())
+    cp = json.loads(Path("checkpoint").read_text())
+    event("checkpoint", focal, cp["path"], cp["offset"])
+    if mode == "move":
+        # Real second NIC and a second routed subnet, with an overlap.
+        n = cp["dialer"]
+        other = 3-n
+        r, p = routers[1].pid, children[n].pid
+        dst = f"10.94.1.{other+9}"
+        src = f"10.94.1.{n+9}"
+        in_net(r, "ip", "addr", "add", "10.95.1.1/24", "dev", "inside")
+        attach(r, "inside", 100+n, p, "10.95.1.11")
+        in_net(p, "ip", "route", "replace", dst+"/32", "via", "10.95.1.1", "dev", f"in{100+n}", "src", "10.95.1.11")
+        event("route", n, in_net(p, "ip", "route", "get", dst).strip())
+        time.sleep(3.5)
+        nft(p, f"""add chain inet fault input {{ type filter hook input priority 0; policy accept; }}
+add rule inet fault input ip daddr {src} ip saddr {dst} meta l4proto udp counter drop
+add rule inet fault output ip saddr {src} ip daddr {dst} meta l4proto udp counter drop""")
+        event("old-path-blocked", n)
+    elif mode == "peer":
+        in_net(routers[3].pid, "ip", "link", "set", "out19", "down")
+        event("helper-down", 9)
+    else:
+        r = routers[2].pid
+        in_net(r, "ip", "link", "set", "out16", "down")
+        in_net(r, "ip", "link", "set", "in2", "down")
+        in_net(r, "ip", "addr", "del", "198.18.0.3/24", "dev", "in2")
+        in_net(r, "ip", "addr", "add", "198.18.0.88/24", "dev", "in2")
+        in_net(r, "ip", "link", "set", "in2", "up")
+        event("wan-changed", 6)
+    Path("cut").touch()
+    event("resume")
+    branch = send(7, 8, 1 << 20)
+    time.sleep(9)
+    meter("fault")
+    if mode == "peer":
+        in_net(routers[3].pid, "ip", "link", "set", "out19", "up")
+        event("helper-up", 9)
+    elif mode == "strict":
+        in_net(routers[2].pid, "ip", "link", "set", "out16", "up")
+        event("cable-up", 6)
+    elif mode == "move":
+        event("filter", in_net(p, "nft", "list", "table", "inet", "fault").strip())
+    finish([focal, branch])
+    wait_for(lambda: Path("task.done").exists(), 100)
+    event("received", focal, Path("task.done").read_text())
+    time.sleep(12)
+    meter("restored")
+    finish([send(a, a+3, 2 << 20) for a in (1, 2, 3)])
+    time.sleep(6)
+    meter("end")
+    for n, r in routers.items():
+        event("router", n, in_net(r.pid, "nft", "list", "table", "ip", "router").strip())
+    event("end")
+
+
 def experiment(
     binary,
     output,
@@ -78,6 +175,7 @@ def experiment(
     roam=False,
     routes=None,
     bounded=False,
+    continuity=None,
 ):
     # Require an isolated netns, no host interfaces, and no default route.
     original = os.readlink("/proc/self/ns/net")
@@ -133,6 +231,11 @@ def experiment(
         edges,
     )
     Path("lab.json").write_text(json.dumps(edges))
+    if continuity:
+        Path("continuity").touch()
+        if continuity=="move":
+            Path("move").touch()
+        event("continuity", continuity)
     if routes:
         # This file stays inside the disposable fixture, never in the log bundle.
         Path("route.key").write_bytes(os.urandom(32))
@@ -177,6 +280,7 @@ def experiment(
         temp = Path("job.tmp")
         temp.write_text(json.dumps({"From": a, "To": b, "Size": size, "Cut": cut}))
         temp.rename(f"job.{k:03d}")
+        return f"job.{k:03d}"
 
     def change(n, rules):
         nft(children[n].pid, "flush chain inet fault output\n" + rules)
@@ -287,7 +391,7 @@ add rule ip router local iifname "in{i}" meta l4proto udp ct state new counter d
                 Path("ready." + str(n)).exists() for n in range(1, 3 * sites + 1)
             )
         )
-        if routes and routes != "open":
+        if (routes and routes != "open") or continuity=="peer":
             # Different sites can still reach site 3 and both lighthouses.
             # For random mapping leave all UDP destinations reachable.
             if mapping != "random":
@@ -296,6 +400,9 @@ add rule ip router local iifname "in{i}" meta l4proto udp ct state new counter d
                 event("pair-filter", 1, 2)
         Path("begin").touch()
         event("start")
+        if continuity:
+            continuity_run(continuity, sites, routers, children, send, event)
+            return
         if routes:
             # Alternate execution order. Both policies run against the same
             # network, source, destination, payloads and external faults.
@@ -434,7 +541,7 @@ if __name__ == "__main__":
     parser.add_argument("--bounded", action="store_true", help="include the short-route policy")
     parser.add_argument("--routes", choices=("open", "filtered"), help="paired route comparison on nine clients")
     parser.add_argument("--static", action="store_true", help="one-to-one UDP NAT")
-    parser.add_argument("--sites", type=int, choices=(3, 4, 5, 6, 8), default=3)
+    parser.add_argument("--sites", type=int, choices=(3, 4, 5, 6, 8, 12, 16), default=3)
     parser.add_argument("--unique", action="store_true")
     parser.add_argument(
         "--mapping", choices=("plain", "mixed", "random"), default="mixed"
@@ -448,7 +555,10 @@ if __name__ == "__main__":
     )
     parser.add_argument("--cut-seconds", choices=(3, 12, 24, 60), type=int, default=24)
     parser.add_argument("--retry-after", choices=(5, 25), type=int, default=5)
+    parser.add_argument("--continuity", choices=("move","peer","strict"))
     args = parser.parse_args()
+    if args.continuity and (args.routes or args.roam or args.probe or args.static or not args.unique):
+        parser.error("continuity uses unique dynamic LANs without other experiments")
     if args.bounded and not args.routes:
         parser.error("--bounded requires --routes")
     if args.routes and (args.sites != 3 or args.roam or args.probe or args.static):
@@ -476,4 +586,5 @@ if __name__ == "__main__":
             roam=args.roam,
             routes=args.routes,
             bounded=args.bounded,
+            continuity=args.continuity,
         )

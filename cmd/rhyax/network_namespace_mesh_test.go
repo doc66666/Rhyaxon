@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	prng "math/rand"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -28,8 +29,22 @@ import (
 // indicator on the graph does not prove which path a live stream used.
 type auditPull struct {
 	*meshLink
-	direct, relay int
+	direct, relay, peer int
+	attempts            []auditAttempt
 }
+type auditAttempt struct {
+	session *mesh.Session
+	offset  int64
+	before  uint64
+}
+
+func (a auditAttempt) switches() uint64 {
+	if s, ok := any(a.session).(interface{ PathChanges() uint64 }); ok {
+		return s.PathChanges() - a.before
+	}
+	return 0
+}
+
 type auditReader struct {
 	bridge.ArtifactReader
 	count *int
@@ -51,7 +66,13 @@ func (a *auditPull) OpenArtifact(ctx context.Context, o c.StreamOpen, offset int
 	if !ok {
 		return r, nil
 	}
+	attempt := auditAttempt{session: m.session, offset: offset}
+	attempt.before = attempt.switches()
+	a.attempts = append(a.attempts, attempt)
 	n := &a.direct
+	if m.session.DeliveryPath() == "peer" {
+		n = &a.peer
+	}
 	if m.session.Relayed() {
 		n = &a.relay
 	}
@@ -119,9 +140,14 @@ func TestNetworkAuditNamespace(t *testing.T) {
 			ids[name(n)] = n
 		}
 	}
+	worker, owner := 3, 6
+	lab := ready("continuity")
+	if ready("move") {
+		worker, owner = 1, 2
+	}
 	var calls atomic.Int32
 	engine, err := rhyax.New("", modelFunc(func(work context.Context, in rhyax.Input) (string, error) {
-		if id != 3 || !strings.Contains(in.Goal, "checksum-lab") {
+		if id != worker || !strings.Contains(in.Goal, "checksum-lab") {
 			return "ok", nil
 		}
 		calls.Add(1)
@@ -183,8 +209,8 @@ func TestNetworkAuditNamespace(t *testing.T) {
 			}
 		}
 	}
-	if id == 3 {
-		grant, err := s.host.AllowPlan(ctx, name(6), []string{"audit"})
+	if id == worker {
+		grant, err := s.host.AllowPlan(ctx, name(owner), []string{"audit"})
 		mustPlan(t, err)
 		put("task.grant", grant.ID)
 	}
@@ -207,7 +233,7 @@ func TestNetworkAuditNamespace(t *testing.T) {
 	}
 	log("LAN candidates=%d", len(s.link.(*meshLink).LocalQUICCandidates()))
 	results := make(chan string, 100)
-	if id == 6 {
+	if id == owner {
 		group.Go(func() {
 			for !ready("task.begin") {
 				select {
@@ -221,10 +247,13 @@ func TestNetworkAuditNamespace(t *testing.T) {
 				t.Error("missing task grant")
 				return
 			}
-			peer := name(3)
+			peer := name(worker)
 			v := &voyage{station: s, active: map[string]*guideRoute{}, view: planProgress{ID: "test-network-audit", Revision: 1, Phase: "running", State: map[string]string{}, Applied: map[string]uint64{}, Required: map[string]uint64{"read": 1}}, recovery: continuation{Pending: map[string]c.Request{}, Pins: map[string]string{peer: s.link.Pin(peer)}}}
 			result, err := s.dispatch(run, v, c.PlanStep{ID: "read", Node: peer}, candidate{Resources: c.Resources{Node: peer}, grant: grant}, bridge.TextWork{Instruction: "checksum-lab", Revision: 1}, c.Request{})
 			log("dispatch completed ok=%t err=%v", result == "checksum-verified", err)
+			if lab {
+				put("task.done", result == "checksum-verified" && err == nil)
+			}
 			if err != nil || result != "checksum-verified" {
 				t.Error("dispatch failure", err)
 			}
@@ -244,7 +273,10 @@ func TestNetworkAuditNamespace(t *testing.T) {
 	last := map[int]string{}
 	next := time.Now()
 	defer func() {
-		if id == 3 && ready("task.begin") && calls.Load() != 1 {
+		if id == worker && lab {
+			log("executions %d", calls.Load())
+		}
+		if id == worker && ready("task.begin") && calls.Load() != 1 {
 			t.Errorf("worker runs %d", calls.Load())
 		}
 	}()
@@ -272,6 +304,15 @@ func TestNetworkAuditNamespace(t *testing.T) {
 		}
 		if time.Now().After(next) {
 			w := s.link.(*meshLink).WANStatus()
+			if lab {
+				var fields map[string]uint64
+				raw, _ := json.Marshal(w)
+				var stats struct{ Migrations, MigrationMisses, PeerPeak, PeerBytes, PeerBusy, PeerCircuits uint64 }
+				mustPlan(t, json.Unmarshal(raw, &stats))
+				fields = map[string]uint64{"moved": stats.Migrations, "missed": stats.MigrationMisses, "peak": stats.PeerPeak, "bytes": stats.PeerBytes, "busy": stats.PeerBusy, "circuits": stats.PeerCircuits}
+				out, _ := json.Marshal(fields)
+				log("load %s", out)
+			}
 			if r := w.ICE.Last; r != nil && r.NAT.Destinations != "" {
 				log("nat observations=%s outcome=%s", r.NAT.Destinations, r.Main.State)
 			}
@@ -281,6 +322,9 @@ func TestNetworkAuditNamespace(t *testing.T) {
 		select {
 		case result := <-results:
 			log("result %s", result)
+			if lab {
+				put(strings.Fields(result)[0]+".result", result)
+			}
 		default:
 		}
 		key := fmt.Sprintf("job.%03d", seq)
@@ -289,8 +333,12 @@ func TestNetworkAuditNamespace(t *testing.T) {
 			mustPlan(t, json.Unmarshal(read(key), &j))
 			if id == j.From {
 				data := make([]byte, j.Size)
-				_, err := rand.Read(data)
-				mustPlan(t, err)
+				if lab {
+					_, _ = prng.New(prng.NewSource(int64(seq) + 1000)).Read(data)
+				} else {
+					_, err := rand.Read(data)
+					mustPlan(t, err)
+				}
 				f, err := s.host.Share(run, name(j.To), "file", "", false, data)
 				mustPlan(t, err)
 				hash := sha256.Sum256(data)
@@ -316,7 +364,14 @@ func TestNetworkAuditNamespace(t *testing.T) {
 						p.TaskID = q.File.ID
 						var receipt c.Receipt
 						tr := &auditPull{meshLink: s.link.(*meshLink)}
-						defer func() { log("path %s direct=%d relay=%d replay=%t", key, tr.direct, tr.relay, replay) }()
+						defer func() {
+							if lab {
+								for _, a := range tr.attempts {
+									log("attempt %s offset=%d path=%s moves=%d", key, a.offset, a.session.DeliveryPath(), a.switches())
+								}
+							}
+							log("path %s direct=%d relay=%d replay=%t peer=%d", key, tr.direct, tr.relay, replay, tr.peer)
+						}()
 						if j.Cut {
 							first, cut := true, false
 							var lastOffset int64
@@ -332,7 +387,14 @@ func TestNetworkAuditNamespace(t *testing.T) {
 								}
 								cut = true
 								log("checkpoint %s offset=%d", key, offset)
-								if err := os.WriteFile("checkpoint", []byte("ok"), 0600); err != nil {
+								if lab {
+									a := tr.attempts[len(tr.attempts)-1]
+									dialer := j.From
+									if a.session.AuditDialer() {
+										dialer = j.To
+									}
+									put("checkpoint", map[string]any{"dialer": dialer, "path": a.session.DeliveryPath(), "offset": offset})
+								} else if err := os.WriteFile("checkpoint", []byte("ok"), 0600); err != nil {
 									t.Error(err)
 									return
 								}
@@ -371,7 +433,7 @@ func TestNetworkAuditNamespace(t *testing.T) {
 					log("receive %s from=%d", key, j.From)
 					err := fetch(false)
 					results <- fmt.Sprintf("%s bytes=%d sha=%x elapsed_ms=%d err=%v", key, j.Size, q.Hash[:8], time.Since(start).Milliseconds(), err)
-					if err != nil && j.Cut {
+					if err != nil && j.Cut && !lab {
 						for !ready("retry") && run.Err() == nil {
 							time.Sleep(50 * time.Millisecond)
 						}
