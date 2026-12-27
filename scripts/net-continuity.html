@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>潮生 · 传输连续性对照</title>
+<style>
+:root{color-scheme:dark;--fg:#f2f5f6;--dim:#a9bac4;--line:#293742;--paper:#111b24;--old:#94a7bf;--new:#6cddd1;--relay:#eac28d;--peer:#8ea8fa}
+*{box-sizing:border-box}
+body{margin:auto;max-width:1120px;padding:42px 4%;background:#0b121a;color:var(--fg);font:15px/1.7 "Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+header,.line,nav,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.line{justify-content:space-between}
+header{padding-bottom:20px;border-bottom:1px solid var(--line)}
+.mono,button,select,b,td,code{font-family:"Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:14px}
+.mono{letter-spacing:.07em;color:var(--new)}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.3;font-weight:600;margin:26px 0 18px}
+h2{font-size:17px;margin:0 0 12px}p,small,summary,th{color:var(--dim)}small{font-size:13px}
+button,select{cursor:pointer;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:9px 13px;background:var(--paper)}
+button[aria-pressed=true]{border-color:var(--new);color:var(--new)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:14px;margin:16px 0}
+article,details{background:var(--paper);padding:20px;border:1px solid var(--line);border-radius:10px}
+.bar{margin:8px 0 14px;flex-wrap:nowrap}.bar b{font-weight:500;min-width:46px}
+.track{height:10px;flex:1;background:#223342;display:flex;overflow:hidden;border-radius:3px}
+i{display:block;height:100%;background:var(--old)}
+a{color:var(--new)}em{font-style:normal;color:var(--new)}
+strong{font-size:27px;line-height:1.35;font-weight:500}
+table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap}
+td,th{font-weight:400;padding:9px 12px;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+td:last-child{color:var(--new)}
+.scroll{overflow:auto}
+details{margin-top:14px}summary{cursor:pointer}
+#note{max-width:80ch;min-height:3em}footer{color:var(--dim);margin-top:24px;font-size:13px}
+@media(max-width:540px){article table{table-layout:fixed;white-space:normal}article th,article td{font-size:13px;padding:9px 4px;overflow-wrap:anywhere}article th:first-child{width:40%}article th:nth-child(2){width:22%}article td:last-child{padding-right:0}body{padding:18px 14px}article,details{padding:14px}.bar{gap:6px}nav{gap:5px}button,select{padding:8px}}
+</style>
+<header><span class="mono">RHYAXON &nbsp;·&nbsp; 传输实验</span><small>2026.12.27 &nbsp; / &nbsp; 本地隔离网络 &nbsp; / &nbsp; 离线记录</small></header>
+<h1>切网后，文件怎么续传？</h1>
+<nav aria-label="实验场景" id="modes"></nav>
+<p id="note"></p>
+<div class="line"><label>对照轮次 &nbsp;<select id="pick"></select></label><small id="info"></small></div>
+<main id="out" aria-live="polite"></main>
+<footer>取自各节点日志与两台灯塔的内核计数。由程序核验完整 SHA-256，表中仅显示摘要前缀。任务走正式派发与回执链，执行器固定返回，未调用模型。数据面只计主窗口内的八份文件，时间从解除测试屏障开始。严格映射含 9 秒离线。初版的中转密文字节在流结束时计入，掉线时可能少计。横向滑动可读完整表格。</footer>
+<script>
+const rows=__RUNS__, files=__FILES__;
+const $=id=>document.getElementById(id);
+const modes={
+peer:["中继离线","站点 1 和 2 之间的 UDP 被过滤。文件开始传输后，9 号邻居断网 9 秒。观察文件是否换路、任务是否重复，以及恢复后的分流。"],
+move:["切换网卡","给实际拨号方接入另一条路由，保留 3.5 秒重叠期后阻断旧路径。旧版也可能由内核换源和被动重绑定继续传输。"],
+strict:["严格映射","每个站点使用随机端口映射，接收端断网 9 秒，出口同时变化。没有可用的两段直连时，观察灯塔能否接续。"],
+upstream:["路由器丢包","路由器先静默丢弃新源地址的 UDP，再恢复。对照本地拦截，观察发送系统调用和多次切网的差异。"],
+cycle:["反复切换","第一次新出口丢弃所有 UDP。撤回后再让客户端在两块网卡之间往返，检查探测失败和后续迁移。"],
+hold:["并发限额","让三台接收机在第一块落地后各暂停 1.2 秒。检查同一个邻居借出两个转发名额后，第三组是否仍可完成。"],
+pressure:["集中负载","三组 16 MiB 文件共用一个候选邻居，两批之间插入一次掉线。并发上限为两条，表里也记录忙碌拒绝次数。"]};
+const runs=rows.filter(r=>r.variant!=="pilot"&&r.variant!=="base"&&r.variant!=="control"&&rows.some(b=>b.mode===r.mode&&b.seed===r.seed&&b.variant==="base"));
+const mib=n=>(n/1048576).toFixed(2);
+const colors=["var(--new)","var(--peer)","var(--relay)"];
+function variant(r){return r.variant==="long"?"延时观察":r.variant==="retry"?"迁移修订":r.variant==="fixed"?"修订":"初版"}
+function selectMode(key){
+  $("note").textContent=modes[key][1];
+  document.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.id===key));
+  $("pick").replaceChildren();
+  for(const r of runs.filter(r=>r.mode===key).sort((a,b)=>a.variant.localeCompare(b.variant)||a.seed-b.seed)){
+    $("pick").add(new Option(r.seed+" · "+r.nodes+" 节点 · "+variant(r),r.run));
+  }
+  show();
+}
+function bar(label,parts,limit,legend){
+  return '<div class="bar"><b>'+label+'</b><div class="track">'+parts.map(([n,color])=>'<i style="background:'+color+';width:'+100*n/limit+'%"></i>').join("")+'</div><b>'+legend+'</b></div>';
+}
+const table=(headers,body)=>'<div class="scroll"><table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join("")+'</tr></thead><tbody>'+body.map(line=>'<tr>'+line.map(x=>'<td>'+x+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
+function show(){
+  const r=runs.find(v=>v.run===$("pick").value);
+  const b=rows.find(v=>v.variant===(r.variant==="long"?"control":"base")&&r.seed===v.seed&&v.mode===r.mode);
+  const labels=["基线",variant(r)];
+  const ratio=(r.hub_wire/b.hub_wire-1)*100;
+  const limit=Math.max(b.hub_wire,r.hub_wire);
+  $("info").textContent=r.edges+" 条配对边 · 每组 "+r.files+" 份校验 · "+r.run;
+  let html='<div class="grid"><article><h2>两台灯塔合计收发</h2><strong>'+(ratio>0?"+":"")+ratio.toFixed(2)+'%</strong><p>含数据、确认、探测与控制流量，单位 MiB</p>';
+  html+=[b,r].map((v,i)=>bar(labels[i],[[v.hub_wire,i?colors[0]:"var(--old)"]],limit,mib(v.hub_wire))).join("");
+  html+='</article><article><h2>接收端有效载荷</h2><strong>'+mib(r.peer)+' MiB</strong><p>由邻居转发 &nbsp;·&nbsp; '+["直连","邻居","灯塔"].map((s,i)=>'<span style="color:'+colors[i]+'"> '+s+'</span>').join(" / ")+'</p>';
+  html+=[b,r].map((v,i)=>bar(labels[i],[v.direct,v.peer,v.relay].map((n,j)=>[n,colors[j]]),v.direct+v.peer+v.relay,mib(v.direct+v.peer+v.relay))).join("");
+  html+='</article></div><article><h2>同一个任务、同一份 6 MiB 文件</h2>';
+  const metrics=[["路径顺序","paths"],["起读位置 / B","offsets"],["文件回执 / ms","file_ms"],["独立分支回执 / ms","parallel_ms"],["任务回执 / ms","task_ms"],["工作节点执行次数","task_runs"],["全网主动迁移 / 探测未完成",v=>v.moves+" / "+v.missed],["邻居数 / 峰值并发 / 拒绝",v=>[v.helpers,v.peak,v.busy].join(" / ")],["最忙邻居转发 / MiB",v=>mib(v.max_forward)],["计量结束时完全相符",v=>v.meter_exact+" / "+v.nodes],["末次拓扑完全相符",v=>v.exact+" / "+v.nodes]];
+  html+=table(["指标",...labels],metrics.map(([name,f])=>[name,...[b,r].map(v=>typeof f==="string"?v[f]:f(v))]))+'</article>';
+  for(const [index,v] of [r,b].entries()){
+    const detail=files.filter(x=>x.run===v.run);
+    html+='<details><summary>'+labels[1-index]+' · 逐文件核对</summary>'+table(["编号","传输方向","MiB","路径","起读 / B","耗时 / ms","SHA-256 前缀"],detail.map(x=>[x.job+(x.focus?" *":""),x.sender+" → "+x.receiver,mib(x.size),x.paths,x.offsets,x.elapsed_ms,x.digest_prefix]))+'</details>';
+  }
+  $("out").innerHTML=html;
+}
+for(const [key,[title]] of Object.entries(modes)){
+ if(!runs.some(r=>r.mode===key))continue;
+ const b=document.createElement("button");b.id=key;b.textContent=title;b.onclick=()=>selectMode(key);$("modes").append(b);
+}
+$("pick").onchange=show;
+selectMode($("modes").firstChild.id);
+</script></html>

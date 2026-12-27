@@ -61,7 +61,7 @@ def attach(router, bridge, port, other, address, gateway=None):
         in_net(other, "ip", "route", "add", "default", "via", gateway)
 
 
-def continuity_run(mode, sites, routers, children, send, event):
+def continuity_run(mode, sites, routers, children, send, event, settle):
     # Count both directions at the actual pair of lighthouse sockets.
     nft(os.getpid(), """table inet wire {
 chain rx { type filter hook input priority 0; policy accept;
@@ -98,7 +98,7 @@ ip saddr 198.18.0.1 meta l4proto { tcp, udp } th sport { 43001,43002 } counter
     burst = (16 if mode in ("pressure", "hold") else 2) << 20
     finish([send(a, a+3, burst) for a in (1, 2, 3)])
     meter("pre")
-    a, b = (1, 2) if mode in ("move", "cycle") else (3, 6)
+    a, b = (1, 2) if mode in ("move", "cycle", "upstream") else (3, 6)
     Path("task.begin").touch()
     wait_for(lambda: Path("task.started").exists())
     event("executing", a, b)
@@ -106,7 +106,7 @@ ip saddr 198.18.0.1 meta l4proto { tcp, udp } th sport { 43001,43002 } counter
     wait_for(lambda: Path("checkpoint").exists())
     cp = json.loads(Path("checkpoint").read_text())
     event("checkpoint", focal, cp["path"], cp["offset"])
-    if mode in ("move", "cycle"):
+    if mode in ("move", "cycle", "upstream"):
         # Real second NIC and a second routed subnet, with an overlap.
         n = cp["dialer"]
         other = 3-n
@@ -123,14 +123,34 @@ ip saddr 198.18.0.1 meta l4proto { tcp, udp } th sport { 43001,43002 } counter
             in_net(p, "ip", "route", "del", dst+"/32")
             event("original-source", n)
 
-        if mode == "cycle":
+        if mode in ("cycle", "upstream"):
             # First new route drops UDP entirely. Restore it, then switch
             # three times on the same live transfer, reusing both sockets.
-            nft(p, f"add rule inet fault output ip saddr 10.95.1.11 ip daddr {dst} meta l4proto udp counter drop")
+            rule = f"ip saddr 10.95.1.11 ip daddr {dst} meta l4proto udp counter drop"
+            if mode == "upstream":
+                # Compare a local EACCES/EPERM with a silent drop after sendto.
+                nft(r, "insert rule ip router forward " + rule)
+                nft(p, "add rule inet fault output udp dport 43699 " + rule)
+            else:
+                nft(p, "add rule inet fault output " + rule)
             to_new()
+            if mode == "upstream":
+                probe = """import socket,sys
+for port in (43699,43700):
+    try:
+        print(port, socket.socket(socket.AF_INET,socket.SOCK_DGRAM).sendto(b'test',(sys.argv[1],port)))
+    except OSError as e:
+        print(port, 'errno', e.errno)
+"""
+                event("sendto", in_net(p, "python3", "-c", probe, dst).strip())
             time.sleep(3.1)
             event("rejected", in_net(p, "nft", "list", "table", "inet", "fault").strip())
             to_original()
+            if mode == "upstream":
+                listing = in_net(r, "nft", "-a", "list", "chain", "ip", "router", "forward")
+                row, = [line for line in listing.splitlines() if "ip saddr 10.95.1.11" in line]
+                event("upstream-filter", row.strip())
+                nft(r, "delete rule ip router forward handle " + row.split("handle ")[-1].strip())
             nft(p, "flush chain inet fault output")
             time.sleep(3)
             to_new()
@@ -166,7 +186,7 @@ add rule inet fault output ip saddr {src} ip daddr {dst} meta l4proto udp counte
     elif mode == "strict":
         in_net(routers[2].pid, "ip", "link", "set", "out16", "up")
         event("cable-up", 6)
-    elif mode in ("move", "cycle"):
+    elif mode in ("move", "cycle", "upstream"):
         event("filter", in_net(p, "nft", "list", "table", "inet", "fault").strip())
     finish([focal, branch])
     wait_for(lambda: Path("task.done").exists(), 100)
@@ -176,6 +196,9 @@ add rule inet fault output ip saddr {src} ip daddr {dst} meta l4proto udp counte
     finish([send(a, a+3, burst) for a in (1, 2, 3)])
     time.sleep(6)
     meter("end")
+    if settle:
+        event("observe-only", settle)
+        time.sleep(settle)
     for n, r in routers.items():
         event("router", n, in_net(r.pid, "nft", "list", "table", "ip", "router").strip())
     event("end")
@@ -199,6 +222,7 @@ def experiment(
     routes=None,
     bounded=False,
     continuity=None,
+    settle=0,
 ):
     # Require an isolated netns, no host interfaces, and no default route.
     original = os.readlink("/proc/self/ns/net")
@@ -261,7 +285,7 @@ def experiment(
     Path("lab.json").write_text(json.dumps(edges))
     if continuity:
         Path("continuity").touch()
-        if continuity in ("move", "cycle"):
+        if continuity in ("move", "cycle", "upstream"):
             Path("move").touch()
         if continuity == "hold":
             Path("hold").touch()
@@ -431,7 +455,7 @@ add rule ip router local iifname "in{i}" meta l4proto udp ct state new counter d
         Path("begin").touch()
         event("start")
         if continuity:
-            continuity_run(continuity, sites, routers, children, send, event)
+            continuity_run(continuity, sites, routers, children, send, event, settle)
             return
         if routes:
             # Alternate execution order. Both policies run against the same
@@ -585,7 +609,8 @@ if __name__ == "__main__":
     )
     parser.add_argument("--cut-seconds", choices=(3, 12, 24, 60), type=int, default=24)
     parser.add_argument("--retry-after", choices=(5, 25), type=int, default=5)
-    parser.add_argument("--continuity", choices=("move","peer","strict","cycle","pressure","hold"))
+    parser.add_argument("--continuity", choices=("move","peer","strict","cycle","pressure","hold","upstream"))
+    parser.add_argument("--settle", type=int, choices=(0,60), default=0)
     args = parser.parse_args()
     if args.continuity and (args.routes or args.roam or args.probe or args.static or not args.unique):
         parser.error("continuity uses unique dynamic LANs without other experiments")
@@ -617,4 +642,5 @@ if __name__ == "__main__":
             routes=args.routes,
             bounded=args.bounded,
             continuity=args.continuity,
+            settle=args.settle,
         )
