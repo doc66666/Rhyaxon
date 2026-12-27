@@ -95,7 +95,7 @@ ip saddr 198.18.0.1 meta l4proto { tcp, udp } th sport { 43001,43002 } counter
     finish(batch)
     time.sleep(2)
     meter("start")
-    burst = (16 if mode == "pressure" else 2) << 20
+    burst = (16 if mode in ("pressure", "hold") else 2) << 20
     finish([send(a, a+3, burst) for a in (1, 2, 3)])
     meter("pre")
     a, b = (1, 2) if mode in ("move", "cycle") else (3, 6)
@@ -144,7 +144,7 @@ ip saddr 198.18.0.1 meta l4proto { tcp, udp } th sport { 43001,43002 } counter
 add rule inet fault input ip daddr {src} ip saddr {dst} meta l4proto udp counter drop
 add rule inet fault output ip saddr {src} ip daddr {dst} meta l4proto udp counter drop""")
         event("old-path-blocked", n)
-    elif mode in ("peer", "pressure"):
+    elif mode in ("peer", "pressure", "hold"):
         in_net(routers[3].pid, "ip", "link", "set", "out19", "down")
         event("helper-down", 9)
     else:
@@ -160,7 +160,7 @@ add rule inet fault output ip saddr {src} ip daddr {dst} meta l4proto udp counte
     branch = send(7, 8, 1 << 20)
     time.sleep(9)
     meter("fault")
-    if mode in ("peer", "pressure"):
+    if mode in ("peer", "pressure", "hold"):
         in_net(routers[3].pid, "ip", "link", "set", "out19", "up")
         event("helper-up", 9)
     elif mode == "strict":
@@ -234,7 +234,7 @@ def experiment(
         edges.extend(
             [(a, a + 1), (a + 1, a + 2), (a - 3, a), (a - 2, a + 1), (a - 1, a + 2)]
         )
-    if continuity == "pressure":
+    if continuity in ("pressure", "hold"):
         # Three otherwise independent downloads now share one common neighbor.
         edges.remove((1, 7))
         edges.remove((2, 8))
@@ -263,6 +263,8 @@ def experiment(
         Path("continuity").touch()
         if continuity in ("move", "cycle"):
             Path("move").touch()
+        if continuity == "hold":
+            Path("hold").touch()
         event("continuity", continuity)
     if routes:
         # This file stays inside the disposable fixture, never in the log bundle.
@@ -419,7 +421,7 @@ add rule ip router local iifname "in{i}" meta l4proto udp ct state new counter d
                 Path("ready." + str(n)).exists() for n in range(1, 3 * sites + 1)
             )
         )
-        if (routes and routes != "open") or continuity in ("peer", "pressure"):
+        if (routes and routes != "open") or continuity in ("peer", "pressure", "hold"):
             # Different sites can still reach site 3 and both lighthouses.
             # For random mapping leave all UDP destinations reachable.
             if mapping != "random":
@@ -583,7 +585,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--cut-seconds", choices=(3, 12, 24, 60), type=int, default=24)
     parser.add_argument("--retry-after", choices=(5, 25), type=int, default=5)
-    parser.add_argument("--continuity", choices=("move","peer","strict","cycle","pressure"))
+    parser.add_argument("--continuity", choices=("move","peer","strict","cycle","pressure","hold"))
     args = parser.parse_args()
     if args.continuity and (args.routes or args.roam or args.probe or args.static or not args.unique):
         parser.error("continuity uses unique dynamic LANs without other experiments")

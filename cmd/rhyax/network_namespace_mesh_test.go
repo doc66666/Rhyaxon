@@ -372,7 +372,7 @@ func TestNetworkAuditNamespace(t *testing.T) {
 							}
 							log("path %s direct=%d relay=%d replay=%t peer=%d", key, tr.direct, tr.relay, replay, tr.peer)
 						}()
-						if j.Cut {
+						if j.Cut || j.Size == 16<<20 && ready("hold") {
 							first, cut := true, false
 							var lastOffset int64
 							var err error
@@ -386,6 +386,11 @@ func TestNetworkAuditNamespace(t *testing.T) {
 									return
 								}
 								cut = true
+								if !j.Cut {
+									log("receiver pause %s offset=%d duration_ms=1200", key, offset)
+									time.Sleep(1200 * time.Millisecond)
+									return
+								}
 								log("checkpoint %s offset=%d", key, offset)
 								if lab {
 									a := tr.attempts[len(tr.attempts)-1]
