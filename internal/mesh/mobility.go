@@ -76,7 +76,9 @@ func (w *publicNet) watchSource(p *udpPath, source netip.Addr) {
 			}
 			attempted, retry = next, now.Add(10*time.Second)
 			w.mu.Lock()
-			live := w.paths[p.conn] == p && !p.draining
+			// Retirement stops new leases. A transfer already using this
+			// connection can still migrate without readmitting the path.
+			live := w.migratableLocked(p)
 			w.mu.Unlock()
 			if !live {
 				continue
@@ -105,7 +107,7 @@ func (w *publicNet) watchSource(p *udpPath, source netip.Addr) {
 			current, paired := w.node.trust.get(p.peer.Node)
 			stable := err == nil && paired && samePair(current, p.peer) && routeSource(p.destination) == next
 			w.mu.Lock()
-			switched := stable && w.paths[p.conn] == p && !p.draining && w.ctx.Err() == nil && path.Switch() == nil
+			switched := stable && w.migratableLocked(p) && path.Switch() == nil
 			if switched {
 				w.stats.Migrations++
 				p.migrations++
@@ -127,6 +129,10 @@ func (w *publicNet) watchSource(p *udpPath, source netip.Addr) {
 			attempted = netip.Addr{}
 		}
 	}
+}
+
+func (w *publicNet) migratableLocked(p *udpPath) bool {
+	return w.ctx.Err() == nil && w.paths[p.conn] == p && (!p.draining || p.active > 0)
 }
 
 // PathChanges counts successful client switches on this exact QUIC connection.

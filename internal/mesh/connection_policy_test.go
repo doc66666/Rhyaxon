@@ -479,6 +479,18 @@ func TestPublicDrainingMuxKeepsOpenTransfer(t *testing.T) {
 	if !a.probe(ctx, p) || !a.HasDirectPath(p.Node) {
 		t.Fatal("no independent replacement")
 	}
+	// Simulate a changed source. Probe and switch on the real loopback
+	// connection, while the replacement remains the only candidate for new work.
+	a.wg.Go(func() { w.watchSource(old, netip.MustParseAddr("192.0.2.9")) })
+	for s.PathChanges() == 0 && ctx.Err() == nil {
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.mu.Lock()
+	chosen := w.existingLocked(p)
+	w.mu.Unlock()
+	if s.PathChanges() != 1 || !s.Draining() || chosen == nil || chosen == old {
+		t.Fatal("migration lost the lease or readmitted the old path")
+	}
 	if err = st.Send(ctx, []byte("finish-on-original")); err != nil {
 		t.Fatal(err)
 	}
