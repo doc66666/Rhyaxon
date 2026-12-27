@@ -76,6 +76,7 @@ def experiment(
     drop_input=False,
     sites=3,
     roam=False,
+    routes=None,
 ):
     # Require an isolated netns, no host interfaces, and no default route.
     original = os.readlink("/proc/self/ns/net")
@@ -131,6 +132,11 @@ def experiment(
         edges,
     )
     Path("lab.json").write_text(json.dumps(edges))
+    if routes:
+        # This file stays inside the disposable fixture, never in the log bundle.
+        Path("route.key").write_bytes(os.urandom(32))
+        Path("routes").write_text(routes)
+        event("routes", routes)
     event("fabric", "unique", unique, "mapping", mapping, "drop_input", drop_input)
     routers = {}
     children = {}
@@ -277,8 +283,46 @@ add rule ip router local iifname "in{i}" meta l4proto udp ct state new counter d
                 Path("ready." + str(n)).exists() for n in range(1, 3 * sites + 1)
             )
         )
+        if routes and routes != "open":
+            # Different sites can still reach site 3 and both lighthouses.
+            # For random mapping leave all UDP destinations reachable.
+            if mapping != "random":
+                for site, other in ((1, 3), (2, 2)):
+                    nft(routers[site].pid, f"insert rule ip router forward ip daddr 198.18.0.{other} meta l4proto udp counter drop")
+                event("pair-filter", 1, 2)
         Path("begin").touch()
         event("start")
+        if routes:
+            # Alternate execution order. Both policies run against the same
+            # network, source, destination, payloads and external faults.
+            time.sleep(15)
+            for phase in range(5):
+                if phase == 1:
+                    in_net(routers[3].pid, "ip", "link", "set", "out17", "down")
+                    event("disconnected", 7)
+                if phase == 2:
+                    time.sleep(14)
+                if phase == 3:
+                    in_net(routers[3].pid, "ip", "link", "set", "out17", "up")
+                    event("reconnected", 7)
+                    time.sleep(17)
+                if phase == 4:
+                    if routes != "open" and mapping != "random":
+                        # Remove only the two temporary pair-filter rules.
+                        for site, other in ((1, 3), (2, 2)):
+                            lines = in_net(routers[site].pid, "nft", "-a", "list", "chain", "ip", "router", "forward")
+                            handle, = [s.split("handle ")[-1] for s in lines.splitlines() if f"ip daddr 198.18.0.{other} " in s]
+                            nft(routers[site].pid, "delete rule ip router forward handle " + handle.strip())
+                        event("pair-filter-lifted")
+                    time.sleep(16)
+                event("phase", phase)
+                Path("nextphase").write_text(str((seed + phase) % 2))
+                Path("nextphase").rename(f"phase.{phase}")
+                wait_for(lambda: Path(f"done.{phase}").exists(), seconds=60)
+            for n, p in routers.items():
+                event("router", n, in_net(p.pid, "nft", "list", "table", "ip", "router").strip())
+            event("end")
+            return
         time.sleep(12)
         for a, b in edges:
             send(a, b)
@@ -383,6 +427,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--seed", type=int, default=1227)
     parser.add_argument("--roam", action="store_true")
+    parser.add_argument("--routes", choices=("open","filtered"), help="paired route comparison on nine clients")
     parser.add_argument("--static", action="store_true", help="one-to-one UDP NAT")
     parser.add_argument("--sites", type=int, choices=(3, 4, 5, 6, 8), default=3)
     parser.add_argument("--unique", action="store_true")
@@ -399,6 +444,8 @@ if __name__ == "__main__":
     parser.add_argument("--cut-seconds", choices=(3, 12, 24, 60), type=int, default=24)
     parser.add_argument("--retry-after", choices=(5, 25), type=int, default=5)
     args = parser.parse_args()
+    if args.routes and (args.sites != 3 or args.roam or args.probe or args.static):
+        parser.error("route experiment requires three dynamic, stationary sites")
     if args.static and args.roam:
         parser.error("roaming needs a dynamic mapping")
     binary, out = args.binary.resolve(), args.output.resolve()
@@ -420,4 +467,5 @@ if __name__ == "__main__":
             drop_input=args.drop_input,
             sites=args.sites,
             roam=args.roam,
+            routes=args.routes,
         )

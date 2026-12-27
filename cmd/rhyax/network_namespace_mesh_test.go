@@ -147,6 +147,10 @@ func TestNetworkAuditNamespace(t *testing.T) {
 	s.udpAddr = "0.0.0.0:0"
 	mustPlan(t, s.connect(t.TempDir(), "127.0.0.1:0"))
 	defer s.link.Close()
+	var via *routeExperiment
+	if ready("routes") {
+		via = fixtureRoutes(t, s, id, ids, name)
+	}
 	pair := func(op string, data []byte) any {
 		v, err := s.action(ctx, request{Op: op, Payload: data})
 		mustPlan(t, err)
@@ -231,6 +235,9 @@ func TestNetworkAuditNamespace(t *testing.T) {
 	ordinal := map[string]int{}
 	for key, n := range ids {
 		ordinal[mapKey(key)] = n
+	}
+	if via != nil && id == 1 {
+		group.Go(func() { via.drive(run, t, ready) })
 	}
 	var nextGraph time.Time
 	seq := 0
