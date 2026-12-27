@@ -1,16 +1,21 @@
 ![Rhyaxon · 潮生 — Every device a peer. Every user a network.](./assets/tide.svg)
 
 <p align="center">
-  <strong>简体中文</strong>　/　<a href="./README.en.md">English</a>　 · 　<a href="./docs/README.md">文档导航</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/tree/source">源码</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">参与讨论</a>
+  <a href="https://github.com/MF33006"><img src="https://avatars.githubusercontent.com/u/199740062?v=4&amp;s=96" width="44" height="44" alt="@MF33006" title="@MF33006"></a>
+  <a href="https://github.com/GroocyX"><img src="https://avatars.githubusercontent.com/u/219960574?v=4&amp;s=96" width="44" height="44" alt="@GroocyX" title="@GroocyX"></a>
+  <a href="https://github.com/BlueSkyCrane"><img src="https://avatars.githubusercontent.com/u/331922003?v=4&amp;s=96" width="44" height="44" alt="@BlueSkyCrane" title="@BlueSkyCrane"></a>
+  <a href="https://github.com/doc66666"><img src="https://avatars.githubusercontent.com/u/183045643?v=4&amp;s=96" width="44" height="44" alt="@doc66666" title="@doc66666"></a>
+</p>
+
+<p align="center">
+  <strong>简体中文</strong>　/　<a href="./README.en.md">English</a>　 · 　<a href="./docs/README.md">文档导航</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/tree/main">源码</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">参与讨论</a>
 </p>
 
 **Rhyaxon · 潮生** 是面向智能体的双层 P2P 网络。把电脑、服务器和其他设备组成自己的子网，再按需与别人的子网协作。当前工作台支持本机常驻对话和已配对设备间的任务协作。
 
-> 这里包含联调代码和回归测试。需要审核过的源码快照可切换到 [source](https://github.com/doc66666/Rhyaxon/tree/source)。
+**[下载 Windows x64 安装包](https://github.com/doc66666/Rhyaxon/releases/latest/download/Rhyaxon-Setup-x64.exe)**　·　[版本说明与校验文件](https://github.com/doc66666/Rhyaxon/releases/latest)　·　[首次入网与设备协作](./docs/client-access.md)
 
 [多端工作台交互原型](./docs/prototypes/)可离线体验桌面端、Android 管理台和 Linux Server 终端。三个视图共用演示数据。
-
-Windows 用户请看[安装桌面版与设备协作](./docs/client-access.md)。旧现场操作单仅对应旧版。
 
 [12 月 26–27 日实机联测与复盘](./docs/field-1226/README.md)记录了红米与 Windows 接续、群体记忆对照、校园网及双热点直连、四机工程的三次接续与独立验收。附可复算的脱敏数据。
 
@@ -20,7 +25,7 @@ Windows 用户请看[安装桌面版与设备协作](./docs/client-access.md)。
 
 [看完整的 11 步任务图](./docs/sinan-studio.md)　·　[看节点失联后如何接手](./docs/sinan-reassignment.md)　·　[查联调记录与数据](./docs/README.md)
 
-这些结果来自联调版。多个节点使用独立身份，在同一台 Windows 主机上运行，通过 TLS 回环通信。真实异地网络仍待验证，源码快照与联调版的功能范围见[文档导航](./docs/README.md)。
+这项播客实验使用一台 Windows 主机上的多个独立身份和 TLS 回环连接。异网实机结果见[现场记录](./docs/field-1226/README.md)。
 
 ## 启动工作台
 

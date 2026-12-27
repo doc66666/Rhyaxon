@@ -1,12 +1,19 @@
 ![Rhyaxon · 潮生 — Every device a peer. Every user a network.](./assets/tide.svg)
 
 <p align="center">
-  <a href="./README.md">简体中文</a>　/　<strong>English</strong>　 · 　<a href="./docs/README.md">Docs (中文)</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/tree/source">Source</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">Issues</a>
+  <a href="https://github.com/MF33006"><img src="https://avatars.githubusercontent.com/u/199740062?v=4&amp;s=96" width="44" height="44" alt="@MF33006" title="@MF33006"></a>
+  <a href="https://github.com/GroocyX"><img src="https://avatars.githubusercontent.com/u/219960574?v=4&amp;s=96" width="44" height="44" alt="@GroocyX" title="@GroocyX"></a>
+  <a href="https://github.com/BlueSkyCrane"><img src="https://avatars.githubusercontent.com/u/331922003?v=4&amp;s=96" width="44" height="44" alt="@BlueSkyCrane" title="@BlueSkyCrane"></a>
+  <a href="https://github.com/doc66666"><img src="https://avatars.githubusercontent.com/u/183045643?v=4&amp;s=96" width="44" height="44" alt="@doc66666" title="@doc66666"></a>
+</p>
+
+<p align="center">
+  <a href="./README.md">简体中文</a>　/　<strong>English</strong>　 · 　<a href="./docs/README.md">Docs (中文)</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/tree/main">Source</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">Issues</a>
 </p>
 
 **Rhyaxon** is a peer-to-peer network for AI agents. Bring your devices into a personal network, then choose which tasks and files a teammate’s network can access. The current workbench runs locally and coordinates paired devices.
 
-> This checkout includes integration code and regression tests. For the reviewed snapshot, use [source](https://github.com/doc66666/Rhyaxon/tree/source).
+**[Download for Windows x64](https://github.com/doc66666/Rhyaxon/releases/latest/download/Rhyaxon-Setup-x64.exe)** · [Release notes and checksum](https://github.com/doc66666/Rhyaxon/releases/latest) · [Installation guide](./docs/client-access.md)
 
 [Try the offline prototype](./docs/prototypes/) to explore the desktop, Android and Linux Server views with shared sample data.
 
@@ -16,26 +23,21 @@ An editor changed the subtitle gap from 400 to 250 milliseconds while another de
 
 [Follow the 11-step project](./docs/sinan-studio.md) · [See how a disconnected worker was replaced](./docs/sinan-reassignment.md) · [Browse integration evidence](./docs/README.md)
 
-These tests used separate node identities and TLS connections on one Windows host. The latest integration results can be ahead of the reviewed source snapshot. Physical devices on different networks still need validation.
+The example used separate devices simulated on one Windows host. The [field trials](./docs/field-1226/README.md) cover four computers, an Android phone and cross-network transfers.
 
 ## Run the workbench
 
-On Windows x64, install Git, Node.js and npm. For DeepSeek, run the following in PowerShell from the repository root. API calls may incur charges.
+Install the Windows x64 desktop package under your current account. The local workbench opens in the app or your default browser. Join a network before configuring a model if you wish. Use **Model & API** to enable inference on this device. API providers may charge for usage.
 
-```powershell
-.\configure-deepseek.ps1
-.\dev.ps1 -Setup -DeepSeek
-```
-
-Open the [local workbench](http://127.0.0.1:47831/). For later runs use `.\dev.ps1 -DeepSeek`. For local inference, OpenAI-compatible providers and permissions, see the [setup guide](./docs/development.md). To connect paired devices, follow the [Sinan guide](./docs/sinan-plan.md).
+[Build from source](./docs/development.md) · [Coordinate a project](./docs/sinan-plan.md)
 
 ## Two layers of discovery
 
 ![Devices form a personal network and exchange approved work with a teammate’s network](./assets/discovery.svg)
 
-**Within your network** each device can publish its capabilities and accept a scoped assignment. Pairing alone grants no file access. The integration build supports optional LAN address updates for known peers.
+**Within your network**, paired devices can work together on text, software and swarm tasks. Each device reports its available tools.
 
-**Between networks** the goal is to let two people share a selected result while keeping the rest of the project local. Discovery across public networks, mobile coordination and remote keyboard or mouse control remain development goals.
+**Between networks**, another user accepts a task in chat. The network supports public rendezvous, relayed connections and a mobile management interface.
 
 ## Contribute
 
