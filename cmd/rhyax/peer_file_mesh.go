@@ -3,10 +3,15 @@
 package main
 
 import (
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/mesh"
 )
+
+func (r *peerRecord) failedLeg(since, now time.Time) bool {
+	return !since.After(r.relayFailure) && now.Sub(r.relayFailure) < 30*time.Second
+}
 
 // Pick one common neighbor, without expanding the overlay. A graph row is
 // only a hint. Each hop still requires a live paired QUIC connection.
@@ -32,9 +37,14 @@ func (l *meshLink) fileHelper(target string) (string, func(bool)) {
 	}
 	dst := mapKey(target)
 	var ids []string
+	direct := map[string]time.Time{}
 	for id := range epochs {
 		k := mapKey(id)
-		if id != target && links[k][dst] && links[dst][k] && l.HasDirectPath(id) {
+		if id != target && links[k][dst] && links[dst][k] {
+			direct[id] = l.DirectPathSince(id)
+			if direct[id].IsZero() {
+				continue
+			}
 			ids = append(ids, id)
 		}
 	}
@@ -45,7 +55,7 @@ func (l *meshLink) fileHelper(target string) (string, func(bool)) {
 		id := winner.id
 		r := p.history[id]
 		trusted, ok := l.known[id]
-		if !ok || pairingPin(trusted) != epochs[id] || r == nil || !strings.HasPrefix(epochs[id], r.pin+"@") || r.lending || now.Before(r.relayRetry) {
+		if !ok || pairingPin(trusted) != epochs[id] || r == nil || r.pin != mesh.Fingerprint(trusted.PublicKey) || r.lending || r.failedLeg(direct[id], now) {
 			continue
 		}
 		r.lending = true
@@ -56,8 +66,9 @@ func (l *meshLink) fileHelper(target string) (string, func(bool)) {
 				defer p.mu.Unlock()
 				r.lending = false
 				if failed {
-					r.relayRetry = time.Now().Add(30 * time.Second)
+					r.relayFailure = time.Now()
 				} else if p.history[id] == r {
+					r.relayFailure = time.Time{}
 					// One heat sample per independent use, never per chunk.
 					if v := p.peers[id]; v != nil && v.pin == r.pin {
 						p.touchLocked(id, v, time.Now())

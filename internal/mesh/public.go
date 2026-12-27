@@ -109,6 +109,7 @@ type WANStats struct {
 	Migrations      uint64   `json:"migrations,omitempty"`
 	MigrationMisses uint64   `json:"migrationMisses,omitempty"`
 	PeerCircuits    uint64   `json:"peerCircuits,omitempty"`
+	PeerActive      int      `json:"peerActive,omitempty"`
 	PeerPeak        int      `json:"peerPeak,omitempty"`
 	PeerBytes       uint64   `json:"peerBytes,omitempty"`
 	PeerBusy        uint64   `json:"peerBusy,omitempty"`
@@ -258,6 +259,7 @@ func (n *Node) WANStatus() *WANStats {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s := w.stats
+	s.PeerActive = w.forwarding
 	s.probes = make(map[string]probeSummary, len(w.probes))
 	for k, v := range w.probes {
 		s.probes[k] = v

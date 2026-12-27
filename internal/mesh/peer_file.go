@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"io"
 	"net"
+	"sync/atomic"
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
@@ -81,30 +82,62 @@ func (w *publicNet) forwardFile(src *udpStream, from TrustedPeer) {
 	if err != nil {
 		return
 	}
-	defer dst.Close()
+	_ = dst.SetDeadline(time.Time{})
+	_ = src.SetDeadline(time.Time{})
 	// Forward only opaque records. Bound both directions and release both
 	// legs on the first terminal event, including revocation or shutdown.
-	until := time.Now().Add(3 * time.Minute)
-	_ = src.SetDeadline(until)
-	_ = dst.SetDeadline(until)
 	w.mu.Lock()
 	w.stats.PeerCircuits++
 	w.mu.Unlock()
-	done := make(chan int64, 2)
+	// A lost leg can strand both readers while QUIC waits for a long
+	// transport timeout. Reclaim the slot even when neither peer can FIN.
+	start := time.Now()
+	hard := time.NewTimer(3 * time.Minute)
+	defer hard.Stop()
+	idle := time.NewTicker(3 * time.Second)
+	defer idle.Stop()
+	var last atomic.Int64
+	done := make(chan struct{}, 2)
 	copyLeg := func(out, in *udpStream, limit int64) {
-		n, _ := io.Copy(out, io.LimitReader(in, limit))
-		done <- n
+		sink := countForward(func(buf []byte) (int, error) {
+			n, err := out.Write(buf)
+			if n > 0 {
+				last.Store(int64(time.Since(start)))
+				w.mu.Lock()
+				w.stats.PeerBytes += uint64(n)
+				w.mu.Unlock()
+			}
+			return n, err
+		})
+		_, _ = io.Copy(sink, io.LimitReader(in, limit))
+		done <- struct{}{}
 	}
 	go copyLeg(dst, src, 2<<20)
 	go copyLeg(src, dst, 72<<20)
-	first := <-done
-	_ = dst.SetDeadline(time.Now())
-	_ = src.SetDeadline(time.Now())
-	total := first + <-done
-	w.mu.Lock()
-	w.stats.PeerBytes += uint64(total)
-	w.mu.Unlock()
+	outstanding := 2
+	for {
+		select {
+		case <-done:
+			outstanding--
+		case <-hard.C:
+		case <-w.ctx.Done():
+		case <-idle.C:
+			if time.Since(start)-time.Duration(last.Load()) < 6*time.Second {
+				continue
+			}
+		}
+		_ = src.Close()
+		_ = dst.Close()
+		for range outstanding {
+			<-done
+		}
+		return
+	}
 }
+
+type countForward func([]byte) (int, error)
+
+func (f countForward) Write(buf []byte) (int, error) { return f(buf) }
 
 // TLS authenticates the original endpoints independently of the forwarding
 // device. A new ALPN and mux admission restrict the channel to artifact pulls.

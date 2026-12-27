@@ -95,9 +95,10 @@ ip saddr 198.18.0.1 meta l4proto { tcp, udp } th sport { 43001,43002 } counter
     finish(batch)
     time.sleep(2)
     meter("start")
-    finish([send(a, a+3, 2 << 20) for a in (1, 2, 3)])
+    burst = (16 if mode == "pressure" else 2) << 20
+    finish([send(a, a+3, burst) for a in (1, 2, 3)])
     meter("pre")
-    a, b = (1, 2) if mode == "move" else (3, 6)
+    a, b = (1, 2) if mode in ("move", "cycle") else (3, 6)
     Path("task.begin").touch()
     wait_for(lambda: Path("task.started").exists())
     event("executing", a, b)
@@ -105,7 +106,7 @@ ip saddr 198.18.0.1 meta l4proto { tcp, udp } th sport { 43001,43002 } counter
     wait_for(lambda: Path("checkpoint").exists())
     cp = json.loads(Path("checkpoint").read_text())
     event("checkpoint", focal, cp["path"], cp["offset"])
-    if mode == "move":
+    if mode in ("move", "cycle"):
         # Real second NIC and a second routed subnet, with an overlap.
         n = cp["dialer"]
         other = 3-n
@@ -114,14 +115,36 @@ ip saddr 198.18.0.1 meta l4proto { tcp, udp } th sport { 43001,43002 } counter
         src = f"10.94.1.{n+9}"
         in_net(r, "ip", "addr", "add", "10.95.1.1/24", "dev", "inside")
         attach(r, "inside", 100+n, p, "10.95.1.11")
-        in_net(p, "ip", "route", "replace", dst+"/32", "via", "10.95.1.1", "dev", f"in{100+n}", "src", "10.95.1.11")
+        def to_new():
+            in_net(p, "ip", "route", "replace", dst+"/32", "via", "10.95.1.1", "dev", f"in{100+n}", "src", "10.95.1.11")
+            event("new-source", n)
+
+        def to_original():
+            in_net(p, "ip", "route", "del", dst+"/32")
+            event("original-source", n)
+
+        if mode == "cycle":
+            # First new route drops UDP entirely. Restore it, then switch
+            # three times on the same live transfer, reusing both sockets.
+            nft(p, f"add rule inet fault output ip saddr 10.95.1.11 ip daddr {dst} meta l4proto udp counter drop")
+            to_new()
+            time.sleep(3.1)
+            event("rejected", in_net(p, "nft", "list", "table", "inet", "fault").strip())
+            to_original()
+            nft(p, "flush chain inet fault output")
+            time.sleep(3)
+            to_new()
+            time.sleep(3.5)
+            to_original()
+            time.sleep(3.5)
+        to_new()
         event("route", n, in_net(p, "ip", "route", "get", dst).strip())
         time.sleep(3.5)
         nft(p, f"""add chain inet fault input {{ type filter hook input priority 0; policy accept; }}
 add rule inet fault input ip daddr {src} ip saddr {dst} meta l4proto udp counter drop
 add rule inet fault output ip saddr {src} ip daddr {dst} meta l4proto udp counter drop""")
         event("old-path-blocked", n)
-    elif mode == "peer":
+    elif mode in ("peer", "pressure"):
         in_net(routers[3].pid, "ip", "link", "set", "out19", "down")
         event("helper-down", 9)
     else:
@@ -137,20 +160,20 @@ add rule inet fault output ip saddr {src} ip daddr {dst} meta l4proto udp counte
     branch = send(7, 8, 1 << 20)
     time.sleep(9)
     meter("fault")
-    if mode == "peer":
+    if mode in ("peer", "pressure"):
         in_net(routers[3].pid, "ip", "link", "set", "out19", "up")
         event("helper-up", 9)
     elif mode == "strict":
         in_net(routers[2].pid, "ip", "link", "set", "out16", "up")
         event("cable-up", 6)
-    elif mode == "move":
+    elif mode in ("move", "cycle"):
         event("filter", in_net(p, "nft", "list", "table", "inet", "fault").strip())
     finish([focal, branch])
     wait_for(lambda: Path("task.done").exists(), 100)
     event("received", focal, Path("task.done").read_text())
     time.sleep(12)
     meter("restored")
-    finish([send(a, a+3, 2 << 20) for a in (1, 2, 3)])
+    finish([send(a, a+3, burst) for a in (1, 2, 3)])
     time.sleep(6)
     meter("end")
     for n, r in routers.items():
@@ -211,6 +234,11 @@ def experiment(
         edges.extend(
             [(a, a + 1), (a + 1, a + 2), (a - 3, a), (a - 2, a + 1), (a - 1, a + 2)]
         )
+    if continuity == "pressure":
+        # Three otherwise independent downloads now share one common neighbor.
+        edges.remove((1, 7))
+        edges.remove((2, 8))
+        edges.extend([(1, 9), (2, 9), (4, 9), (5, 9)])
     rng.shuffle(edges)
     output.mkdir(exist_ok=False, parents=True)
     log = (output / "events.log").open("w")
@@ -233,7 +261,7 @@ def experiment(
     Path("lab.json").write_text(json.dumps(edges))
     if continuity:
         Path("continuity").touch()
-        if continuity=="move":
+        if continuity in ("move", "cycle"):
             Path("move").touch()
         event("continuity", continuity)
     if routes:
@@ -391,7 +419,7 @@ add rule ip router local iifname "in{i}" meta l4proto udp ct state new counter d
                 Path("ready." + str(n)).exists() for n in range(1, 3 * sites + 1)
             )
         )
-        if (routes and routes != "open") or continuity=="peer":
+        if (routes and routes != "open") or continuity in ("peer", "pressure"):
             # Different sites can still reach site 3 and both lighthouses.
             # For random mapping leave all UDP destinations reachable.
             if mapping != "random":
@@ -555,7 +583,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--cut-seconds", choices=(3, 12, 24, 60), type=int, default=24)
     parser.add_argument("--retry-after", choices=(5, 25), type=int, default=5)
-    parser.add_argument("--continuity", choices=("move","peer","strict"))
+    parser.add_argument("--continuity", choices=("move","peer","strict","cycle","pressure"))
     args = parser.parse_args()
     if args.continuity and (args.routes or args.roam or args.probe or args.static or not args.unique):
         parser.error("continuity uses unique dynamic LANs without other experiments")

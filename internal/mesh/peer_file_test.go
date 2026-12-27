@@ -71,7 +71,7 @@ func TestPeerFileExistingLegsOnly(t *testing.T) {
 	if s, err := dial(); err == nil || s != nil {
 		t.Fatal("exceeded limit")
 	}
-	if w := helper.WANStatus(); w.PeerPeak != maxForwardedFiles || w.PeerBusy != 2 || w.PeerCircuits != maxForwardedFiles {
+	if w := helper.WANStatus(); w.PeerActive != maxForwardedFiles || w.PeerPeak != maxForwardedFiles || w.PeerBusy != 2 || w.PeerCircuits != maxForwardedFiles {
 		t.Fatalf("unexpected peak=%d busy=%d count=%d", w.PeerPeak, w.PeerBusy, w.PeerCircuits)
 	}
 	s := held[0]
@@ -105,7 +105,7 @@ func TestPeerFileExistingLegsOnly(t *testing.T) {
 	if reader.HasDirectPath(owner.cfg.Node) {
 		t.Fatal("side effect on sparse graph")
 	}
-	lightAwait(t, func() bool { return helper.WANStatus().PeerBytes > 0 })
+	lightAwait(t, func() bool { return helper.WANStatus().PeerActive == 0 && helper.WANStatus().PeerBytes > 0 })
 }
 
 func TestPeerFileBlocksOtherAudience(t *testing.T) {

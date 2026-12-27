@@ -31,7 +31,7 @@ func defaultPolicy() linkPolicy {
 
 type peerRecord struct {
 	lending                          bool
-	relayRetry                       time.Time
+	relayFailure                     time.Time
 	recovered                        chan struct{}
 	verifyAfter                      time.Time
 	routes                           map[string]routeExperience // standard capability -> recently successful direction

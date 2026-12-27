@@ -71,17 +71,26 @@ func (s *Session) Relayed() bool {
 }
 
 func (n *Node) HasDirectPath(id string) bool {
+	return !n.DirectPathSince(id).IsZero()
+}
+
+// DirectPathSince distinguishes an authenticated replacement connection
+// from renewed observations of the same stalled leg.
+func (n *Node) DirectPathSince(id string) time.Time {
 	w := n.publicNet()
 	if w == nil {
-		return false
+		return time.Time{}
 	}
 	peer, ok := n.trust.get(id)
 	if !ok {
-		return false
+		return time.Time{}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.existingLocked(peer) != nil
+	if p := w.existingLocked(peer); p != nil {
+		return p.started
+	}
+	return time.Time{}
 }
 
 func (s *WANStats) LastRelay(peer TrustedPeer) time.Time {

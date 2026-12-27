@@ -307,9 +307,9 @@ func TestNetworkAuditNamespace(t *testing.T) {
 			if lab {
 				var fields map[string]uint64
 				raw, _ := json.Marshal(w)
-				var stats struct{ Migrations, MigrationMisses, PeerPeak, PeerBytes, PeerBusy, PeerCircuits uint64 }
+				var stats struct{ Migrations, MigrationMisses, PeerPeak, PeerBytes, PeerBusy, PeerCircuits, PeerActive uint64 }
 				mustPlan(t, json.Unmarshal(raw, &stats))
-				fields = map[string]uint64{"moved": stats.Migrations, "missed": stats.MigrationMisses, "peak": stats.PeerPeak, "bytes": stats.PeerBytes, "busy": stats.PeerBusy, "circuits": stats.PeerCircuits}
+				fields = map[string]uint64{"active": stats.PeerActive, "moved": stats.Migrations, "missed": stats.MigrationMisses, "peak": stats.PeerPeak, "bytes": stats.PeerBytes, "busy": stats.PeerBusy, "circuits": stats.PeerCircuits}
 				out, _ := json.Marshal(fields)
 				log("load %s", out)
 			}
