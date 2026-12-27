@@ -1,0 +1,13 @@
+trial,mode,before,during,after
+0,granted,False,True,False
+1,denied,False,False,False
+2,upstream,False,False,False
+3,granted,False,True,False
+4,denied,False,False,False
+5,upstream,False,False,False
+6,granted,False,True,False
+7,denied,False,False,False
+8,upstream,False,False,False
+9,granted,False,True,False
+10,denied,False,False,False
+11,upstream,False,False,False

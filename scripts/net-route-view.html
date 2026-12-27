@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>同一份数据，走哪条路？ · 潮生</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#142f39;--muted:#526771;--teal:#096b60;--warn:#a14321;--line:#d8deda}
+body{margin:0;background:#f6f6f1;color:var(--ink);font:15px/1.65 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1120px;margin:auto;padding:24px}
+header,.bar,.top,.chooser,.key{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #bdcac6;padding-bottom:14px;font-size:14px;letter-spacing:.06em}
+h1{margin:28px 0 4px;font-size:clamp(26px,4vw,38px);letter-spacing:.02em;line-height:1.4}
+h2{margin:0;font-size:18px}
+p{margin:6px 0;color:var(--muted)}
+button,select{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:6px;padding:7px 10px;cursor:pointer}
+button:hover,select:hover{border-color:var(--teal)}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+.bar{margin:26px 0 14px;gap:10px}
+#stages{display:flex;gap:5px;flex-wrap:wrap}
+#brief{border-left:3px solid var(--teal);padding-left:12px;margin:16px 0 18px}
+#grid{display:grid;grid-auto-columns:1fr;grid-auto-flow:column;gap:14px}
+article{border:1px solid var(--line);padding:18px 18px 16px;border-radius:12px;background:#fff}
+svg{display:block;margin:12px auto 0;width:100%;max-width:310px}
+.small{font-size:13px;color:var(--muted)}
+.route{font-weight:600;letter-spacing:.05em;text-align:center;color:var(--teal)}
+strong{font-size:28px;font-weight:600;line-height:1.4}
+.speed{margin:14px 0 10px}
+.track{height:5px;margin-top:6px;background:#e7eeeb;border-radius:2px;overflow:hidden}
+.fill{background:var(--teal);height:100%}
+.warn{color:var(--warn)}
+.note{min-height:46px;padding-top:10px;border-top:1px solid var(--line);margin-top:14px;font-size:13px}
+.key{margin:20px 0 12px;justify-content:flex-start;gap:22px;font-size:13px}
+#block{min-width:142px}
+footer{margin:22px 0;border-top:1px solid var(--line);padding-top:12px;font-size:13px}
+@media(max-width:820px){main{padding:15px}#grid{grid-auto-flow:row}.note{min-height:0}svg{max-width:260px}.bar{margin-top:14px}.key{gap:10px}button,select{font-size:14px}header{gap:6px}}
+</style>
+<main>
+<header><b>潮生　/　网络实验室</b><label>实验轮次　<select id="run"></select></label></header>
+<h1>同一份数据，走哪条路？</h1>
+<p>观察 01 号设备向 04 发送同一块数据。各策略在同一轮内依次执行，可以逐块对比。</p>
+<div class="bar"><div id="stages"></div><label>数据块　<select id="block"></select></label></div>
+<p id="brief"></p>
+<section id="grid" aria-live="polite"></section>
+<div class="key"><span style="color:#096b60">━ 已确认路径</span><span style="color:#99611e">◆ 灯塔</span><span class="warn">┄ 先前失败的尝试</span><span>灰线为预设配对关系</span></div>
+<p class="small">确认时间从首次发送算到成功回执，含重试。横条按当前选中块的最慢确认时间绘制。转发量只计成功路径上的应用净荷。</p>
+<footer id="source"></footer>
+</main>
+<script>
+const records=/*routes*/{}
+const el=id=>document.getElementById(id)
+const names=['现有选路','最多四跳','大块借一台邻居']
+const titles={filtered:'站点互封',open:'普通映射',random:'随机映射'}
+const stages=['初始','07 刚断开','离线稳定期','07 重新接入','最终']
+const positions={1:[35,84],2:[35,146],3:[35,208],4:[265,84],5:[265,146],6:[265,208],7:[150,28],8:[150,146],9:[150,253]}
+const run=el('run'),block=el('block')
+let phase=1
+function frame(path,relay,failed){
+  let svg='<svg viewBox="0 0 300 284" role="img" aria-label="已确认的路径 '+path.join(' 到 ')+(relay?'，经灯塔':'')+'">'
+  const segment=(a,b,col,width,dash='')=>{
+    const [x,y]=positions[a],[X,Y]=positions[b]
+    const bend=(a===2&&b===5)||(a===5&&b===2)?'Q150,211 ':'L'
+    return '<path d="M'+x+','+y+bend+X+','+Y+'" fill="none" stroke="'+col+'" stroke-width="'+width+'" stroke-dasharray="'+dash+'"/>'
+  }
+  for(const [a,b] of records[run.value].edges)svg+=segment(a,b,'#dde3e2',1.5)
+  for(const [bad] of failed)for(let i=1;i<bad.length;i++)svg+=segment(bad[i-1],bad[i],'#b15838',2.5,'5 5')
+  for(let i=1;i<path.length;i++)svg+=segment(path[i-1],path[i],'#096b60',4)
+  if(relay)svg+='<path d="M150,73 l11,11 -11,11 -11,-11Z" fill="#99611e" stroke="#fff" stroke-width="2"/><text x="150" y="111" font-size="12" fill="#85521c" text-anchor="middle">灯塔</text>'
+  for(let i=1;i<=9;i++){
+    const [x,y]=positions[i],on=path.includes(i),out=i===7&&(phase===1||phase===2)
+    const color=on?'#096b60':out?'#b15838':'#a3b1b4'
+    svg+='<circle cx="'+x+'" cy="'+y+'" r="15" fill="'+(on?color:'#fff')+'" stroke="'+color+'" stroke-width="1.6"/>'
+    svg+='<text x="'+x+'" y="'+(y+4)+'" text-anchor="middle" fill="'+(on?'white':out?color:'#536970')+'" font-size="12">'+String(i).padStart(2,'0')+'</text>'
+    if(out)svg+='<text x="173" y="31" font-size="12" fill="#a14321">离线</text>'
+  }
+  return svg+'</svg>'
+}
+const ms=us=>(us/1000).toFixed(2)
+function draw(){
+  const exp=records[run.value],k=Number(block.value)
+  const batch=exp.rows.filter(r=>r[0]===phase&&r[1]===k)
+  const slow=Math.max(...batch.map(r=>r[7]))
+  const cards=[]
+  for(const [, ,policy,turn,path,lighthouse,extra,us,failed,id] of batch){
+    const route=lighthouse?'01 → 灯塔 → 04':path.map(n=>String(n).padStart(2,'0')).join(' → ')
+    const note=failed.map(([p,t])=>'先试 '+p.join(' → ')+'，累计 '+ms(t)+' ms 未确认').join('。')
+    cards[policy]='<article><div class="top"><h2>'+names[policy]+'</h2><span class="small">第 '+(turn+1)+' 顺位</span></div>'+
+      frame(path,lighthouse,failed)+'<div class="route">'+route+'</div><div class="speed"><strong>'+ms(us)+'</strong> ms'+
+      '<div class="track"><div class="fill" style="width:'+100*us/slow+'%"></div></div></div>'+
+      '<div class="top small">灯塔承担 <b>'+lighthouse+' B</b></div><div class="top small">中间节点额外转发 <b>'+extra+' B</b></div>'+
+      '<div class="note '+(note?'warn':'small')+'">块号 '+id+'　'+(note||'首次发送即确认')+'</div></article>'
+  }
+  el('grid').innerHTML=cards.join('')
+  el('brief').textContent=(exp.scene==='filtered'?(phase===4?'两站过滤已解除。':'第一站和第二站之间的 UDP 被过滤。'):exp.scene==='open'?'普通映射，站点间允许通信。':'三站都使用随机出口映射，站点间未互封。')+
+    ['入网后等待 15 秒再发送。','刚断开 07 就发送，旧路径可能还在。','等待 14 秒后再发。','恢复 07 后等待 17 秒。','再等待 16 秒后取样。'][phase]
+  el('source').textContent='取自 '+run.value+' / 种子 '+exp.seed+' / 阶段 '+phase+'。图中线路由成功回执与逐跳记录核对，失败尝试画出的是请求的路线，未必抵达中间节点。'
+  Array.from(el('stages').children).forEach((b,i)=>b.setAttribute('aria-pressed',phase===i))
+}
+for(let i=0;i<12;i++)block.add(new Option(String(i+1).padStart(2,'0')+'　'+(i<4?'768 B':'32 KiB'),i))
+for(const [n,exp] of Object.entries(records))run.add(new Option(titles[exp.scene]+' · '+n,n))
+stages.forEach((s,i)=>{let b=document.createElement('button');b.textContent=s;b.onclick=()=>{phase=i;draw()};el('stages').append(b)})
+run.value='short3'
+block.value='4'
+run.onchange=block.onchange=draw
+draw()
+</script>
+</html>

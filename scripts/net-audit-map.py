@@ -103,4 +103,4 @@ if __name__ == "__main__":
     if args.html:
         page = Path(__file__).with_suffix(".html").read_text(encoding="utf8")
         args.html.write_text(page.replace("/*samples*/[]", json.dumps(runs, separators=(",", ":"))),
-                             encoding="utf8")
+                             encoding="utf8", newline="\n")
