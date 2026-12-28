@@ -1,0 +1,7 @@
+request,role,http,elapsed_ms,input_tokens,output_tokens,cached_input_tokens
+1,field,200,9730,684,550,0
+2,supply,200,3887,648,165,0
+3,supply,200,4290,763,234,0
+4,supply,200,3805,809,209,0
+5,supply,200,5503,815,345,0
+6,supply,200,6161,875,383,0

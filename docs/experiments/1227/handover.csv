@@ -1,0 +1,5 @@
+kind,n,sessions,original,prep_us_median,gap_us_median
+reconnect,6,2,False,0.0,3328.0
+switch,6,1,True,163.5,1511.0
+warm,6,2,False,1097.5,1581.5
+unreachable,6,1,True,500764.0,1902.5

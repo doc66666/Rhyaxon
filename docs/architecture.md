@@ -2,7 +2,7 @@
 
 [项目首页](../README.md)　/　[网络](network.md)　/　[任务协作](orchestration.md)　/　[运行时与数据](runtime.md)　/　[验收场景](acceptance.md)
 
-> **设计提案**　本文记录目标和选型，图中的进度与数字均为示例。请从[文档导航](README.md)查看版本范围，或直接阅读[工作台指南](https://github.com/doc66666/Rhyaxon/blob/source/docs/development.md)与[多节点实测](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-studio.md)。
+> **设计提案**　本文记录目标和选型，图中的进度与数字均为示例。请从[文档导航](README.md)查看版本范围，或直接阅读[工作台指南](development.md)与[多节点实测](sinan-studio.md)。
 
 **设备自己找路，用户决定信任谁，Boss 负责任务协作。** 一个人可以拥有跨越家庭、校园和云端的个人子网。两个人的设备即使接入同一个 Wi-Fi，也各自保留独立的权限边界。
 
@@ -39,7 +39,7 @@ GUI 和终端是交互形式。具备执行环境的桌面 GUI 也能运行 Agen
 | 用户间寻址 | 首版用邀请、已知节点和多个可替换的会合点，后续评估独立 Kademlia DHT | 签名接入记录、可见范围、密钥轮换和设备撤销 |
 | 任务协议 | Protobuf 消息，按用途分流，SQLite 保存本地事件和待发消息 | 幂等交接、计划图、有限蜂群、跨子网协商 |
 | Agent 运行时 | Go 常驻进程、模型适配器、独立工具进程 | 自研执行循环、上下文装配、工具授权与结果验收，无需安装第三方编程 Agent |
-| 客户端 | 复用 TypeScript 工作台，桌面原生能力按需接入，Android 端优先验证 Flutter，画面传输候选 WebRTC | 统一状态视图、多屏观察、审批和 PC 限时接管 |
+| 客户端 | TypeScript 工作台，Windows 使用自带 .NET 的桌面外壳和 WebView2，可回退到浏览器。Android 使用原生 WebView | 统一状态视图、多屏观察、审批和 PC 限时接管 |
 | 文件与外设 | 独立数据流、分块哈希、设备协议适配器 | 文件范围授权、断点续传、外设登记和调用记录 |
 
 这里的“子网”是应用层的信任范围。设备加入网络无需先接管操作系统的 IP 路由。手机首版作为前台控制端，后台常驻、媒体编解码和跨平台绑定要在真机上单独验证。

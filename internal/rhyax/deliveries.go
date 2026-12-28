@@ -1,0 +1,88 @@
+package rhyax
+
+import (
+	"crypto/rand"
+	"errors"
+	"io"
+	"slices"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/workspace"
+)
+
+type Delivery struct {
+	ID     string `json:"id"`
+	Task   string `json:"task"`
+	Path   string `json:"path"`
+	At     int64  `json:"at"`
+	Root   string `json:"root,omitempty"`
+	Digest string `json:"digest,omitempty"`
+}
+
+func (e *Engine) recordDelivery(a *Axon, action workspace.Action) {
+	digest := action.DeliveryDigest()
+	if digest == "" && action.Tool != "trash_file" {
+		return
+	}
+	path := action.Args.Path
+	e.state.Deliveries = slices.DeleteFunc(e.state.Deliveries, func(v Delivery) bool {
+		return v.Root == e.state.Workspace && v.Path == path
+	})
+	if digest == "" || workspace.Redact(path) != path {
+		return
+	}
+	task := a.Relay
+	if task == "" {
+		task = a.Request
+	}
+	if task == "" {
+		return
+	}
+	e.state.Deliveries = append(e.state.Deliveries, Delivery{ID: rand.Text(), Task: task, Path: path, At: time.Now().UnixMilli(), Root: e.state.Workspace, Digest: digest})
+	if n := len(e.state.Deliveries); n > 256 {
+		e.state.Deliveries = slices.Clone(e.state.Deliveries[n-256:])
+	}
+}
+
+func (e *Engine) visibleDeliveries() []Delivery {
+	var result []Delivery
+	for _, v := range e.state.Deliveries {
+		if v.Root == e.state.Workspace {
+			v.Root, v.Digest = "", ""
+			result = append(result, v)
+		}
+	}
+	return result
+}
+
+func (e *Engine) Delivery(id string) ([]byte, error) {
+	e.mu.Lock()
+	for _, v := range e.state.Deliveries {
+		if v.ID == id && v.Root == e.state.Workspace && e.space != nil && !e.stopped {
+			w, err := e.space.FileView()
+			e.mu.Unlock()
+			if err != nil {
+				return nil, err
+			}
+			defer w.Close()
+			return w.Delivery(v.Path, v.Digest)
+		}
+	}
+	e.mu.Unlock()
+	return nil, errors.New("文件不可用")
+}
+
+func (e *Engine) ImportAttachment(root, name string, src io.Reader) (string, error) {
+	e.mu.Lock()
+	if e.stopped || e.space == nil || root == "" || root != e.state.Workspace {
+		e.mu.Unlock()
+		return "", errors.New("工作目录已变化")
+	}
+	w, err := e.space.FileView()
+	e.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	defer w.Close()
+	return w.Import(name, src)
+}

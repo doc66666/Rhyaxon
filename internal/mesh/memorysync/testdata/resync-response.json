@@ -1,0 +1,127 @@
+{
+  "protocolVersion": 1,
+  "sourceNode": "A/workstation",
+  "requesterNode": "A/laptop",
+  "revocation": {
+    "protocolVersion": 1,
+    "sourceNode": "A/workstation",
+    "sourceSubject": "A",
+    "epoch": 2,
+    "issuedAt": "2027-01-07T08:00:00Z",
+    "revoked": [
+      {
+        "memoryId": "mem-old",
+        "throughVersion": 1
+      },
+      {
+        "memoryId": "mem-retired",
+        "throughVersion": 1
+      }
+    ],
+    "signature": "7c/dvEN0Gl03WgMAnDMF0TP2a1QyRE+12VX8LNCa71Oapw0cWwqTI0D7+58nLsQDyEeG1qgLd7WezKyXLpahCQ=="
+  },
+  "index": {
+    "protocolVersion": 1,
+    "sourceNode": "A/workstation",
+    "revokeEpoch": 2,
+    "entries": [
+      {
+        "entry": {
+          "protocolVersion": 1,
+          "memoryId": "mem-001",
+          "sourceNode": "A/workstation",
+          "sourceSubject": "A",
+          "scope": {
+            "kind": "user",
+            "id": "A"
+          },
+          "version": 1,
+          "title": "实验 07：S3 首次触发的条件",
+          "tags": [
+            "lab-07",
+            "阈值"
+          ],
+          "contentType": "text/markdown",
+          "bytes": 78,
+          "digest": "6a87cf518ace01ac539001095d030c78c768c167a37b69f51983322b4a035a32",
+          "issuedAt": "2027-01-07T07:50:00Z",
+          "expiresAt": "2027-01-08T08:00:00Z"
+        },
+        "signature": "URizymT3kNRElCXSM9x4JHoOOtaSthxRmKFbL1l273MAukI7VfKU9zqOdlZtGZw2ic2o9hQM9ZFuZjYuipq5BA=="
+      },
+      {
+        "entry": {
+          "protocolVersion": 1,
+          "memoryId": "mem-002",
+          "sourceNode": "A/workstation",
+          "sourceSubject": "A",
+          "scope": {
+            "kind": "user",
+            "id": "A"
+          },
+          "version": 1,
+          "title": "实验 07：缺测样本处理",
+          "tags": [
+            "lab-07",
+            "缺测"
+          ],
+          "contentType": "text/markdown",
+          "bytes": 83,
+          "digest": "768de99c92cd4db5a7dc0fe0cac265630e69ebc8408646becec0506d53ddb26d",
+          "issuedAt": "2027-01-07T07:51:00Z",
+          "expiresAt": "2027-01-08T08:00:00Z"
+        },
+        "signature": "TS2N0IlPivmT/Cr6YhYEOTN45Q9cdIF6xzip9ypQ363HtvF7kNwgNZuZmrPlQ2aLKt8mpBvRudvnNcgHDz+YAg=="
+      },
+      {
+        "entry": {
+          "protocolVersion": 1,
+          "memoryId": "mem-old",
+          "sourceNode": "A/workstation",
+          "sourceSubject": "A",
+          "scope": {
+            "kind": "user",
+            "id": "A"
+          },
+          "version": 1,
+          "title": "旧版经验（已撤销）",
+          "tags": [
+            "lab-07",
+            "revoked"
+          ],
+          "contentType": "text/markdown",
+          "bytes": 76,
+          "digest": "24efe92a51480fd82e28b8cf6436226e2848446e774654631b6c3a4090fa63c4",
+          "issuedAt": "2027-01-07T06:00:00Z",
+          "expiresAt": "2027-01-08T08:00:00Z"
+        },
+        "signature": "gpmKyMS4uig0I6HlTW1TTfrZMVWTfRXUK++K4EnQO90OWcAbQUJ9S0hM3L1fp4c0cWvmgRntfzh5tiGFZaplAQ=="
+      },
+      {
+        "entry": {
+          "protocolVersion": 1,
+          "memoryId": "mem-expired",
+          "sourceNode": "A/workstation",
+          "sourceSubject": "A",
+          "scope": {
+            "kind": "user",
+            "id": "A"
+          },
+          "version": 1,
+          "title": "过期经验（已过期）",
+          "tags": [
+            "lab-07",
+            "expired"
+          ],
+          "contentType": "text/markdown",
+          "bytes": 70,
+          "digest": "683c70477c1e23105bcb02f1c6e2c50540b8adbbe2df056e4dd0658402a6b3a1",
+          "issuedAt": "2027-01-05T08:00:00Z",
+          "expiresAt": "2027-01-06T08:00:00Z"
+        },
+        "signature": "5M8E3g5w/lAR1FNnAB9R9IXjgVst88KE/Xr9tC/Ts4G3ySw2iY1V3V9CDDYth01k9EMATJYGVpVJKGKnH+35AQ=="
+      }
+    ],
+    "complete": true
+  }
+}

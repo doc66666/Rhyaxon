@@ -1,0 +1,31 @@
+name: Git pool isolation on Linux
+
+on:
+  push:
+    branches: [tests]
+    paths:
+      - '.github/workflows/pool-git-linux.yml'
+      - 'internal/pool/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-git:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Verify private Git initialization and hook isolation
+        run: |
+          git --version
+          go version
+          go test -count=1 -v -run '^TestGitNullConfigAndHooks$' ./internal/pool

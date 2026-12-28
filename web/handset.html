@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data: blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>潮生 · 移动工作台</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="station.css">
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="handset.css">
+<script defer src="handset.js"></script>
+</head>
+<body class="handset">
+<section id="gate">
+ <div class="brand" id="signature"></div>
+ <div class="intro"><span>移动工作台</span><h1>连接你的设备</h1><p>在接入站选择可访问的电脑，打开「移动工作台」，输入一次性配对码。</p></div>
+ <form id="pairing" hidden>
+  <label for="pin">配对码</label>
+  <input id="pin" inputmode="numeric" pattern="[0-9]{12}" autocomplete="off" required maxlength="12" placeholder="12 位数字" aria-label="配对码">
+  <button id="pair" class="solid">配对并连接</button>
+ </form>
+ <p id="connection" role="status">正在连接…</p>
+ <button data-ui="settings" id="stationInfo">接入站与安全</button>
+</section>
+<div id="shell" class="expanded" hidden>
+ <div id="bar">
+  <button class="brand" id="logo" data-ui="home" aria-label="返回对话"></button>
+  <button id="device" data-ui="picker"></button>
+  <button id="refresh" data-ui="refresh" aria-label="刷新"></button>
+ </div>
+ <div id="strip" hidden role="status"></div>
+ <div id="page">
+  <section id="chat">
+   <div id="threadTitle"></div>
+   <div id="messages"></div>
+   <form id="composer">
+    <div id="context" hidden></div>
+    <textarea id="compose" rows="1" maxlength="6000" placeholder="发给这台电脑…" aria-label="消息"></textarea>
+    <div class="actions"><button type="button" id="mode" data-ui="mode"></button>
+     <button id="pick" type="button" data-ui="pick" aria-label="添加附件"></button><span id="status" role="status"></span><button id="send" aria-label="发送"></button></div>
+   </form>
+  </section>
+  <section id="work" hidden>
+   <div id="heading"></div>
+   <div id="content"></div>
+  </section>
+ </div>
+ <nav id="handNav" aria-label="工作台"></nav>
+</div>
+<dialog id="sheet"><div class="grab"></div><div id="sheetTop"></div><div id="sheetBody"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

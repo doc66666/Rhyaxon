@@ -1,0 +1,16 @@
+{
+  "protocolVersion": 1,
+  "requestId": "fetch-001",
+  "requesterNode": "A/laptop",
+  "requesterSubject": "A",
+  "sourceNode": "A/workstation",
+  "scope": {
+    "kind": "user",
+    "id": "A"
+  },
+  "memoryId": "mem-001",
+  "version": 1,
+  "purpose": "复核实验 07",
+  "grantRef": "grant-demo-001",
+  "expiresAt": "2027-01-07T08:05:00Z"
+}

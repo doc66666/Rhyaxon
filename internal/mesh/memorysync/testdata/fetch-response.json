@@ -1,0 +1,20 @@
+{
+  "protocolVersion": 1,
+  "requestId": "fetch-001",
+  "requesterNode": "A/laptop",
+  "requesterSubject": "A",
+  "sourceNode": "A/workstation",
+  "sourceSubject": "A",
+  "scope": {
+    "kind": "user",
+    "id": "A"
+  },
+  "memoryId": "mem-001",
+  "version": 1,
+  "contentType": "text/markdown",
+  "data": "5a6e6aqMIDA3IOWkjeaguO+8iOWQiOaIkOagt+S+i++8ie+8mlMzIOmmluasoeinpuWPkeS+nei1liBTMiDov57nu63ovr7moIfjgIIK",
+  "digest": "6a87cf518ace01ac539001095d030c78c768c167a37b69f51983322b4a035a32",
+  "issuedAt": "2027-01-07T08:00:00Z",
+  "expiresAt": "2027-01-07T08:05:00Z",
+  "signature": "qtIK6TD5oWyeJkcu0Ne3KC9W8fMG2dxb/LlJD3p4QZD80JSe8AbHze7F3V2Oqksm+CpOHfDBXVAs7zsZMQ5NAw=="
+}

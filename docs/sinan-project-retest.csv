@@ -1,0 +1,35 @@
+model,request,node,start_ms,duration_ms,status,has_usage,input_tokens,cached_input_tokens,uncached_input_tokens,output_tokens,total_tokens,prior_items,matched_prefix_items,contains_amendment,new_tool_calls,new_tool_output_bytes
+deepseek-flash,1,sinan,255,3638,completed,true,780,0,780,817,1597,0,0,false,,0
+deepseek-flash,2,rules,4177,303,decode.*errors.errorString,false,,,,,,0,0,false,,0
+deepseek-flash,3,rules,4571,357,completed,true,998,768,230,30,1028,2,2,true,,0
+deepseek-flash,4,rules,4930,455,completed,true,1050,896,154,71,1121,3,3,true,list_files,33
+deepseek-flash,5,rules,5386,451,completed,true,1152,896,256,92,1244,6,6,true,run_command,80
+deepseek-flash,6,rules,5838,2272,completed,true,1280,1024,256,679,1959,9,9,true,read_file read_file,84
+deepseek-flash,7,rules,8113,1123,completed,true,1981,1792,189,360,2341,14,14,true,write_file,37
+deepseek-flash,8,rules,9238,420,completed,true,2364,2176,188,43,2407,17,17,true,write_file,43
+deepseek-flash,9,rules,9838,369,completed,true,2425,2176,249,42,2467,20,20,true,run_command,11
+deepseek-flash,10,rules,10210,849,completed,true,2489,2304,185,71,2560,22,22,true,remove_file,45
+deepseek-flash,11,report,11747,382,completed,true,1111,640,471,62,1173,0,0,true,,0
+deepseek-flash,12,report,12131,4006,completed,true,1483,1152,331,1459,2942,2,2,true,read_file list_files,974
+deepseek-flash,13,report,16145,519,completed,true,2983,2816,167,42,3025,7,7,true,write_file write_file,80
+deepseek-flash,14,report,16835,757,completed,true,3202,2944,258,153,3355,12,12,true,run_command,438
+deepseek-flash,15,qa,18212,1154,completed,true,1193,640,553,122,1315,0,0,true,,0
+deepseek-flash,16,qa,19373,4153,completed,true,2563,1280,1283,1644,4207,2,2,true,list_files read_file read_file read_file,4180
+deepseek-flash,17,qa,23533,446,completed,true,4233,3456,777,78,4311,11,11,true,write_file,48
+deepseek-flash,18,qa,24387,2743,completed,true,4605,4224,381,1293,5898,14,14,true,run_command run_command,829
+deepseek-flash,19,qa,27141,454,completed,true,5923,5760,163,40,5963,18,18,true,write_file,48
+deepseek-flash,20,qa,27795,1330,completed,true,5988,5760,228,95,6083,21,21,true,run_command,27
+deepseek-flash,21,sinan,29760,3610,completed,true,1691,768,923,535,2226,2,2,true,,0
+gpt-6.2-sol,1,sinan,267,7212,completed,true,776,0,776,402,1178,0,0,false,,0
+gpt-6.2-sol,2,rules,7768,305,interrupted,false,,,,,,0,0,false,,0
+gpt-6.2-sol,3,rules,8165,1768,completed,true,627,0,627,14,641,2,2,true,,0
+gpt-6.2-sol,4,rules,9934,2185,completed,true,662,0,662,69,731,3,3,true,list_files,33
+gpt-6.2-sol,5,rules,12121,1493,completed,true,750,0,750,68,818,5,5,true,write_file,29
+gpt-6.2-sol,6,report,14381,4056,completed,true,728,0,728,251,979,0,0,true,,0
+gpt-6.2-sol,7,report,18439,1520,completed,true,998,0,998,67,1065,2,2,true,write_file,36
+gpt-6.2-sol,8,qa,20531,885,completed,true,777,0,777,20,797,0,0,true,,0
+gpt-6.2-sol,9,qa,21419,2387,completed,true,1001,0,1001,145,1146,2,2,true,read_file,729
+gpt-6.2-sol,10,qa,23812,5896,completed,true,1165,0,1165,448,1613,4,4,true,write_file,30
+gpt-6.2-sol,11,qa,29715,1420,completed,true,1634,1162,472,55,1689,6,6,true,write_file,43
+gpt-6.2-sol,12,qa,31589,1728,completed,true,1839,1631,208,75,1914,8,8,true,run_command run_command,345
+gpt-6.2-sol,13,sinan,34174,2483,completed,true,1599,0,1599,140,1739,2,2,true,,0

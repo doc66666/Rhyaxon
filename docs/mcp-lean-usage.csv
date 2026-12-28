@@ -1,0 +1,30 @@
+scenario,request,node,http,elapsed_ms,finish,model,tier,input_tokens,cached_tokens,miss_tokens,write_30m,write_12h,output_tokens,estimated_usd,root_sha256_12,replays_previous_input,same_root,appended_definitions,mcp_count,parameter_bytes,tools_requested,tools_available
+admission,1,issuer,200,14450,completed,gpt-6.2-sol,default,1226,0,1226,1223,0,838,0.0114435,8298a72c9c54,,,0,0,0,,
+admission,2,history,0,479,interrupted,,,,,,,,,,af28e90e2c13,,,0,2,1820,,mcp__contacts__search mcp__history__log
+admission,3,archive,200,1937,completed,gpt-6.2-sol,default,479,0,479,0,0,22,0.0011780,b1daa1748eb9,,,0,2,417,load_mcp_tools,mcp__ledger__columns mcp__ledger__query
+admission,4,history,200,1577,completed,gpt-6.2-sol,default,1064,0,1064,0,0,25,0.0023780,af28e90e2c13,true,true,1,3,2420,mcp__contacts__search,mcp__contacts__search mcp__history__log mcp__history__branches
+admission,5,archive,200,1007,completed,gpt-6.2-sol,default,642,0,642,0,0,18,0.0014640,b1daa1748eb9,true,true,1,3,450,mcp__ledger__tables,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables
+admission,6,archive,200,1062,completed,gpt-6.2-sol,default,684,0,684,0,0,24,0.0016080,b1daa1748eb9,true,true,1,3,450,mcp__ledger__columns,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables
+admission,7,archive,200,1807,completed,gpt-6.2-sol,default,914,0,914,0,0,94,0.0027680,b1daa1748eb9,true,true,1,3,450,mcp__ledger__query load_mcp_tools,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables
+admission,8,history,200,4073,completed,gpt-6.2-sol,default,1146,0,1146,1143,0,267,0.0055335,af28e90e2c13,true,true,1,3,2420,,mcp__contacts__search mcp__history__log mcp__history__branches
+admission,9,archive,200,2708,completed,gpt-6.2-sol,default,1377,0,1377,1088,0,145,0.0047480,b1daa1748eb9,true,true,2,4,1340,mcp__ledger__query mcp__archive__tree,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__tree
+admission,10,archive,200,2239,completed,gpt-6.2-sol,default,1670,1088,582,579,0,108,0.0026423,b1daa1748eb9,true,true,2,4,1340,mcp__ledger__query,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__tree
+admission,11,archive,200,4634,completed,gpt-6.2-sol,default,1818,1667,151,148,0,304,0.0035827,b1daa1748eb9,true,true,2,4,1340,,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__tree
+admission,12,clock,200,1480,completed,gpt-6.2-sol,default,1075,0,1075,1072,0,52,0.0032060,15d304838c2d,,,0,6,1756,mcp__excel__books mcp__excel__sheets,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace
+admission,13,clock,200,1405,completed,gpt-6.2-sol,default,1210,1072,138,135,0,32,0.0007707,15d304838c2d,true,true,0,6,1756,mcp__excel__read,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace
+admission,14,clock,200,5629,completed,gpt-6.2-sol,default,1302,1207,95,92,0,381,0.0041667,15d304838c2d,true,true,0,6,1756,,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace
+admission,15,issuer,200,4737,completed,gpt-6.2-sol,default,2908,0,2908,2905,0,317,0.0104385,e3b0c44298fc,false,false,0,0,0,,
+admission,16,archive,200,1304,completed,gpt-6.2-sol,default,2236,1815,421,418,0,28,0.0015125,b1daa1748eb9,true,true,2,4,1340,load_mcp_tools,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__tree
+admission,17,archive,200,2226,completed,gpt-6.2-sol,default,2458,2233,225,64,0,117,0.0018753,b1daa1748eb9,true,true,3,5,1582,mcp__ledger__tables mcp__ledger__columns mcp__ledger__query mcp__archive__tree,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__tree mcp__archive__batch
+admission,18,archive,200,2723,completed,gpt-6.2-sol,default,2936,2297,639,636,0,139,0.0032157,b1daa1748eb9,true,true,3,5,1582,mcp__archive__batch mcp__ledger__query,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__tree mcp__archive__batch
+admission,19,archive,200,6114,completed,gpt-6.2-sol,default,3312,2933,379,376,0,396,0.0051993,b1daa1748eb9,true,true,3,5,1582,,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__tree mcp__archive__batch
+admission,20,clock,200,8811,completed,gpt-6.2-sol,default,2039,1299,740,737,0,464,0.0066184,15d304838c2d,true,true,0,6,1756,,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace
+admission,21,issuer,200,4196,completed,gpt-6.2-sol,default,3882,2905,977,974,0,257,0.0053015,e3b0c44298fc,true,true,0,0,0,,
+window,1,archive,0,497,interrupted,,,,,,,,,,e746f083ca7f,,,0,1,382,,mcp__archive__stat
+window,2,archive,200,1466,completed,gpt-6.2-sol,default,1240,0,1240,1237,0,28,0.0033785,e746f083ca7f,true,true,0,1,382,load_mcp_tools,mcp__archive__stat
+window,3,archive,200,1321,completed,gpt-6.2-sol,default,1749,1237,512,64,0,22,0.0013997,e746f083ca7f,true,true,3,4,1911,mcp__archive__list,mcp__archive__stat mcp__archive__search mcp__archive__list mcp__archive__read
+window,4,archive,200,1235,completed,gpt-6.2-sol,default,1810,1301,509,506,0,27,0.0016711,e746f083ca7f,true,true,3,4,1911,mcp__archive__read,mcp__archive__stat mcp__archive__search mcp__archive__list mcp__archive__read
+window,5,archive,200,4185,completed,gpt-6.2-sol,default,1898,1807,91,88,0,253,0.0029367,e746f083ca7f,true,true,3,4,1911,,mcp__archive__stat mcp__archive__search mcp__archive__list mcp__archive__read
+window,6,clock,200,1240,completed,gpt-6.2-sol,default,824,0,824,0,0,25,0.0018980,06144c6ddae3,,,0,3,1778,mcp__clock__now,mcp__clock__convert mcp__clock__now mcp__excel__read
+window,7,clock,200,3008,completed,gpt-6.2-sol,default,934,0,934,0,0,137,0.0032380,06144c6ddae3,true,true,0,3,1778,,mcp__clock__convert mcp__clock__now mcp__excel__read
+window,8,archive,200,3408,completed,gpt-6.2-sol,default,2822,1895,927,924,0,206,0.0045655,e746f083ca7f,true,true,3,4,1911,,mcp__archive__stat mcp__archive__search mcp__archive__list mcp__archive__read

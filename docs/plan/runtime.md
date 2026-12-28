@@ -2,7 +2,7 @@
 
 > **开发分支 `character4`**　接收前三个分支的 PR。各模块达到独立验收条件后，由你分批接入并处理必要耦合。[分支与交接规范](../../CONTRIBUTING.md)
 
-[总计划](README.md) · [接口约定](contracts.md) · [协调 Issue #6](https://github.com/doc66666/Rhyaxon/issues/6) · [开发指南](https://github.com/doc66666/Rhyaxon/blob/character4/docs/development.md) · [实测与回归](https://github.com/doc66666/Rhyaxon/blob/tests/docs/README.md)
+[总计划](README.md) · [接口约定](contracts.md) · [协调 Issue #6](https://github.com/doc66666/Rhyaxon/issues/6) · [开发指南](https://github.com/doc66666/Rhyaxon/blob/character4/docs/development.md) · [实测与回归](README.md)
 
 **首要目标是保住现有单机体验。** 原型已经支持独立前台、并发执行、定向补充和多 Axon 协作。先提供外部适配、假执行器和回归样本。其他角色不需要等新内核，也不能通过改调度器来完成模块联调。
 

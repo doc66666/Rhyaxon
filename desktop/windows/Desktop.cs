@@ -1,0 +1,340 @@
+using System;
+using System.IO;
+using System.Drawing;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Text;
+using System.Net;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+internal sealed class Desktop : DesktopFrame {
+    static readonly string Bin = AppDomain.CurrentDomain.BaseDirectory;
+    static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    readonly string home;
+    readonly bool smoke;
+    // Resolve WebView2 only inside StartEmbedded. A missing loader or SDK DLL
+    // must not prevent the local node and the tray from starting.
+    Control embedded;
+    readonly NotifyIcon tray = new NotifyIcon();
+    readonly Label loading = new Label();
+    readonly EventWaitHandle show;
+    Process runtime;
+    bool leaving, inBrowser;
+    Uri origin;
+    bool IsLocalPage(string address){
+        Uri uri;
+        return Uri.TryCreate(address,UriKind.Absolute,out uri) && uri.Scheme==origin.Scheme &&
+            uri.Host==origin.Host && uri.Port==origin.Port && uri.UserInfo.Length==0;
+    }
+    static Uri LocalOrigin(string line){
+        const string prefix="READY http://127.0.0.1:";
+        int port;
+        if(line==null || !line.StartsWith(prefix,StringComparison.Ordinal) || line.Length<=prefix.Length+1 ||
+           !int.TryParse(line.Substring(prefix.Length,line.Length-prefix.Length-1),out port) ||
+           port<1 || port>65535 || line!=prefix+port+"/")return null;
+        return new Uri(line.Substring(6));
+    }
+    static string Q(string s) { return "\"" + s + "\""; }
+    static string PickProfile() {
+        string standard = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Rhyaxon");
+        string pref = Path.Combine(Local, "Rhyaxon", "desktop-profile");
+        var roots = new List<string> { standard };
+        foreach (char role in "ABCD") {
+            string path = Path.Combine(Local,"Rhyaxon","Tonight","Lab",role.ToString(),"campus");
+            if (File.Exists(Path.Combine(path,"state.json.network","identity.json"))) roots.Add(path);
+        }
+        if (File.Exists(pref)) {
+            string selected = File.ReadAllText(pref);
+            if (roots.Contains(selected)) return selected;
+        }
+        if (roots.Count == 1 || File.Exists(Path.Combine(standard,"state.json.network","identity.json"))) return standard;
+        string active = roots.Count==2 ? roots[1] : standard;
+        if (roots.Count>2) using(var box=new ClientForm()) {
+            box.Text="潮生 · 选择已有设备";
+            box.ClientSize=new Size(430,125);
+            box.StartPosition=FormStartPosition.CenterScreen;
+            var combo=new ComboBox {Left=14,Top=13,Width=400,DropDownStyle=ComboBoxStyle.DropDownList};
+            foreach(string d in roots) combo.Items.Add(d==standard?"新设备":"沿用设备 "+Directory.GetParent(d).Name);
+            combo.SelectedIndex=0;
+            var go=new Button{Text="继续",DialogResult=DialogResult.OK,Left=300,Top=68,Width=110,Height=32};
+            box.Controls.Add(combo); box.Controls.Add(go);
+            if(box.ShowDialog()!=DialogResult.OK) return null;
+            active=roots[combo.SelectedIndex];
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(pref));
+        File.WriteAllText(pref,active);
+        return active;
+    }
+    Desktop(string path, bool probe, EventWaitHandle signal) {
+        home=path; smoke=probe; show=signal;
+        Directory.CreateDirectory(home);
+        Text="Rhyaxon · 潮生";
+        BackColor=Color.FromArgb(12,13,14);
+        StartPosition=FormStartPosition.CenterScreen;
+        ClientSize=new Size(1240,800); MinimumSize=new Size(800,555);
+        loading.Dock=DockStyle.Fill; loading.ForeColor=Color.WhiteSmoke;
+        loading.TextAlign=ContentAlignment.MiddleCenter; loading.Text="潮生   ·   正在连接本机工作台";
+        Controls.Add(loading);
+        if(!smoke) {
+            var menu=new ContextMenuStrip{Font=new Font("Microsoft YaHei UI",10)};
+            menu.Items.Add("打开工作台",null,delegate{Restore();});
+            menu.Items.Add("网络入口",null,delegate{if(!inBrowser)Restore();Network();});
+            menu.Items.Add("退出潮生",null,delegate{leaving=true;Close();});
+            tray.Text=Text; tray.ContextMenuStrip=menu;
+            Icon trayIcon=null;
+            Load+=delegate{tray.Icon=trayIcon=BrandIcon(16);tray.Visible=true;};
+            tray.DoubleClick+=delegate{Restore();};
+            var timer=new System.Windows.Forms.Timer{Interval=350};
+            timer.Tick+=delegate{if(show.WaitOne(0)) Restore();};
+            timer.Start();
+            FormClosed+=delegate{timer.Dispose();tray.Visible=false;if(trayIcon!=null)trayIcon.Dispose();};
+        }
+        Shown+=async delegate{await Launch();};
+        FormClosing+=(sender,e)=>{
+            if(!smoke&&!leaving&&e.CloseReason==CloseReason.UserClosing){ e.Cancel=true;Hide(); }
+        };
+        FormClosed+=delegate{leaving=true;tray.Dispose();Stop();};
+    }
+    void Restore(){
+        if(inBrowser){OpenBrowser();return;}
+        Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();
+    }
+    void Stop(){
+        var p=runtime; runtime=null;
+        if(p==null)return;
+        try{if(!p.HasExited){p.StandardInput.Close();p.WaitForExit(6000);}}catch(IOException){}
+        p.Dispose();
+    }
+    string Entry { get {return Path.Combine(home,"desktop-network");} }
+    void Network(){
+        using(var box=new ClientForm()){
+            box.Text="潮生 · 网络入口";box.StartPosition=FormStartPosition.CenterParent;
+            box.ClientSize=new Size(520,172);
+            var label=new Label{Top=13,Left=15,Width=490,Height=49,Text=(File.Exists(Entry)?"已接入灯塔":"使用局域网发现")+"。异网连接可直接粘贴灯塔接入码。更改在下次启动时生效。"};
+            var input=new TextBox{Top=67,Left=15,Width=490,UseSystemPasswordChar=true,MaxLength=2048};
+            var save=new Button{Text="保存接入码",Left=374,Top=114,Width=130,Height=36};
+            var clear=new Button{Text="仅使用局域网",Left=15,Top=114,Width=145,Height=36};
+            clear.Click+=delegate{if(File.Exists(Entry))File.Delete(Entry);File.WriteAllText(Entry+".lan","");box.Close();};
+            save.Click+=delegate{
+                try{
+                    string text=input.Text.Trim();
+                    if(text.StartsWith("rhyaxon:"))text=Encoding.UTF8.GetString(Convert.FromBase64String(text.Substring(8)));
+                    var x=JsonSerializer.Deserialize<Dictionary<string,string>>(text);
+                    IPAddress ip;int port;
+                    var pair=x["address"].Split(':');
+                    if(x.Count!=3||pair.Length!=2||!IPAddress.TryParse(pair[0],out ip)||!int.TryParse(pair[1],out port)||port<=0||port>65535||
+                       Convert.FromBase64String(x["publicKey"]).Length!=32||Convert.FromBase64String(x["access"]).Length!=32)throw new FormatException();
+                    File.WriteAllText(Entry,JsonSerializer.Serialize(x),new UTF8Encoding(false));
+                    if(File.Exists(Entry+".lan"))File.Delete(Entry+".lan");
+                    box.Close();
+                }catch{label.Text="未能保存。请检查接入码是否完整。";}
+            };
+            box.Controls.AddRange(new Control[]{label,input,save,clear});
+            if(inBrowser){box.StartPosition=FormStartPosition.CenterScreen;box.ShowDialog();}
+            else box.ShowDialog(this);
+        }
+    }
+    async Task Launch(){
+        try{
+            if(!smoke && File.Exists(Path.Combine(Bin,"team-entry"))&&!File.Exists(Entry)&&!File.Exists(Entry+".lan"))
+                File.Copy(Path.Combine(Bin,"team-entry"),Entry);
+            string legacy=Path.Combine(home,"Bin","rhyaxon.exe");
+            if(!smoke)foreach(var p in Process.GetProcessesByName("rhyaxon")){
+                if(p.Id==Process.GetCurrentProcess().Id)continue;
+                string exe=null;try{exe=p.MainModule.FileName;}catch{}finally{p.Dispose();}
+                if(string.Equals(exe,legacy,StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("同一设备的旧版工作台仍在运行。请等任务结束后退出旧版，再打开潮生。");
+            }
+            string args="-node auto -port 0 -state "+Q(Path.Combine(home,"state.json"));
+            if(smoke) {
+                string dir=Path.Combine(home,"Workspace");Directory.CreateDirectory(dir);
+                args+=" -workspace "+Q(dir);
+            }
+            if(!smoke){
+                args+=" -mesh-udp 0.0.0.0:0 -mesh-udp6 [::]:0 -mesh-discovery 239.255.48.31:47832";
+                if(File.Exists(Entry))args+=" -mesh-lighthouse "+Q(Entry);
+                else args+=" -mesh-listen lan";
+            }
+            var cfg=new ProcessStartInfo(Path.Combine(Bin,"rhyaxon-node.exe"),args);
+            cfg.UseShellExecute=false;cfg.CreateNoWindow=true;cfg.WorkingDirectory=home;
+            cfg.RedirectStandardInput=cfg.RedirectStandardOutput=cfg.RedirectStandardError=true;
+            cfg.StandardErrorEncoding=Encoding.UTF8;
+            cfg.EnvironmentVariables["RHYAXON_WINDOW"]="1";
+            cfg.EnvironmentVariables["PATH"]=String.Join(";",new[]{
+                Path.Combine(Bin,@"Tools\git\cmd"),Path.Combine(Bin,@"Tools\node"),
+                Path.Combine(Bin,@"Tools\go\bin"),Path.Combine(Bin,@"Tools\python"),
+                Environment.GetEnvironmentVariable("PATH")
+            });
+            foreach(string name in new[]{"GOROOT","GOENV","GOFLAGS","GOTOOLCHAIN","PYTHONHOME","PYTHONPATH","NODE_OPTIONS","NODE_PATH"})
+                cfg.EnvironmentVariables.Remove(name);
+            foreach(string name in new[]{"RHYAX_API_KEY","DEEPSEEK_API_KEY","OPENAI_API_KEY","RHYAX_BASE_URL","RHYAX_MODEL"})cfg.EnvironmentVariables.Remove(name);
+            runtime=Process.Start(cfg);
+            runtime.ErrorDataReceived+=(o,e)=>{if(e.Data!=null)try{File.AppendAllText(Path.Combine(home,"desktop.log"),e.Data+Environment.NewLine);}catch{}};
+            runtime.BeginErrorReadLine();
+            var ready=runtime.StandardOutput.ReadLineAsync();
+            if(await Task.WhenAny(ready,Task.Delay(60000))!=ready || (origin=LocalOrigin(ready.Result))==null)
+                throw new Exception("工作台启动失败。请检查网络入口和数据目录。\n"+Path.Combine(home,"desktop.log"));
+            if(leaving)return;
+            string fallbackReason="WebView2 timeout";
+            try{
+                var start=StartEmbedded();
+                if(await Task.WhenAny(start,Task.Delay(20000))==start){await start;return;}
+            }catch(Exception ex){fallbackReason=ex.GetType().Name;}
+            await BrowserFallback(fallbackReason);
+        }catch(Exception e){
+            if(leaving)return;
+            if(smoke){File.WriteAllText(Path.Combine(home,"failure.log"),e.ToString());Finish(false);return;}
+            loading.Text=e.Message+"\n\n右键任务栏托盘中的潮生图标可以更换网络入口或退出。";
+        }
+    }
+    async Task StartEmbedded(){
+        var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(home,"Window"));
+        if(inBrowser||leaving)return;
+        var web=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=BackColor};
+        embedded=web;Controls.Add(web);
+        await web.EnsureCoreWebView2Async(env);
+        if(inBrowser||leaving)return;
+        var core=web.CoreWebView2;
+        // WebView2 rasterizes at the monitor DPI. No extra CSS or bitmap zoom.
+        web.ZoomFactor=1.0;
+        core.Settings.AreDevToolsEnabled=false;
+        core.NewWindowRequested+=(sender,e)=>{
+            e.Handled=true;
+            Uri u;
+            if(smoke||!e.IsUserInitiated||!Uri.TryCreate(e.Uri,UriKind.Absolute,out u)||
+               (u.Scheme!="https"&&u.Scheme!="http"))return;
+            try{Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});}
+            catch(System.ComponentModel.Win32Exception){tray.ShowBalloonTip(4500,"潮生","请检查默认浏览器设置。",ToolTipIcon.Info);}
+        };
+        core.NavigationStarting+=(sender,e)=>{if(!IsLocalPage(e.Uri))e.Cancel=true;};
+        core.WebMessageReceived+=(sender,e)=>{if(IsLocalPage(e.Source)&&e.WebMessageAsJson=="\"network\"")Network();};
+        await UseHeader(core,origin);
+        if(inBrowser||leaving)return;
+        var loaded=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        core.ProcessFailed+=(sender,e)=>{
+            var kind=e.ProcessFailedKind;
+            if(!leaving&&!inBrowser&&(kind==CoreWebView2ProcessFailedKind.BrowserProcessExited||kind==CoreWebView2ProcessFailedKind.RenderProcessExited))
+                BeginInvoke(new Action(async delegate{await BrowserFallback(kind.ToString());}));
+        };
+        core.NavigationCompleted+=(sender,e)=>{
+            if(!e.IsSuccess){
+                if(!loaded.Task.IsCompleted)loaded.TrySetException(new IOException("WebView2 navigation failed"));
+                return;
+            }
+            loading.Visible=false;
+            loaded.TrySetResult(true);
+        };
+        core.Navigate(origin.AbsoluteUri);
+        await loaded.Task;
+        if(smoke&&!leaving&&!inBrowser){
+            try{
+                var capture=Environment.GetEnvironmentVariable("RHYAXON_TEST_CAPTURE");
+                await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                    JsonSerializer.Serialize(new { expression = "document.fonts.ready.then(()=>true)", awaitPromise = true, returnByValue = true }));
+                await Task.Delay(300);
+                var ok=await core.ExecuteScriptAsync("!!(document.getElementById('join')||document.getElementById('stationOpen')) && [...document.fonts].some(f=>f.family.includes('Rhyaxon SC') && f.status==='loaded')");
+                if(!String.IsNullOrEmpty(capture)){
+                    using(var output=File.Create(Path.Combine(capture,"enroll.png")))
+                        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
+                    var metrics=await core.ExecuteScriptAsync("({dpr:devicePixelRatio,width:innerWidth,doc:document.documentElement.scrollWidth,font:getComputedStyle(document.body).fontFamily})");
+                    File.WriteAllText(Path.Combine(capture,"metrics.json"),metrics);
+                }
+                Finish(ok=="true"&&Environment.GetEnvironmentVariable("RHYAXON_TEST_EXPECT")!="browser");
+            }catch(Exception e){
+                if(!leaving&&!inBrowser){File.WriteAllText(Path.Combine(home,"failure.log"),e.ToString());Finish(false);}
+            }
+        }
+    }
+    // The browser uses the same loopback server and profile. Keep stdin open
+    // until the user exits from the tray, including after a WebView crash.
+    async Task BrowserFallback(string reason){
+        if(inBrowser||leaving)return;
+        inBrowser=true;
+        Hide();
+        if(embedded!=null){embedded.Dispose();embedded=null;}
+        if(smoke){
+            try{
+                await Task.Run((Action)ProbeBrowser);
+                var capture=Environment.GetEnvironmentVariable("RHYAXON_TEST_CAPTURE");
+                if(!String.IsNullOrEmpty(capture))
+                    File.WriteAllText(Path.Combine(capture,"fallback.json"),JsonSerializer.Serialize(new {mode="browser",reason,loopback=true}));
+                Finish(Environment.GetEnvironmentVariable("RHYAXON_TEST_EXPECT")!="embedded");
+            }catch(Exception e){File.WriteAllText(Path.Combine(home,"failure.log"),e.ToString());Finish(false);}
+            return;
+        }
+        tray.Text="潮生 · 浏览器模式";
+        var menu=tray.ContextMenuStrip;
+        menu.Items[0].Text="在浏览器打开工作台";
+        string setup=Path.Combine(Bin,"WebView2Setup.exe");
+        bool repair=File.Exists(setup);
+        if(repair){
+            var fix=new ToolStripMenuItem("修复桌面窗口");
+            menu.Items.Insert(1,fix);
+            fix.Click+=async delegate{
+                fix.Enabled=false;
+                bool ok=false;
+                try{
+                    using(var p=Process.Start(new ProcessStartInfo(setup,"/silent /install"){UseShellExecute=false})){
+                        await Task.Run((Action)p.WaitForExit);
+                        ok=p.ExitCode==0;
+                    }
+                }catch(System.ComponentModel.Win32Exception){}
+                if(leaving)return;
+                fix.Enabled=!ok;
+                tray.ShowBalloonTip(6500,"潮生",ok?"桌面组件已安装。任务结束后请退出并重新打开潮生。":"未能修复桌面组件，仍可使用浏览器工作台。",ToolTipIcon.Info);
+            };
+        }
+        tray.ShowBalloonTip(6500,"潮生 · 已切换到浏览器","工作台继续在本机运行。右键此图标可重新打开"+(repair?"、修复桌面窗口":"")+"或退出。",ToolTipIcon.Info);
+        OpenBrowser();
+    }
+    void OpenBrowser(){
+        if(smoke||leaving||origin==null)return;
+        if(runtime==null||runtime.HasExited){
+            MessageBox.Show("本机工作台已停止。请从托盘退出潮生后重新打开。","潮生");
+            return;
+        }
+        try{Process.Start(new ProcessStartInfo(origin.AbsoluteUri){UseShellExecute=true});}
+        catch(System.ComponentModel.Win32Exception){
+            using(var box=new ClientForm()){
+                box.Text="潮生 · 打开本机工作台";box.StartPosition=FormStartPosition.CenterScreen;
+                box.ClientSize=new Size(460,128);
+                box.Controls.Add(new Label{Left=16,Top=16,Width=430,Height=48,Text="未能打开默认浏览器。请复制下方地址到本机浏览器。\n工作台会在托盘中继续运行。"});
+                box.Controls.Add(new TextBox{Left=16,Top=76,Width=428,ReadOnly=true,Text=origin.AbsoluteUri});
+                box.ShowDialog();
+            }
+        }
+    }
+    void ProbeBrowser(){
+        string html=LocalAsset("/");
+        if(!html.Contains("id=\"join\"")||!html.Contains("/enroll.js")||LocalAsset("/enroll.js").Length==0)
+            throw new InvalidDataException("Local enrollment page missing");
+    }
+    string LocalAsset(string path){
+        using(var client=new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false,UseProxy=false})){
+            client.Timeout=TimeSpan.FromSeconds(5);
+            return client.GetStringAsync(new Uri(origin,path)).GetAwaiter().GetResult();
+        }
+    }
+    void Finish(bool ok){Environment.ExitCode=ok?0:1;leaving=true;Close();}
+    [STAThread] static void Main(string[] args){
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        if(args.Length==1&&args[0]=="--uninstall"){Installer.Remove();return;}
+        bool test=args.Length==1&&args[0]=="--self-check";
+        bool first;
+        string name=@"Local\Rhyaxon.Desktop."+Environment.UserName+(test?Guid.NewGuid().ToString():"");
+        using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,name,out first)){
+            if(!first){signal.Set();return;}
+            string home=test?Path.Combine(Path.GetTempPath(),"Rhyaxon-Check-"+Guid.NewGuid()):PickProfile();
+            if(home==null)return;
+            if(test)Environment.ExitCode=1;
+            Application.Run(new Desktop(home,test,signal));
+        }
+    }
+}

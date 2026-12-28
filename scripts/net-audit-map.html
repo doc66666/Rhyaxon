@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>潮生 · 拓扑实测回放</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f5f0;color:#172d3a;font:15px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif}
+main{width:min(1030px,93vw);margin:4vh auto}
+header,section,footer,.actions{display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+header{padding-bottom:15px;border-bottom:1px solid #cdd6d4;font-weight:600;letter-spacing:.12em}
+h1{font-size:clamp(24px,3vw,38px);margin:25px 0 0;font-weight:600;letter-spacing:.035em}
+p{margin:5px 0 15px;color:#546771}
+small,button,select{font:inherit}
+select,button{color:inherit;cursor:pointer;border:1px solid #bac8ca;background:#fff;padding:6px 11px;border-radius:6px}
+button:hover,button:focus-visible{border-color:#1b786d}
+strong{font-size:25px;display:block;font-weight:600;font-variant-numeric:tabular-nums}
+article{background:white;padding:20px 25px;border-radius:14px;border:1px solid #dce1df}
+section{border-bottom:1px solid #e3e8e5;padding:0 0 16px}
+svg{width:100%;display:block;margin:10px 0}
+text{fill:#345263;font:600 14px "Segoe UI","Microsoft YaHei UI",sans-serif;text-anchor:middle}
+#time{width:100%;accent-color:#08766e;cursor:pointer;margin:0}
+aside{background:#e6eceb;height:6px;border-radius:4px;margin:0 8px}
+aside div{height:100%;background:#da8b42}
+footer{font-size:13px;color:#52686d;justify-content:center;gap:20px;margin-bottom:24px}
+footer b{font-size:20px;vertical-align:middle}
+.actions{gap:8px;margin-top:16px}
+#play{background:#173c49;color:white;min-width:98px}
+output{font:600 16px Consolas,monospace}
+#caption{font-size:14px;margin-bottom:0}
+@media(max-width:650px){main{margin:15px auto}article{padding:12px}section>div{width:44%}strong{font-size:19px}footer{gap:7px}button,select{font-size:13px}section{gap:10px}}
+</style>
+<main>
+<header>潮生　/　网络实验室 <label>实验轮次　<select id="run"></select></label></header>
+<h1>断网前后，每台设备看到了什么？</h1>
+<p>拖动时间轴，在不同设备间切换。节点 06 在橙色区间断网，其他设备应保留各自可达的路径。</p>
+<article>
+<section>
+<div>现场阶段<strong id="phase"></strong></div>
+<div>视图符合预期<strong id="agree"></strong></div>
+<div>当前视角的双向边<strong id="pairs"></strong></div>
+<label>观察设备　<select id="viewer"></select></label>
+</section>
+<svg id="map" role="img" aria-label="虚拟站点与配对路径"></svg>
+<footer>
+<span><b style="color:#278377">━</b> 双向可见</span>
+<span><b style="color:#bb640f">━</b> 单向或尚未移除</span>
+<span><b style="color:#98acb5">┄</b> 未显示为可用</span>
+<span><b style="color:#153d4e">●</b> 观察设备</span>
+</footer>
+<input type="range" id="time" aria-label="采样时间" min="0" step="100">
+<aside><div id="cut"></div></aside>
+<div class="actions">
+<button id="play">播放 ×4</button><output id="clock"></output>
+<button id="before">断网前</button><button id="down">断网中</button><button id="up">恢复瞬间</button><button id="end">最终</button>
+</div>
+<p id="caption"></p>
+</article>
+<p style="font-size:13px">数据来自隔离虚拟网络中各工作台约每秒一次的采样。每列是一个站点。路径表示设备报告的可用关系，包含直连与中继。断网期间按所在连通分量核对可用边，保留离线设备名称不会计为仍在线。轮次顺序与实验报告一致。</p>
+</main>
+<script>
+const runs=/*samples*/[]
+const el=id=>document.getElementById(id)
+const run=el('run'), viewer=el('viewer'), time=el('time')
+let data,timer
+const number=i=>String(i).padStart(2,'0')
+runs.forEach((d,i)=>run.add(new Option('第 '+(i+1)+' 轮 · 断网 '+Math.round((d.up-d.down)/1000)+' 秒', i)))
+function load(){
+  data=runs[run.value]
+  viewer.replaceChildren()
+  data.samples.forEach((_,i)=>viewer.add(new Option('节点 '+number(i+1),i+1)))
+  time.max=Math.floor(data.end/100)*100
+  el('cut').style.cssText='margin-left:'+data.down/data.end*100+'%;width:'+(data.up-data.down)/data.end*100+'%'
+  seek(data.down+3000)
+}
+function draw(){
+  const now=+time.value, count=data.samples.length, selected=+viewer.value
+  const lost=now>=data.down&&now<data.up
+  let wanted=0n,all=0n
+  data.edges.forEach(([a,b],i)=>{
+    const mask=3n<<BigInt(2*i)
+    all|=mask
+    if(a!==6&&b!==6) wanted|=mask
+  })
+  const target=node=>lost?(node===6?0n:wanted):all
+  const views=data.samples.map(s=>s.findLast(r=>r[0]<=now)||[null,0,'0'])
+  const bits=views.map(r=>BigInt('0x'+r[2]))
+  const agree=bits.filter((value,i)=>views[i][0]!==null&&value===target(i+1)&&(lost||views[i][1]===count)).length
+  const screen=bits[selected-1],last=views[selected-1][0]
+  el('phase').textContent=lost?'06 断网':now>=data.up?'重新接入':now>=data.fault?'丢包与切换':'初始组网'
+  el('agree').textContent=agree+' / '+count
+  const cols=count/3
+  const pos=i=>[50+110*Math.floor((i-1)/3),82+88*((i-1)%3)]
+  let svg='',clear=0
+  for(let i=0;i<cols;i++){
+    const x=50+110*i
+    svg+='<rect x="'+(x-32)+'" y="43" width="64" height="250" rx="18" fill="#f3f6f6"/><text x="'+x+'" y="22">S'+number(i+1)+'</text>'
+  }
+  const visible=new Set()
+  data.edges.forEach(([a,b],i)=>{
+    const [x,y]=pos(a),[u,v]=pos(b)
+    const status=Number((screen>>BigInt(i*2))&3n)
+    const good=status===3&&((target(selected)>>BigInt(i*2))&3n)===3n
+    if(status===3) clear++
+    if(status){visible.add(a);visible.add(b)}
+    const shape='M'+x+' '+y+(Math.abs(x-u)>120?' Q'+((u+x)/2)+' '+(y-72)+' ':' L')+u+' '+v
+    svg+='<path d="'+shape+'" fill="none" stroke="'+(good?'#278377':status?'#bb640f':'#c8d2d6')+'" stroke-width="'+(status?2.7:1.7)+'" stroke-dasharray="'+(status?'none':'5 6')+'"/>'
+  })
+  for(let id=1;id<=count;id++){
+    const [x,y]=pos(id),active=id===selected
+    svg+='<g transform="translate('+x+','+y+')"><circle r="18" fill="'+(active?'#153d4e':'white')+'" stroke="'+(lost&&id===6?'#bb640f':visible.has(id)?'#278377':'#c8d2d6')+'" stroke-width="2"/><text y="5" style="fill:'+(active?'white':'#345263')+'">'+number(id)+'</text></g>'
+  }
+  el('map').setAttribute('viewBox','0 0 '+(cols*110-10)+' 308')
+  el('map').innerHTML=svg
+  el('pairs').textContent=clear+' 条'
+  el('clock').textContent=(now/1000).toFixed(1)+' s'
+  el('caption').textContent=last===null?'等待首次采样':'节点 '+number(selected)+' 最近一次采样在第 '+(last/1000).toFixed(1)+' 秒。'+(lost?'距离断网已有 '+((now-data.down)/1000).toFixed(1)+' 秒。':now>=data.up?'距离恢复已有 '+((now-data.up)/1000).toFixed(1)+' 秒。':'')
+}
+function pause(){clearInterval(timer);timer=null;el('play').textContent='播放 ×4'}
+function seek(t){pause();time.value=t;draw()}
+el('before').onclick=()=>seek(data.down-2000)
+el('down').onclick=()=>seek(data.up-1500)
+el('up').onclick=()=>seek(data.up+100)
+el('end').onclick=()=>seek(data.end)
+el('play').onclick=()=>{
+  if(timer) return pause()
+  if(+time.value>=+time.max) time.value=0
+  el('play').textContent='暂停'
+  timer=setInterval(()=>{time.value=+time.value+800;draw();if(+time.value>=+time.max)pause()},200)
+}
+run.onchange=load
+viewer.onchange=draw
+time.oninput=()=>seek(time.value)
+load()
+</script>
+</html>

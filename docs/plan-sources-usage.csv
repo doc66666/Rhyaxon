@@ -1,0 +1,20 @@
+scenario,request,node,http,elapsed_ms,finish,model,tier,input_tokens,cached_tokens,miss_tokens,write_30m,write_12h,output_tokens,estimated_usd,root_sha256_12,replays_previous_input,same_root,appended_definitions,mcp_count,parameter_bytes,tools_requested,tools_available
+native,1,issuer,200,13859,completed,gpt-6.2-sol,default,988,0,988,0,0,902,0.0109960,2a2a5671756e,,,0,0,0,,
+native,2,issuer,200,3935,completed,gpt-6.2-sol,default,663,0,663,0,0,188,0.0032060,e3b0c44298fc,false,false,0,0,0,,
+slim,1,issuer,200,12256,completed,gpt-6.2-sol,default,922,0,922,0,0,762,0.0094640,2a2a5671756e,,,0,0,0,,
+slim,2,clock,200,932,completed,gpt-6.2-sol,default,646,0,646,0,0,19,0.0014820,a6cf549b4576,,,0,6,1756,mcp__excel__sheets,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace
+slim,3,archive,200,1148,completed,gpt-6.2-sol,default,420,0,420,0,0,18,0.0010200,406cc6271bd5,,,0,3,450,mcp__ledger__tables,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables
+slim,4,history,200,1199,completed,gpt-6.2-sol,default,1008,0,1008,0,0,25,0.0022660,8d4ddd50cd53,,,0,4,3054,mcp__contacts__search,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__log
+slim,5,clock,200,1034,completed,gpt-6.2-sol,default,726,0,726,0,0,25,0.0017020,a6cf549b4576,true,true,0,6,1756,mcp__excel__read,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace
+slim,6,history,200,884,completed,gpt-6.2-sol,default,1090,0,1090,1087,0,19,0.0029135,8d4ddd50cd53,true,true,0,4,3054,,mcp__contacts__graph mcp__contacts__open mcp__contacts__search mcp__history__log
+slim,7,archive,200,949,completed,gpt-6.2-sol,default,462,0,462,0,0,24,0.0011640,406cc6271bd5,true,true,0,3,450,mcp__ledger__columns,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables
+slim,8,archive,200,1988,completed,gpt-6.2-sol,default,692,0,692,0,0,105,0.0024340,406cc6271bd5,true,true,0,3,450,mcp__ledger__query,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables
+slim,9,clock,200,3052,completed,gpt-6.2-sol,default,811,0,811,0,0,180,0.0034220,a6cf549b4576,true,true,0,6,1756,,mcp__excel__books mcp__excel__find mcp__excel__layout mcp__excel__read mcp__excel__sheets mcp__excel__trace
+slim,10,archive,200,1646,completed,gpt-6.2-sol,default,871,0,871,0,0,88,0.0026220,406cc6271bd5,true,true,0,3,450,mcp__ledger__query,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables
+slim,11,archive,200,3122,completed,gpt-6.2-sol,default,993,0,993,0,0,191,0.0038960,406cc6271bd5,true,true,0,3,450,,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables
+slim,12,issuer,200,4412,completed,gpt-6.2-sol,default,581,0,581,0,0,254,0.0037020,e3b0c44298fc,false,false,0,0,0,,
+slim,13,archive,200,958,completed,gpt-6.2-sol,default,1259,0,1259,1256,0,28,0.0034260,406cc6271bd5,true,true,0,3,450,load_mcp_tools,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables
+slim,14,archive,200,2914,completed,gpt-6.2-sol,default,1901,1256,645,64,0,110,0.0025476,406cc6271bd5,true,true,3,6,2658,mcp__archive__tree mcp__ledger__query,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__tree mcp__archive__read mcp__archive__search
+slim,15,archive,200,1978,completed,gpt-6.2-sol,default,2141,1320,821,818,0,102,0.0032030,406cc6271bd5,true,true,3,6,2658,mcp__ledger__tables,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__tree mcp__archive__read mcp__archive__search
+slim,16,archive,200,3297,completed,gpt-6.2-sol,default,2267,2138,129,126,0,220,0.0027348,406cc6271bd5,true,true,3,6,2658,,mcp__ledger__columns mcp__ledger__query mcp__ledger__tables mcp__archive__tree mcp__archive__read mcp__archive__search
+slim,17,issuer,200,3415,completed,gpt-6.2-sol,default,580,0,580,0,0,248,0.0036400,e3b0c44298fc,false,true,0,0,0,,

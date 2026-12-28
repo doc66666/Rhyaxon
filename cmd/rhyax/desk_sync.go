@@ -1,0 +1,191 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
+)
+
+type deskDelta struct {
+	Choice  *deskChoice    `json:",omitempty"`
+	Notices []deskNotice   `json:",omitempty"`
+	Removed []string       `json:",omitempty"`
+	Plans   []planProgress `json:",omitempty"`
+}
+
+func newer(a, b deskChoice) bool {
+	return a.Version > b.Version || a.Version == b.Version && a.Writer > b.Writer
+}
+
+func (s *station) acceptDelta(peer string, m *deskDelta) error {
+	if m == nil || len(m.Plans) > 16 || len(m.Notices) > 256 || len(m.Removed) > 256 {
+		return c.ErrInvalid
+	}
+	// Never take the plan book lock under the journal lock. A checkpoint
+	// may be waiting for the latter while it holds the individual task.
+	local := map[string]planBinding{}
+	for _, p := range m.Plans {
+		if v := s.plans.get(p.ID); v != nil {
+			local[p.ID] = v.snapshot().planBinding
+		}
+	}
+	d := &s.desk
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !s.grantedLocked(peer) {
+		return c.ErrDenied
+	}
+	for _, n := range m.Notices {
+		if n.Source != peer || n.ID == "" || len(n.Title) > 512 {
+			return c.ErrInvalid
+		}
+	}
+	for _, p := range m.Plans {
+		if p.Coordinator != peer || p.ID == "" || len(p.ID) > 128 || p.Creator == "" || p.CoordinatorPin != s.link.Pin(peer) {
+			return c.ErrInvalid
+		}
+		if current, ok := local[p.ID]; ok && (current.Term == 0 || !p.Project || current.Home != p.Home || current.Creator != p.Creator) {
+			return c.ErrConflict
+		}
+		if old, ok := d.state.Remote[p.ID]; ok && old.Coordinator != peer && (old.Home == "" || old.Home != p.Home || old.Term == p.Term) {
+			return c.ErrConflict
+		}
+	}
+	return d.update(func(st *deskState) {
+		if x := m.Choice; x != nil && x.Version > 0 && x.Version < 1<<53 && newer(*x, st.Choice) && s.leaderPin(x.Node) == x.Pin && x.Pin != "" {
+			st.Choice = *x
+		}
+		list := slices.DeleteFunc(st.Inbox[peer], func(n deskNotice) bool { return slices.Contains(m.Removed, n.ID) })
+		for _, n := range m.Notices {
+			i := slices.IndexFunc(list, func(v deskNotice) bool { return v.ID == n.ID })
+			if i < 0 {
+				list = append(list, n)
+			} else if n.Read {
+				list[i].Read = true
+			}
+		}
+		st.Inbox[peer] = list[max(0, len(list)-256):]
+		for _, p := range m.Plans {
+			if current, ok := local[p.ID]; ok && current.Term >= p.Term {
+				continue
+			}
+			if j, ok := st.Projects[p.ID]; ok && (j.Owner.Node != peer || j.Term != p.Term) {
+				continue
+			}
+			st.remember(p)
+		}
+	})
+}
+func (st *deskState) remember(p planProgress) {
+	old := st.Remote[p.ID]
+	if old.Term > p.Term || old.Term == p.Term && (old.Updated > p.Updated || old.Revision > p.Revision) {
+		return
+	}
+	st.Remote[p.ID] = p
+	if len(st.Remote) > 128 {
+		var evict string
+		for id, v := range st.Remote {
+			if id != p.ID && !(v.Phase == "running" || v.Phase == "planning" || v.Resumable) && (evict == "" || v.Updated < st.Remote[evict].Updated) {
+				evict = id
+			}
+		}
+		delete(st.Remote, evict)
+	}
+}
+
+func stampDesk(v any) string {
+	b, _ := json.Marshal(v)
+	id := sha256.Sum256(b)
+	return hex.EncodeToString(id[:12])
+}
+func compactPlan(p planProgress) planProgress {
+	p.Partial = nil
+	p.Events = nil
+	p.Checks = nil
+	p.Folder = ""
+	p.Answer = deskClip(p.Answer, 800)
+	p.Goal = deskClip(p.Goal, 240)
+	return p
+}
+func (s *station) deltaLocked(peer string, runs []rhyax.TimerRun, plans []planProgress) (deskDelta, map[string]string, bool) {
+	st := &s.desk.state
+	m := deskDelta{}
+	cursor := map[string]string{}
+	changed := func(id string, v any) bool {
+		cursor[id] = stampDesk(v)
+		return st.Ack[peer][id] != cursor[id]
+	}
+	if st.Choice.Version != 0 && changed("choice", st.Choice) {
+		x := st.Choice
+		m.Choice = &x
+	}
+	for _, r := range runs {
+		n := deskNotice{r, s.host.Node}
+		if changed("run:"+r.ID, n) {
+			m.Notices = append(m.Notices, n)
+		}
+	}
+	for k := range st.Ack[peer] {
+		if id, ok := strings.CutPrefix(k, "run:"); ok && cursor[k] == "" {
+			m.Removed = append(m.Removed, id)
+		}
+	}
+	for _, p := range plans {
+		if p.Coordinator != s.host.Node || p.CoordinatorPin == "" {
+			continue
+		}
+		p = compactPlan(p)
+		if changed("plan:"+p.ID, p) {
+			m.Plans = append(m.Plans, p)
+		}
+	}
+	return m, cursor, m.Choice != nil || len(m.Notices)+len(m.Plans)+len(m.Removed) > 0
+}
+
+// No directory sweep or idle heartbeat. One outstanding, acknowledged delta
+// per authorized recipient. A lost ack is safe to resend after restart.
+func (s *station) wakeDesk(ctx context.Context) {
+	d := &s.desk
+	d.mu.Lock()
+	ready := len(d.state.Allow) > 0
+	d.mu.Unlock()
+	if !ready {
+		return
+	}
+	runs, plans := s.engine.TimerRuns(), s.plans.list()
+	epochs := s.ownerEpochs()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for peer, epoch := range d.state.Allow {
+		if d.sending[peer] || time.Now().Before(d.retry[peer]) || epochs[peer] != epoch {
+			continue
+		}
+		m, cursor, dirty := s.deltaLocked(peer, runs, plans)
+		if !dirty {
+			continue
+		}
+		d.sending[peer] = true
+		go func() {
+			_, err := s.callDesk(ctx, peer, deskRequest{Action: "sync", Delta: &m})
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			delete(d.sending, peer)
+			if d.state.Allow[peer] != epoch {
+				return
+			}
+			if err == nil {
+				err = d.update(func(st *deskState) { st.Ack[peer] = cursor })
+			}
+			if err != nil {
+				d.retry[peer] = time.Now().Add(4 * time.Second)
+			}
+		}()
+	}
+}

@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#050505" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content" />
+    <title>Rhyaxon · 潮生</title>
+    <link rel="preload" href="/noto-sans-sc.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="icon" href="/beacons.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/station.css" />
+    <link rel="stylesheet" href="/shell.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <button class="mobileNav" data-ui="nav" aria-label="打开对话列表" data-icon="menu"></button>
+      <button class="brand" data-act="home" title="潮生" aria-label="潮生">rhyaxon · 潮生</button>
+      <div class="roomHead" id="roomHead"></div>
+      <button class="mapReturn" data-ui="leaveMap"><span data-icon="back"></span>返回工作台</button>
+      <button id="back" data-act="back" hidden><span data-icon="back"></span>回到对话</button>
+      <div class="spacer"></div>
+      <button id="screenStop" hidden>停止共享</button>
+      <button id="coopOpen" title="跨用户协作" aria-label="跨用户协作" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="3.4"/><path d="M2 20v-2a6 6 0 0 1 12 0v2M15 5a3.4 3.4 0 1 1 0 6.6M17 13a6 6 0 0 1 5 6v1"/></svg><i hidden></i></button>
+      <button id="stationOpen" title="任务图与设备" aria-label="任务图与设备">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><rect x="9" y="2" width="6" height="6" rx="2"/><rect x="2" y="16" width="6" height="6" rx="2"/><rect x="16" y="16" width="6" height="6" rx="2"/><path d="M12 8v4M5 16v-4h14v4"/></svg>
+      </button>
+      <button id="activity" data-act="activity" title="查看本机工作">
+        <i id="dot"></i><span id="connection">连接中</span><span data-icon="down"></span>
+      </button>
+      <button data-ui="inbox" id="alerts" data-icon="bell" aria-label="通知" title="通知"></button>
+      <button data-ui="aside" id="asideToggle" data-icon="side" aria-label="桌面与日程" title="桌面与日程"></button>
+      <button id="motion" aria-label="暂停动效" title="暂停动效"></button>
+      <button
+        data-act="settings"
+        aria-label="本机设置"
+        title="本机设置"
+        data-icon="settings"
+      ></button>
+    </header>
+    <div id="shell" class="collapsed">
+      <button id="veil" data-ui="dismiss" aria-label="关闭侧栏" hidden></button>
+      <aside id="channels" aria-label="对话与网络">
+        <nav id="scope" class="segments" aria-label="网络范围">
+          <button data-ui="scope" data-value="own" aria-pressed="true">我的子网</button>
+          <button data-ui="scope" data-value="people" aria-pressed="false">用户网络</button>
+        </nav>
+        <div id="channelsList"></div>
+        <nav id="centerNav" aria-label="管理中心"></nav>
+        <div id="mast" aria-hidden="true"></div>
+        <button class="identity" data-ui="profile" id="identity"></button>
+      </aside>
+      <section id="center">
+        <section id="channelsView" hidden aria-label="设备通信"></section>
+        <section id="deskRoom" hidden aria-label="设备工作台">
+          <div id="deskThread" class="scrollChat"></div>
+          <div id="deskJobs"></div>
+          <form id="deskCompose">
+            <div id="deskQuote" hidden></div>
+            <textarea id="deskText" maxlength="6000" rows="2" aria-label="发给当前设备" placeholder="在这台设备上处理…"></textarea>
+            <div class="row"><select id="deskMode" aria-label="执行范围"><option value="device">当前设备</option><option value="plan">司南计划</option><option value="swarm">蜂群协作</option><option value="project">工程协作</option></select><span class="spacer"></span><small id="deskStatus" role="status"></small><button id="deskSubmit">发送</button></div>
+          </form>
+        </section>
+        <section id="privateRoom" hidden aria-label="私聊"></section>
+        <main id="local">
+      <section id="thread" aria-label="对话">
+        <div id="messages"></div>
+        <div id="partial" hidden></div>
+      </section>
+      <footer>
+        <div id="welcome" hidden>
+          <canvas id="loom" aria-hidden="true"></canvas>
+          <div class="greeting"><h1 id="hello">你好</h1><time id="today"></time></div>
+        </div>
+        <div id="startActions" hidden>
+          <span id="modelHint" hidden>本机尚未配置模型</span>
+          <button type="button" data-act="settings" data-id="provider" id="firstModel">设置模型</button>
+          <button type="button" id="firstPair" hidden>连接设备</button>
+          <button type="button" id="firstCard" hidden>本机档案</button>
+        </div>
+        <div id="work" aria-label="进行中的工作" hidden></div>
+        <div id="approvals" role="status" hidden></div>
+        <form id="compose">
+          <div id="localQuote" hidden></div>
+          <div id="target" hidden></div>
+          <div id="images" hidden></div>
+          <textarea
+            id="input"
+            maxlength="6000"
+            rows="1"
+            aria-label="给 Rhyax 发消息"
+            placeholder="给本机发消息，或拖入文件…"
+            autofocus
+          ></textarea>
+          <div class="bar">
+            <input
+              type="file"
+              id="picker"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              multiple
+              hidden
+            />
+            <button
+              type="button"
+              data-act="upload"
+              data-icon="picture"
+              aria-label="添加图片"
+              title="添加图片"
+            ></button>
+            <button type="button" data-ui="attach" data-icon="attach" aria-label="添加视频或文件" title="添加视频或文件"></button>
+            <input type="file" id="documents" multiple hidden>
+            <button type="button" id="root" data-act="settings" aria-label="工作目录">
+              <span data-icon="folder"></span><span id="folderName"></span>
+            </button>
+            <select id="execScope" aria-label="执行范围" hidden><option value="device">本机</option><option value="plan">司南计划</option><option value="swarm">蜂群协作</option><option value="project">工程协作</option></select>
+            <button type="button" id="workMode" aria-expanded="false"
+              aria-controls="workOptions" title="本次任务选项">简约</button>
+            <div id="workOptions" role="group" aria-label="本次任务选项" hidden>
+              <strong>本次对话</strong>
+              <label>
+                <input type="checkbox" id="strictWork" />
+                <span>强约束<small>先规划，完成后按要求逐项复核。</small></span>
+              </label>
+              <label>
+                <input type="checkbox" id="parallelWork" />
+                <span>允许并行处理<small>适合多项互不依赖的耗时工作。</small></span>
+              </label>
+              <p id="workWarning">开启后用量可能增加。发送后恢复简约。</p>
+            </div>
+            <div class="spacer"></div>
+            <span id="pending" role="status"></span>
+            <button
+              id="modelName"
+              type="button"
+              data-act="activity"
+              title="查看模型和本机工作"
+            ></button>
+            <button id="send" aria-label="发送" data-icon="send" disabled></button>
+          </div>
+        </form>
+        <div class="suggestions">
+          <button data-act="example" data-id="workspace">
+            <span data-icon="folder"></span>查看工作目录
+          </button>
+          <button data-act="example" data-id="timer">
+            <span data-icon="clock"></span>设置提醒
+          </button>
+          <button data-act="upload"><span data-icon="picture"></span>分析图片</button>
+        </div>
+      </footer>
+    </main>
+      </section>
+      <aside id="inspector" aria-label="当前对话的设备与计划">
+        <div id="screenTitle" class="railLabel"></div>
+        <div id="monitors"></div>
+        <section id="schedule"></section>
+        <section id="quickLinks"></section>
+      </aside>
+      <section id="dock" aria-label="全局面板">
+        <div class="dockHead">
+          <nav id="dockTabs" aria-label="全局视图"></nav>
+          <button data-ui="collapse" aria-label="收起全局面板" title="收起全局面板" data-icon="down"></button>
+        </div>
+        <div id="handTitle"></div>
+        <div id="dockBody"></div>
+      </section>
+      <section id="studio" aria-label="文件预览" hidden></section>
+    </div>
+    <nav id="handNav" aria-label="管理台"></nav>
+    <input type="file" multiple id="inspectFiles" hidden>
+    <dialog id="bigScreen" aria-label="放大画面"><header><strong></strong><span class="spacer"></span><small>只读</small><button data-ui="exitScreen" data-icon="close" aria-label="关闭预览"></button></header><div></div></dialog>
+    <dialog id="panel" aria-labelledby="heading">
+      <header>
+        <b id="heading"></b>
+        <div class="spacer"></div>
+        <button data-act="close" data-icon="close" aria-label="关闭"></button>
+      </header>
+      <div id="body"></div>
+    </dialog>
+    <div id="notice" hidden role="alert"></div>
+    <dialog id="runResult" aria-label="定时任务结果"><div id="runBody"></div></dialog>
+    <dialog id="coop" aria-label="跨用户协作">
+      <header><strong>跨用户协作</strong><span class="spacer"></span><button data-co="profile">子网身份与能力</button><button data-co="close" aria-label="关闭">×</button></header>
+      <div class="co-body">
+        <aside><button data-co="new">＋ 发起协作</button><div id="coHistory"></div></aside>
+        <section><div id="coMain"></div><div id="coActions"></div><p role="status" id="coNotice"></p></section>
+      </div>
+    </dialog>
+    <dialog id="station" aria-label="节点协作">
+      <header><strong>节点协作</strong><small id="hostName"></small><div class="spacer"></div>
+        <button data-co="home">跨用户协作</button><button id="checkRuntime">运行检查</button><button id="closeStation" aria-label="关闭协作面板">×</button>
+      </header>
+      <nav><button id="tasksTab" aria-pressed="true">任务流转</button><button id="devicesTab">设备与共享</button><span id="stationStatus" role="status"></span></nav>
+      <section id="taskBoard">
+        <aside id="flowList"></aside>
+        <article>
+          <div id="flowTitle"></div><div id="diagram"></div>
+          <section id="annotation" hidden>
+            <strong id="selection"></strong><div id="handoff" hidden></div><div id="marks"></div>
+            <textarea id="note" maxlength="1000" placeholder="记录判断，或把补充要求交给当前任务"></textarea>
+            <div class="row"><button id="pin">标记步骤</button><button id="saveNote">留批注</button><button id="extendStep" hidden>让司南续做</button><button id="guide">发送引导</button></div>
+          </section>
+          <details id="planBoard" hidden>
+            <summary>协作记录与接管</summary>
+            <div id="planHistory"></div>
+          </details>
+        </article>
+      </section>
+      <section id="deviceBoard" hidden>
+        <p id="connectHint"></p>
+        <div class="row"><strong id="grantStatus" role="status"></strong><button id="grantModel" hidden>模型与 API</button><button id="probeRuntime">检查运行环境</button></div>
+        <small id="workFeedback" role="status"></small>
+        <details id="pair"><summary>连接设备</summary>
+          <fieldset id="pairActions">
+            <div class="row"><button id="inviteOwn" hidden>添加我的设备</button><button id="invite">创建邀请</button><button id="cancelInvite" hidden>撤销设备邀请</button><button id="returnReceipt" hidden>重新送回回执</button></div>
+            <p id="pairHint" role="status"></p>
+            <input type="password" id="pairData" autocomplete="off" aria-label="设备配对码" maxlength="65536" placeholder="粘贴邀请或回执，也可拖入文件">
+            <div class="row"><button id="accept" hidden>接受邀请</button><button id="complete" hidden>完成配对</button><button id="resetPair" hidden>清除</button></div>
+          </fieldset>
+        </details>
+        <details id="myCard" hidden>
+          <summary id="myCardTitle">本机身份与能力</summary>
+          <details id="cardIdentity"><summary>配对时核对设备</summary><p id="identityText"></p></details>
+          <p id="cardFacts"></p>
+          <fieldset id="cardEditor" disabled>
+            <div class="cardFields">
+              <label>设备名称<input id="cardName" maxlength="48" placeholder="例如 剪辑工作站"></label>
+              <label>主要角色<input id="cardRole" maxlength="48" placeholder="例如 视频制作"></label>
+            </div>
+            <label>能力标签<input id="cardTags" placeholder="用空格或逗号分隔"></label>
+            <label>分工说明<textarea id="cardDescription" maxlength="240" placeholder="适合处理哪些工作，有哪些使用偏好？"></textarea></label>
+            <fieldset><legend>可列入档案的工具</legend><div id="cardTools"></div></fieldset>
+            <p>扫描仅检查已知工具、系统和已登记资源。共享时对方和参与分工的模型可见名称、角色、说明与选中工具。个人文件仅在选择发送后共享。</p>
+            <div class="row"><button id="suggestCard">生成分工建议</button><button id="scanCard">重新扫描</button><button id="resetCard">还原草稿</button><button id="saveCard">确认并保存</button></div>
+            <div id="cardProposal" hidden>
+              <strong id="cardProposalRole"></strong>
+              <p id="cardProposalText"></p><p id="cardProposalTags"></p>
+              <div class="row"><button id="applyProposal">填入草稿</button><button id="dismissProposal">保留原稿</button></div>
+            </div>
+          </fieldset>
+          <p id="cardStatus" role="status">正在读取本机档案…</p>
+        </details>
+        <details id="scanDetails">
+          <summary>本机资源详情</summary>
+          <div id="localResources"></div>
+        </details>
+        <details id="deskSettings" hidden>
+          <summary>我的设备与默认司南</summary>
+          <p>同一子网的设备自动同步工作台、任务与消息。切换司南只影响新任务。</p>
+          <div id="deskPermissions"></div>
+          <label id="backupRow" hidden>工程进度备份 <select id="projectBackup"></select></label>
+          <div class="row"><select id="leader" aria-label="默认司南"></select><button id="saveLeader">设为司南</button></div>
+          <p id="leaderHint"></p>
+        </details>
+        <details id="routeSettings" hidden>
+          <summary>群体记忆 · 能力发现</summary>
+          <p>子网内自动同步最近七天找到的能力和时间，帮助设备选择查询路径。</p>
+          <div class="row"><span id="routeSummary"></span><button id="clearRoutes">清除本机经验</button></div>
+          <div id="routePermissions"></div>
+        </details>
+        <details id="vectorSettings" hidden>
+          <summary>语义检索与 GPU 共享</summary>
+          <p id="embeddingInfo" role="status"></p>
+          <div id="gpuLocal" hidden>
+            <div class="row">
+              <select id="gpuDevice" aria-label="本机推理显卡"><option value="auto">自动选择显卡</option></select>
+              <button id="gpuScan">检测显卡</button>
+            </div>
+            <div class="row">
+              <button id="gpuSetup">准备编码环境</button>
+              <button id="gpuToggle">启用本机 GPU</button>
+            </div>
+            <p>本机提供编码需要 NVIDIA 显卡和可用驱动。只使用其他设备时，无需安装。</p>
+          </div>
+          <p>仅用 GPU 编码。没有可用设备时使用基础检索，恢复后自动补齐索引。</p>
+          <p>子网自动查找已启用的 GPU。正文与索引保留在本机。</p>
+        </details>
+        <div id="peers"></div>
+        <details id="labPanel"><summary>外设与实验报告</summary>
+          <div class="row" id="labSourceRow" hidden><label>报告所在设备 <select id="labSource"><option value="">本机</option></select></label></div>
+          <div id="labLocal"><p>本机任务可读取已启用的测点。S3、S5 是教学模拟数据，重启后需重新启用。真实测点由本机配置载入，不能用于实验补测。</p>
+          <div class="row"><select id="probePoint" aria-label="温度测点"><option value="S3">S3 · 20 秒</option><option value="S5">S5 · 40 秒</option></select><button id="toggleProbe">启用模拟温度探头</button><button id="checkProbe" hidden>重新检测</button><button id="readProbe" hidden>读取一次</button></div>
+          <p id="probeInfo"></p><output id="probeValue" aria-live="polite"></output></div>
+          <div class="row"><button id="reviewStart" hidden>复核实验 07</button><button id="reviewRefresh">刷新报告</button></div>
+          <p id="labMessage" role="status"></p>
+          <section id="labEvidence" hidden>
+            <p id="labRecord"></p>
+            <p id="reportSummary" aria-live="polite"></p>
+            <p id="labRule"></p>
+            <ol id="labRows" aria-label="复核依据"></ol>
+            <p id="labCompare"></p>
+          </section>
+          <p id="labBasis"></p>
+          <div id="labTransfer" hidden><div class="row"><button id="previewLab">预览 S2、S3 复核片段</button><small>在「共享窗口与进度」中选择接收方</small></div>
+          <div id="labPreview" hidden><p id="labTarget"></p><pre id="labCSV"></pre><button id="sendLab">确认共享这两行</button></div></div>
+          <div id="reviseSample" hidden><div class="row"><button id="useProbe">模拟补测</button><input id="manualSample" aria-label="补测温度" type="number" step="any"><button id="useManual">人工录入</button></div></div>
+          <div id="reviewChoice" hidden><p id="proposalText"></p><div class="row"><button id="confirmSample">确认更正</button><button id="rejectSample">保留原报告</button></div></div>
+          <div id="labGrants" hidden></div>
+        </details>
+        <details id="sharing" hidden>
+          <summary>共享窗口与进度</summary>
+          <div class="row"><label>发送给 <select id="recipient"></select></label>
+            <button id="shareScreen">共享窗口</button>
+          </div>
+          <div class="row" id="shareProgress" hidden>
+            <label>任务 <select id="shareFlow"></select></label><button id="publishFlow">共享进度</button>
+          </div>
+        </details>
+        <div id="grants"></div><div id="incoming"></div><div id="screens"></div>
+      </section>
+    </dialog>
+  </body>
+</html>

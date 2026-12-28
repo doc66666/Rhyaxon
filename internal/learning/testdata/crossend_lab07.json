@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "note": "P1 cross-end (case A/B) expected evidence for the lab 07 script in docs/plan/lab/README.md. Synthetic docs/plan/lab fixtures; P1 offline semantics only. Host transport/pairing/workbench (P4/P2) is NOT proven by this file.",
+  "caseA": {
+    "task": "T07",
+    "aSources": ["G2/2.1", "G1/2.1"],
+    "aG2": {
+      "conclusion": "triggered",
+      "triggers": ["S3"],
+      "evidence": ["S2", "S3"],
+      "missing": ["S4"],
+      "notTriggered": ["S5", "S6"]
+    },
+    "aG1": {"conclusion": "no-trigger"},
+    "exportRows": ["S2", "S3"],
+    "bOnlyGuide": "G1",
+    "bSources": ["G1/2.1"],
+    "bSlice": [
+      {"sample_id": "S2", "elapsed_s": 10, "value": 30.0},
+      {"sample_id": "S3", "elapsed_s": 20, "value": 30.2}
+    ],
+    "bG1": {"conclusion": "no-trigger"},
+    "bCannotRead": ["G2/2.1", "readings.csv"]
+  },
+  "caseB": {
+    "correction": {
+      "sample": "S3",
+      "before": 30.2,
+      "after": 29.9,
+      "revision": 2,
+      "previousRevision": 1,
+      "previousTriggered": true,
+      "currentConclusion": "no-trigger",
+      "previousS3": 30.2,
+      "currentS3": 29.9
+    },
+    "reject": {"revision": 1, "rejections": 1},
+    "missingGuide": "missing-current-guide",
+    "guideMismatch": "mismatch"
+  }
+}

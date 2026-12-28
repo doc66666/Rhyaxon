@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "aliasVersion": 3,
+  "note": "Same 8 metadata rows and 12 questions as P4's GPU relevance comparison; lexical MemoryRanker path only (no GPU/network). Base aliases v3 keep only general wording (报警/警报→告警; 掉线/掉网/断网→断线); business-context pairs (火车/高铁, 漏报/缺测, 更正/修改→修正) were removed after P4 review 6509136875 and belong in project Tags. Known misses: gap, report, fix, rail paraphrases (expect empty); the sample is small and is not a general accuracy claim.",
+  "candidates": [
+    {"revision": "alarm", "title": "温度告警触发条件", "tags": ["实验07", "G2", "阈值"]},
+    {"revision": "gap", "title": "缺测或采样中断时的连续计数规则"},
+    {"revision": "report", "title": "实验报告必填内容和复核依据"},
+    {"revision": "fix", "title": "修正传感器错误读数并保留原始记录"},
+    {"revision": "rail", "title": "高铁车票退票与改签流程"},
+    {"revision": "stock", "title": "生鲜仓库库存盘点"},
+    {"revision": "desk", "title": "查看远程设备屏幕"},
+    {"revision": "retry", "title": "节点断线重连后恢复未完成的任务"}
+  ],
+  "cases": [
+    {"group": "literal", "text": "温度报警触发条件", "want": "alarm", "expect": "alarm"},
+    {"group": "literal", "text": "缺测时连续计数规则", "want": "gap", "expect": "gap"},
+    {"group": "literal", "text": "实验报告复核依据", "want": "report", "expect": "report"},
+    {"group": "literal", "text": "高铁车票改签", "want": "rail", "expect": "rail"},
+    {"group": "paraphrase", "text": "多热才会拉响警报？", "want": "alarm", "expect": "alarm"},
+    {"group": "paraphrase", "text": "探头漏报了一次，下次还可以接着算吗？", "want": "gap", "expect": ""},
+    {"group": "paraphrase", "text": "交作业要写哪些项目？", "want": "report", "expect": ""},
+    {"group": "paraphrase", "text": "仪器数值抄错了，如何更正又能查到原值？", "want": "fix", "expect": ""},
+    {"group": "paraphrase", "text": "火车出发日期能换到明天吗？", "want": "rail", "expect": ""},
+    {"group": "paraphrase", "text": "电脑掉网了，之前的工作还能接着跑吗？", "want": "retry", "expect": "retry"},
+    {"group": "unrelated", "text": "怎样烤一条法式面包？", "want": "", "expect": ""},
+    {"group": "unrelated", "text": "月球的公转周期有多少天？", "want": "", "expect": ""}
+  ]
+}

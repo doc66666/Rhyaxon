@@ -1,0 +1,5 @@
+run,clients,files,one_task,cross,direct11,directEnd,cross_direct_bytes,cross_relay_bytes,cross_unmeasured_bytes,offset,file_ms,start_ms,cable-down_ms,cable-up_ms
+control,24,93,True,24,3,3,2555904,19988480,0,983040,34260,4094,17514,14900
+controlhard,24,93,True,24,0,0,0,22544384,0,983040,34464,4089,7494,13767
+retest,24,93,True,24,3,3,2555904,19988480,0,983040,34279,4073,12325,14588
+retesthard,24,93,True,24,0,0,0,22544384,0,983040,34367,4081,9381,14772

@@ -6,8 +6,10 @@
 |---|---|---|
 | 1 · [`character1`](https://github.com/doc66666/Rhyaxon/tree/character1) | `internal/learning`、`web/src/learning`、教学素材与学习特调 | `Provider` 和 `Draft`。两版讲义引用可追溯，越权无结果，导出只含指定行列 |
 | 2 · [`character2`](https://github.com/doc66666/Rhyaxon/tree/character2) | `internal/mesh`、`internal/orchestration`、`internal/media`、`cmd/lighthouse`、`web/src/mesh`、`mobile/android` | 网络 `Provider` 和 `Transport`。两进程完成身份核验、断线重投和回执查询，可注入假 `Executor` |
-| 3 · [`character3`](https://github.com/doc66666/Rhyaxon/tree/character3) | `internal/extensions`、`web/src/devices`、MCP、Skill 加载和外设 | `Provider`。只读模拟探头可注册、列出、读取，区分仅可见、撤销和离线 |
+| 3 · [`character3`](https://github.com/doc66666/Rhyaxon/tree/character3) | `internal/extensions/devices`、`web/src/devices`、硬件接入与驱动 | 保留模拟探头，优先打通一台真实设备的注册、读取、离线、重连和撤权。见[外设交接](docs/plan/handoff.md#p3-外设接入) |
 | 4 · [`character4`](https://github.com/doc66666/Rhyaxon/tree/character4) | `internal/contracts`、`internal/bridge`、后续账本、应用入口、前台挂载、共享依赖和运行时 | 先交接口与替身。收到对应模块的最小实现和测试后，负责接线、授权、持久化、故障恢复和联合回归 |
+
+通用 MCP 客户端（`internal/extensions/mcp`）、Skill 目录和跨设备授权由角色 4 维护。外设如需复用 MCP 传输，在 [#6](https://github.com/doc66666/Rhyaxon/issues/6) 约定适配方式，避免同一设备出现两条授权通道。
 
 ## 开始开发
 

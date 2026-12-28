@@ -1,47 +1,95 @@
-# 潮生 · 文档导航
+# 潮生 · 联调与实验索引
 
-[项目首页](../README.md) · [English](../README.en.md) · [所有实测和原始数据](https://github.com/doc66666/Rhyaxon/blob/tests/docs/README.md)
+[首页](../README.md) · [公开进度与分工](https://github.com/doc66666/Rhyaxon/blob/main/docs/README.md) · [接口交接](plan/handoff.md) · [源码快照](https://github.com/doc66666/Rhyaxon/tree/source)
 
-| 我想做什么 | 从哪里开始 |
+先看[开发指南](development.md)选择模型和工作目录，再看[工作台联调](frontend-integration.md)与[司南操作](sinan-plan.md)。前端规范见[界面与动效](visual-design.md)。以下报告按研究问题归类，保留原文件路径。各次实验的节点数、模型、版本与验收范围不同，不能直接合并为成功率。
+
+## 本轮交付
+
+[稀疏拓扑自适应与断网回放](network-adaptive.md)记录中心迁移、长链传播、偶发重拨对照及四轮异网实验。
+
+[QUIC 迁移与受限邻居转发的运行时对照](experiments/1227-runtime/README.md)包含切换网卡、严格映射、邻居失联、并发触顶的逐次记录、离线回放和复算脚本。
+
+[12 月 27 日网络实验与原始证据](experiments/1227/README.md)汇集前五次归档，以及邻居转发、QUIC 迁移、端口映射、备用邻居和故障误判的对照。可离线复算，并从 24 台工作台的不同视角回放断网过程。
+
+[稀疏组网的流量与公网复测](network-followup.md)记录 384 节点对照、两轮 768 节点实测、跨网直连证据和工程提交修复。
+
+[网络恢复与拓扑验收](network-recovery.md)记录稀疏组网、断网接续、设备加入和跨网失败对照。
+
+[四端 NAT 联测与路径对照](natlab.md)记录同机灯塔选址修正、双向文件验收和云端接入条件。
+
+[12 月 26–27 日实机联测与复盘](field-1226/README.md) · [双端 ICE 观测](field-1226/ice.csv) · [三轮工程结果](field-1226/engineering.csv) · [桌面版使用说明](client-access.md)
+
+[多端客户端构建与联测](client-platforms.md)涵盖 Windows 与 Linux 构建、服务器终端查询、手机视图和平台验证范围。
+
+[学习场景与现场控制单](night-control.md) · [分机准备卡](night-operator.md) · [Android 原生应用](android.md) · [红米 USB 调试](android-lab.md)
+
+[异网联调操作单](device-night.md) · [Windows 内部包](windows-lab.md) · [手机配对](mobile.md) · [工作方法的分享与撤回](work-methods.md) · [项目依赖中继](project-relay.md)
+
+| 入口 | 已验证的范围 |
 | --- | --- |
-| 在本机运行 | [获取源码](https://github.com/doc66666/Rhyaxon/tree/source) → [安装、模型与工作目录](https://github.com/doc66666/Rhyaxon/blob/source/docs/development.md) → [工作台](https://github.com/doc66666/Rhyaxon/blob/source/docs/frontend-integration.md) |
-| 让设备配合工作 | [源码版司南指南](https://github.com/doc66666/Rhyaxon/blob/source/docs/sinan-plan.md) · [联调版任务图操作](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-plan.md) |
-| 了解任务怎么改、怎么接 | [播客出版的 11 步任务图](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-studio.md) · [节点永久掉线的三次实测](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-reassignment.md) |
-| 准备比赛演示 | [演示材料与预期结果](plan/lab/README.md) · [里程碑与分工](plan/README.md) |
+| [多端交互原型](prototypes/) | 桌面、Android 管理台、Linux Server 共用一份示例任务。可离线体验，不连接运行中的设备。 |
+| [通用 MCP](mcp-client.md) · [Skill](skill-mcp.md) · [P3 接口](plan/handoff.md#p3-外设接入) | 本机清单、按需加载、换版和委托撤权。已对接六个第三方服务、29 个授权工具。硬件仍用模拟探头。 |
+| [分工与恢复](unified-runtime.md) · [按能力发现](capability-routing.md) · [群体记忆](swarm-memory.md) | 接收节点在本机分配或复用执行者。经验可影响查询顺序，配对和授权仍独立校验。 |
+| [交付判断](plan-delivery.md) · [同题成本](plan-sources.md) | 两种取数路径均得到待收 843 元。原生资料调用模型 2 次，精简 MCP 调用 17 次，其中 14 次来自执行端。各跑一次，无法据此估算稳定成功率。 |
 
-## 版本与验证范围
+## MCP、Skill 与交付成本
 
-| 去哪里 | 能看到什么 |
+[原生资料与精简 MCP 同题对照](plan-sources.md)拆分司南分工、执行节点取数和台账返工的成本，另附[逐请求用量](plan-sources-usage.csv)。
+
+[司南对交付完成度的判断](plan-delivery.md)对比两次入场结算，并记录书展布展时长变更后的排期和[逐请求用量](plan-delivery-usage.csv)。
+
+[减少调度轮次后的两项联测](mcp-lean.md)记录司南按需搜索、蜂群直接咨询及入场费结算阻塞的原因，另附[逐请求用量](mcp-lean-usage.csv)。
+
+[MCP 工具前缀与会话复用](mcp-session.md)记录了同三项任务的复测、费用口径和未完整交付的值班便签，另附[逐请求用量](mcp-session-usage.csv)。
+
+[MCP 渐进式加载与多节点对照](mcp-progressive.md)记录了六个真实服务、29 个授权工具及 GPT 对照结果，另附[逐请求用量](mcp-progressive-usage.csv)。
+
+[通用 MCP 客户端](mcp-client.md)介绍服务配置、节点授权、与外设驱动的分工及三种真实服务联测。
+
+[Skill 与 MCP 专项联测](skill-mcp.md)记录了按需加载、跨设备组合、换版和撤权，另附[逐请求用量](skill-mcp-usage.csv)。
+
+此前联测见[本机调度、MCP、Skill 与多语言工程](unified-runtime.md)及[逐请求记录](unified-runtime-usage.csv)，包括九轮中的失败与修订。
+
+## 设备协作与故障恢复
+
+| 需要核对的现象 | 报告 | 原始记录 |
+| --- | --- | --- |
+| 热点迁移、偶发重拨与掉线恢复 | [稀疏连接策略](sparse-network.md) · [连接老化与压力测试](sparse-dynamics.md) | [48 节点](sparse-scale.csv) · [12 节点](sparse-dynamics.csv) |
+| 依赖直取、工程调度与提示词简化 | [首次稀疏工程](sparse-project-trial.md) · [动态直连](dependency-routing-trial.md) · [未收敛原因](critical-path-trial.md) · [简化后复测](sparse-lean-replay.md) | [复测请求](sparse-lean-usage.csv) · [复测直传](sparse-lean-transfers.csv) |
+| 蜂群自主咨询、委托、交接与反复查资料 | [展馆交班 · 试用与离线复现](sinan-swarm.md) | [首次 GPT 请求](sinan-swarm-usage.csv) |
+| 按能力发现设备、合并重复查询 | [三种网络规模与五次真实模型联测](capability-routing.md) | [逐次请求用量](capability-route-usage.csv) |
+| 群体记忆、蜂群提前交付与拒单恢复 | [八轮真实模型联测与失败复盘](swarm-memory.md) | [逐次请求用量](swarm-memory-usage.csv) |
+| 同测点撤权、同版资料接管与追加物流需求 | [模拟冷库签收 · 首轮受阻与修订后冷启动](sinan-dock.md) | [请求](sinan-dock-usage.csv) · [直传](sinan-dock-traffic.csv)（`initial`、`revised`） |
+| 多候选负载变化、重连与旧回执核对 | [16 个候选节点的选择与接管](sinan-dock-competition.md) | [请求](sinan-dock-usage.csv) · [直传](sinan-dock-traffic.csv)（`competition`） |
+| 已完成环节回退、局部重做与交付后续做 | [播客出版与复听 · 11 步任务图](sinan-studio.md) | [请求](sinan-studio-usage.csv) · [传输](sinan-studio-traffic.csv) |
+| 并行期间节点失联，原节点返回后只有一个执行者 | [三项工程的司南改派](sinan-reassignment.md) | [请求](sinan-reassignment-usage.csv) · [传输](sinan-reassignment-traffic.csv) |
+| 配对地址变化、复用连接与按需读取 | [多路复用联调](mesh-cooperation.md) | [请求](sinan-mux-usage.csv) · [传输](sinan-mux-traffic.csv) |
+| 较早的永久掉线实验 | [剧场售票](sinan-theatre.md) | [请求](sinan-theatre-usage.csv) · [传输](sinan-theatre-traffic.csv) |
+| 从上游缺失字段恢复、文件交接 | [生鲜日结](sinan-harvest.md) | [请求](sinan-harvest-usage.csv) · [传输](sinan-harvest-traffic.csv) |
+| 初期并行分工与中途改价 | [司南历次试验](sinan-plan.md) | [任务拓扑](sinan-topology-gpt.csv) · [工程复测](sinan-project-retest.csv) |
+
+## 模型、缓存与工作方式
+
+- **模型适配**　[提示词缓存与压缩触发](prompt-caching.md) · [Responses API 对照](responses-basket-comparison.md) · [强约束加并行](strict-responses-basket.md)
+- **默认工作方式**　[简约模式](simple-mode-eval.md) · [思考强度复测](effort-simple-retest.md) · [逐轮数据](effort-simple-retest.csv) · [中小任务](small-medium-retest.md)
+- **耗时归因**　[架构和提示词分析](axon-architecture-prompt-review.md) · [单路与多路对照](basket-solo-comparison.md) · [DSH 对照](dsh-basket-prompt-comparison.md)
+
+## 单机多模块实验归档
+
+下列 `mesh-*.md` 中的六模块实验使用同一台机器上的运行时分工。判断跨设备传输时，请使用上方带传输记录的司南报告。
+
+| 研究问题 | 历史报告 |
 | --- | --- |
-| [main](https://github.com/doc66666/Rhyaxon/tree/main) | 项目介绍、设计提案、分工与演示计划 |
-| [source](https://github.com/doc66666/Rhyaxon/tree/source) | 审核过的源码快照。可运行本机工作台、配对设备、补充任务并验收 Node.js 工程 |
-| [character4](https://github.com/doc66666/Rhyaxon/tree/character4) | 团队合入与联调。角色 1、2、3 分别从自己的长期分支向这里提交 PR |
-| [tests](https://github.com/doc66666/Rhyaxon/tree/tests) | 联调代码、测试与原始记录。读实验结论时请核对版本、运行环境和模拟项 |
+| 验收误判与恢复 | [可靠性实测](acceptance-reliability.md) · [冷链调拨](coldchain-trial.md) · [六模块开发](mesh-trial.md) |
+| 上下文与冷启动 | [DeepSeek 上下文](mesh-context-eval.md) · [同场景复测](mesh-context-retest.md) |
+| 多仓履约能否自主完成 | [自主开发](basket-autonomy.md) · [冷启动](basket-cold-retest.md) · [收敛](basket-convergence-retest.md) · [减轻验收负担](basket-lean-retest.md) |
 
-[12 月 22 日联调快照](https://github.com/doc66666/Rhyaxon/tree/e59566325b76bdbb5a6608ca9e47ab9ac19ce251)包含按需直传、任务图修订、失联改派和已配对设备的局域网地址更新。多节点工程实测使用 Windows 同机回环。两台真机跨网、长时在线和 Android 审批仍需单独验收。
+## 开发与对接
 
-## 协作入口
+[协作规则](../CONTRIBUTING.md) · [四人计划](plan/README.md) · [公共接口](plan/contracts.md) · [实验样本](plan/lab/README.md)
 
-[分支与交接](../CONTRIBUTING.md) · [四人计划](plan/README.md) · [公共接口](plan/contracts.md) · [当前联调约定](https://github.com/doc66666/Rhyaxon/blob/tests/docs/plan/handoff.md) · [实验 07 合成样本](plan/lab/README.md)
-
-| 方向 | 已有依据 | 近期核对项 |
-| --- | --- | --- |
-| [P1 · 学习与检索](plan/learning.md) | [本机资料检索](https://github.com/doc66666/Rhyaxon/pull/15)、[记忆排序](https://github.com/doc66666/Rhyaxon/pull/20) | [实验 07](https://github.com/doc66666/Rhyaxon/pull/21) 的非有限数值能否生成可序列化报告 |
-| [P2 · 网络与多端](plan/mesh.md) | [身份配对](https://github.com/doc66666/Rhyaxon/pull/7)、[多路复用与地址更新](https://github.com/doc66666/Rhyaxon/pull/19) | 双机换址重连、撤销后拒绝访问、跨续期回执去重 |
-| [P3 · 扩展与外设](plan/extensions.md) | [只读模拟探头](https://github.com/doc66666/Rhyaxon/pull/17) | 区分模拟读数和真机采样，联验读数、单位、来源与撤销 |
-| [P4 · 运行时与集成](plan/runtime.md) | [司南工程协作](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-plan.md)、[跨节点改派](https://github.com/doc66666/Rhyaxon/blob/tests/docs/sinan-reassignment.md) | 双机接力、长时间项目接续、验收与超时复现 |
-
-## 按问题找讨论
-
-截至 2026 年 12 月 22 日。最新处理状态以 [GitHub 开放议题](https://github.com/doc66666/Rhyaxon/issues?q=is%3Aissue+is%3Aopen) 和 [待审 PR](https://github.com/doc66666/Rhyaxon/pulls) 为准。
-
-| 主题 | 跟踪位置 | 仍需关注 |
-| --- | --- | --- |
-| 项目进度与对接 | [#1 总进度](https://github.com/doc66666/Rhyaxon/issues/1) · [#6 接口](https://github.com/doc66666/Rhyaxon/issues/6) | 模块交接、稳定基线和版本约定 |
-| 群体记忆 | [#9 经验复用](https://github.com/doc66666/Rhyaxon/issues/9) | 区分本地检索、可共享索引和实际跨设备采用 |
-| 任务可靠性 | [#5 误判恢复](https://github.com/doc66666/Rhyaxon/issues/5) · [#10 耗时与验收](https://github.com/doc66666/Rhyaxon/issues/10) · [#18 跨节点联调](https://github.com/doc66666/Rhyaxon/issues/18) | 单节点误判、复杂任务耗时和并发时的偶发超时 |
-| 跨平台与长期运行 | [#11 Git 隔离](https://github.com/doc66666/Rhyaxon/issues/11) · [#13 证书续期](https://github.com/doc66666/Rhyaxon/issues/13) | Linux 实机或 CI 记录，连续运行超过 25 小时的续期证据 |
-| 蜂群协作 | [#12 无进展闭环](https://github.com/doc66666/Rhyaxon/issues/12) | 在真实交接路径核对重投、改派和恢复时的计数 |
+[本机检索](../internal/learning/README.md) · [传输层](../internal/mesh/README.md) · [记忆同步草案](../internal/mesh/memorysync/README.md) · [模拟探头](../internal/extensions/devices/metadata.md)
 
 ## 设计与验收目标
 

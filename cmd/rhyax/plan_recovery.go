@@ -1,0 +1,339 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/bridge"
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
+)
+
+var errAwaitPeer = errors.New("暂无满足条件的空闲设备，设备就绪后可继续")
+var errCheckpoint = errors.New("无法保存恢复记录，已停止新派发")
+
+// A saved operation is a query ticket, never an outbox. Do not store the
+// original arguments, temporary transfer grant or the model transcript.
+type continuation struct {
+	Serial              uint64                     `json:"serial,omitempty"`
+	Search              *pendingSearch             `json:"search,omitempty"`
+	Profiles            map[string]planningProfile `json:"profiles,omitempty"`
+	Discover            bool                       `json:"discover,omitempty"`
+	Swarm               *swarmLedger               `json:"swarm,omitempty"`
+	Edit                *recordedEdit
+	Seen                map[string]bridge.PlanEdit
+	Until               time.Time
+	Local               string
+	Pins, Grants, Fixes map[string]string
+	Direct              map[string]bool `json:"direct,omitempty"`
+	PlannedSlots        map[string]int  `json:"plannedSlots,omitempty"`
+	Effort              map[string]int  `json:"effort,omitempty"`
+	Pending             map[string]c.Request
+}
+
+type planRecord struct {
+	Version int
+	Resume  continuation
+	View    planProgress
+	Root    string
+	Files   map[string]rhyax.ProjectFiles
+}
+
+func (b *planBook) checkpointPath(id string) string {
+	if b.dir == "" {
+		return ""
+	}
+	return filepath.Join(b.dir, id+".json")
+}
+
+// Serialize with receipt completion and guide acceptance. Persist before
+// Send so that a crash at either side of Send can only lead to Query.
+func (v *voyage) saveLocked() error {
+	if err := v.syncProjectLocked(false); err != nil {
+		return err
+	}
+	return v.saveLocalLocked()
+}
+func (v *voyage) saveLocalLocked() error {
+	if v.path == "" {
+		return nil
+	}
+	f, err := os.CreateTemp(filepath.Dir(v.path), ".plan-")
+	if err != nil {
+		return errCheckpoint
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(planRecord{1, v.recovery, v.view, v.root, v.files})
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		return errCheckpoint
+	}
+	if os.Rename(f.Name(), v.path) != nil {
+		return errCheckpoint
+	}
+	return nil
+}
+
+func (v *voyage) forget() error {
+	if v.path != "" {
+		if err := os.Remove(v.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errCheckpoint
+		}
+	}
+	return nil
+}
+
+func (s *station) restorePlans(dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	s.plans.dir = dir
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), "S-") || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		name := filepath.Join(dir, entry.Name())
+		info, err := entry.Info()
+		if err != nil || info.Size() > 32<<20 {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		var d planRecord
+		if err != nil || json.Unmarshal(raw, &d) != nil || d.Version != 1 || d.View.ID+".json" != entry.Name() || d.Resume.Local != s.fingerprint {
+			continue
+		}
+		// Cross-user plans recover through a fresh consent round. Replaying
+		// a detached child would bypass the parent graph and its approvals.
+		if d.View.Parent != "" || !time.Now().Before(d.Resume.Until) {
+			_ = os.Remove(name)
+			continue
+		}
+		if len(s.plans.items) >= 16 {
+			continue
+		}
+		v := &voyage{station: s, view: d.View, path: name, recovery: d.Resume, root: d.Root, files: d.Files, next: d.View.Revision,
+			active: map[string]*guideRoute{}, done: make(chan struct{}), cancel: func() {}}
+		// Partial is omitted from JSON until the first successful handoff.
+		if v.view.Partial == nil {
+			v.view.Partial = map[string]string{}
+		}
+		if !v.validRecord(s.host.Node) {
+			continue
+		}
+		if v.view.Phase == "completed" {
+			// A new user edit is required. No watcher grants, worker sessions,
+			// or model jobs are restored from the previous instance.
+			if s.engine == nil || v.root != s.engine.PlanRoot() {
+				continue
+			}
+			close(v.done)
+			s.plans.items = append(s.plans.items, v)
+			continue
+		}
+		v.view.Phase = "blocked"
+		v.view.Paused = false
+		v.restored = true
+		v.view.Resumable = true
+		if v.view.AwaitingAccess {
+			v.autoText = true
+		} else {
+			v.view.Answer = "计划已恢复到上次记录。继续时先核对原回执，已完成的分工将保留。"
+		}
+		for _, st := range v.view.Steps {
+			if _, ok := v.recovery.Pending[st.ID]; ok {
+				v.view.State[st.ID] = "uncertain"
+			} else if v.view.Partial[st.ID] == "" && !v.skippedSampleLocked(st) {
+				v.view.State[st.ID] = "blocked"
+			}
+		}
+		close(v.done)
+		s.plans.items = append(s.plans.items, v)
+	}
+	return nil
+}
+
+func (v *voyage) validRecord(node string) bool {
+	p, r := v.view, v.recovery
+	if p.AwaitingAccess || r.Search != nil {
+		return p.AwaitingAccess && p.Phase == "blocked" && p.Resumable && p.Revision == 1 &&
+			!p.Swarm && !p.Project && !r.Discover && r.Swarm == nil && r.Edit == nil &&
+			len(p.Steps)+len(p.Partial)+len(p.Changes)+len(r.Pending)+len(r.Pins)+len(r.Grants)+len(v.files) == 0 &&
+			r.Pins != nil && r.Grants != nil && r.Pending != nil && r.Fixes != nil && v.files != nil &&
+			p.State != nil && p.Required != nil && p.Applied != nil && r.Search.valid(node)
+	}
+	if p.Swarm != (r.Swarm != nil) || (p.Swarm && (p.Project || r.Pins[r.Swarm.Entry] == "" || len(r.Swarm.Moves) > 8 || r.Swarm.Moves == nil || r.Edit != nil)) {
+		return false
+	}
+	if len(p.Steps) == 0 || len(p.Steps) > planStepLimit || p.Round < 1 || p.Round > 4 || p.Revision == 0 || p.State == nil || p.Applied == nil || p.Partial == nil || r.Pending == nil || r.Fixes == nil || v.files == nil {
+		return false
+	}
+	finished := p.Phase == "completed"
+	if finished {
+		if !p.Project || p.Resumable || r.Edit != nil || len(r.Pending) != 0 || len(p.Partial) != len(p.Steps) || v.root == "" || !strings.HasPrefix(p.Folder, "sinan-") || filepath.Base(p.Folder) != p.Folder {
+			return false
+		}
+	}
+	if !finished && p.Phase != "running" && p.Phase != "review" && !(p.Phase == "blocked" && p.Resumable) {
+		return false
+	}
+	var peers []c.VisiblePeer
+	for id, g := range r.Grants {
+		if r.Pins[id] == "" || g == "" {
+			return false
+		}
+		peers = append(peers, c.VisiblePeer{Node: id, Online: true, Capabilities: []c.Capability{{Name: capability(v), Online: true}}})
+	}
+	mode := c.Plan
+	if p.Swarm {
+		mode = c.Swarm
+	}
+	plan := c.AssignmentPlan{TaskID: p.ID, Boss: node, Mode: mode, Version: 1, Steps: p.Steps}
+	if bridge.ValidatePlan(plan, c.Flow{Snapshot: c.Snapshot{TaskID: p.ID}}, node, peers, time.Now()) != nil {
+		return false
+	}
+	count := 0
+	for _, st := range p.Steps {
+		id := st.ID
+		if finished && (p.State[id] != "completed" || p.Partial[id] == "" || r.Grants[st.Node] == "") {
+			return false
+		}
+		if p.Required[id] == 0 || st.Capability != capability(v) {
+			return false
+		}
+		req, pending := r.Pending[id]
+		if p.Swarm && p.State[id] == "cancelled" && (!v.skippedSampleLocked(st) || pending || p.Partial[id] != "" || p.Applied[id] != 0) {
+			return false
+		}
+		if pending {
+			count++
+			if req.TaskID != p.ID || req.StepID != id || req.From != node || req.To != st.Node || req.GrantRef != r.Grants[st.Node] || req.Capability != st.Capability || req.AttemptID == "" || !strings.HasPrefix(req.OperationID, bridge.PlanPrefix) || req.PlanVersion > p.Required[id] || p.Partial[id] != "" {
+				return false
+			}
+		}
+		if p.Partial[id] != "" {
+			count++
+			if p.Applied[id] != p.Required[id] || (p.Project && (len(v.files[id]) == 0 || v.files[id].Validate() != nil)) {
+				return false
+			}
+		}
+		if pending || p.Partial[id] != "" {
+			for _, dep := range st.Depends {
+				if p.Partial[dep] == "" {
+					return false
+				}
+			}
+		}
+	}
+	return count == len(r.Pending)+len(p.Partial)
+}
+
+func (s *station) resumePlan(id string) error {
+	if v := s.plans.get(id); v != nil && v.snapshot().Paused {
+		return s.setPaused(id, false)
+	}
+	return s.resumeIf(id, nil, "")
+}
+func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
+	var refresh []candidate
+	var ownerDevices map[string]string
+	if v := s.plans.get(id); v != nil {
+		if err := s.checkProjectOwner(context.Background(), v.snapshot()); err != nil {
+			return err
+		}
+		// Only an explicit resume of a local project may obtain a fresh
+		// automatic admission. Never change a pending operation's authority.
+		if expected == nil && managedOwner(s.host.Owner) {
+			v.mu.Lock()
+			pins := map[string]string{}
+			if v.view.Resumable && v.view.Phase == "blocked" && v.view.Project && v.view.Parent == "" && len(v.recovery.Pending) == 0 {
+				for peer := range v.recovery.Grants {
+					pins[peer] = v.recovery.Pins[peer]
+				}
+			}
+			v.mu.Unlock()
+			if len(pins) > 0 {
+				ownerDevices = s.ownerEpochs()
+				refresh = s.availableFor(context.Background(), id, pins, true)
+			}
+		}
+	}
+	b := &s.plans
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	i := slices.IndexFunc(b.items, func(v *voyage) bool { return v.view.ID == id })
+	if i < 0 {
+		return c.ErrNotFound
+	}
+	v := b.items[i]
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.view.Resumable || v.view.Phase != "blocked" {
+		return c.ErrConflict
+	}
+	if expected != nil && (v != expected || !s.canProbeLocked(v, time.Now()) || pendingKey(v) != tickets || v.recovered == tickets) {
+		return c.ErrConflict
+	}
+	if !time.Now().Before(v.recovery.Until) || s.fingerprint != v.recovery.Local ||
+		(v.view.Project && s.engine.PlanRoot() != v.root) {
+		return c.ErrDenied
+	}
+	for peer := range v.recovery.Grants {
+		if s.link.Pin(peer) != v.recovery.Pins[peer] {
+			return c.ErrDenied
+		}
+	}
+	for _, p := range refresh {
+		if ownerDevices[p.Node] != "" && v.refreshOwnAdmission(s.host.Owner, p) {
+			v.view.Events = append(v.view.Events, p.Node+" 已重新确认本机工程执行能力")
+		}
+	}
+	v.view.Resumable = false
+	v.restored = false
+	if expected != nil {
+		v.recovered = tickets
+	}
+	v.probeDelay = 0
+	v.probeNext = time.Time{}
+	v.view.Phase = "running"
+	v.view.Answer = ""
+	for _, st := range v.view.Steps {
+		if v.view.Partial[st.ID] == "" && !v.skippedSampleLocked(st) {
+			v.view.State[st.ID] = "queued"
+		}
+	}
+	if v.view.AwaitingAccess {
+		v.view.AwaitingAccess = false
+		v.view.Phase = "planning"
+		v.view.Events = append(v.view.Events, "继续原任务，核对设备状态")
+	} else {
+		v.view.Events = append(v.view.Events, "接续原计划，核对未确认的回执")
+	}
+	s.launch(v)
+	return nil
+}
+
+// The worker must still advertise automatic project access to this owner.
+// Keep the same device, versioned role, task deadline and assignment graph.
+func (v *voyage) refreshOwnAdmission(owner string, p candidate) bool {
+	old, ok := v.recovery.Profiles[p.Node]
+	if !ok || !p.automatic || !p.project || !v.view.Project || v.view.Parent != "" || len(v.recovery.Pending) != 0 ||
+		p.Subject != owner || old.Subject != owner || old.Node != p.Node || old.Version == 0 || old.Version != p.ProfileVersion ||
+		p.Fingerprint == "" || old.Fingerprint != p.Fingerprint || v.recovery.Pins[p.Node] != p.Fingerprint ||
+		v.recovery.Grants[p.Node] == "" || p.grant == "" || p.grant == v.recovery.Grants[p.Node] || !p.Expires.After(time.Now()) {
+		return false
+	}
+	v.recovery.Grants[p.Node] = p.grant
+	return true
+}

@@ -1,0 +1,18 @@
+{
+  "protocolVersion": 1,
+  "sourceNode": "A/workstation",
+  "sourceSubject": "A",
+  "epoch": 2,
+  "issuedAt": "2027-01-07T08:00:00Z",
+  "revoked": [
+    {
+      "memoryId": "mem-old",
+      "throughVersion": 1
+    },
+    {
+      "memoryId": "mem-retired",
+      "throughVersion": 1
+    }
+  ],
+  "signature": "7c/dvEN0Gl03WgMAnDMF0TP2a1QyRE+12VX8LNCa71Oapw0cWwqTI0D7+58nLsQDyEeG1qgLd7WezKyXLpahCQ=="
+}
