@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -82,6 +83,7 @@ def check(exe, out, mode):
         proof = json.loads((out / "fallback.json").read_text(encoding="utf-8-sig"))
         if proof["mode"] != "browser" or not proof["loopback"] or not proof["reason"]:
             raise SystemExit(f"Missing loopback fallback proof. Inspect {out}")
+        print(f"Fallback confirmed: {proof['reason']}, loopback OK", flush=True)
     print(f"OK {mode} -> {out}", flush=True)
 
 
@@ -108,10 +110,19 @@ def main():
     apps = list((work / "embedded").glob("Rhyaxon-Installer-Test-*/Rhyaxon.exe"))
     if len(apps) != 1:
         raise SystemExit(f"Expected one isolated installation under {work / 'embedded'}")
-    check(apps[0], work / "browser", "browser")
+    # Some hosts still launch the installed runtime with an empty WebView2
+    # folder override. Use a separate copy without the native loader so this
+    # negative test cannot silently exercise the embedded window again.
+    app = apps[0].parent
+    if not (app / "WebView2Loader.dll").is_file():
+        raise SystemExit("Native WebView2 loader missing from the full package")
+    bare = work / "no-loader"
+    bare.mkdir()
+    for name in ("Rhyaxon.exe", "rhyaxon-node.exe"):
+        shutil.copyfile(app / name, bare / name)
+    check(bare / "Rhyaxon.exe", work / "browser", "browser")
     if args.release:
         import sys
-        app = apps[0].parent
         if (app / "team-entry").exists():
             raise SystemExit("Private network entry in public installer")
         tools = app / "Tools"
