@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+case "${1:-}" in
+ invite|revoke)
+  if [ "$1" = revoke ]; then echo '粘贴要撤销的灯塔邀请码并回车' >&2; fi
+  exec runuser -u rhyaxon-lighthouse -- /usr/local/bin/rhyaxon-lighthouse -state /var/lib/rhyaxon-lighthouse "-$1";;
+ status) exec systemctl --no-pager status rhyaxon-lighthouse;;
+ *) echo '用法  sudo lighthouse-admin invite | revoke | status' >&2; exit 2;;
+esac

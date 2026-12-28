@@ -94,7 +94,7 @@ function reset(){
  input.value=pin.value=""
  el("shell").hidden=el("toast").hidden=true
  el("gate").hidden=el("pairing").hidden=false
- el("connection").textContent="配对码 3 分钟内有效"
+ el("connection").textContent="配对码可在 24 小时内重复使用"
 }
 function ready(){
  paired=true;el("gate").hidden=true;el("shell").hidden=false

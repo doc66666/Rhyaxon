@@ -211,7 +211,7 @@ func CheckInvitation(inv Invitation, now time.Time) error {
 	return checkInvitationTime(now.UTC(), inv.IssuedAt, inv.ExpiresAt, defaultClockSkew)
 }
 
-// CreateInvitation creates a signed, one-to-one pairing invitation. ttl <= 0
+// CreateInvitation creates a reusable signed pairing invitation. ttl <= 0
 // uses five minutes; the maximum lifetime is 24 hours.
 func (n *Node) CreateInvitation(ttl time.Duration, joinerAudience string) (*Invitation, error) {
 	if err := validName("joiner audience", joinerAudience); err != nil {
@@ -333,9 +333,8 @@ func (n *Node) AcceptInvitation(inv *Invitation, opts AcceptOptions) (*Acceptanc
 	return &acceptance, nil
 }
 
-// CompleteInvitation consumes a previously issued invitation and pins the
-// accepter using the audience fixed in that invitation. Replays fail because
-// the pending invitation is removed after the trust record is saved.
+// CompleteInvitation pins one accepter under the signed audience. Other
+// devices can present their own acceptance until the invitation expires.
 func (n *Node) CompleteInvitation(acc *Acceptance) (TrustedPeer, error) {
 	return n.CompletePair(acc, nil)
 }
@@ -350,7 +349,7 @@ func (n *Node) CompletePair(acc *Acceptance, allow func(audience, node, subject 
 	defer n.pendingMu.Unlock()
 	inv, ok := n.pending[acc.InvitationID]
 	if !ok {
-		return TrustedPeer{}, fmt.Errorf("%w: invitation is unknown or already completed", c.ErrConflict)
+		return TrustedPeer{}, fmt.Errorf("%w: invitation is unknown or revoked", c.ErrConflict)
 	}
 	if err := validateInvitation(inv); err != nil {
 		return TrustedPeer{}, err
@@ -380,13 +379,19 @@ func (n *Node) CompletePair(acc *Acceptance, allow func(audience, node, subject 
 		Addresses: addrs,
 		PairedAt:  now,
 	}
+	// A duplicate receipt must not rewrite addresses or emit a second event.
+	if old, ok := n.trust.get(peer.Node); ok && !old.PairedAt.Before(inv.IssuedAt) &&
+		old.Subject == peer.Subject && old.Audience == peer.Audience && bytes.Equal(old.PublicKey, peer.PublicKey) {
+		if n.autoReply[inv.ID] {
+			return old, nil
+		}
+		return TrustedPeer{}, fmt.Errorf("%w: device is already paired", c.ErrConflict)
+	}
 	if err := n.trust.put(peer); err != nil {
 		return TrustedPeer{}, err
 	}
 	n.emitPeerTrusted(peer)
 	n.punch(peer)
-	delete(n.pending, acc.InvitationID)
-	delete(n.autoReply, acc.InvitationID)
 	saved, ok := n.trust.get(peer.Node)
 	if !ok {
 		return TrustedPeer{}, fmt.Errorf("%w: saved peer disappeared", c.ErrConflict)

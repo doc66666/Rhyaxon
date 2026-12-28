@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/subtle"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -108,6 +107,8 @@ type reservation struct {
 	slots    chan struct{}
 }
 type lighthouse struct {
+	entryDir  string
+	entryMu   sync.Mutex
 	mu        sync.Mutex
 	members   map[string]*reservation
 	access    lightAccess
@@ -133,7 +134,7 @@ func ServeLighthouse(ctx context.Context, dir, listen string, udp bool) error {
 	if err != nil {
 		return err
 	}
-	h := &lighthouse{members: make(map[string]*reservation), access: a, id: id}
+	h := &lighthouse{entryDir: dir, members: make(map[string]*reservation), access: a, id: id}
 	// Only a local administrator can install this optional short-lived
 	// roster. Existing client registrations don't depend on the trial.
 	if data, e := os.ReadFile(filepath.Join(dir, "natlab.json")); e == nil {
@@ -151,6 +152,9 @@ func (h *lighthouse) serve(parent context.Context, ln net.Listener, udp bool) er
 	defer h.wg.Wait()
 	defer cancel()
 	defer ln.Close()
+	if h.entryDir != "" {
+		h.wg.Go(func() { h.expireEntries(ctx) })
+	}
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 	conf := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{lightProto}, ClientAuth: tls.RequireAnyClientCert,
@@ -163,6 +167,8 @@ func (h *lighthouse) serve(parent context.Context, ln net.Listener, udp bool) er
 			return err
 		}
 	}
+	// The setup API shares the TCP port but never participates in UDP routing.
+	conf.NextProtos = append(conf.NextProtos, entryProtocol)
 	slots := make(chan struct{}, 128)
 	for {
 		raw, err := ln.Accept()
@@ -241,6 +247,10 @@ func (h *lighthouse) register(ctx context.Context, conn *tls.Conn) {
 	}
 	state := conn.ConnectionState()
 	key, err := peerPublicKey(state, time.Now())
+	if err == nil && state.NegotiatedProtocol == entryProtocol && h.entryDir != "" {
+		h.handleEntry(conn)
+		return
+	}
 	if err != nil || state.NegotiatedProtocol != lightProto {
 		return
 	}
@@ -249,7 +259,7 @@ func (h *lighthouse) register(ctx context.Context, conn *tls.Conn) {
 		return
 	}
 	var trial *TrialEnrollment
-	if subtle.ConstantTimeCompare(code[:], h.access.Access) != 1 {
+	if !h.validAccess(code[:]) {
 		h.mu.Lock()
 		trial = h.trial
 		h.mu.Unlock()

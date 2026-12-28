@@ -53,7 +53,7 @@ func startLightWithTrial(t *testing.T, udp bool, trial *TrialEnrollment) (*light
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &lighthouse{members: make(map[string]*reservation), id: id, access: cfg, trial: trial}
+	h := &lighthouse{entryDir: dir, members: make(map[string]*reservation), id: id, access: cfg, trial: trial}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- h.serve(ctx, ln, udp) }()

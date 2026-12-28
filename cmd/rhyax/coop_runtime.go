@@ -123,6 +123,11 @@ func (s *station) coopAsk(ctx context.Context, role, prompt string, body any) (s
 }
 
 func (s *station) refreshOnPair() {
+	// On the desktop, compute the cross-user summary when it is requested.
+	// Adding a device or retrying its receipt should not incur model calls.
+	if s.networkSetup {
+		return
+	}
 	if s.link == nil || !managedOwner(s.host.Owner) || s.card.version() == 0 {
 		return
 	}

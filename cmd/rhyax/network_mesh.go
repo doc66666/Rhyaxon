@@ -93,7 +93,7 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: chatExecutor{h, s},
 		ProjectReader: h.ResolveProjectReader,
 		AcceptOwnReply: func(acc mesh.Acceptance) error {
-			if !managedOwner(h.Owner) || acc.Accepter.Subject != h.Owner || !validManagedNode(acc.Accepter.Node, h.Owner) {
+			if (s.networkSetup && s.card.version() == 0) || !managedOwner(h.Owner) || acc.Accepter.Subject != h.Owner || !validManagedNode(acc.Accepter.Node, h.Owner) {
 				return c.ErrDenied
 			}
 			_, err := l.CompletePair(&acc, func(aud, node, owner string) bool {

@@ -41,6 +41,9 @@ func (n *Node) CancelOwnInvitation(id string) bool {
 	if !n.autoReply[id] {
 		return false
 	}
+	if !n.dropOfferLocked(id) {
+		return false
+	}
 	delete(n.autoReply, id)
 	delete(n.pending, id)
 	return true
@@ -56,10 +59,11 @@ func (n *Node) receivePairReply(conn *tls.Conn, pub []byte) {
 	}
 	n.pendingMu.Lock()
 	allowed := n.autoReply[acc.InvitationID]
+	replay := allowed && n.alreadyPairedLocked(acc)
 	n.pendingMu.Unlock()
-	// CompletePair verifies the signature, exact invitation digest and expiry,
-	// and consumes the invitation under its own lock.
-	if allowed && n.cfg.AcceptOwnReply(acc) == nil {
+	// A lost acknowledgement can be retried without repinning that device.
+	// New devices each complete their own signed acceptance.
+	if replay || (allowed && n.cfg.AcceptOwnReply(acc) == nil) {
 		_, _ = conn.Write([]byte{lightOK})
 	}
 }

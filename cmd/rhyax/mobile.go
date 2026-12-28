@@ -304,7 +304,7 @@ func (m *mobileHub) local(next http.Handler, addr string) http.Handler {
 				http.Error(w, "无法生成配对码", 500)
 				return
 			}
-			m.pending = &mobileTicket{mobileGrant: mobileGrant{Own: q.Own, ID: rand.Text(), Name: name, Devices: q.Devices, Write: q.Write, Studio: q.Studio, Until: time.Now().Add(3 * time.Minute).Unix()}, code: fmt.Sprintf("%012d", code), attempts: 6}
+			m.pending = &mobileTicket{mobileGrant: mobileGrant{Own: q.Own, ID: rand.Text(), Name: name, Devices: q.Devices, Write: q.Write, Studio: q.Studio, Until: time.Now().Add(24 * time.Hour).Unix()}, code: fmt.Sprintf("%012d", code), attempts: 6}
 		case "revoke":
 			for token, sess := range m.sessions {
 				if sess.ID == q.ID {
@@ -347,9 +347,17 @@ func (m *mobileHub) pair(w http.ResponseWriter, code string) {
 		http.Error(w, "配对码无效或已过期", 401)
 		return
 	}
-	m.pending = nil
 	token := rand.Text()
 	g := t.mobileGrant
+	// The pairing code is shared, but a phone's session and revocation ID are not.
+	g.ID = rand.Text()
+	names := make(map[string]bool, len(m.sessions))
+	for _, session := range m.sessions {
+		names[session.Name] = true
+	}
+	for i := 2; names[g.Name]; i++ {
+		g.Name = fmt.Sprintf("%s %d", t.Name, i)
+	}
 	var ctx context.Context
 	var cancel context.CancelFunc
 	if g.Own {
@@ -367,6 +375,7 @@ func (m *mobileHub) pair(w http.ResponseWriter, code string) {
 		http.Error(w, "配对保存失败，请重试", 500)
 		return
 	}
+	t.attempts = 6
 	mobileReply(w, map[string]any{"token": token})
 }
 

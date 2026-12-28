@@ -1,0 +1,23 @@
+[Unit]
+Description=Rhyaxon Lighthouse
+After=network.target
+
+[Service]
+User=rhyaxon-lighthouse
+Group=rhyaxon-lighthouse
+StateDirectory=rhyaxon-lighthouse
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/rhyaxon-lighthouse
+ExecStart=/usr/local/bin/rhyaxon-lighthouse -state . -listen 0.0.0.0:49285
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+
+[Install]
+WantedBy=multi-user.target

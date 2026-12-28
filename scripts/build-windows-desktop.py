@@ -1,11 +1,10 @@
 """Windows x64 desktop. No account data is included in the general installer."""
 import windows_toolchain as tc
-import argparse, base64, hashlib, ipaddress, json, pathlib, os, shutil, subprocess, urllib.request, zipfile
+import argparse, hashlib, json, pathlib, os, shutil, subprocess, urllib.request, zipfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
 os.chdir(root)
 parser = argparse.ArgumentParser()
-parser.add_argument('--private-entry', type=pathlib.Path, help='build a second, PRIVATE installer for this lighthouse')
 parser.add_argument('--reuse-client', action='store_true')
 args = parser.parse_args()
 cache = root / '.local/desktop-build'
@@ -95,7 +94,7 @@ with zipfile.ZipFile(payload,'w',zipfile.ZIP_DEFLATED,compresslevel=3) as w:
         raise ValueError('Incomplete Windows runtime bundle')
     if len(w.namelist())!=len(set(n.casefold() for n in w.namelist())):
         raise ValueError('Ambiguous Windows paths')
-    w.writestr('install.manifest','\n'.join(w.namelist()+['team-entry'])+'\n')
+    w.writestr('install.manifest','\n'.join(w.namelist())+'\n')
 
 
 def build(name, archive):
@@ -110,13 +109,3 @@ def build(name, archive):
 
 
 build('Rhyaxon-Setup-x64.exe',payload)
-if args.private_entry:
-    value=json.loads(args.private_entry.read_text(encoding='utf-8-sig'))
-    if set(value)!={'address','publicKey','access'}:raise ValueError('Invalid client entry')
-    ip,port=value['address'].rsplit(':',1)
-    if not ipaddress.ip_address(ip) or not 0<int(port)<65536 or any(len(base64.b64decode(value[n],validate=True))!=32 for n in ['access','publicKey']):raise ValueError('Invalid endpoint')
-    private=cache/'private.zip'
-    shutil.copyfile(payload,private)
-    with zipfile.ZipFile(private,'a') as w:
-        w.writestr('team-entry',json.dumps(value))
-    build('Rhyaxon-Team-PRIVATE-x64.exe',private)

@@ -116,7 +116,7 @@ async function manage(action="status",data:object={}){
     text("digits",d.code?.match(/.{4}/g)?.join(" ")||"")
     if(d.invite){
       text("owner",grant(d.invite))
-      text("ends",time(d.invite.until*1000)+" 前有效，仅可使用一次")
+      text("ends","可重复使用，有效至 "+new Date(d.invite.until*1000).toLocaleString("zh-CN",{hour12:false}))
     }
     const rows=(d.phones||[]).sort((a,b)=>a.until-b.until).map(g=>{
       const desc=element("div",grant(g))

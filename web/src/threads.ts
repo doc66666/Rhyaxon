@@ -58,7 +58,7 @@ function tide(g: CanvasRenderingContext2D, w: number, h: number, t: number, comp
   }
 }
 
-export function threads(canvas: HTMLCanvasElement, toggle: HTMLElement) {
+export function threads(canvas: HTMLCanvasElement, toggle?: HTMLElement, idleRate = 1) {
   const ctx = canvas.getContext("2d")
   const reduce = matchMedia("(prefers-reduced-motion: reduce)")
   let stopped = false
@@ -80,11 +80,11 @@ export function threads(canvas: HTMLCanvasElement, toggle: HTMLElement) {
     if (!ctx || document.hidden || !width || !height) return
     const now = performance.now()
     const moving = !stopped && !reduce.matches
-    if (moving && last) clock += Math.min(now - last, 200) * (pending ? 0.0025 : lanes ? 0.0016 : 0.00075)
+    if (moving && last) clock += Math.min(now - last, 200) * (pending ? 0.0025 : lanes ? 0.0016 : 0.00075 * idleRate)
     last = now
     ctx.clearRect(-width / 2, -height / 2, width, height)
     tide(ctx, width, Math.min(height * 0.86, width * 0.38), clock, compact)
-    if (moving) timer = window.setTimeout(frame, pending || lanes ? 60 : 125)
+    if (moving) timer = window.setTimeout(frame, pending || lanes ? 60 : Math.max(40, 125 / idleRate))
   }
   function resize() {
     width = canvas.clientWidth
@@ -99,12 +99,14 @@ export function threads(canvas: HTMLCanvasElement, toggle: HTMLElement) {
   }
   function sync() {
     document.body.classList.toggle("still", stopped)
-    toggle.hidden = reduce.matches
-    toggle.title = toggle.ariaLabel = stopped ? "开启动效" : "暂停动效"
-    toggle.innerHTML = icon(stopped ? "play" : "tide")
+    if (toggle) {
+      toggle.hidden = reduce.matches
+      toggle.title = toggle.ariaLabel = stopped ? "开启动效" : "暂停动效"
+      toggle.innerHTML = icon(stopped ? "play" : "tide")
+    }
     frame()
   }
-  toggle.onclick = () => {
+  if (toggle) toggle.onclick = () => {
     stopped = !stopped
     sync()
     try {

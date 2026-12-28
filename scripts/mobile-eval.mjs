@@ -54,7 +54,7 @@ try{
   const gateway=await start("gateway",true),pc=await start("pc",false)
   const g=await gateway.enroll({mode:"create"})
   const a=await pc.enroll({mode:"join",invitation:await gateway.action("inviteOwn")})
-  await gateway.action("complete",{payload:a.acceptance})
+  if(a.acceptance)await gateway.action("complete",{payload:a.acceptance})
   browser=await chromium.launch({headless:true,...(process.env.RHYAX_BROWSER?{executablePath:process.env.RHYAX_BROWSER}:{channel:"chrome"})})
   const page=await browser.newPage()
   page.setDefaultTimeout(12000)
@@ -66,9 +66,11 @@ try{
   assert.match(endpoint,/^https:\/\/127\.0\.0\.1:\d+$/)
   assert.equal(await page.locator("#qr").evaluate(c=>c.height===c.width&&c.width>100),true)
   async function join(label,write,width,existing){
-    await page.locator("#label").fill(label)
-    assert.equal(await page.locator("#targets input,#write,#studio").count(),0)
-    await page.locator("#issue").click()
+    if(label){
+      await page.locator("#label").fill(label)
+      assert.equal(await page.locator("#targets input,#write,#studio").count(),0)
+      await page.locator("#issue").click()
+    }
     await page.locator("#digits").waitFor()
     const code=await page.locator("#digits").innerText()
     const phone=existing??await browser.newPage({ignoreHTTPSErrors:true,viewport:{width,height:840},isMobile:true,hasTouch:true})
@@ -80,11 +82,13 @@ try{
     await phone.locator("#dialog").waitFor()
     assert.equal(await phone.locator("#send").isVisible(),write)
     assert.equal(await phone.evaluate(()=>document.body.scrollWidth<=window.innerWidth),true)
-    await page.locator("#invite").waitFor()
+    assert.equal(await page.locator("#digits").innerText(),code)
     return phone
   }
   const reader=await join("工作手机",true,320)
-  const writer=await join("值班手机",true,390)
+  const writer=await join("",true,390)
+  await page.locator("#cancel").click()
+  await page.locator("#invite").waitFor()
   await writer.locator("#text").fill("今天的设备协作情况怎么样？")
   await writer.locator("#send button").click()
   for(const phone of [reader,writer]){
@@ -94,7 +98,7 @@ try{
   await writer.screenshot({path:resolve(folder,"phone.png")})
   await reader.locator("#monitor").click()
   await reader.locator("#tasks").waitFor()
-  await page.locator("#sessions .row").filter({hasText:"工作手机"}).getByRole("button").click()
+  await page.locator("#sessions .row").filter({hasText:"工作手机 ·"}).getByRole("button").click()
   await reader.locator("#pin").waitFor()
   assert.equal(await reader.locator("#messages").innerText(),"")
   await join("临时值班",true,320,reader)

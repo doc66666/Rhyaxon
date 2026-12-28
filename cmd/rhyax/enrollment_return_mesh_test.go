@@ -44,14 +44,14 @@ func TestOwnInvitationReturn(t *testing.T) {
 		if cancel && !al.CancelOwnInvitation(inv.ID) {
 			t.Fatal("cancel")
 		}
-		if bl.returnEnrollment(t.Context(), raw, acc) == cancel || al.OwnInvitationPending(inv.ID) {
+		if bl.returnEnrollment(t.Context(), raw, acc) == cancel || al.OwnInvitationPending(inv.ID) == cancel {
 			t.Fatal("receipt", cancel)
 		}
 		if cancel != (al.coopPin(b.host.Node) == "") {
 			t.Fatal("membership", cancel)
 		}
-		if bl.returnEnrollment(t.Context(), raw, acc) {
-			t.Fatal("replay")
+		if bl.returnEnrollment(t.Context(), raw, acc) == cancel {
+			t.Fatal("retry must acknowledge only active invitations")
 		}
 	}
 	for _, kind := range []string{"member", "own-device"} {

@@ -179,10 +179,10 @@ try{
    assert.ok(reads>=2 && reads<=6)
    await solo.close()
  }
+ const invitation=await a.post({op:"inviteOwn"})
  for(let i=0;i<4;i++){
   const n=nodes[i]||await client(i)
   if(i){
-   const invitation=await a.post({op:"inviteOwn"})
    if(i===1 && process.argv.includes("--interrupt")){
      // No manual fallback: the browser must deliver the same signed reply
      // after an outage, without a second enrollment or a copied response.
@@ -198,7 +198,7 @@ try{
        assert.equal(await a.post({op:"invitePending",id:invitation.id}),true)
        startLight()
        await p.locator("#firstModel").waitFor({timeout:22000})
-       await until(async()=>!(await a.post({op:"invitePending",id:invitation.id})))
+       await until(async()=>(await a.post({op:"network"})).peers.length>=i)
        assert.equal((await n.post({op:"network"})).peers[0].node,before.peers[0].node)
        record("automatic recovery after lighthouse restart",i)
      }finally{await p.close()}
@@ -206,7 +206,8 @@ try{
      const member=await n.post({mode:"join",invitation},"/api/enroll")
      assert.ok(!member.acceptance,"automatic receipt failed on "+i)
    }
-   assert.equal(await a.post({op:"invitePending",id:invitation.id}),false)
+   assert.equal(await a.post({op:"invitePending",id:invitation.id}),true)
+   assert.equal((await a.post({op:"network"})).peers.length,i)
    record("automatic receipt",i)
   }
   const {scan,draft}=await n.post({op:"profile.review"})

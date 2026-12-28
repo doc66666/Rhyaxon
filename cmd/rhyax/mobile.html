@@ -20,8 +20,8 @@
 </section>
 <section id="admin" hidden>
 <div class="join">
- <div><h1>连接一台手机</h1>
- <p>扫码打开地址，在手机浏览器里输入一次性配对码。只需在首次连接时配对。</p>
+<div><h1>连接手机</h1>
+ <p>扫码打开地址，在手机浏览器里输入配对码。同一个码可在 24 小时内配对多部手机。</p>
  <code id="address"></code>
  <details id="trust"><summary>核对 HTTPS 证书</summary><p id="tls"></p><small>SHA-256</small><code id="fingerprint"></code></details></div>
  <canvas aria-label="手机入口二维码" id="qr"></canvas>
@@ -30,9 +30,9 @@
  <label>手机名称<input maxlength="32" id="label" value="我的手机"></label>
  <p>配对自己的手机后，即可在整个子网查看进度、收发消息与处理任务。可随时在这里移除手机。</p>
  <div id="targets"></div>
- <button class="accent" id="issue">生成一次性配对码</button>
+ <button class="accent" id="issue">生成配对码</button>
 </form>
-<div id="ticket" hidden><span id="owner"></span><strong id="digits"></strong><small id="ends"></small><button class="plain" id="cancel">取消配对</button></div>
+<div id="ticket" hidden><span id="owner"></span><strong id="digits"></strong><small id="ends"></small><button class="plain" id="cancel">停用此码</button></div>
 <h2>已授权手机</h2><div id="sessions"></div>
 </section>
 <section id="join" hidden>

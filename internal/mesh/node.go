@@ -251,6 +251,7 @@ func NewNode(cfg Config) (*Node, error) {
 	if _, err := n.currentCertificate(); err != nil {
 		return nil, err
 	}
+	n.restoreOffer()
 	return n, nil
 }
 

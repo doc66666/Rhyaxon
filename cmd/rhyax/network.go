@@ -35,6 +35,7 @@ type link interface {
 	Close() error
 }
 type station struct {
+	networkSetup       bool
 	receipt            enrollmentReceipt
 	workGate           ownWorkGate
 	chat               chatBook
@@ -404,22 +405,16 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 		}
 		return false, c.ErrUnsupported
 	case "invite", "inviteOwn", "accept", "complete":
-		result, err := s.link.Pair(a.Op, a.Payload)
-		if err == nil && (a.Op == "accept" || a.Op == "complete") {
-			// Only the joining device needs a fresh inventory. Completing a
-			// receipt must not invalidate an open profile on the inviter.
-			if a.Op == "accept" {
-				s.rescan()
-			}
-			if err = s.syncOwnDevices(); err != nil {
-				return nil, err
-			}
-			s.refreshOnPair()
-			if a.Op == "accept" {
-				err = s.joinDesk(a.Payload)
+		if s.networkSetup && a.Op == "inviteOwn" {
+			return nil, c.ErrDisabled
+		}
+		if s.networkSetup && a.Op == "accept" {
+			var inv struct{ JoinerAudience string }
+			if json.Unmarshal(a.Payload, &inv) != nil || inv.JoinerAudience != "member" {
+				return nil, c.ErrDenied
 			}
 		}
-		return result, err
+		return s.pairStation(a)
 	case "revoke":
 		h.Revoke(a.ID)
 		return true, nil
@@ -559,12 +554,30 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	}
 	return nil, c.ErrUnsupported
 }
+func (s *station) pairStation(a request) (any, error) {
+	result, err := s.link.Pair(a.Op, a.Payload)
+	if err == nil && (a.Op == "accept" || a.Op == "complete") {
+		// Only the joining device needs a fresh inventory. Completing a
+		// receipt must not invalidate an open profile on the inviter.
+		if a.Op == "accept" {
+			s.rescan()
+		}
+		if err = s.syncOwnDevices(); err != nil {
+			return nil, err
+		}
+		s.refreshOnPair()
+		if a.Op == "accept" {
+			err = s.joinDesk(a.Payload)
+		}
+	}
+	return result, err
+}
 func (s *station) mount(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/chat", s.chatAPI)
 	mux.HandleFunc("POST /api/extensions", s.extensionAPI)
 	mux.HandleFunc("GET /api/delivery", s.coopDownload)
 	mux.HandleFunc("GET /api/flows", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, map[string]any{"pendingReceipt": s.receipt.pending(), "desk": s.deskIndex(), "guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.allPlans(), "node": s.host.Node, "managed": managedOwner(s.host.Owner), "enabled": s.link != nil, "workPaused": s.ownWorkPaused(), "shares": slices.DeleteFunc(userShares(s.host.List("")), func(g bridge.Share) bool { return g.Automatic })}, nil)
+		respond(w, map[string]any{"networkSetup": s.networkSetup, "pendingReceipt": s.receipt.pending(), "desk": s.deskIndex(), "guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.allPlans(), "node": s.host.Node, "managed": managedOwner(s.host.Owner), "enabled": s.link != nil, "workPaused": s.ownWorkPaused(), "shares": slices.DeleteFunc(userShares(s.host.List("")), func(g bridge.Share) bool { return g.Automatic })}, nil)
 	})
 	mux.HandleFunc("POST /api/station", func(w http.ResponseWriter, r *http.Request) {
 		if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {

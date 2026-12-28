@@ -29,14 +29,11 @@ body > header :is(button, a, input, select, textarea, [role="button"]) {
     padding-top: 32px;
   }
 }
-body.enrollment::before {
-  content: "";
-  position: fixed;
-  inset: 0 0 auto;
-  height: 32px;
-  z-index: 1;
-  background: #0c0d0e;
+/* Headerless pages already have a native caption. Their non-interactive
+   wordmarks provide a second drag target without covering the form. */
+body > main > aside > #signature,
+body.enrollment .enrollIntro > header {
+  user-select: none;
   -webkit-app-region: drag;
 }
-body.enrollment main { margin-top: max(32px, 6vh); }
 body dialog[open] { max-height: calc(100dvh - 72px); }

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -56,6 +57,7 @@ func run(args []string) error {
 	dir := flag.String("workspace", defaultWorkspace, "tool root (packaged default: ~/Rhyaxon/Workspace)")
 	llama := flag.String("llama", "", "llama-server executable")
 	gguf := flag.String("gguf", "", "local GGUF file")
+	setup := flag.Bool("setup-network", false, "require desktop lighthouse, model and subnet setup")
 	node := flag.String("node", defaultNode, "auto for subnet setup, or an existing alias such as lab/pc")
 	guides := flag.String("guides", "", "optional local guide manifest (JSON, owner read only)")
 	extensions := flag.String("extensions", "", "trusted Skill, MCP server and hardware probe manifest (may start approved programs)")
@@ -132,6 +134,9 @@ func run(args []string) error {
 		if name == "" {
 			name = "deepseek-flash"
 		}
+	}
+	if *setup {
+		base, name, key = "", "", ""
 	}
 	os.Unsetenv("DEEPSEEK_API_KEY")
 	os.Unsetenv("RHYAX_API_KEY")
@@ -212,8 +217,12 @@ func run(args []string) error {
 	}
 	defer stopNotices()
 	boot := &stationBoot{dir: *db + ".network"}
+	if *setup {
+		lighthouseFiles = []string{filepath.Join(boot.dir, "desktop-network")}
+	}
 	boot.open = func(id string, invitation json.RawMessage) (http.Handler, any, func(), error) {
 		station := localStation(e, id)
+		station.networkSetup = *setup
 		station.resumeCommitted = *resumeCommitted
 		if err := station.lesson.open(*db + ".lab07.json"); err != nil {
 			return nil, nil, nil, err
@@ -254,7 +263,7 @@ func run(args []string) error {
 				unmount()
 				return nil, nil, nil, err
 			}
-			if clientassets.Bundled {
+			if clientassets.Bundled && !*setup {
 				if err := station.defaultCard(); err != nil {
 					station.link.Close()
 					unmount()
@@ -294,7 +303,16 @@ func run(args []string) error {
 			unmount()
 		}, nil
 	}
-	if err := boot.start(*node); err != nil {
+	var setupHandler func(http.Handler) http.Handler
+	if *setup {
+		if mobile.gateway || *node != "auto" {
+			return errors.New("网络初始化需要桌面客户端")
+		}
+		setupHandler, err = setupNetwork(boot, e, provider, mobile, addr, lighthouseFiles[0])
+		if err != nil {
+			return err
+		}
+	} else if err := boot.start(*node); err != nil {
 		return err
 	}
 	defer boot.close()
@@ -304,6 +322,9 @@ func run(args []string) error {
 	}
 	defer mobile.close()
 	handler := mobile.local(boot, addr)
+	if setupHandler != nil {
+		handler = setupHandler(handler)
+	}
 	if !mobile.gateway {
 		handler = provider.handler(e, addr, handler)
 	}

@@ -1,6 +1,6 @@
 type Profile = {base:string;name:string;worker:string;effort:string;protocol:string}
 type Status = {config:Profile;webStatus?:string;keyRef?:string;source:string;saved:boolean;canSave:boolean;message:string}
-const presets:Record<string,Profile>={
+export const presets:Record<string,Profile>={
   DeepSeek:{base:"https://api.deepseek.com",name:"deepseek-flash",worker:"",effort:"high",protocol:"chat"},
   OpenAI:{base:"https://api.openai.com/v1",name:"gpt-6.2-sol",worker:"",effort:"high",protocol:"responses"},
   custom:{base:"",name:"",worker:"",effort:"high",protocol:"chat"},

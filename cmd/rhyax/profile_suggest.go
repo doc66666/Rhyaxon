@@ -57,7 +57,7 @@ func profileFacts(p c.Resources, q profileHints) []byte {
 }
 
 func (s *station) suggestProfile(ctx context.Context, raw []byte) (profileSuggestion, error) {
-	var empty, out profileSuggestion
+	var empty profileSuggestion
 	if s.link == nil || s.card.path == "" {
 		return empty, c.ErrDisabled
 	}
@@ -84,6 +84,18 @@ func (s *station) suggestProfile(ctx context.Context, raw []byte) (profileSugges
 	if err != nil {
 		return empty, err
 	}
+	out, err := s.inferProfile(ctx, q, facts)
+	if err != nil {
+		return empty, err
+	}
+	if now, err := read(); err != nil || !bytes.Equal(facts, now) {
+		return empty, c.ErrConflict
+	}
+	return out, nil
+}
+
+func (s *station) inferProfile(ctx context.Context, q profileHints, facts []byte) (profileSuggestion, error) {
+	var empty, out profileSuggestion
 	// A fresh lane has no conversation or previous device context. No tools.
 	lane := s.engine.NewPlanLane()
 	defer lane.Close()
@@ -128,9 +140,6 @@ func (s *station) suggestProfile(ctx context.Context, raw []byte) (profileSugges
 	out.Tags, err = bridge.Labels(out.Tags)
 	if err != nil || len(out.Tags) == 0 || out.Role == "" || out.Description == "" || !validCardText("", out.Role, out.Description) {
 		return empty, c.ErrInvalid
-	}
-	if now, err := read(); err != nil || !bytes.Equal(facts, now) {
-		return empty, c.ErrConflict
 	}
 	return out, nil
 }

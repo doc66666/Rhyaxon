@@ -115,6 +115,7 @@ type Device = {
   pendingReceipt?: boolean
   desk?: DeskIndex
   managed?: boolean
+  networkSetup?: boolean
   plans?: Plan[] | null
   guides?: { collection: string; current: string }
   resources: Profile
@@ -1206,9 +1207,11 @@ function devices() {
   el("myCard").hidden = !device.enabled
   el("firstCard").hidden = el("firstPair").hidden = !device.enabled
   el("returnReceipt").hidden = !device.pendingReceipt
-  el("inviteOwn").hidden = !device.managed || !!currentInvite
+  el("networkPanel").hidden = !device.networkSetup
+  el("pairActions").hidden = !!device.networkSetup && el("externalPair").getAttribute("aria-expanded")!=="true"
+  el("inviteOwn").hidden = !!device.networkSetup || !device.managed || !!currentInvite
   el("firstPair").textContent = device.pendingReceipt ? "回执待送达" : "连接设备"
-  if (!el("pairHint").textContent && device.managed && !device.pendingReceipt)
+  if (!device.networkSetup && !el("pairHint").textContent && device.managed && !device.pendingReceipt)
     el("pairHint").textContent = "只给自己的设备发送入网邀请。与其他人协作，请选择「邀请其他用户」。"
   el("invite").textContent = device.managed ? "邀请其他用户" : "创建邀请"
   el("myCardTitle").textContent = "本机身份与能力 · " + (device.resources.profileVersion ? "v" + device.resources.profileVersion : "待确认")
@@ -1336,7 +1339,7 @@ let currentInvite="", ownInviteData="", expiresAt=0
 function clearInvite(message:string){
   const id=currentInvite
   currentInvite=ownInviteData=""
-  el("inviteOwn").hidden = !device.managed
+  el("inviteOwn").hidden = !!device.networkSetup || !device.managed
   el("invite").hidden=false
   if(box("pairData").value.includes(id)){
     box("pairData").value=""
@@ -1526,6 +1529,12 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
   sel("recipient").addEventListener("change", renderGrantStatus)
   el("grantModel").onclick = () => { dlg().close(); modelSettings() }
   const pairActions=el("pairActions") as HTMLFieldSetElement
+  el("networkInvite").onclick=()=>location.assign("/setup")
+  el("externalPair").onclick=()=>{
+    pairActions.hidden=!pairActions.hidden
+    el("externalPair").setAttribute("aria-expanded",String(!pairActions.hidden))
+    if(!el("pairHint").textContent)el("pairHint").textContent="仅用于与其他用户协作，不会将对方加入你的子网。"
+  }
   const pairField=box("pairData")
   const updatePair=pairing("pairData",false,{
     dropZone:pairActions,
@@ -1543,7 +1552,7 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
       else if (incoming || receipt) el("pairHint").textContent=(receipt?"收到回执 · ":"收到邀请 · ")+identity((input.accepter ?? input.inviter)!.node)
       else if(pairField.value && data!==undefined)el("pairHint").textContent="未识别到邀请或回执。请重新导入。"
       else if(!pairField.value)el("pairHint").textContent=currentInvite?"正在等待新设备加入。":""
-      else if(pairField.value===ownInviteData)el("pairHint").textContent=identity(device.node)+" · 邀请限一台设备，24 小时内有效。请私发给新设备，保持本机运行，等待自动接入。"
+      else if(pairField.value===ownInviteData)el("pairHint").textContent=identity(device.node)+" · 邀请可在 24 小时内重复使用。请私发给你的设备，入网时保持本机在线。"
       el("resetPair").textContent=currentInvite?"返回我的邀请":"清除"
     }
   })

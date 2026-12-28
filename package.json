@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build": "tsc -p web --noEmit && esbuild web/src/app.ts web/src/mobile.ts web/enroll.js --bundle --loader:.svg=text --platform=browser --target=es2022 --minify --entry-names=[name] --outdir=web/dist",
+    "build": "tsc -p web --noEmit && esbuild web/src/app.ts web/src/mobile.ts web/enroll.js web/setup.js --bundle --loader:.svg=text --platform=browser --target=es2022 --minify --entry-names=[name] --outdir=web/dist",
     "build:clients": "npm run build && node scripts/build-clients.mjs",
     "build:android": "python scripts/build-android.py",
     "dev": "npm run build && go run ./cmd/rhyax",

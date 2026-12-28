@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>潮生 · 网络与设备</title>
+<link rel="stylesheet" href="/setup.css">
+<script defer src="/setup.js"></script>
+</head>
+<body>
+<main>
+<aside>
+<div class="brand" id="signature"></div>
+<ol id="steps"><li>灯塔与模型</li><li>选择子网</li><li>设备档案</li></ol>
+<div id="summary" hidden><small>当前子网</small><h2 id="myNetwork"></h2><small id="myDevice"></small></div>
+<canvas id="waves" aria-hidden="true"></canvas>
+</aside>
+<article>
+<section id="connect" hidden>
+<h1>接入灯塔</h1>
+<p>同一灯塔下的设备可以凭邀请相互发现。</p>
+<form id="lighthouseForm" autocomplete="off">
+<label>灯塔公网 IP<input id="address" type="text" placeholder="输入 IPv4 地址，默认端口 49285" required spellcheck="false"></label>
+<label>灯塔邀请码<input id="ticket" type="text" placeholder="LH1-…" required spellcheck="false" autocomplete="off"></label>
+<small>同一灯塔邀请码可在 24 小时内重复使用。设备登记后会自动重连。</small>
+<button class="primary">接入灯塔</button>
+</form>
+<div class="success" id="registered" hidden><span id="registeredIP"></span><small>已登记</small></div>
+<form id="provider" autocomplete="off" hidden>
+<h2>模型 API</h2>
+<div class="grid">
+<label>模型服务<select id="service"><option>DeepSeek</option><option>OpenAI</option><option value="custom">自定义</option></select></label>
+<label>模型名称<input id="model" required autocomplete="off"></label>
+</div>
+<label>API 密钥<input type="password" id="key" autocomplete="new-password" placeholder="仅发给所选模型服务"></label>
+<button type="button" class="link" id="options" aria-expanded="false">接口设置</button>
+<div id="advanced" hidden>
+<label>API 根地址<input id="base" type="url" required spellcheck="false"></label>
+<label>接口协议<select id="protocol"><option value="chat">Chat Completions</option><option value="responses">Responses</option></select></label>
+</div>
+<label class="remember" id="remember" hidden><input type="checkbox" id="save">使用 Windows 当前账户加密保存</label>
+<div class="actions"><button class="primary">保存并继续</button><button type="button" id="dismiss" hidden>取消修改</button></div>
+</form>
+</section>
+<section id="network" hidden>
+<h1>选择子网</h1>
+<p id="light"></p>
+<nav id="modes" aria-label="选择操作"><button id="create" aria-pressed="true">创建新网络</button><button id="join" aria-pressed="false">加入已有子网</button></nav>
+<form id="networkForm">
+<label id="nameLabel">子网名称<input id="networkName" maxlength="48" placeholder="例如，工作室"></label>
+<label id="codeLabel" hidden>子网邀请码<input id="code" placeholder="NET1-…" autocomplete="off" spellcheck="false"></label>
+<small id="networkHelp"></small>
+<button class="primary" id="choose">创建并获取邀请码</button>
+</form>
+</section>
+<section id="profile" hidden>
+<h1>认识这台设备</h1>
+<p id="joining"></p>
+<div id="newInvite"></div>
+<form id="deviceForm">
+<div class="grid edit"><label>设备名称<input id="deviceName" required maxlength="48" placeholder="例如，书房笔记本" autocomplete="off"></label>
+<label id="usage">日常用途（可选）<input id="hint" maxlength="240" placeholder="例如，写代码、整理资料"></label></div>
+<small id="privacy">AI 根据系统、处理器、已安装工具和用途生成档案。不会读取个人文件。</small>
+<div class="actions"><button type="button" class="primary" id="scan">扫描并生成档案</button><button type="button" id="editModel">更换模型</button></div>
+<div id="draft" hidden>
+<div class="grid edit"><label>主要职责<input id="role" maxlength="48"></label>
+<label>能力标签<input id="tags" placeholder="用逗号或空格分隔"></label></div>
+<label>分工说明<textarea id="description" rows="2" maxlength="240"></textarea></label>
+<div class="actions"><button class="primary" id="finish">加入子网并进入工作台</button></div>
+</div>
+<button type="button" id="change" class="link" hidden>更换子网邀请码</button>
+</form>
+</section>
+<section id="manage" hidden>
+<h1>灯塔与子网</h1>
+<div class="success"><span id="current"></span><button id="check">检查连接</button></div>
+<h2>添加我的设备</h2>
+<p>新设备先用独立的灯塔码接入同一灯塔，然后选择「加入已有子网」。</p>
+<div id="existingInvite"></div>
+<button class="primary" id="home">返回工作台</button>
+</section>
+<div id="offer" hidden>
+<div id="valid">
+<div class="copy"><code id="value"></code><button id="copy">复制</button></div>
+<small id="until"></small>
+</div>
+<div class="actions"><button id="renew" class="link">生成子网邀请码</button><button id="revoke" class="link">撤销</button></div>
+</div>
+<div role="status" aria-live="polite" id="note">正在读取本机配置…</div>
+</article>
+</main>
+</body>
+</html>

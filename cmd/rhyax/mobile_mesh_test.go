@@ -134,11 +134,24 @@ func TestMobileGateway(t *testing.T) {
 		q := map[string]string{"action": "pair", "code": out.Code}
 		var pair struct{ Token string }
 		mustPlan(t, json.Unmarshal(phone("", q, 200), &pair))
-		phone("", q, 401)
-		if pair.Token == "" {
-			t.Fatal("no token")
+		var second struct{ Token string }
+		mustPlan(t, json.Unmarshal(phone("", q, 200), &second))
+		if pair.Token == "" || second.Token == "" || second.Token == pair.Token || time.Until(time.Unix(out.Invite.Until, 0)) < 23*time.Hour {
+			t.Fatal("missing independent credentials or short lifetime")
 		}
-		return pair.Token, out.Invite.ID
+		m.mu.Lock()
+		firstID := m.sessions[phoneDigest(pair.Token)].ID
+		nextID := m.sessions[phoneDigest(second.Token)].ID
+		m.mu.Unlock()
+		if firstID == nextID {
+			t.Fatal("shared session ID")
+		}
+		ownerCall(map[string]string{"action": "revoke", "id": nextID}, 200)
+		phone(second.Token, control, 401)
+		phone(pair.Token, control, 200)
+		ownerCall(map[string]string{"action": "cancel"}, 200)
+		phone("", q, 401)
+		return pair.Token, firstID
 	}
 	reader, readerID := join(false, false)
 	writer, _ := join(true, false)

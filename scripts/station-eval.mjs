@@ -457,6 +457,8 @@ async function checkEnrollment(browser) {
   await other.waitForSelector("#cardName")
   assert.equal(await other.locator("#receipt").count(),0)
   await wait(async()=> (await primary.post({op:"network"})).peers.length === 1)
+  assert.equal(await first.inputValue("#pairData"),await readFile(await inviteFile.path(),"utf8"))
+  await first.click("#cancelInvite")
   await wait(async()=> (await first.inputValue("#pairData"))==="")
   await other.fill("#cardName","备份机")
   await other.fill("#cardDescription","帮忙整理要留存的文件")

@@ -175,23 +175,7 @@ internal sealed class Desktop : DesktopFrame {
             string selected = File.ReadAllText(pref);
             if (roots.Contains(selected)) return selected;
         }
-        if (roots.Count == 1 || File.Exists(Path.Combine(standard,"state.json.network","identity.json"))) return standard;
-        string active = roots.Count==2 ? roots[1] : standard;
-        if (roots.Count>2) using(var box=new ClientForm()) {
-            box.Text="潮生 · 选择已有设备";
-            box.ClientSize=new Size(430,125);
-            box.StartPosition=FormStartPosition.CenterScreen;
-            var combo=new ComboBox {Left=14,Top=13,Width=400,DropDownStyle=ComboBoxStyle.DropDownList};
-            foreach(string d in roots) combo.Items.Add(d==standard?"新设备":"沿用设备 "+Directory.GetParent(d).Name);
-            combo.SelectedIndex=0;
-            var go=new Button{Text="继续",DialogResult=DialogResult.OK,Left=300,Top=68,Width=110,Height=32};
-            box.Controls.Add(combo); box.Controls.Add(go);
-            if(box.ShowDialog()!=DialogResult.OK) return null;
-            active=roots[combo.SelectedIndex];
-        }
-        Directory.CreateDirectory(Path.GetDirectoryName(pref));
-        File.WriteAllText(pref,active);
-        return active;
+        return standard;
     }
     Desktop(string path, bool probe, EventWaitHandle signal) {
         home=path; smoke=probe; show=signal;
@@ -235,39 +219,14 @@ internal sealed class Desktop : DesktopFrame {
         try{if(!p.HasExited){p.StandardInput.Close();p.WaitForExit(6000);}}catch(IOException){}
         p.Dispose();
     }
-    string Entry { get {return Path.Combine(home,"desktop-network");} }
     void Network(){
-        using(var box=new ClientForm()){
-            box.Text="潮生 · 网络入口";box.StartPosition=FormStartPosition.CenterParent;
-            box.ClientSize=new Size(520,172);
-            var label=new Label{Top=13,Left=15,Width=490,Height=49,Text=(File.Exists(Entry)?"已接入灯塔":"使用局域网发现")+"。异网连接可直接粘贴灯塔接入码。更改在下次启动时生效。"};
-            var input=new TextBox{Top=67,Left=15,Width=490,UseSystemPasswordChar=true,MaxLength=2048};
-            var save=new Button{Text="保存接入码",Left=374,Top=114,Width=130,Height=36};
-            var clear=new Button{Text="仅使用局域网",Left=15,Top=114,Width=145,Height=36};
-            clear.Click+=delegate{if(File.Exists(Entry))File.Delete(Entry);File.WriteAllText(Entry+".lan","");box.Close();};
-            save.Click+=delegate{
-                try{
-                    string text=input.Text.Trim();
-                    if(text.StartsWith("rhyaxon:"))text=Encoding.UTF8.GetString(Convert.FromBase64String(text.Substring(8)));
-                    var x=JsonSerializer.Deserialize<Dictionary<string,string>>(text);
-                    IPAddress ip;int port;
-                    var pair=x["address"].Split(':');
-                    if(x.Count!=3||pair.Length!=2||!IPAddress.TryParse(pair[0],out ip)||!int.TryParse(pair[1],out port)||port<=0||port>65535||
-                       Convert.FromBase64String(x["publicKey"]).Length!=32||Convert.FromBase64String(x["access"]).Length!=32)throw new FormatException();
-                    File.WriteAllText(Entry,JsonSerializer.Serialize(x),new UTF8Encoding(false));
-                    if(File.Exists(Entry+".lan"))File.Delete(Entry+".lan");
-                    box.Close();
-                }catch{label.Text="未能保存。请检查接入码是否完整。";}
-            };
-            box.Controls.AddRange(new Control[]{label,input,save,clear});
-            if(inBrowser){box.StartPosition=FormStartPosition.CenterScreen;box.ShowDialog();}
-            else box.ShowDialog(this);
-        }
+        if (origin==null||leaving) return;
+        var target=new Uri(origin,"/setup").AbsoluteUri;
+        if(inBrowser) Process.Start(new ProcessStartInfo(target){UseShellExecute=true});
+        else if (embedded is WebView2 view && view.CoreWebView2!=null) view.CoreWebView2.Navigate(target);
     }
     async Task Launch(){
         try{
-            if(!smoke && File.Exists(Path.Combine(Bin,"team-entry"))&&!File.Exists(Entry)&&!File.Exists(Entry+".lan"))
-                File.Copy(Path.Combine(Bin,"team-entry"),Entry);
             string legacy=Path.Combine(home,"Bin","rhyaxon.exe");
             if(!smoke)foreach(var p in Process.GetProcessesByName("rhyaxon")){
                 if(p.Id==Process.GetCurrentProcess().Id)continue;
@@ -275,15 +234,14 @@ internal sealed class Desktop : DesktopFrame {
                 if(string.Equals(exe,legacy,StringComparison.OrdinalIgnoreCase))
                     throw new Exception("同一设备的旧版工作台仍在运行。请等任务结束后退出旧版，再打开潮生。");
             }
-            string args="-node auto -port 0 -state "+Q(Path.Combine(home,"state.json"));
+            string args="-setup-network -node auto -port 0 -state "+Q(Path.Combine(home,"state.json"));
             if(smoke) {
                 string dir=Path.Combine(home,"Workspace");Directory.CreateDirectory(dir);
                 args+=" -workspace "+Q(dir);
             }
             if(!smoke){
                 args+=" -mesh-udp 0.0.0.0:0 -mesh-udp6 [::]:0 -mesh-discovery 239.255.48.31:47832";
-                if(File.Exists(Entry))args+=" -mesh-lighthouse "+Q(Entry);
-                else args+=" -mesh-listen lan";
+                args+=" -mesh-listen lan";
             }
             var cfg=new ProcessStartInfo(Path.Combine(Bin,"rhyaxon-node.exe"),args);
             cfg.UseShellExecute=false;cfg.CreateNoWindow=true;cfg.WorkingDirectory=home;
@@ -361,11 +319,13 @@ internal sealed class Desktop : DesktopFrame {
             if(!leaving&&!inBrowser&&(kind==CoreWebView2ProcessFailedKind.BrowserProcessExited||kind==CoreWebView2ProcessFailedKind.RenderProcessExited))
                 BeginInvoke(new Action(async delegate{await BrowserFallback(kind.ToString());}));
         };
-        core.NavigationCompleted+=(sender,e)=>{
+        core.NavigationCompleted+=async (sender,e)=>{
             if(!e.IsSuccess){
                 if(!loaded.Task.IsCompleted)loaded.TrySetException(new IOException("WebView2 navigation failed"));
                 return;
             }
+            await SyncCaption(core);
+            if(leaving||inBrowser)return;
             loading.Visible=false;
             loaded.TrySetResult(true);
         };
@@ -377,13 +337,14 @@ internal sealed class Desktop : DesktopFrame {
                 await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
                     JsonSerializer.Serialize(new { expression = "document.fonts.ready.then(()=>true)", awaitPromise = true, returnByValue = true }));
                 await Task.Delay(300);
-                var ok=await core.ExecuteScriptAsync("!!(document.getElementById('join')||document.getElementById('stationOpen')) && [...document.fonts].some(f=>f.family.includes('Rhyaxon SC') && f.status==='loaded')");
+                var ok=await core.ExecuteScriptAsync("!!(document.getElementById('lighthouseForm')) && [...document.fonts].some(f=>f.family.includes('Rhyaxon SC') && f.status==='loaded')");
                 if(!String.IsNullOrEmpty(capture)){
                     using(var output=File.Create(Path.Combine(capture,"enroll.png")))
                         await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
                     var metrics=await core.ExecuteScriptAsync("({dpr:devicePixelRatio,width:innerWidth,doc:document.documentElement.scrollWidth,font:getComputedStyle(document.body).fontFamily})");
                     File.WriteAllText(Path.Combine(capture,"metrics.json"),metrics);
                 }
+                if(!CheckNativeCaption(web))throw new InvalidOperationException("Missing drag region on the network setup page");
                 Finish(ok=="true"&&Environment.GetEnvironmentVariable("RHYAXON_TEST_EXPECT")!="browser");
             }catch(Exception e){
                 if(!leaving&&!inBrowser){File.WriteAllText(Path.Combine(home,"failure.log"),e.ToString());Finish(false);}
@@ -451,7 +412,7 @@ internal sealed class Desktop : DesktopFrame {
     }
     void ProbeBrowser(){
         string html=LocalAsset("/");
-        if(!html.Contains("id=\"join\"")||!html.Contains("/enroll.js")||LocalAsset("/enroll.js").Length==0)
+        if(!html.Contains("id=\"lighthouseForm\"")||!html.Contains("/setup.js")||LocalAsset("/setup.js").Length==0)
             throw new InvalidDataException("Local enrollment page missing");
     }
     string LocalAsset(string path){
