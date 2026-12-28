@@ -154,7 +154,7 @@ class Installer : ClientForm {
                 string uninstaller=Path.Combine(Path.GetDirectoryName(root),"Rhyaxon-Uninstall.exe");
                 File.Copy(exe,uninstaller,true);
                 using(var key=Registry.CurrentUser.CreateSubKey(Key)){
-                    key.SetValue("DisplayName","Rhyaxon · 潮生");key.SetValue("DisplayVersion","0.4.0");
+                    key.SetValue("DisplayName","Rhyaxon · 潮生");key.SetValue("DisplayVersion",Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
                     key.SetValue("DisplayIcon",exe);key.SetValue("InstallLocation",root);
                     key.SetValue("UninstallString","\""+uninstaller+"\" --uninstall");
                     key.SetValue("NoModify",1);key.SetValue("NoRepair",1);
@@ -177,7 +177,7 @@ class Installer : ClientForm {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         bool test=args.Length==1&&args[0]=="--self-check";
-        if(test)Environment.ExitCode=1;
+        if(test)CheckErrors();
         Application.Run(new Installer(test));
     }
 }

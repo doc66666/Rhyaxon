@@ -5,9 +5,16 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-// The single-file Framework installer cannot depend on an adjacent .config.
 // Keep sizes in 96-dpi units. Docked WebView2 manages its own raster scale.
 class ClientForm : Form {
+    internal static void CheckErrors(){
+        Environment.ExitCode=1;
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException+=(sender,e)=>{
+            try { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(),"failure.log"),e.Exception.ToString()); }
+            finally { Environment.Exit(2); }
+        };
+    }
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int bytes);
     protected override void OnHandleCreated(EventArgs e) {
@@ -32,6 +39,9 @@ class ClientForm : Form {
         UseFont();
     }
     void UseFont() {
+        // WinForms can keep the original Font when assigned an equal value.
+        // In particular, the first DPI update on a 100% display is a no-op.
+        if(ui!=null && ui.Size==Px(15))return;
         var old=ui;
         ui=new Font("Microsoft YaHei UI",Px(15),FontStyle.Regular,GraphicsUnit.Pixel);
         Font=ui;

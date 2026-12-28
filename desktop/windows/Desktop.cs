@@ -333,7 +333,7 @@ internal sealed class Desktop : DesktopFrame {
             if(!first){signal.Set();return;}
             string home=test?Path.Combine(Path.GetTempPath(),"Rhyaxon-Check-"+Guid.NewGuid()):PickProfile();
             if(home==null)return;
-            if(test)Environment.ExitCode=1;
+            if(test)CheckErrors();
             Application.Run(new Desktop(home,test,signal));
         }
     }
