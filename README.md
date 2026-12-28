@@ -1,13 +1,6 @@
 ![Rhyaxon · 潮生 — Every device a peer. Every user a network.](./assets/tide.svg)
 
 <p align="center">
-  <a href="https://github.com/MF33006"><img src="https://avatars.githubusercontent.com/u/199740062?v=4&amp;s=96" width="44" height="44" alt="@MF33006" title="@MF33006"></a>
-  <a href="https://github.com/GroocyX"><img src="https://avatars.githubusercontent.com/u/219960574?v=4&amp;s=96" width="44" height="44" alt="@GroocyX" title="@GroocyX"></a>
-  <a href="https://github.com/BlueSkyCrane"><img src="https://avatars.githubusercontent.com/u/331922003?v=4&amp;s=96" width="44" height="44" alt="@BlueSkyCrane" title="@BlueSkyCrane"></a>
-  <a href="https://github.com/doc66666"><img src="https://avatars.githubusercontent.com/u/183045643?v=4&amp;s=96" width="44" height="44" alt="@doc66666" title="@doc66666"></a>
-</p>
-
-<p align="center">
   <strong>简体中文</strong>　/　<a href="./README.en.md">English</a>　 · 　<a href="./docs/README.md">文档导航</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/tree/main">源码</a>　 · 　<a href="https://github.com/doc66666/Rhyaxon/issues">参与讨论</a>
 </p>
 
