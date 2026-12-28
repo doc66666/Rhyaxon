@@ -120,6 +120,8 @@ def main():
     bare.mkdir()
     for name in ("Rhyaxon.exe", "rhyaxon-node.exe"):
         shutil.copyfile(app / name, bare / name)
+    # Initializing the isolated workspace uses the bundled Git even offline.
+    shutil.copytree(app / "Tools/git", bare / "Tools/git")
     check(bare / "Rhyaxon.exe", work / "browser", "browser")
     if args.release:
         import sys
