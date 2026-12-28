@@ -107,7 +107,7 @@ def main():
         check(installer, work / "browser", "browser")
         return
     check(installer, work / "embedded", "auto" if args.release else "embedded")
-    apps = list((work / "embedded").glob("Rhyaxon-Installer-Test-*/Rhyaxon.exe"))
+    apps = list((work / "embedded").glob("Rhyaxon-Installer-Test-*/**/Rhyaxon.exe"))
     if len(apps) != 1:
         raise SystemExit(f"Expected one isolated installation under {work / 'embedded'}")
     # Some hosts still launch the installed runtime with an empty WebView2
