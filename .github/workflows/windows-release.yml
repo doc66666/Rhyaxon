@@ -14,10 +14,14 @@ permissions:
 
 jobs:
   desktop:
-    runs-on: windows-2025
-    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Download the published installer and check SHA-256
@@ -36,3 +40,11 @@ jobs:
       - name: Isolated setup, browser fallback, bundled tools, npm MCP and Skill
         shell: pwsh
         run: python scripts/desktop-window-eval.py --release --installer .local/release/Rhyaxon-Setup-x64.exe
+      - name: Report desktop startup errors
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-18); Level=2} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'Rhyaxon' } |
+            Select-Object -First 3 -ExpandProperty Message
+          exit 0

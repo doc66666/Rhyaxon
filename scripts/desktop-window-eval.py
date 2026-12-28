@@ -10,6 +10,50 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
+
+
+def progress(out, mode, started):
+    installed = list(out.glob("Rhyaxon-Installer-Test-*"))
+    count = sum(len(files) for root in installed for _, _, files in os.walk(root))
+    stage = "unpacking" if any(".install-" in p.name for p in installed) else (
+        "desktop" if installed or mode == "browser" else "setup")
+    proof = [p.name for p in out.iterdir() if p.suffix in (".json", ".png")]
+    print(f"{mode} progress {time.monotonic()-started:.0f}s: {stage}, "
+          f"{count} files, evidence {proof}", flush=True)
+    return stage, count, tuple(proof)
+
+
+def self_check(exe, out, env, mode):
+    started = changed = time.monotonic()
+    previous = None
+    with subprocess.Popen([exe, "--self-check"], cwd=out, env=env) as proc:
+        try:
+            while True:
+                try:
+                    code = proc.wait(timeout=15)
+                    break
+                except subprocess.TimeoutExpired:
+                    state = progress(out, mode, started)
+                    now = time.monotonic()
+                    if state != previous:
+                        previous, changed = state, now
+                    if now - changed > 105 or now - started > 600:
+                        if os.environ.get("GITHUB_ACTIONS"):
+                            subprocess.run(["pwsh", "-NoProfile", "-Command",
+                                            "Get-Process Rhyaxon*,WerFault -ErrorAction SilentlyContinue | "
+                                            "Select-Object Name,Id,CPU,Responding,MainWindowTitle"],
+                                           timeout=15)
+                        raise SystemExit(f"{mode} check stalled. Inspect {out}")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            progress(out, mode, started)
+            for name in ("install-failure.log", "failure.log"):
+                for log in out.rglob(name):
+                    print(log.read_text(encoding="utf-8-sig", errors="replace")[-1800:], flush=True)
+    if code:
+        raise SystemExit(f"{mode} check exited {code}. Inspect {out}")
 
 
 def check(exe, out, mode):
@@ -29,9 +73,7 @@ def check(exe, out, mode):
         empty = out / "empty-runtime"
         empty.mkdir()
         env["WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"] = str(empty)
-    proc = subprocess.run([exe, "--self-check"], cwd=out, env=env, timeout=300)
-    if proc.returncode:
-        raise SystemExit(f"{mode} check exited {proc.returncode}. Inspect {out}")
+    self_check(exe, out, env, mode)
     if mode == "embedded" or (mode == "auto" and (out / "metrics.json").is_file()):
         metrics = json.loads((out / "metrics.json").read_text(encoding="utf-8-sig"))
         if not (out / "enroll.png").stat().st_size or metrics["doc"] > metrics["width"]:
