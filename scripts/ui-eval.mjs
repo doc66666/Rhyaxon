@@ -325,7 +325,7 @@ async function run(width, height, fallback = false) {
     if (fallback) {
       await send("每隔1分钟持续推进紧急拆分，整理报表，最多2轮")
       const form = loc("[data-kind=timer] form").last()
-      await form.locator("input").fill("可以")
+      checks("one-click confirmation", !(await form.locator("input:visible").count()))
       await form.locator("button.primary").click()
       await text("#messages", "已关闭并行处理")
       checks(
@@ -388,7 +388,7 @@ async function run(width, height, fallback = false) {
     const form = loc("[data-kind=timer] form").last()
     await form.waitFor()
     checks("no model call until confirmed", reviews === 0)
-    await form.locator("input").fill("可以")
+    checks("one-click confirmation", !(await form.locator("input:visible").count()))
     await form.locator("button.primary").click()
     await text("#work", "检查进展")
     await send("随便打个招呼")
@@ -464,8 +464,11 @@ async function run(width, height, fallback = false) {
       (await loc("#input").inputValue()).startsWith("从版本 " + head.slice(0,12)))
     await loc("#input").fill("")
     await openTab("results")
+    await loc('#dockBody .projectCard[title*="接口说明.md"]').first().click()
     const result=loc('#dockBody [data-ui=output]').filter({hasText:"接口说明.md"})
     await result.first().click()
+    await text("#studio .paper","使用中文")
+    await click("[data-preview=source]")
     checks("verified workspace output", await loc("#studio textarea").inputValue()==="使用中文")
     await click("[data-preview=close]")
     await openTab("tasks")
@@ -535,13 +538,16 @@ async function run(width, height, fallback = false) {
     await text(".reply .md", "收到了图片")
     checks("image pasted and sent", image && (await loc(".mine img").count()) === 1)
     await send("后台处理，覆盖工作区根目录 existing.txt")
-    await click("#approvals [data-act=approval]")
-    await click("#panel [data-act=reject]")
-    await text(".reply .md", "没有执行")
-    checks(
-      "rejection preserves file",
-      (await readFile(path.join(work, "existing.txt"), "utf8")) === "ORIGINAL",
-    )
+    for(let attempt=0;attempt<95;attempt++){
+      if((await readFile(badTemp,"utf8").catch(()=>""))==="changed")break
+      await delay(100)
+    }
+    checks("automatic local overwrite", (await readFile(badTemp,"utf8"))==="changed" &&
+      !(await loc("#approvals [data-act=approval]").count()))
+    const {readdir}=await import("node:fs/promises")
+    const backups=await readdir(path.join(work,".rhyax-history"),{recursive:true})
+    const previous=backups.find(f=>path.basename(f)==="existing.txt")
+    checks("overwrite preserves backup",!!previous && await readFile(path.join(work,".rhyax-history",previous),"utf8")==="ORIGINAL")
     await send("每隔10分钟持续推进另一个目标")
     await loc("[data-kind=timer] [data-act=no]").last().click()
     await loc("[data-kind=timer]").waitFor({ state: "hidden" })
@@ -561,7 +567,7 @@ async function run(width, height, fallback = false) {
     await loc("[data-kind=timer]").waitFor({ state: "hidden" })
     await send("每隔1分钟持续推进 Go 自动验收[price]，实现价格翻倍，最多2轮", true)
     const verifyCard = loc("[data-kind=timer] form").last()
-    await verifyCard.locator("input").fill("可以")
+    checks("one-click verification confirmation", !(await verifyCard.locator("input:visible").count()))
     await verifyCard.locator("button.primary").click()
     await text("#work", "编译与测试")
     await send("可以继续聊天吗？")

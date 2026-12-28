@@ -36,6 +36,9 @@ export function actionTitle(tool:string) {
   if (/network|fetch|http/i.test(tool)) return "访问网络"
   return "使用工具"
 }
+export function architecture(arch?:string) {
+  return ({amd64:"x64",arm64:"ARM64","386":"x86"} as Record<string,string>)[arch||""] || arch || ""
+}
 export const identity = (id:string) => id.split("/").map(part =>
   /^(u|d)-[0-9a-f]{32}$/i.test(part) ? (part[0]==="u"?"用户 ":"设备 ")+part.slice(-6) : part
 ).join(" / ")

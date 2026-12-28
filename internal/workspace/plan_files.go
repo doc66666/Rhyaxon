@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,29 +20,82 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/sandbox"
 )
 
-// A bundle consists solely of UTF-8 source. No symlinks, filenames from
-// archives, package installs or executable bits cross the network.
+// Preserve the existing string encoding for source and use tagged bytes for
+// binary assets so JSON never replaces invalid UTF-8 with U+FFFD.
 type ProjectFiles map[string]string
 
 var ErrProjectTimeout = errors.New("沙箱运行超时，请检查命令是否在等待输入或未能退出")
 
-const MaxBundle = 2 << 20
+// Keep coordinator, peer index, and cached source budgets aligned.
+const (
+	MaxProjectBytes   = AssetLimit
+	MaxProjectEntries = 16384
+	MaxBundle         = AssetLimit
+)
 
-var filePart = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+type binaryAsset struct {
+	Data []byte `json:"base64"`
+}
+
+func (f ProjectFiles) MarshalJSON() ([]byte, error) {
+	if f == nil {
+		return []byte("null"), nil
+	}
+	parts := make(map[string]any, len(f))
+	for name, content := range f {
+		if !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
+			parts[name] = binaryAsset{[]byte(content)}
+		} else {
+			parts[name] = content
+		}
+	}
+	return json.Marshal(parts)
+}
+
+func (f *ProjectFiles) UnmarshalJSON(raw []byte) error {
+	var parts map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return err
+	}
+	if parts == nil {
+		*f = nil
+		return nil
+	}
+	files := make(ProjectFiles, len(parts))
+	for name, v := range parts {
+		if len(v) > 0 && v[0] == '"' {
+			var text string
+			if err := json.Unmarshal(v, &text); err != nil {
+				return err
+			}
+			files[name] = text
+			continue
+		}
+		var asset binaryAsset
+		if err := json.Unmarshal(v, &asset); err != nil || asset.Data == nil {
+			return errors.New("工程资源格式不正确")
+		}
+		files[name] = string(asset.Data)
+	}
+	*f = files
+	return nil
+}
+
+var filePart = regexp.MustCompile(`^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_. -]*$`)
 
 func (f ProjectFiles) Validate() error {
-	if len(f) > 96 {
+	if len(f) > MaxProjectEntries {
 		return errors.New("工程文件过多")
 	}
 	seen := map[string]string{}
 	total := 0
 	for name, text := range f {
 		total += len(text)
-		if total > 1<<20 || len(text) > 256<<10 || !utf8.ValidString(text) || strings.ContainsRune(text, 0) || Redact(text) != text {
+		if total > MaxProjectBytes || credential.MatchString(text) {
 			return errors.New("工程文件大小或内容不符合传输要求")
 		}
-		if !fs.ValidPath(name) || !filepath.IsLocal(name) || len(name) > 180 || name != "go.mod" && !slices.Contains([]string{".go", ".py", ".js", ".cjs", ".mjs", ".json", ".md", ".txt", ".csv"}, path.Ext(name)) {
-			return errors.New("仅支持项目内的 Go、Python、Node.js 源码、测试和文本资料")
+		if !fs.ValidPath(name) || !filepath.IsLocal(name) || len(name) > 4096 {
+			return errors.New("请使用工程内的相对文件名")
 		}
 		prefix := ""
 		for _, p := range strings.Split(name, "/") {

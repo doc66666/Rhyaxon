@@ -1,5 +1,5 @@
 type Profile = {base:string;name:string;worker:string;effort:string;protocol:string}
-type Status = {config:Profile;keyRef?:string;source:string;saved:boolean;canSave:boolean;message:string}
+type Status = {config:Profile;webStatus?:string;keyRef?:string;source:string;saved:boolean;canSave:boolean;message:string}
 const presets:Record<string,Profile>={
   DeepSeek:{base:"https://api.deepseek.com",name:"deepseek-flash",worker:"",effort:"high",protocol:"chat"},
   OpenAI:{base:"https://api.openai.com/v1",name:"gpt-6.2-sol",worker:"",effort:"high",protocol:"responses"},
@@ -65,7 +65,7 @@ export async function mountProvider(panel:HTMLElement,confirm:(prompt:string)=>P
     active=s
     activeService=field("provider").value
     form.querySelector<HTMLButtonElement>('[data-model="clear"]')!.hidden=!s.config.name && !s.saved
-    panel.querySelector("#modelSource")!.textContent=s.source+(s.config.name?" · "+s.config.name:"")
+    panel.querySelector("#modelSource")!.textContent=[s.source,s.config.name,s.webStatus].filter(Boolean).join(" · ")
     field("save").checked=s.saved
     field("save").parentElement!.hidden=!s.canSave
     feedback.textContent=s.message

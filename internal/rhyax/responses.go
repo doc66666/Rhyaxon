@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,9 +22,10 @@ func (m *ChatModel) sol(name string) bool           { return m.openAI && name ==
 func (m *ChatModel) usesResponses(name string) bool { return m.responses || m.sol(name) }
 
 type responseUsage struct {
-	Input        int `json:"input_tokens"`
-	Output       int `json:"output_tokens"`
-	Total        int `json:"total_tokens"`
+	ServerUse    serverToolUse `json:"server_tool_use,omitzero"`
+	Input        int           `json:"input_tokens"`
+	Output       int           `json:"output_tokens"`
+	Total        int           `json:"total_tokens"`
 	InputDetails struct {
 		Cached  *int `json:"cached_tokens"`
 		Written *int `json:"cache_write_tokens"`
@@ -38,7 +40,7 @@ type responseUsage struct {
 }
 
 func (u responseUsage) normalize() providerUsage {
-	v := providerUsage{Prompt: u.Input, Output: u.Output, Total: u.Total}
+	v := providerUsage{Prompt: u.Input, Output: u.Output, Total: u.Total, ServerUse: u.ServerUse}
 	if v.Total == 0 {
 		v.Total = v.Prompt + v.Output
 	}
@@ -362,6 +364,16 @@ func readResponseEnvelope(body io.Reader, events bool, emit func(string)) (respo
 
 func (m *ChatModel) parseResponse(res *http.Response, emit func(string), usage *Usage, receipt *responseReceipt) (wireMessage, error) {
 	var msg wireMessage
+	if emit != nil {
+		publish := emit
+		var prefix strings.Builder
+		emit = func(delta string) {
+			if prefix.Len()+len(delta) <= 128<<10 {
+				prefix.WriteString(delta)
+				publish(prefix.String())
+			}
+		}
+	}
 	out, err := readResponseEnvelope(io.LimitReader(res.Body, 64<<20), strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream"), emit)
 	if err != nil {
 		if transientNetwork(err) {
@@ -390,8 +402,12 @@ func (m *ChatModel) parseResponse(res *http.Response, emit func(string), usage *
 	for _, raw := range out.Output {
 		var item struct {
 			Type, Name, Arguments, Status string
+			Action                        struct{ Type string }
 			CallID                        string `json:"call_id"`
-			Content                       []struct{ Type, Text, Refusal string }
+			Content                       []struct {
+				Type, Text, Refusal string
+				Annotations         []webAnnotation `json:"annotations"`
+			}
 		}
 		if err := json.Unmarshal(raw, &item); err != nil {
 			return wireMessage{}, errors.New("模型返回了无效的输出项")
@@ -403,27 +419,46 @@ func (m *ChatModel) parseResponse(res *http.Response, emit func(string), usage *
 		case "message":
 			for _, p := range item.Content {
 				if p.Type == "output_text" {
-					msg.Content += p.Text
+					msg.Content += citeWeb(p.Text, p.Annotations)
 				}
 				if p.Type == "refusal" {
 					msg.Content += p.Refusal
 				}
 			}
+		case "web_search_call":
+			// Hosted operations already ran on the provider. Retain the original
+			// item for within-turn replay, never dispatch it to a local handler.
+			receipt.Tools = append(receipt.Tools, "web_search")
+			if usage != nil && !m.deep && item.Status == "completed" {
+				switch item.Action.Type {
+				case "search":
+					if out.Usage.ServerUse.Search == 0 {
+						usage.WebSearches++
+					}
+				case "open_page", "find_in_page", "read_link":
+					if out.Usage.ServerUse.Fetch == 0 {
+						usage.WebReads++
+					}
+				}
+			}
 		case "function_call":
 			if item.CallID == "" || ids[item.CallID] || item.Name == "" || !json.Valid([]byte(item.Arguments)) || item.Status != "" && item.Status != "completed" {
-				return wireMessage{}, errors.New("模型返回了不完整或重复的工具调用")
+				return wireMessage{}, errBrokenCalls
 			}
 			ids[item.CallID] = true
 			msg.Calls = append(msg.Calls, toolCall{ID: item.CallID, Type: "function", Function: functionCall{Name: item.Name, Arguments: item.Arguments}})
 			receipt.Tools = append(receipt.Tools, item.Name)
 		default:
-			return wireMessage{}, errors.New("模型返回了未启用的工具或输出类型")
+			return wireMessage{}, errBrokenCalls
 		}
 		replay, err := responseReplayItem(raw)
 		if err != nil {
 			return wireMessage{}, errors.New("无法处理模型返回的输出项")
 		}
 		msg.responseItems = append(msg.responseItems, replay)
+	}
+	if len(msg.Calls) == 0 && strings.TrimSpace(msg.Content) == "" && slices.Contains(receipt.Tools, "web_search") {
+		return wireMessage{}, errServerWeb
 	}
 	return msg, nil
 }

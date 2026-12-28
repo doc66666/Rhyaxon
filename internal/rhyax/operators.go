@@ -123,23 +123,26 @@ func scopedTools(canCompact, project, isolated, inspect, fallback bool) []any {
 			"name": name, "description": description, "parameters": params,
 		}})
 	}
-	spec("list_files", "列出相对目录的直接子项，根目录为 .", "path?")
+	spec("list_files", "列出指定目录的直接子项，根目录为 .，按返回的 start 续页", "path?", "start?")
 	if canCompact {
 		spec("compress_context", "仅当用户明确要求压缩本次上下文时调用，生成可回退的版本。text 保留目标、约束、已有成果与下一步。", "text")
 	}
 	spec("suggest_preference", "仅在用户明确表达习惯或纠正重复失败时，请前台询问是否为当前执行器保留偏好。text 为给用户确认的简短建议，不得包含文件内容。", "text")
-	spec("search_text", "在指定目录下按关键词检索文件，返回路径和行号", "query", "path?")
-	spec("read_file", "读取相对路径的 UTF-8 文本。start 从第 1 行起，最多 120 行", "path", "start?")
-	spec("make_dir", "创建工作区内的目录", "path")
-	spec("write_file", "新建文本或申请整篇覆盖，text 为完整内容。返回全文字符数、非空白字符数和汉字数，无需另用命令统计。", "path", "text")
+	spec("search_text", "在指定目录下按关键词检索文件，返回路径和行号，按返回的 start 续页", "query", "path?", "start?")
+	spec("read_file", "读取 UTF-8 文本。按返回的 start 续读，超长行分段。二进制和大文件请使用可用的脚本环境处理。", "path", "start?")
+	spec("make_dir", "创建目录", "path")
+	spec("write_file", "新建文本或整篇覆盖，text 为完整内容。返回全文字符数、非空白字符数和汉字数，无需另用命令统计。", "path", "text")
 	spec("edit_file", "在已有文本中将唯一匹配的 old 片段精确替换为 text。返回修改后全文字符数、非空白字符数和汉字数，无需另用命令统计。", "path", "old", "text")
-	spec("trash_file", "仅在用户明确要求时申请将单个文件移入回收区", "path")
+	spec("trash_file", "仅在用户明确要求时将单个文件移入回收区", "path")
 	spec("run_command", "申请运行一条本机系统命令。Windows 使用 PowerShell，其余使用 sh。仅在其他工具无法完成时使用", "command")
 	return tools
 }
 
 // Shortcuts are parsed exclusively from the human task, never from tool output.
 func directTool(goal string) (functionCall, bool) {
+	if strings.ContainsAny(goal, "\r\n") {
+		return functionCall{}, false
+	}
 	op, rest, _ := strings.Cut(goal, " ")
 	args := workspace.Args{}
 	var name string
@@ -147,7 +150,7 @@ func directTool(goal string) (functionCall, bool) {
 	case "列出文件":
 		name = "list_files"
 		args.Path = rest
-	case "读取文件":
+	case "/read":
 		name = "read_file"
 		args.Path = rest
 	case "搜索文本":
@@ -275,15 +278,45 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 		}
 	}
 	var args workspace.Args
-	dec := json.NewDecoder(strings.NewReader(f.Arguments))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&args); err != nil {
-		return "", errors.New("无效的工具参数")
+	if f.Name == "copy_file" {
+		var err error
+		args, err = e.prepareCopy(j, f)
+		if err != nil {
+			return "", err
+		}
+		f.Name = "write_file"
+	} else {
+		dec := json.NewDecoder(strings.NewReader(f.Arguments))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&args); err != nil {
+			return "", errors.New("无效的工具参数")
+		}
+	}
+	if change != nil {
+		args.Raw = change.Raw
 	}
 	raw := strings.TrimPrefix(strings.ReplaceAll(args.Path, "\\", "/"), "./")
-	args.Path = raw
+	space := e.space
+	external := ""
+	absolute := j.input.localFiles && f.Name != "run_command" && filepath.IsAbs(filepath.FromSlash(raw))
+	if absolute {
+		bound, rel, err := e.space.LocalTarget(raw)
+		if err != nil {
+			return "", err
+		}
+		if bound != e.space {
+			defer bound.Close()
+			space = bound
+			external = filepath.Clean(filepath.FromSlash(raw))
+		} else {
+			raw = rel
+		}
+		args.Path = rel
+	} else {
+		args.Path = raw
+	}
 	goal := strings.ReplaceAll(j.input.Goal+"\n"+j.instructions, "\\", "/")
-	explicit := namedOutput(goal, raw)
+	explicit := absolute || namedOutput(goal, raw)
 	home := j.input.Home
 	if home == "" {
 		home = j.key
@@ -298,6 +331,12 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 	if host {
 		if args.Path != "" {
 			return "", errors.New("本机命令目录固定为本人的任务目录")
+		}
+	} else if external != "" {
+		// Absolute local inputs do not inherit the task's output prefix.
+		// Strict verification still owns its source and test files.
+		if !readOnlyTool(f.Name) && (len(j.modules) > 0 || j.goDir != "") {
+			return "", errors.New("自动验收期间只允许在项目内修改源文件")
 		}
 	} else if j.scope != nil {
 		resolved, err := j.scope.resolve(f.Name, raw)
@@ -353,13 +392,17 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 	switch f.Name {
 	case "write_file", "edit_file", "trash_file", "make_dir", "run_command":
 		data, _ := json.Marshal(args)
+		if args.Raw != nil {
+			h := sha256.Sum256(args.Raw)
+			data = append(data, h[:]...)
+		}
 		digest := sha256.Sum256(data)
-		key = f.Name + string(digest[:])
+		key = f.Name + external + string(digest[:])
 		if old, ok := j.effects[key]; ok && old.version < j.seen+j.teamVersion+len(j.guides) {
 			return "此前已执行，未重复操作。\n" + old.output, nil
 		}
 	}
-	action, err := e.space.Prepare(f.Name, args)
+	action, err := space.Prepare(f.Name, args)
 	if err != nil {
 		return "", err
 	}
@@ -368,14 +411,14 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 	}
 	var nextDigest string
 	var own bool
-	if j.scope != nil && strings.HasPrefix(args.Path, j.scope.Home+"/") {
+	if external == "" && j.scope != nil && strings.HasPrefix(args.Path, j.scope.Home+"/") {
 		e.mu.Lock()
 		if t := e.project(j.input.TaskID); t != nil {
 			nextDigest, own = action.Revision(t.Relay.Created[args.Path])
 		}
 		e.mu.Unlock()
 	}
-	if j.scope == nil && f.Name == "write_file" && action.Reason != "" && (len(j.modules) > 0 || j.outputs[raw] != "") && e.space.Exists(args.Path) {
+	if !j.input.localFiles && j.scope == nil && f.Name == "write_file" && action.Reason != "" && (len(j.modules) > 0 || j.outputs[raw] != "") && e.space.Exists(args.Path) {
 		return "", errors.New("文件已存在，禁止整篇覆盖。请保留成功写入的模块，必要时读取后用 edit_file 局部修改")
 	}
 	if _, direct := directTool(j.input.Goal); direct && len(j.images) == 0 && f.Name == "run_command" && action.Reason != "" {
@@ -386,7 +429,11 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 		action.Reason += " 工作目录为 " + home + "/。"
 	}
 	check := action
-	if own {
+	if external != "" {
+		check.Args.Path = external
+	}
+	autoFile := j.input.localFiles && !j.review
+	if own || autoFile {
 		check.Reason = ""
 	}
 	gate, err := e.authorize(j, check)
@@ -416,8 +463,32 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 		return "", context.Canceled
 	}
 	started := time.Now()
-	text, err := e.space.Execute(j.ctx, action, own || gate != nil)
+	if external != "" && !readOnlyTool(f.Name) {
+		release, err := e.claimOutputs(j, []string{external})
+		if err != nil {
+			return "", err
+		}
+		defer release()
+		e.localFileMu.Lock()
+	}
+	text, err := space.Execute(j.ctx, action, own || autoFile || gate != nil)
+	if external != "" {
+		if !readOnlyTool(f.Name) {
+			e.localFileMu.Unlock()
+		}
+		action.Args.Path = external
+		args.Path = external
+		if err == nil && !readOnlyTool(f.Name) {
+			text += "\n实际位置 " + external
+		}
+	}
 	// Only use the actual resolved path, after task authorization and a fresh read.
+	if err != nil && action.Tool == "read_file" && j.input.assetAccess() {
+		err = fmt.Errorf("%w。请用 run_command 的 inputs 传入原路径，脚本处理 inputs/文件名，不必手动搬文件%s", err, documentGuide)
+	}
+	if err == nil && (action.Tool == "write_file" || action.Tool == "edit_file") {
+		delete(j.unpublished, filepath.ToSlash(args.Path))
+	}
 	if err == nil && action.Tool == "read_file" {
 		j.lastTool.path = filepath.ToSlash(filepath.Clean(action.Args.Path))
 		j.lastTool.start = max(1, action.Args.Start)
@@ -454,7 +525,7 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 	if err == nil && x == e.owner() && a.Epoch == j.epoch {
 		e.recordDelivery(a, action)
 	}
-	if err == nil && a.Relay != "" && a.Epoch == j.epoch {
+	if err == nil && external == "" && a.Relay != "" && a.Epoch == j.epoch {
 		path := workspace.Redact(strings.ReplaceAll(action.Args.Path, "\\", "/"))
 		switch action.Tool {
 		case "write_file", "edit_file":
@@ -473,7 +544,7 @@ func (e *Engine) checkedTool(ctx context.Context, j *job, f functionCall, change
 	if a.Epoch != j.epoch {
 		return "", context.Canceled
 	}
-	if err == nil && (f.Name == "write_file" || f.Name == "make_dir") {
+	if err == nil && external == "" && (f.Name == "write_file" || f.Name == "make_dir") {
 		if j.outputs == nil {
 			j.outputs = map[string]string{}
 		}

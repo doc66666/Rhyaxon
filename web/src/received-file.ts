@@ -1,6 +1,10 @@
-// Transfer offers carry a digest and size. Infer media locally and keep
-// unrecognized files binary. HTML identification is for the inert preview.
-export async function receivedFile(blob: Blob, id: string, preview = false) {
+// The sender's basename is metadata, never a directory or a content type.
+export function receivedName(name?:string) {
+  if (!name || /[<>:"/\\|?*\p{Cc}\p{Cf}]|[. ]$/u.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name) || new TextEncoder().encode(name).length>240) return ""
+  return name
+}
+// Infer a fallback for older peers without filename metadata.
+export async function receivedFile(blob: Blob, id: string, preview = false, offeredName?:string) {
   const data = new Uint8Array(await blob.slice(0, 512).arrayBuffer())
   const h = String.fromCharCode(...data)
   let type = "application/octet-stream",
@@ -27,5 +31,5 @@ export async function receivedFile(blob: Blob, id: string, preview = false) {
     type = "video/webm"
     ext = "webm"
   } else if (preview && /^\s*<(?:!doctype html|html|main|body)\b/i.test(h)) ext = "html"
-  return new File([blob], id + "." + ext, { type })
+  return new File([blob], receivedName(offeredName) || id + "." + ext, { type })
 }

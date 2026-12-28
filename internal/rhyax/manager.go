@@ -326,8 +326,8 @@ func anyText(q string, items ...string) bool {
 	return false
 }
 func localQuestion(q string) bool {
-	return utf8.RuneCountInString(q) < 75 && !anyText(q, "并", "然后", "写入", "创建", "修改", "删除", "整理", "下的", "里面", "包含", "总结", "生成", "分析", "读取", "所有") &&
-		(q == "pwd" || anyText(q, "工作目录", "工作区", "当前路径", "当前目录", "工作空间", "当前的空间", "当前空间", "当前在哪", "项目位置", "项目路径", "项目在哪", "本机路径") && anyText(q, "哪", "位置", "路径", "查看", "看看", "看一下", "是什么", "多少", "显示", "告诉我"))
+	return q == "pwd" || (!strings.ContainsAny(q, "\r\n") && strings.HasSuffix(q, "在哪里") &&
+		(strings.HasSuffix(q, "工作目录在哪里") || strings.HasSuffix(q, "当前目录在哪里") || strings.HasSuffix(q, "当前的空间在哪里")))
 }
 func obviousWork(q string) bool {
 	if pool.HasSelector(q) && anyText(q, "继续", "分支", "合并", "基于", "综合", "结合", "接着", "续写") {
@@ -346,7 +346,7 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool, req
 		return errors.New("请输入内容或添加图片")
 	}
 	if utf8.RuneCountInString(q) > maxText {
-		return errors.New("消息超过 6000 字")
+		return errors.New("单条消息过长，可将资料作为附件发送")
 	}
 	if q == "" {
 		q = "请描述这张图片中的关键信息。"
@@ -372,14 +372,40 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool, req
 		if e.taskDesk != nil && networkReference(q) {
 			m.Candidates = nil
 		}
-		if len(m.Candidates) > 0 && correction(q) {
+	}
+	reply := func(result string) { e.state.message(x, "assistant", result).ReplyTo = m.ID }
+	hasFiles := len(attachedPaths(q)) > 0
+	intentText, _, _ := strings.Cut(q, "\n附件已存入本机工作目录\n")
+	if !peer && hasFiles && timerIntent(intentText) {
+		e.proposeTimer(q, m.ID, time.Now())
+		return nil
+	}
+	if !peer && workOptions(intentText, m.Work).enabled() {
+		e.proposeTimer(q, m.ID, time.Now())
+		return nil
+	}
+	if !peer {
+		// Resolve intent in the same foreground as ordinary conversation. Do
+		// not steer a worker just because a schedule edit sounds corrective.
+		intent := timerIntent(intentText)
+		drafts := slices.ContainsFunc(x.Messages, scheduleCard)
+		if intent && x == e.owner() && !hasFiles && len(images) == 0 && !wantsRelay(intentText) && !correction(intentText) && standaloneSchedule(intentText, time.Now()) {
+			e.proposeTimer(q, m.ID, time.Now())
+			return nil
+		}
+		if model, ok := e.currentModel().(*ChatModel); ok && !model.bundled && x == e.owner() &&
+			!wantsRelay(q) && (intent || !hasFiles && (preferenceIntent(q) || drafts && correction(q))) {
+			return queueConversation(x, m)
+		}
+		if !hasFiles && e.scheduleTurn(x, m) {
+			return nil
+		}
+		if len(m.Candidates) > 0 && correction(intentText) && !drafts && !intent {
 			return e.forward(x, m, "")
 		}
 	}
-	reply := func(result string) { e.state.message(x, "assistant", result).ReplyTo = m.ID }
-	if !peer && (workOptions(q, m.Work).enabled() || len(images) == 0 && timerIntent(q)) {
-		e.proposeTimer(q, m.ID, time.Now())
-		return nil
+	if !peer && hasFiles {
+		return e.dispatch(x, m, q)
 	}
 	if !peer && len(images) == 0 {
 		plain := strings.TrimRight(q, " ?？。！!")
@@ -417,7 +443,8 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool, req
 			return nil
 		}
 		if (e.taskDesk == nil || !networkReference(q)) && (plain == "进度" || anyText(plain, "进度怎么样", "在做什么", "查看进度", "任务进度", "还在做吗", "有哪些任务", "哪些任务在", "目前的任务")) {
-			reply(e.roster(x, nil))
+			agenda, _ := e.dialogState(x, m.ID)
+			reply(e.roster(x, nil) + agenda)
 			return nil
 		}
 		if op := map[string]string{"先停一下": "pause", "暂停": "pause", "暂停任务": "pause", "继续执行": "resume", "恢复任务": "resume", "取消任务": "cancel", "停止任务": "cancel"}[plain]; op != "" {
@@ -455,6 +482,10 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool, req
 	if peer || (!(e.taskDesk != nil && networkReference(q)) && (autonomousProject(q) || obviousWork(q) || verbatimPath(q) != "")) {
 		return e.dispatch(x, m, q)
 	}
+	return queueConversation(x, m)
+}
+
+func queueConversation(x *Session, m *Message) error {
 	count := 0
 	for _, v := range x.Messages {
 		if v.Pending {
@@ -503,6 +534,17 @@ func (e *Engine) command(c Command, images []string) (string, error) {
 		return "", errors.New("找不到会话")
 	}
 	switch c.Op {
+	case "newSchedule":
+		if x != e.owner() {
+			return "", errors.New("只允许本机创建草稿")
+		}
+		e.notice("新建定时任务", &Card{Kind: "when", Draft: &Timer{}})
+		return x.ID, nil
+	case "editSchedule":
+		if x != e.owner() {
+			return "", errors.New("只允许本机修改草稿")
+		}
+		return x.ID, e.reviseSchedule(scheduleChange{Draft: c.Target, When: c.Request, Goal: strings.TrimSpace(c.Text)}, "", []string{c.Target}, time.Now())
 	case "inspect":
 		(doctorAxon{}).inspect(e, time.Now(), true)
 		return x.ID, nil
@@ -511,7 +553,7 @@ func (e *Engine) command(c Command, images []string) (string, error) {
 	case "steer":
 		q := strings.TrimSpace(c.Text)
 		if utf8.RuneCountInString(q) > maxText || q == "" && len(images) == 0 {
-			return "", errors.New("请填写不超过 6000 字的补充要求，或添加图片")
+			return "", errors.New("请检查补充内容的长度，或将资料作为附件添加")
 		}
 		if q == "" {
 			q = "请结合这次补充的图片继续。"

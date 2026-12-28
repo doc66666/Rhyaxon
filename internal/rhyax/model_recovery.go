@@ -49,12 +49,10 @@ func waitForConnection(ctx context.Context, delay time.Duration) error {
 func declaresIncomplete(text string) bool {
 	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	first = strings.TrimLeft(first, "#* ")
-	if strings.Contains(first, "本次仅完成该文件") || strings.HasPrefix(first, "仅完成了第一步") {
-		return true
-	}
-	return strings.HasPrefix(first, "「未完成」") || strings.HasPrefix(first, "【未完成】") ||
-		first == "未完成" || strings.HasPrefix(first, "未完成：") || strings.HasPrefix(first, "任务尚未完成") ||
-		strings.Contains(first, "本轮工具预算已耗尽") || strings.HasPrefix(first, "受本任务工具调用次数上限限制")
+	// A report (for example, a count of unfinished tickets) is not a control.
+	// Keep just the explicit blocked marker and legacy budget receipts.
+	return strings.HasPrefix(first, "「未完成」") || first == "【未完成】" ||
+		strings.HasSuffix(first, "本轮工具预算已耗尽") || strings.HasPrefix(first, "受本任务工具调用次数上限限制")
 }
 
 func resumable(err error) bool {

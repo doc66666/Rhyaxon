@@ -101,7 +101,7 @@ func (c *ProjectCache) Remember(name, text string) {
 	if c.keys == nil {
 		c.keys = map[string]string{}
 	}
-	if c.size-len(c.files[name])+len(text) > 1<<20 || len(c.files) >= 96 {
+	if c.size-len(c.files[name])+len(text) > workspace.MaxProjectBytes || len(c.files) >= workspace.MaxProjectEntries {
 		clear(c.files)
 		clear(c.keys)
 		c.size = 0
@@ -158,19 +158,19 @@ type ProjectIndex struct {
 }
 
 func (idx *ProjectIndex) valid() bool {
-	if idx.Backup == "" || len(idx.Parts) > 96 {
+	if idx.Backup == "" || len(idx.Parts) > workspace.MaxProjectEntries {
 		return false
 	}
 	names := workspace.ProjectFiles{}
 	total := 0
 	for path, part := range idx.Parts {
-		if _, err := hex.DecodeString(part.Digest); err != nil || len(part.Digest) != 64 || part.Bytes < 0 || part.Bytes > 256<<10 {
+		if _, err := hex.DecodeString(part.Digest); err != nil || len(part.Digest) != 64 || part.Bytes < 0 || part.Bytes > workspace.MaxProjectBytes {
 			return false
 		}
 		total += part.Bytes
 		names[path] = ""
 	}
-	return total <= 1<<20 && names.Validate() == nil
+	return total <= workspace.MaxProjectBytes && names.Validate() == nil
 }
 
 // The coordinator retains its verified snapshot for integration and recovery.

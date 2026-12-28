@@ -185,7 +185,7 @@ func (s *station) shareCoop(ctx context.Context, id, name string, raw []byte) (b
 	if s.coopEpoch(peer) != pin {
 		return bridge.Share{}, c.ErrDenied
 	}
-	share, err := s.host.Share(ctx, peer, "file", "", false, raw)
+	share, err := s.host.Share(ctx, peer, "file", name, false, raw)
 	if err != nil {
 		return bridge.Share{}, err
 	}

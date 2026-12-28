@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -24,9 +25,12 @@ func (e *Engine) recordDelivery(a *Axon, action workspace.Action) {
 	if digest == "" && action.Tool != "trash_file" {
 		return
 	}
-	path := action.Args.Path
+	e.recordVerified(a, action.Args.Path, digest)
+}
+
+func (e *Engine) recordVerified(a *Axon, path, digest string) {
 	e.state.Deliveries = slices.DeleteFunc(e.state.Deliveries, func(v Delivery) bool {
-		return v.Root == e.state.Workspace && v.Path == path
+		return v.Root == e.state.Workspace && filepath.Clean(v.Path) == filepath.Clean(path)
 	})
 	if digest == "" || workspace.Redact(path) != path {
 		return
@@ -55,6 +59,19 @@ func (e *Engine) visibleDeliveries() []Delivery {
 	return result
 }
 
+// ProjectFiles only exposes the currently selected workspace's recorded files.
+func (e *Engine) ProjectFiles(id string) (Delivery, []Delivery) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	list := e.visibleDeliveries()
+	for _, entry := range list {
+		if entry.ID == id {
+			return entry, slices.DeleteFunc(list, func(f Delivery) bool { return f.Task != entry.Task })
+		}
+	}
+	return Delivery{}, nil
+}
+
 func (e *Engine) Delivery(id string) ([]byte, error) {
 	e.mu.Lock()
 	for _, v := range e.state.Deliveries {
@@ -65,6 +82,16 @@ func (e *Engine) Delivery(id string) ([]byte, error) {
 				return nil, err
 			}
 			defer w.Close()
+			if filepath.IsAbs(v.Path) && e.localFiles {
+				bound, rel, err := w.LocalTarget(v.Path)
+				if err != nil {
+					return nil, err
+				}
+				if bound != w {
+					defer bound.Close()
+				}
+				return bound.Delivery(rel, v.Digest)
+			}
 			return w.Delivery(v.Path, v.Digest)
 		}
 	}

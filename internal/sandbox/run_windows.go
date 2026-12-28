@@ -102,22 +102,27 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 			launchErr = unavailable(&startFailure{stage, launchErr})
 		}
 	}()
-	sid, cleanup, err := newIdentity(v.temp())
-	if err != nil {
-		return "", -1, err
-	}
-	defer cleanup()
-	stage = "设置隔离目录权限"
-	if err = allow(v.Root, sid, false); err != nil {
-		return "", -1, err
-	}
-	if !v.Review {
-		if err = allow(v.work(), sid, true); err != nil {
+	var sid *windows.SID
+	if !v.Local {
+		var cleanup func()
+		var err error
+		sid, cleanup, err = newIdentity(v.temp())
+		if err != nil {
 			return "", -1, err
 		}
-	}
-	if err = allow(v.temp(), sid, true); err != nil {
-		return "", -1, err
+		defer cleanup()
+		stage = "设置隔离目录权限"
+		if err = allow(v.Root, sid, false); err != nil {
+			return "", -1, err
+		}
+		if !v.Review {
+			if err = allow(v.work(), sid, true); err != nil {
+				return "", -1, err
+			}
+		}
+		if err = allow(v.temp(), sid, true); err != nil {
+			return "", -1, err
+		}
 	}
 	stage = "读取系统目录"
 	sys, err := windows.GetSystemDirectory()
@@ -131,8 +136,19 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 	shell := filepath.Join(sys, "cmd.exe")
 	env := []string{"SystemRoot=" + win, "WINDIR=" + win, "ComSpec=" + shell, "PATH=" + sys + ";" + win, "PATHEXT=.COM;.EXE;.BAT;.CMD",
 		"RHYAX_PROJECT=" + filepath.Join(v.Root, "project"), "RHYAX_HOME=" + v.work(), "RHYAX_TASKS=" + filepath.Join(v.Root, "tasks"), "TEMP=" + v.temp(), "TMP=" + v.temp(), "HOME=" + v.temp(), "USERPROFILE=" + v.temp(), "APPDATA=" + v.temp(), "LOCALAPPDATA=" + v.temp(),
-		"NODE_OPTIONS=--preserve-symlinks --preserve-symlinks-main", "GOENV=off", "GOPROXY=off", "GOTOOLCHAIN=local", "CGO_ENABLED=0", "GOMAXPROCS=3", "NPM_CONFIG_OFFLINE=true"}
-	if !v.probe {
+		"PYTHONUTF8=1", "PYTHONIOENCODING=utf-8", "NODE_OPTIONS=--preserve-symlinks --preserve-symlinks-main", "GOENV=off", "GOPROXY=off", "GOTOOLCHAIN=local", "CGO_ENABLED=0", "GOMAXPROCS=3", "NPM_CONFIG_OFFLINE=true"}
+	if v.Local {
+		// Use installed tools, but do not pass provider tokens or the parent's
+		// entire environment to child processes. Keep scratch data per job.
+		env = []string{"SystemRoot=" + win, "WINDIR=" + win, "ComSpec=" + shell, "PATH=" + os.Getenv("PATH"),
+			"PATHEXT=.COM;.EXE;.BAT;.CMD", "RHYAX_HOME=" + v.work(), "RHYAX_TASKS=" + filepath.Join(v.Root, "tasks"),
+			"TEMP=" + v.temp(), "TMP=" + v.temp(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8", "PYTHONDONTWRITEBYTECODE=1"}
+		for _, key := range []string{"USERPROFILE", "USERNAME", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "SystemDrive", "HOMEDRIVE", "HOMEPATH", "OneDrive", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "CommonProgramFiles", "PSModulePath"} {
+			if val := os.Getenv(key); val != "" && !strings.ContainsAny(val, "\r\n") {
+				env = append(env, key+"="+val)
+			}
+		}
+	} else if !v.probe {
 		// An unavailable compiler is a toolchain problem, not an isolation failure.
 		bootstrapping = false
 		if strings.HasPrefix(command, "python ") {
@@ -210,8 +226,10 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 	}
 	defer attrs.Delete()
 	caps := capabilities{sid: sid}
-	if err = attrs.Update(securityCapabilities, unsafe.Pointer(&caps), unsafe.Sizeof(caps)); err != nil {
-		return "", -1, err
+	if !v.Local {
+		if err = attrs.Update(securityCapabilities, unsafe.Pointer(&caps), unsafe.Sizeof(caps)); err != nil {
+			return "", -1, err
+		}
 	}
 	if err = attrs.Update(jobList, unsafe.Pointer(&job), unsafe.Sizeof(job)); err != nil {
 		return "", -1, err
@@ -249,19 +267,21 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 	}
 	defer windows.CloseHandle(pi.Process)
 	defer windows.CloseHandle(pi.Thread)
-	stage = "验证隔离令牌"
-	var token windows.Token
-	if err = windows.OpenProcessToken(pi.Process, windows.TOKEN_QUERY, &token); err != nil {
-		return "", -1, err
-	}
-	var check, size uint32
-	err = windows.GetTokenInformation(token, tokenIsAppContainer, (*byte)(unsafe.Pointer(&check)), 4, &size)
-	token.Close()
-	if err != nil {
-		return "", -1, err
-	}
-	if check != 1 {
-		return "", -1, errors.New("AppContainer 令牌校验失败")
+	if !v.Local {
+		stage = "验证隔离令牌"
+		var token windows.Token
+		if err = windows.OpenProcessToken(pi.Process, windows.TOKEN_QUERY, &token); err != nil {
+			return "", -1, err
+		}
+		var check, size uint32
+		err = windows.GetTokenInformation(token, tokenIsAppContainer, (*byte)(unsafe.Pointer(&check)), 4, &size)
+		token.Close()
+		if err != nil {
+			return "", -1, err
+		}
+		if check != 1 {
+			return "", -1, errors.New("AppContainer 令牌校验失败")
+		}
 	}
 	if err = ctx.Err(); err != nil {
 		return "", -1, err

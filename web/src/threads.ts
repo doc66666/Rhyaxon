@@ -79,12 +79,12 @@ export function threads(canvas: HTMLCanvasElement, toggle: HTMLElement) {
     window.clearTimeout(timer)
     if (!ctx || document.hidden || !width || !height) return
     const now = performance.now()
-    const moving = !stopped && !reduce.matches && (!compact || pending || lanes > 0)
-    if (moving && last) clock += Math.min(now - last, 100) * 0.001
+    const moving = !stopped && !reduce.matches
+    if (moving && last) clock += Math.min(now - last, 200) * (pending ? 0.0025 : lanes ? 0.0016 : 0.00075)
     last = now
     ctx.clearRect(-width / 2, -height / 2, width, height)
     tide(ctx, width, Math.min(height * 0.86, width * 0.38), clock, compact)
-    if (moving) timer = window.setTimeout(frame, compact ? 80 : 50)
+    if (moving) timer = window.setTimeout(frame, pending || lanes ? 60 : 125)
   }
   function resize() {
     width = canvas.clientWidth

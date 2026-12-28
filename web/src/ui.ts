@@ -10,7 +10,7 @@ export function patch(id: string, html: string) {
   return true
 }
 export const button = (action: string, value: string, html: string, cls = "", label = "") =>
-  `<button type="button" class="${cls}" data-ui="${action}" data-value="${esc(value)}"${label ? ` title="${esc(label)}" aria-label="${esc(label)}"` : ""}>${html}</button>`
+  `<button type="button" class="${cls}" data-ui="${action}" data-value="${esc(value)}"${label ? ` ${html.includes(esc(label)) ? "" : `title="${esc(label)}" `}aria-label="${esc(label)}"` : ""}>${html}</button>`
 export const empty = (text: string, glyph = "nodes") =>
   `<div class="empty">${icon(glyph)}<span>${esc(text)}</span></div>`
 export const when = (t: number) =>

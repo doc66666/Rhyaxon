@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
@@ -141,15 +140,9 @@ func (e *Engine) deliver(x *Session, request string, m *Message) error {
 	if j := e.running[a.ID]; j != nil && j.epoch == a.Epoch && (j.declined || j.finishing && t == nil) {
 		return errTaskGone
 	}
-	if len(a.Inbox) >= 24 {
-		return errors.New("本次任务已收到 24 条补充，请等待当前工作完成")
-	}
-	notes, imgs, err := x.instructions(a)
+	_, imgs, err := x.instructions(a)
 	if err != nil {
 		return err
-	}
-	if utf8.RuneCountInString(notes)+utf8.RuneCountInString(m.Text) > 12000 {
-		return errors.New("累计补充较长，请精简本次内容")
 	}
 	if len(m.Images) > 0 {
 		ids := append(imgs, m.Images...)

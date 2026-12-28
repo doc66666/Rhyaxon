@@ -876,23 +876,24 @@ body:not(.reading) #input {
 }
 #dockTabs {
   display: flex;
-  align-items: stretch;
-  gap: clamp(10px, 1.7vw, 30px);
+  align-items: center;
+  gap: clamp(3px, .7vw, 12px);
   height: 100%;
   margin-right: auto;
   min-width: 0;
 }
 #shell .tab {
   gap: 7px;
-  padding: 0 3px;
-  border-radius: 0;
+  padding: 0 clamp(6px, .8vw, 13px);
+  height: 34px;
+  border-radius: 10px;
   font-size: 13px;
   color: #959ba4;
   white-space: nowrap;
 }
 #shell .tab.chosen {
   color: #f3f6fa;
-  box-shadow: inset 0 -1.5px #c8cfd7;
+  box-shadow: none;
 }
 #shell .tab .glyph {
   width: 15px;
@@ -2240,7 +2241,7 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 .studioTop b { font-weight:500; letter-spacing:.015em; }
 .studioTop .edited { color:#d8be8d; font-size: 13px; white-space:nowrap; }
 .studioModes { padding:0 14px; gap:7px; }
-.studioModes button[aria-pressed=true] { box-shadow:inset 0 -1px #c8d1db; color:var(--bright); background:transparent; border-radius:0; }
+.studioModes button[aria-pressed=true] { box-shadow:none; color:var(--bright); background:var(--picked); border-radius:9px; }
 .studioBody:has(.source,.paper) { gap:1px; background:var(--edge); padding:0; }
 .studioBody > :is(.source,.paper) { padding:clamp(18px,3cqw,44px); border:0; border-radius:0; }
 .studioBody .source { background:#0e0f11; color:#bccad8; line-height:1.88; tab-size:2; outline-offset:-2px; }
@@ -2737,3 +2738,178 @@ body:has(#shell.expanded .hub) #roomHead { display:none; }
   #modelHint { width:100%; }
   #startActions button { padding:7px 9px; }
 }
+
+/* Desktop navigation and the conversation's contextual inspector. */
+#station, #shell, #panel { --picked:#252628; --onpick:#fafafa; --quietHover:#1c1d1f; }
+#station>nav {border:0;gap:4px;background:#101114}
+#station>nav button {margin:0;padding:9px 15px;border-radius:10px}
+#station>nav button:is(:hover,[aria-pressed="true"]),#station #deviceMenu button:is(:hover,[aria-pressed="true"]) {background:var(--quietHover);color:#eee;box-shadow:none;border:0}
+#station>nav button[aria-pressed="true"], #station #deviceMenu button[aria-pressed="true"] {background:var(--picked);font-weight:600;color:var(--onpick)}
+#station #deviceBoard:not([hidden]) {display:grid;grid-template-columns:178px minmax(0,1fr);padding:0;align-items:start;min-height:min(510px,65dvh)}
+#deviceMenu {display:grid;gap:4px;padding:16px 10px;align-content:start;background:#121315;align-self:stretch}
+#station #deviceMenu button {padding:11px 15px;border:none;color:#b4b6bb;background:none;border-radius:10px}
+#station .deviceContent {min-width:0;padding:24px 30px;overflow-wrap:anywhere;display:flex;flex-direction:column}
+#station .devicePage:not(.currentPage) {display:none}
+#station #accessBoard:not(:has(:is(#grants,#screens,#incoming):not(:empty)))::after {content:"暂无共享记录";color:#acaeb5}
+@media (min-width:801px) {
+  #station #deviceBoard:not([hidden]) {min-height:0;height:min(630px,calc(90dvh - 120px));align-items:stretch}
+  #station :is(#deviceMenu,.deviceContent) {min-height:0;overflow-y:auto;overscroll-behavior:contain}
+  #station .deviceContent {scrollbar-gutter:stable}
+}
+#station .devicePage h2 {margin:0 0 18px;font-size:20px;line-height:1.5;font-weight:580;letter-spacing:.01em}
+#station .devicePage :is(p,small),#station .deviceSummary {font-size:13px;line-height:1.7;color:#acaeb5}
+#station .deviceSummary {order:2;margin-top:24px;display:grid;gap:6px}
+#station .deviceSummary :is(p,.row) {margin:0}
+#station #grantStatus {font-weight:450}
+#station #peers {display:grid;gap:5px;margin-top:18px}
+#station #peers .peer {width:100%;padding:11px 14px;border:none;background:#161719;white-space:normal;overflow-wrap:anywhere}
+#station #peers .peer:hover {background:#232427}
+#station fieldset {min-width:0}
+#station .devicePage :is(input,select,button) {max-width:100%;min-width:0}
+#station #gpuDevice {flex:1 1 200px}
+#station #embeddingInfo {background:#18191b;border-radius:12px;padding:15px 18px;color:#e1e2e4}
+.gpuLine {display:flex;align-items:center;justify-content:space-between;gap:15px;padding:12px 0}
+.gpuLine small {display:block;margin-top:4px}
+#station .gpuLine [role=switch] {display:flex;justify-content:flex-start;align-items:center;background:#424449;border:0;padding:3px;border-radius:16px;flex:0 0 42px;height:24px}
+#station .gpuLine [role=switch]:before {content:"";display:block;width:18px;height:18px;background:#eee;border-radius:50%;transition:transform .17s ease}
+#station .gpuLine [role=switch][aria-checked=true] {background:#eee}
+#station .gpuLine [role=switch][aria-checked=true]:before {transform:translateX(18px);background:#151618}
+#station #pairActions :is(#inviteOwn,#complete,#accept),.enrollment :is(#join,#create),#station #saveCard {background:#eee;color:#141517;border:0;font-weight:550;padding:9px 16px;border-radius:10px}
+#station #pairActions :is(#inviteOwn,#complete,#accept):hover {background:#fff;color:#111}
+#shell #scope,#shell .hubTabs {border:none;gap:4px}
+#shell #scope {margin:0 2px 17px}
+#shell .studioModes button {border:0;box-shadow:none;border-radius:9px}
+#shell #scope button,#shell .hubTabs button {border:0;padding:9px 12px;border-radius:10px;box-shadow:none;letter-spacing:normal}
+#shell #scope button {flex:1;justify-content:center;padding:9px 5px}
+#shell :is(#scope,.hubTabs,.studioModes) button[aria-pressed=true],#shell #channels .channel.current {background:var(--picked);color:var(--onpick);font-weight:560}
+#shell #scope button:hover:not([aria-pressed=true]),#shell .hubTabs button:hover:not([aria-pressed=true]) {background:var(--quietHover)}
+#shell #scope button[aria-pressed=true]::after,#shell #channels .channel.current::before,#shell #handNav button[aria-current]::before {content:none}
+#shell #dockTabs .tab {transition:background .14s,color .14s; border:0;box-shadow:none}
+#shell #dockTabs .tab:hover {background:var(--quietHover);color:var(--onpick)}
+#shell #dockTabs .tab.chosen {background:var(--picked);font-weight:560;color:var(--onpick)}
+#shell #dockTabs .tab:focus-visible {outline:1px solid #aeb3ba;outline-offset:2px}
+@media(max-width:760px){#shell #dockTabs .tab {padding:0 6px;height:31px}}
+#windowNotice:not([hidden]),#screenStop:not([hidden]){display:inline-flex;align-items:center;border-radius:10px;padding:7px 10px;background:#252a2d;color:#f3f4f5}
+#windowAccess {padding:14px 0}
+#windowAccess small,#windowStatus {color:#adb1b7;line-height:1.7}
+#windowRequests .row {padding:12px 0}
+#windowPreview img {width:100%;max-height:53vh;object-fit:contain;border-radius:12px;margin-top:14px}
+#shell .hubTabs {flex-wrap:wrap}
+#shell .hubArt {color:#c0c3ca;overflow:visible}
+.waterLines {transform-origin:center}
+@keyframes rxBreath {0% {transform:scale(.9,1) rotate(-5deg)}100% {transform:scale(1.03,.9) rotate(6deg)}}
+@keyframes rxTide {0% {translate:-3px 2px}100% {translate:4px -2px}}
+@keyframes rxAppear {from {opacity:.4;transform:translateY(4px)}}
+@media (prefers-reduced-motion:no-preference){
+  body:not(.still) .waterLines {animation:rxBreath 6s ease-in-out infinite alternate}
+  body:not(.still) .waterLines > * {animation:rxTide 4s ease-in-out infinite alternate}
+  body:not(.still) .waterLines > :nth-child(3n+1) {animation-delay:-1.3s}
+  body:not(.still) .waterLines > :nth-child(3n+2) {animation-delay:-2.6s}
+  body.working:not(.still) .waterLines {animation-duration:2.7s}
+  body:not(.still) .currentPage {animation:rxAppear .16s ease-out}
+}
+#shell #local .bubble,#shell #local .reply .md {border-radius:17px}
+#shell #local .scheduleCard,.scheduleCard {width:min(100%,480px);padding:17px 19px;border-radius:17px;background:#191a1c;border:none;box-sizing:border-box}
+.draftLabel,.draftActions {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.draftLabel {font-size:13px;color:#bbbfc5;margin-bottom:13px}
+.draftLabel svg {width:16px;height:16px}
+.inlineReply .draftPreview,.inlineReply .draftEditor {display:grid;gap:12px;min-width:0;width:100%}
+.inlineReply .draftPreview strong {font-size:16px;font-weight:550;overflow-wrap:anywhere}
+.draftPreview span {color:#b9bbc0;font-size:14px}
+.inlineReply .draftActions :is(select,input) {flex:0 1 auto;min-width:0;width:auto}
+.inlineReply .draftEditor>input {width:100%;box-sizing:border-box;min-width:0}
+#shell .draftActions button {padding:9px 15px;border-radius:10px}
+#shell .draftActions button.primary {background:#eee;color:#101112}
+#shell .pendingTime {opacity:.85}
+.inlineReply ul {width:100%;list-style:none;padding:0}
+.inlineReply li label {display:flex;align-items:center;gap:8px}
+.inlineReply li input[type=checkbox]{flex:none;width:16px;min-width:0}
+summary {list-style:none;display:flex;align-items:center;gap:8px}
+summary::-webkit-details-marker {display:none}
+summary::marker {content:""}
+summary::after {content:"＋";font-size:.95em;color:currentColor;margin-left:auto}
+details[open]>summary::after {content:"−"}
+summary:has(svg:only-child)::after,.netInfo>summary::after {content:none}
+@media(max-width:740px){
+  #station #deviceBoard:not([hidden]) {grid-template-columns:minmax(0,1fr)}
+  #deviceMenu {display:grid;grid-template-columns:repeat(auto-fit,minmax(98px,1fr));padding:10px}
+  #station #deviceMenu button {text-align:center;padding:9px 4px}
+  #station .deviceContent {padding:18px}
+  #station>nav {padding:8px 12px}
+  #station #stationStatus {max-width:100%}
+  #shell #scope button {font-size:12px}
+}
+
+.inlineReply.removal {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;width:min(100%,520px)}
+.removalList {display:grid;gap:6px}
+.removalList label {display:flex;align-items:center;gap:12px;padding:12px;border-radius:12px;cursor:pointer;overflow-wrap:anywhere}
+.removalList label:hover,.removalList label:has(:checked) {background:var(--picked,#26272b)}
+.inlineReply .removalList input[type="radio"] {flex:none;accent-color:#ddd;width:16px;height:16px;min-width:0;min-height:0;margin:0}
+
+
+.flowControls {display:inline-flex;gap:6px;align-items:center;margin-inline-start:12px;vertical-align:middle}
+#shell .flowControls button,#station .flowControls button,.outputLine .fileAction {background:#ffffff09;border:1px solid #ffffff15;border-radius:8px;padding:6px 12px;white-space:nowrap;font-size:13px}
+.flowControls button:hover,.outputLine .fileAction:hover {background:#ffffff18;color:#fff}
+.outputGroup {margin:22px 0 34px}
+.outputGroup header {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:5px 14px;padding:12px 0;border-bottom:1px solid #ffffff18}
+.outputGroup header b {font-size:16px;overflow-wrap:anywhere}
+.outputGroup header small,.outputPath {font-size:12px;color:#a6adb6}
+.outputLine {display:flex;align-items:center;gap:6px;border-bottom:1px solid #ffffff0b}
+.outputLine button.listing {flex:1;min-width:0;gap:14px;display:flex;align-items:center;border:0}
+#shell .outputLine .caption small {display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.55;text-align:left;user-select:text}
+.outputPath {display:inline-block;max-width:65vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;margin-right:16px;user-select:text}
+.studioBody .paper:has(iframe) {padding:0;overflow:hidden}
+.studioBody .paper iframe {display:block;border:none;width:100%;height:100%;background:white}
+.studioBody .paper.documentPage {padding:clamp(16px,4vw,60px);line-height:1.8;overflow-wrap:anywhere}
+.documentPage pre {white-space:pre-wrap;padding:14px;background:#8882;border-radius:8px}
+.documentPage table {border-collapse:collapse}
+.documentPage td,.documentPage th {border:1px solid #8886;padding:6px}
+@media(max-width:620px){.outputLine{flex-wrap:wrap;padding-bottom:10px}.outputLine button.listing{flex-basis:100%}.flowControls{margin:0}}
+
+
+/* Desktop picker surfaces share the workbench palette and native keyboard handling. */
+select { color-scheme:dark }
+@supports (appearance:base-select) {
+  select:not([multiple]),select:not([multiple])::picker(select) {appearance:base-select}
+  select:not([multiple]) {align-items:center;justify-content:space-between;gap:7px;cursor:pointer}
+  select:not([multiple])::picker-icon {content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-2px) rotate(45deg);margin-inline:4px;transition:transform .15s}
+  select:open::picker-icon {transform:translateY(2px) rotate(-135deg)}
+  select:not([multiple])::picker(select) {margin-block:6px;padding:5px;color:#e8e9ea;background:#1a1b1e;border:1px solid #383a3d;border-radius:13px;box-shadow:0 10px 32px #0007;min-width:min(168px,92vw);max-width:min(540px,94vw);max-height:min(48vh,370px);overflow:auto}
+  select:not([multiple]) option,#local #execScope option {padding:9px 12px;gap:18px;border-radius:8px;background:transparent;white-space:normal;overflow-wrap:anywhere;line-height:1.4;font-size:14px;cursor:pointer}
+  select:not([multiple]) option::checkmark {order:2;margin-left:auto;color:#e9ebee;content:"✓"}
+  select:not([multiple]) option:checked,#local #execScope option:checked {background:#ffffff0e;color:#fff}
+  select:not([multiple]) option:is(:hover,:focus),#local #execScope option:is(:hover,:focus) {background:#ffffff18;color:#fff;outline:0}
+  select:not([multiple]) option:disabled {color:#969ca6;cursor:default}
+  #local #execScope {max-width:105px;padding-inline:6px}
+}
+#workform {display:flex;align-items:center;gap:8px}
+#workform input {min-width:0;flex:1}
+#workform button {white-space:nowrap}
+#shell .projectGrid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,258px),1fr));gap:14px;margin-block:20px 30px}
+#shell .projectGrid button.projectCard {display:flex;align-items:stretch;justify-content:flex-start;flex-direction:column;text-align:left;min-width:0;min-height:177px;padding:19px;gap:14px;border:1px solid #ffffff12;border-radius:16px;background:#161719;color:#ecedef;transition:background .15s,border-color .15s}
+#shell .projectGrid button.projectCard:hover {background:#1d1f22;border-color:#ffffff2a}
+.projectMeta,.projectKinds {display:flex;gap:8px;align-items:center}
+.projectMeta small,.projectKinds small {color:#acb2bb;font-size:12px}
+.projectMeta .glyph:first-child {width:23px;height:23px;color:#e4e6eb}
+.projectMeta .glyph:last-child {width:16px;color:#989fa9}
+.projectCard strong {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal;font-size:16px;line-height:1.48;overflow-wrap:anywhere;font-weight:550}
+.projectKinds {margin-top:auto;flex-wrap:wrap;gap:5px}
+.projectKinds small {border-radius:5px;background:#ffffff0a;padding:3px 7px;letter-spacing:.02em}
+#shell .projectBack {display:flex;gap:8px;align-items:center;background:transparent;padding:4px 0;color:#b9bfc7}
+#shell .outputGroup header {margin-block:14px 22px;flex-wrap:wrap;overflow-wrap:anywhere;border:0;padding:0}
+.projectFolder {margin-block:7px}
+.projectFolder.nested {margin-left:20px}
+#shell .folderBar {display:flex;align-items:center;width:100%;gap:10px;border-radius:10px;text-align:left;background:#ffffff08;padding:12px 14px;color:#d8dce2}
+#shell .folderBar:hover {background:#ffffff0f}
+#shell .folderBar span:not(.spacer),#shell .outputLine .listing span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#shell .folderBar .glyph,#shell .folderBar small {flex-shrink:0;white-space:nowrap}
+#shell .outputLine {margin-left:21px;padding-left:10px;border:0;border-left:1px solid #ffffff16;min-height:53px}
+#shell .outputLine button.listing {padding:11px 7px;flex-direction:row;min-height:45px;justify-content:flex-start;border-radius:8px;text-align:left}
+#shell .outputLine button.fileAction {background:transparent;border:none;color:#c1c6cf}
+#shell .outputLine button:hover {background:#ffffff0c;color:white}
+.fileMenu {position:fixed;inset:auto;margin:0;padding:5px;width:min(230px,94vw);max-height:calc(100dvh - 16px);border-radius:13px;background:#1b1c1f;border:1px solid #393b3f;box-shadow:0 10px 32px #0007;color:#edf0f3}
+.fileMenu button {display:flex;align-items:center;gap:12px;justify-content:flex-start;text-align:left;padding:10px 12px;font:inherit;font-size:14px;color:inherit;width:100%;background:transparent;border:none;border-radius:8px}
+.fileMenu button:is(:hover,:focus-visible) {background:#ffffff10;outline:none}
+.fileMenu .glyph {width:17px;height:17px;color:#b6bbc3}
+.fileMenu span+.glyph {margin-left:auto}
+.fileMenu hr {margin:4px 6px;border:0;border-top:1px solid #ffffff14}

@@ -35,7 +35,7 @@ func (w *Workspace) Delivery(path, digest string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, _, err := w.read(path)
+	b, _, err := w.readBytes(path)
 	if err != nil {
 		return nil, err
 	}

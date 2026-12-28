@@ -104,6 +104,7 @@ func Probe(ctx context.Context) error {
 }
 
 type View struct {
+	Local       bool // Set only for an owner job, never by the command or a remote worker.
 	probe       bool
 	projectGo   string
 	ProjectTool string // Validated project command. Other shells retain the full environment.
@@ -114,6 +115,9 @@ type View struct {
 }
 
 func (v View) cwd() string {
+	if v.Local && os.PathSeparator == '\\' && filepath.IsAbs(v.Start) {
+		return v.Start
+	}
 	if v.Start == "" {
 		return v.work()
 	}
@@ -124,7 +128,7 @@ func (v View) work() string { return filepath.Join(v.Root, "tasks", v.Home) }
 func (v View) temp() string { return filepath.Join(v.Root, "tmp") }
 
 func (v View) Run(ctx context.Context, command string) (string, int, error) {
-	if v.Start != "" && (!filepath.IsLocal(v.Start) || v.Start == ".") {
+	if v.Start != "" && !(v.Local && os.PathSeparator == '\\' && filepath.IsAbs(v.Start)) && (!filepath.IsLocal(v.Start) || v.Start == ".") {
 		return "", -1, errors.New("无效的沙箱启动目录")
 	}
 	if strings.TrimSpace(command) == "" || len(command) > 6000 || strings.ContainsRune(command, 0) || !filepath.IsLocal(v.Home) || v.Home == "." || !filepath.IsAbs(v.Root) {
@@ -133,8 +137,11 @@ func (v View) Run(ctx context.Context, command string) (string, int, error) {
 	if err := os.MkdirAll(v.temp(), 0700); err != nil {
 		return "", -1, unavailable(&startFailure{"创建临时工作目录", err})
 	}
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
+	if !v.Local {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+	}
 	if err := ctx.Err(); err != nil {
 		return "", -1, err
 	}

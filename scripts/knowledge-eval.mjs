@@ -4,20 +4,30 @@ import assert from "node:assert/strict"
 import { resolve } from "node:path"
 import { answerNext } from "./decision.mjs"
 
+export async function enrollDevice(home,client){
+    const invitation=await home.post({op:"inviteOwn"})
+    const member=await client.post({mode:"join",invitation},"/api/enroll")
+    // The current client delivers the acceptance automatically. Do not replay
+    // an already consumed receipt. Verify the actual peer before continuing.
+    if(member.acceptance && !(await home.post({op:"network"})).peers?.some(p=>p.node===member.node)){
+      try { await home.post({op:"complete",payload:member.acceptance}) }
+      catch(err){if(!(await home.post({op:"network"})).peers?.some(p=>p.node===member.node))throw err}
+    }
+    for(let i=0;i<100;i++){
+      if((await home.post({op:"network"})).peers?.some(p=>p.node===member.node))return member
+      await new Promise(resolve=>setTimeout(resolve,100))
+    }
+    assert.fail("device did not complete pairing")
+  }
+
 export async function checkKnowledge(browser, node, root) {
   const home=await node("author","auto")
   const viewer=await node("reviewer","auto")
   const spare=await node("spare","auto")
   const pages=[],errors=[]
   const account = await home.post({mode:"create"},"/api/enroll")
-  const enroll=async(client)=>{
-    const invitation=await home.post({op:"inviteOwn"})
-    const member=await client.post({mode:"join",invitation},"/api/enroll")
-    await home.post({op:"complete",payload:member.acceptance})
-    return member.node
-  }
-  const recipient=await enroll(viewer)
-  await enroll(spare)
+  const recipient=(await enrollDevice(home,viewer)).node
+  await enrollDevice(home,spare)
   for(const [client,name] of [[home,"实验工作站"],[viewer,"审核设备"],[spare,"备用设备"]]) {
     const {scan,draft}=await client.post({op:"profile.review"})
     await client.post({op:"profile.save",payload:{scan,draft:{...draft,name}}})

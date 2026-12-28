@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
@@ -166,7 +167,13 @@ func (p *ProjectTurn) invoke(ctx context.Context, call functionCall) (string, er
 			return "", errors.New("当前步骤没有此文件")
 		}
 		if _, upstream := p.upstream[name]; upstream && p.Fetch != nil {
-			return p.fetch(ctx, name)
+			text, err = p.fetch(ctx, name)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+			return fmt.Sprintf("二进制资源 %s，共 %d 字节，可在工程内使用脚本读取。", name, len(text)), nil
 		}
 		return text, nil
 	case "edit_file", "write_file":

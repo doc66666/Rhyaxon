@@ -510,7 +510,36 @@ func TestSimplePairedRequests(t *testing.T) {
 			if !strings.HasSuffix(req.URL.Path, "/responses") || string(body["stream"]) != "true" || string(body["store"]) != "false" || string(body["reasoning"]) != `{"effort":"low"}` || string(body["max_output_tokens"]) != "16384" || body["thinking"] != nil || body["messages"] != nil {
 				t.Fatal("wrong Responses protocol", provider)
 			}
-			calls = append(calls, string(body["input"])+string(body["tools"]))
+			// The provider-hosted tools differ on the wire. Compare every client
+			// function byte for byte and check the hosted types separately.
+			var tools []json.RawMessage
+			coldCheck(t, json.Unmarshal(body["tools"], &tools))
+			var local []json.RawMessage
+			var hosted []string
+			for _, v := range tools {
+				var tool struct{ Type string }
+				coldCheck(t, json.Unmarshal(v, &tool))
+				if tool.Type == "function" {
+					if !bytes.Contains(v, []byte(lookupName)) {
+						local = append(local, v)
+					}
+				} else {
+					hosted = append(hosted, tool.Type)
+				}
+			}
+			want := []string{"web_search"}
+			if provider == "deepseek" {
+				want = nil
+				if !bytes.Contains(body["tools"], []byte(lookupName)) {
+					t.Fatal("optional lookup missing")
+				}
+			}
+			if !slices.Equal(hosted, want) {
+				t.Fatalf("%s web tools %v", provider, hosted)
+			}
+			schema, err := json.Marshal(local)
+			coldCheck(t, err)
+			calls = append(calls, string(body["input"])+string(schema))
 			if len(calls) > 1 && (!bytes.Contains(body["input"], []byte("function_call_output")) || !bytes.Contains(body["input"], []byte("same result"))) {
 				t.Fatal("tool return missing")
 			}

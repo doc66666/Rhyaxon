@@ -65,6 +65,17 @@ func TestEmbeddingOwnDeviceIsolation(t *testing.T) {
 	if err := probe(); !errors.Is(err, c.ErrDisabled) {
 		t.Fatalf("provider should be inactive: %v", err)
 	}
+	deskDo(t, g, request{Op: "embedding.private"}, nil)
+	if g.vectors.status().Sharing || !errors.Is(probe(), c.ErrDenied) {
+		t.Fatal("private GPU still served peer")
+	}
+	if g.vectors.permission(client.host.Node) == "" {
+		t.Fatal("inbound setting revoked outbound trust")
+	}
+	deskDo(t, g, request{Op: "embedding.share"}, nil)
+	if !g.vectors.status().Sharing || !errors.Is(probe(), c.ErrDisabled) {
+		t.Fatal("could not resume sharing")
+	}
 	if g.vectors.gpu() != nil || client.vectors.gpu() != nil {
 		t.Fatal("sharing implicitly launched a model")
 	}

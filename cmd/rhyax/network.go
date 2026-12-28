@@ -631,7 +631,12 @@ func (s *station) mount(mux *http.ServeMux) {
 				respond(w, nil, c.ErrDenied)
 				return
 			}
-			v, err := s.host.Share(r.Context(), peer, "file", "", false, b)
+			name := r.URL.Query().Get("name")
+			if name != "" && !chatFilename(name) {
+				respond(w, nil, c.ErrInvalid)
+				return
+			}
+			v, err := s.host.Share(r.Context(), peer, "file", name, false, b)
 			respond(w, v, err)
 		default:
 			respond(w, nil, c.ErrUnsupported)

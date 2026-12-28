@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-var errInspect = errors.New("inspect_runtime")
-
 // Fixed resident. Global inspection runs under the scheduler lock. Operation
 // checks use only a bounded worker-local snapshot and never take that lock.
 type doctorAxon struct{}
@@ -192,6 +190,11 @@ func (doctorAxon) inspect(e *Engine, now time.Time, explicit bool) bool {
 			findings = append(findings, "「"+clip(t.Goal, 45)+"」已暂停，需确认后恢复。")
 		}
 	}
+	if explicit {
+		if recent := e.recentChatIssues(now); recent != "" {
+			findings = append(findings, "近期请求记录："+recent)
+		}
+	}
 	report := strings.Join(findings, "\n")
 	if explicit || report != e.health {
 		e.health = report
@@ -199,7 +202,14 @@ func (doctorAxon) inspect(e *Engine, now time.Time, explicit bool) bool {
 			if report == "" {
 				report = "上下文、归档和任务状态未发现异常。"
 			}
-			e.notice("排障提示 · "+report, nil)
+			text := "排障提示 · " + report
+			if rows := e.owner().Messages; len(rows) > 0 {
+				last := rows[len(rows)-1]
+				if last.Notice && last.Text == text && now.UnixMilli()-last.At < 30000 {
+					return changed
+				}
+			}
+			e.notice(text, nil)
 			changed = true
 		}
 	}

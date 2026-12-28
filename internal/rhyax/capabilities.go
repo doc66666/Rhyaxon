@@ -145,14 +145,21 @@ var readTools = []struct{ name, desc, key string }{
 	{"lab07_report", "读取本机已开始的实验 07 复核结果和依据。", ""},
 }
 
-func (in Input) isCapabilityCall(name string) bool {
-	if name == loadMCP || strings.HasPrefix(name, "mcp__") {
-		return true
-	}
+func builtinRead(name string) bool {
 	for _, t := range readTools {
 		if t.name == name {
 			return true
 		}
+	}
+	return false
+}
+
+func (in Input) isCapabilityCall(name string) bool {
+	if name == loadMCP || strings.HasPrefix(name, "mcp__") {
+		return true
+	}
+	if builtinRead(name) {
+		return true
 	}
 	return slices.ContainsFunc(in.external, func(t ExternalTool) bool { return t.Name == name })
 }

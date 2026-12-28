@@ -268,8 +268,9 @@ func (s flowStore) Commit(ctx context.Context, p c.Principal, i c.Intent) (c.Sna
 		if terminal(g.Phase) {
 			return c.Snapshot{}, c.ErrConflict
 		}
-		m := e.state.message(e.owner(), "user", "【"+p.Subject+" · "+i.StepID+"】"+body)
+		m := e.state.message(e.owner(), "user", body)
 		if strings.HasPrefix(p.Subject, "peer/") {
+			m.Text = "【" + p.Subject + " · " + i.StepID + "】" + body
 			m.Reviewed = true
 		}
 		if err = e.deliver(e.owner(), i.TaskID, m); err != nil {

@@ -180,6 +180,7 @@ async function stationSection(page, section) {
   if (!await page.isVisible("#station")) await page.click("#stationOpen")
   const tasks = section === "planBoard"
   await page.click(tasks ? "#tasksTab" : "#devicesTab")
+  if(!tasks){await page.click('#deviceMenu [data-page="'+section+'"]');return}
   const details = page.locator((tasks ? "#taskBoard" : "#deviceBoard")+" #"+section)
   await details.waitFor()
   if (!await details.evaluate(el=>el.open)) await details.locator(":scope > summary").click()
@@ -258,6 +259,68 @@ async function node(id, owner = "lab") {
   return { url, post, proc, flows: async () => await (await fetch(url + "/api/flows")).json() }
 }
 // Run with --client --own-work against an installed build and local model fixture.
+async function checkWindows(browser) {
+  const a=await node("win1","auto"), b=await node("win2","auto")
+  await a.post({mode:"create"},"/api/enroll")
+  const invitation=await a.post({op:"inviteOwn"})
+  await b.post({mode:"join",invitation},"/api/enroll")
+  const A=await a.flows(),B=await b.flows()
+  const errors=[]
+  const [viewer,source]=await Promise.all([a,b].map(async n=>{
+    const p=await browser.newPage({viewport:{width:1320,height:840}})
+    p.setDefaultTimeout(16000)
+    p.on("pageerror",e=>errors.push(e.message))
+    await p.addInitScript(()=>{
+      window.captureCount=0
+      navigator.mediaDevices.getDisplayMedia=async()=>{
+        window.captureCount++
+        const c=document.createElement('canvas'),draw=c.getContext("2d")
+        c.width=640;c.height=360
+        setInterval(()=>{draw.fillStyle="#4470bc";draw.fillRect(0,0,c.width,c.height);draw.fillStyle="white";draw.font="24px sans-serif";draw.fillText("Window "+Date.now(),80,180)},100)
+        return c.captureStream(10)
+      }
+    })
+    await p.goto(n.url)
+    await p.click("#stationOpen")
+    await p.click("#devicesTab")
+    await p.click('#deviceMenu [data-page="sharing"]')
+    return p
+  }))
+  try{
+    await viewer.click("#viewWindow")
+    await source.waitForSelector("[data-accept-window]")
+    assert.equal(await source.evaluate(()=>window.captureCount),0)
+    await source.click("[data-deny-window]")
+    await viewer.waitForFunction(()=>document.querySelector("#viewWindow").textContent==="查看对方窗口")
+    await source.click("#readyWindow")
+    await source.waitForSelector("#screenStop")
+    assert(!(await b.flows()).shares?.some(g=>g.kind==="screen"))
+    for(let i=0;i<2;i++){
+      await viewer.click("#viewWindow")
+      await viewer.waitForFunction(()=>document.querySelector("#windowPreview img")?.naturalWidth===640,null,{timeout:35000})
+      await viewer.screenshot({path:resolve(root,"window-viewer.png")})
+      if(i===0){
+        await viewer.click("#viewWindow")
+        await wait(async()=>!(await b.flows()).shares?.some(g=>g.kind==="screen"))
+        await source.waitForFunction(()=>document.querySelector("#screenStop").textContent.includes("停止授权"))
+      }else{
+        await source.click("#readyWindow")
+        await viewer.waitForFunction(()=>!document.querySelector("#windowPreview img"))
+      }
+    }
+    assert.equal(await source.evaluate(()=>window.captureCount),1)
+    assert.equal(await viewer.evaluate(()=>window.captureCount),0)
+    assert.deepEqual(errors,[])
+    console.log("PASS own-device requests, rejection, standby without grant, 2 JPEG sessions, stop at either end",root)
+  }catch(e){
+    for (const [i,p] of [viewer,source].entries()) {
+      console.log(i,await p.locator("#sharing").innerText(),await p.locator("#stationStatus").textContent(),errors)
+      await p.screenshot({path:resolve(root,"window-"+i+".png")})
+    }
+    console.log("screen test",root)
+    throw e
+  }
+}
 async function checkAutomaticWork() {
   assert.ok(process.argv.includes("--client"))
   const a=await node("one","auto"), b=await node("two","auto")
@@ -336,7 +399,7 @@ async function checkEnrollment(browser) {
   assert.equal(await first.inputValue("#cardName"),"制作台")
   await first.click("#saveCard")
   await first.locator("#cardStatus").filter({hasText:"v"+(base+1)}).waitFor()
-  await first.click("#pair summary")
+  await first.click("#deviceMenu [data-page=pair]")
   await first.click("#inviteOwn")
   await wait(async()=> (await first.inputValue("#pairData")).length > 0)
   await first.click("#cancelInvite")
@@ -596,6 +659,74 @@ async function checkEnrollment(browser) {
 
 }
 let browser
+async function checkDeviceChange(browser) {
+  const n=await node("gpu","auto")
+  await n.post({mode:"create"},"/api/enroll")
+  const page=await browser.newPage()
+  page.on("pageerror",e=>errors.push(e.message))
+  page.setDefaultTimeout(12000)
+  await page.goto(n.url)
+  await stationSection(page,"vectorSettings")
+  await page.click("#gpuScan")
+  const card=page.locator('#gpuDevice option:not([value=auto])').first()
+  await card.waitFor({state:"attached"})
+  const uuid=await card.getAttribute("value")
+  try {
+    await page.click("#gpuToggle")
+    const ready=()=>page.locator("#gpuHealth").filter({hasText:"显卡已就绪"}).waitFor({timeout:45000})
+    await ready()
+    await page.selectOption("#gpuDevice",uuid)
+    await page.click("#applyGPU")
+    await page.waitForFunction(uuid=>document.querySelector("#gpuDevice").dataset.saved===uuid,uuid)
+    await ready()
+    assert.equal((await n.flows()).desk.vectors.selected,uuid)
+    assert.doesNotMatch(await page.locator("#stationStatus").innerText(),/正在/)
+    await page.screenshot({path:resolve(root,"gpu.png")})
+    await page.selectOption("#gpuDevice","auto")
+    await page.click("#applyGPU")
+    await page.waitForFunction(()=>document.querySelector("#gpuDevice").dataset.saved==="auto")
+    await ready()
+    assert.doesNotMatch(await page.locator("#stationStatus").innerText(),/正在/)
+    assert.deepEqual(errors,[])
+    console.log("PASS auto, explicit device, auto",root)
+  }catch(e){console.log(await page.locator("#embeddingInfo").textContent(),await page.locator("#stationStatus").textContent());throw e}
+  finally{await n.post({op:"embedding.stop"})}
+}
+
+async function checkDesktopFiles(browser){
+  const a=await node("pc"), b=await node("pad")
+  await a.post({op:"complete",payload:await b.post({op:"accept",payload:await a.post({op:"invite"})})})
+  const name="课程项目 · 总结.md",data=Buffer.from("# 课程项目\n测试记录")
+  const sender=await browser.newPage(),receiver=await browser.newPage()
+  for(const [page,n] of [[sender,a],[receiver,b]]){
+    page.setDefaultTimeout(12000)
+    page.on("pageerror",e=>errors.push(e.message))
+    await page.goto(n.url)
+    await page.click('#dockTabs [data-value="transfers"]')
+  }
+  await answerNext(sender)
+  const choice=sender.waitForEvent("filechooser")
+  await sender.selectOption("#transferTo","lab/pad")
+  await (await choice).setFiles({name,mimeType:"text/markdown",buffer:data})
+  await sender.locator("#dockBody [data-ui=revoke]").first().waitFor().catch(async err=>{console.log(await sender.locator("#dockBody").innerText(),errors);throw err})
+  const received=receiver.locator("#dockBody .lineItem").filter({hasText:name})
+  await received.locator('[data-ui=save]').waitFor()
+  await receiver.screenshot({path:resolve(root,"inbox.png")})
+  const [download]=await Promise.all([receiver.waitForEvent("download"),received.locator("[data-ui=save]").click()])
+  assert.equal(download.suggestedFilename(),name)
+  assert.deepEqual(await readFile(await download.path()),data)
+  await assert.rejects(a.post(data,"/api/station/file?peer=lab%2Fpad&name=..%2Fbad.txt",true))
+  const zip=Buffer.concat([Buffer.from([80,75,5,6]),Buffer.alloc(18)])
+  const legacy=await a.post(zip,"/api/station/file?peer=lab%2Fpad",true)
+  const button=receiver.locator("#dockBody [data-ui=save]").filter({visible:true})
+  await receiver.waitForFunction(()=>document.querySelectorAll("#dockBody [data-ui=save]").length===2)
+  const older=button.and(receiver.locator('[data-value*="'+legacy.id+'"]'))
+  const [fallback]=await Promise.all([receiver.waitForEvent("download"),older.click()])
+  assert.match(fallback.suggestedFilename(),/^收件-\d{6}\.zip$/)
+  assert.deepEqual(errors,[])
+  console.log("PASS new filename, verified bytes, unsafe path rejection and legacy zip",root)
+}
+
 async function exerciseStation() {
   const a = await node("pc"),
     b = await node("pad")
@@ -738,7 +869,7 @@ async function exerciseStation() {
   console.log("OK cross-node GUI guidance and task completion")
   await left.click("#devicesTab")
   await right.click("#devicesTab")
-  await left.click("#labPanel summary")
+  await left.click("#deviceMenu [data-page=labPanel]")
   if (gpu) {
     await left.selectOption("#probePoint", "gpu-core")
     assert.ok(await left.isHidden("#toggleProbe"))
@@ -782,7 +913,7 @@ async function exerciseStation() {
   await left.click("#previewLab")
   await left.locator("#labCSV").filter({ hasText: "S3,20,29.9" }).waitFor()
   assert.ok(!(await a.flows()).shares.some((x) => x.kind === "file"))
-  await left.click("#labPanel summary")
+  await left.click("#deviceMenu [data-page=sharing]")
   await assert.rejects(() => a.post({ op: "lab07.share", id: draft.id }))
   const revised = await a.post({ op: "lab07.status" })
   const updated = await a.post({
@@ -809,6 +940,7 @@ async function exerciseStation() {
   const skillTag=(await a.post({op:"extensions.options"})).find(v=>v.startsWith("skill.harbor-review."))
   const local=await a.flows()
   await a.post({op:"allowPlan", peer:await left.inputValue("#recipient"),tags:[skillTag],devices:[local.resources.devices.find(d=>d.sample==="lab07.S3"||!d.sample).ref],material:local.resources.material,peerReads:true})
+  await stationSection(left,"accessBoard")
   const scoped = left.locator("#grants .row").filter({ hasText: "可直取" })
   await scoped.locator("button[data-withdraw]").filter({ hasText: "lab07.S3" }).click()
   await scoped.locator("button[data-withdraw]").waitFor({ state: "detached" })
@@ -840,6 +972,8 @@ async function exerciseStation() {
   await swarmGrant.waitFor({ state: "detached" })
   await right.click("#devicesTab")
   console.log("OK swarm grant, mode isolation, admission, delivery and revocation")
+  await stationSection(left,"sharing")
+  await stationSection(right,"accessBoard")
   await left.click("#shareScreen")
   const img = right.locator("#screens img")
   await img.waitFor()
@@ -1113,6 +1247,7 @@ async function exerciseStation() {
   await stationSection(right,"sharing")
   await right.selectOption("#recipient", peer)
   await b.post({op:"allowPlan",peer,tags:["东店"]})
+  await stationSection(right,"accessBoard")
   await right.locator("#grants").filter({ hasText: "文本协作" }).waitFor()
   await right.click("#closeStation")
   await c.post({ op: "allowPlan", peer, tags: ["财务"] })
@@ -1171,6 +1306,7 @@ async function exerciseStation() {
   await stationSection(right,"sharing")
   await right.selectOption("#recipient", peer)
   await b.post({op:"allowProject",peer})
+  await stationSection(right,"accessBoard")
   await right.locator("#grants").filter({hasText:"工程协作"}).waitFor()
   assert.equal(await right.locator("#allowProject,#allowPlan,#allowSwarm").count(),0)
   await right.click("#closeStation")
@@ -1223,7 +1359,16 @@ async function exerciseStation() {
   console.log("OK read-only preview, stop and revocation", root)
 }
 try {
-  if (process.argv.includes("--own-work")) {
+  if(process.argv.includes("--gpu-switch")){
+    browser=await chromium.launch({channel:"chrome",headless:true})
+    await checkDeviceChange(browser)
+  } else if(process.argv.includes("--windows")){
+    browser=await chromium.launch({channel:"chrome",headless:true})
+    await checkWindows(browser)
+  } else if(process.argv.includes("--files")){
+    browser=await chromium.launch({channel:"chrome",headless:true})
+    await checkDesktopFiles(browser)
+  } else if (process.argv.includes("--own-work")) {
     await checkAutomaticWork()
   } else if (process.argv.includes("--knowledge")) {
     const { checkKnowledge } = await import("./knowledge-eval.mjs")

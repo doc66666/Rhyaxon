@@ -1,4 +1,5 @@
 import { icon, vignette } from "./art"
+import { architecture } from "./presentation"
 import { avatar, button as btn, bytes, el, when } from "./ui"
 import { mountBrand } from "./brand"
 import { drawTaskMap, type TaskPoint } from "./task-map"
@@ -253,7 +254,7 @@ function chat(){
    const who=mine?(thread?.kind==="nodes"?nameOf():"你"):label
    const delivery=m.state==="failed"?" · 发送失败":m.state==="out"?" · 待送达":""
    const files=(m.attachments||[]).map(f=>row("attachment",f.id,"file",f.name,bytes(f.bytes||0))).join("")
-   const card=m.card?.kind==="timer"&&writing?btn("timerCard",m.id||"","回复定时建议"+icon("right"),"chip"):""
+   const card=m.card?.kind==="timer"&&writing?btn("timerYes",m.id||"","确认","chip")+btn("timerNo",m.id||"","取消","chip"):""
    return `<article class="turn ${mine?"sentByMe":""}">${mine?"":avatar(thread?.node||mark(device))}
     <div><small>${esc(who)}　<time>${time(m.at)}</time>${delivery}</small>
     <div class="paper">${m.task?`<small>${esc(m.task)}</small>`:""}${md.render(m.text||(m.pending?"正在处理…":""))}${files}${card}</div></div></article>`
@@ -414,7 +415,7 @@ function person(p:Machine){
  return status.devices[identities.get(p.node)||""]?.name||p.profile.displayName||"已连接设备"
 }
 function profile(p:Profile,label:string){
- const specs=[p.os,p.arch,p.role,p.cpu&&p.cpu+" 逻辑核",Number.isInteger(p.slots)?p.slots+" 个空闲执行位":""].filter(Boolean)
+ const specs=[p.os,architecture(p.arch),p.role,p.cpu&&p.cpu+" 逻辑核",Number.isInteger(p.slots)?p.slots+" 个空闲执行位":""].filter(Boolean)
  return `<section class="block"><div class="identity">${avatar(p.node)}<span><b>${esc(label)}</b><small>${esc(specs.join(" · "))}</small></span></div>
  ${p.description?`<p>${esc(p.description)}</p>`:""}
  <div class="labels">${[...(p.tools||[]),...(p.tags||[])].map(t=>`<span>${esc(t)}</span>`).join("")}</div>
@@ -585,7 +586,12 @@ async function click(op:string,k:string){
  case "notice":await notice(notices()[Number(k)]);return
  case "quote":if(t)quote(device,{title:t.title,run:t.id});return
  case "steer":if(t)quote(device,{title:t.title,steer:t.steer});return
- case "timerCard":quote(device,{title:"回复定时建议",card:k});return
+ case "timerYes":case "timerNo":
+   if(!status.write||sending||!k)return
+   sending=true
+   try{await api("send",{device,key:uid(),card:k,text:op==="timerYes"?"是":"取消"});await refresh()}
+   finally{sending=false}
+   return
  case "edit":showEdit(k);return
  case "stop":open("终止任务","<p>本次执行会停止。如需稍后继续，请使用暂停。</p>"+btn("command","stop","确认终止","solid"));return
  case "command":if(t)await mutate(k,{key:uid(),id:t.id,revision:t.revision});return

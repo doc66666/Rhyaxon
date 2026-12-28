@@ -154,7 +154,10 @@ func TestRelayBoundaries(t *testing.T) {
 			t.Fatal(q, err)
 		}
 	}
-	for _, q := range []string{"每20秒持续推进同步", "1分钟后持续推进测试", "每分钟持续推进开发，最多25轮", "每分钟持续推进，最多8轮"} {
+	if draft, err := (timerAxon{}).plan("每分钟持续推进开发，最多25轮", now); err != nil || draft.Relay == nil || draft.Relay.Limit != 25 {
+		t.Fatal(draft, err)
+	}
+	for _, q := range []string{"每20秒持续推进同步", "1分钟后持续推进测试", "每分钟持续推进开发，最多0轮", "每分钟持续推进，最多8轮"} {
 		if _, err := (timerAxon{}).plan(q, now); err == nil {
 			t.Fatal("should not register", q)
 		}

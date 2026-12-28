@@ -53,16 +53,34 @@ func consoleText(text string) string {
 
 // A signed guide is stored with attribution for the worker. Project the
 // human explanation without removing text from ordinary user messages.
+var localGuide = regexp.MustCompile(`^【u-[0-9a-f]+ · task】`)
 var remoteGuide = regexp.MustCompile(`^【peer/[^】]+ · [^】]+】`)
+
+type scheduleFields struct {
+	Goal  string `json:"goal"`
+	When  string `json:"when"`
+	Next  int64  `json:"next"`
+	Delay int64  `json:"delay,omitempty"`
+	Every int64  `json:"every,omitempty"`
+}
 
 func consoleMessage(m *Message) *Message {
 	item := *m
-	item.Work, item.Candidates = nil, nil
-	if item.Role == "user" && item.UpdateFor != "" && item.Reviewed {
-		item.Text = remoteGuide.ReplaceAllString(item.Text, "来自协作设备 · ")
+	item.Work, item.Candidates, item.Turn = nil, nil, nil
+	if item.Role == "user" && item.UpdateFor != "" {
+		item.Text = localGuide.ReplaceAllString(item.Text, "")
+		if item.Reviewed {
+			item.Text = remoteGuide.ReplaceAllString(item.Text, "来自协作设备 · ")
+		}
 	}
 	if item.Card != nil {
 		card := *item.Card
+		if scheduleCard(m) {
+			card.Fields = &scheduleFields{}
+			if d := card.Draft; d != nil {
+				card.Fields = &scheduleFields{Goal: d.Goal, When: d.When, Next: d.Next, Delay: d.Delay, Every: d.Every}
+			}
+		}
 		card.Draft = nil
 		item.Card = &card
 	}

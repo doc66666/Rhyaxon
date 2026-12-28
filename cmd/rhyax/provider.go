@@ -258,6 +258,10 @@ func (p *localProvider) handler(e *rhyax.Engine, addr string, next http.Handler)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(map[string]any{"config": p.active.display(), "keyRef": p.keyRef, "source": p.source, "saved": p.saved, "canSave": canSaveProvider, "message": msg})
+		var webStatus string
+		if e != nil {
+			webStatus = e.WebStatus()
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"config": p.active.display(), "webStatus": webStatus, "keyRef": p.keyRef, "source": p.source, "saved": p.saved, "canSave": canSaveProvider, "message": msg})
 	})
 }

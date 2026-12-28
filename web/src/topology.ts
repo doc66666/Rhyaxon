@@ -1,4 +1,5 @@
 import { icon } from "./art"
+import { architecture } from "./presentation"
 import { deviceGlyph, deviceSymbols, machineArt, subnetArt } from "./device-art"
 import { esc, peerState, probeName, probeStatus } from "./station"
 import type { Device, Peer, Profile, MapRow } from "./station"
@@ -214,7 +215,7 @@ function inspector(input: MapInput, selected?: Entry) {
   const node = selected?.key ?? device?.node ?? "local"
   const card = selected ? selected.card : device?.resources
   const name = selected?.name ?? localName
-  const details = selected?.members[0]?.legacy ? "对方使用旧版客户端，更新后可同步完整拓扑" : card ? [card.role, systemName(card), card.arch].filter(Boolean).join(" · ")
+  const details = selected?.members[0]?.legacy ? "对方使用旧版客户端，更新后可同步完整拓扑" : card ? [card.role, systemName(card), architecture(card.arch)].filter(Boolean).join(" · ")
     : selected ? "未共享能力档案" : "正在读取"
   const state = selected ? peerState(selected.members[0]) : "本机"
   const metrics = [

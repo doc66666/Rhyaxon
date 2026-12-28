@@ -18,6 +18,7 @@ type Timer struct {
 	Goal     string `json:"goal"`
 	Next     int64  `json:"next"`
 	Every    int64  `json:"every,omitempty"`
+	Delay    int64  `json:"delay,omitempty"` // A draft duration. Anchored when the user confirms.
 	Days     int    `json:"days,omitempty"`
 	LocalDay string `json:"localDay,omitempty"`
 	Clock    string `json:"clock,omitempty"`
@@ -25,12 +26,12 @@ type Timer struct {
 	Relay    *Relay `json:"relay,omitempty"`
 }
 
-var intervalPattern = regexp.MustCompile(`(每隔|每|倒计时)?\s*([0-9]{1,6})\s*(秒钟?|分钟|小时|天)(之?后)?`)
+var intervalPattern = regexp.MustCompile(`(每隔|每|倒计时)?\s*([0-9]{1,6})\s*(秒钟?|分钟|小时|天)(?:\s*((?:之|以)?后))?`)
 var calendarPattern = regexp.MustCompile(`(每天|每日|每晚|每早|今天|明天|后天|每周[一二三四五六日天]|[0-9]{4}-[0-9]{2}-[0-9]{2})?\s*(凌晨|早上|上午|中午|下午|晚上)?\s*([0-9]{1,2})(?:[:：]([0-9]{1,2})|[点时]([0-9]{1,2}|半)?分?)`)
-var timerWords = regexp.MustCompile(`^(?:请|帮我|请帮我|麻烦|设置一个|设置|建一个|安排|创建|添加|定时任务|定时|一个|给我|在|于|到|的|任务|让你|提醒我在|[\s，,：:])+`)
+var timerWords = regexp.MustCompile(`^(?:请|帮我|请帮我|麻烦|设定|设置一个|设置|建一个|安排|创建|添加|定时任务|定时|一个|给我|在|于|到|的|任务|让你|提醒我在|[\s，,：:])+`)
 
 var quotedTimerText = regexp.MustCompile(`“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*"|'[^']*'`)
-var explicitTimer = regexp.MustCompile(`^(?:请|帮我|麻烦|给我|设置|创建|安排|添加|一个|下|在|[，, ]+)*(?:定时(?:任务)?|提醒我|闹钟|倒计时|到时候|稍后提醒|每(?:天|日|早|晚|周[一二三四五六日天]?)(?:$|[^的]))`)
+var explicitTimer = regexp.MustCompile(`^(?:请|帮我|麻烦|给我|设置|设定|创建|安排|添加|一个|下|在|[，, ]+)*(?:定时(?:任务)?|提醒我|闹钟|倒计时|到时候|稍后提醒|每(?:天|日|早|晚|周[一二三四五六日天]?)(?:$|[^的]))`)
 
 // "统计每隔十分钟产生的日志" describes the input, not a schedule.
 var intervalModifier = regexp.MustCompile(`^\s*(?:产生|采集|生成|记录|收集|采样|更新|保存|上传|发送|出现|上报|抓取|执行|触发|刷新|统计|输出|导出|发生|写入)?(?:一次)?的`)
@@ -56,17 +57,18 @@ func describesMeasurement(q, before, after string) bool {
 		anyText(after, "依次", "分别", "如下", "实测", "记录为", "读数为", "测得")
 }
 
-func scheduledInterval(q string) []string {
+func scheduledInterval(q string) []string { m, _ := intervalAt(q); return m }
+func intervalAt(q string) ([]string, int) {
 	for _, pos := range intervalPattern.FindAllStringIndex(q, -1) {
 		m := intervalPattern.FindStringSubmatch(q[pos[0]:pos[1]])
 		if strings.HasPrefix(m[1], "每") && describesMeasurement(q, q[:pos[0]], q[pos[1]:]) {
 			continue
 		}
 		if (m[1] != "" || m[4] != "") && !intervalModifier.MatchString(q[pos[1]:]) {
-			return m
+			return m, pos[0]
 		}
 	}
-	return nil
+	return nil, -1
 }
 
 func timerIntent(q string) bool {
@@ -86,31 +88,121 @@ func timerIntent(q string) bool {
 	return false
 }
 
-var chineseTime = regexp.MustCompile(`([零一二三四五六七八九十两]{1,3})(小时|分钟|秒|点)`)
+// Normalize time expressions only for matching. Keep an offset map back to
+// the user's original text, including quoted content, paths and numbers.
+var timeToken = regexp.MustCompile(`每周[一二三四五六日天]|一刻钟|一个半小时|半个?小时|每小时|每分钟|([0-9]+|[零〇一二三四五六七八九十两]{1,3})(?:个)?(小时|分钟|秒|点|分|天)`)
 
-func normalizeTime(q string) string {
-	q = strings.NewReplacer("一刻钟", "15分钟", "半小时", "30分钟", "每小时", "每1小时", "每分钟", "每1分钟").Replace(q)
-	return chineseTime.ReplaceAllStringFunc(q, func(s string) string {
-		m := chineseTime.FindStringSubmatch(s)
-		n := 0
-		for _, r := range m[1] {
-			if r == '十' {
-				n = max(1, n) * 10
-				continue
-			}
-			if r == '两' {
-				r = '二'
+func chineseNumber(s string) string {
+	if s == "" || s[0] < '\x80' {
+		return s
+	}
+	s = strings.NewReplacer("〇", "零", "两", "二").Replace(s)
+	n := 0
+	for _, r := range s {
+		switch r {
+		case '十':
+			n = max(n, 1) * 10
+		default:
+			if !strings.Contains(s, "十") {
+				n *= 10
 			}
 			n += strings.IndexRune("零一二三四五六七八九", r) / 3
 		}
-		return strconv.Itoa(n) + m[2]
-	})
+	}
+	return strconv.Itoa(n)
 }
-func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
+func clockText(raw string) (string, []int) {
+	var b strings.Builder
+	positions := []int{0}
+	from := 0
+	copyTo := func(end int) {
+		b.WriteString(raw[from:end])
+		for from < end {
+			from++
+			positions = append(positions, from)
+		}
+	}
+	for _, m := range timeToken.FindAllStringSubmatchIndex(raw, -1) {
+		copyTo(m[0])
+		replace := raw[m[0]:m[1]]
+		switch replace {
+		case "一个半小时":
+			replace = "90分钟"
+		case "一刻钟":
+			replace = "15分钟"
+		case "半个小时", "半小时":
+			replace = "30分钟"
+		case "每小时":
+			replace = "每1小时"
+		case "每分钟":
+			replace = "每1分钟"
+		default:
+			// Consume weekday names atomically so "每周一九点" keeps its weekday.
+			if m[2] >= 0 {
+				replace = chineseNumber(raw[m[2]:m[3]]) + raw[m[4]:m[5]]
+			}
+		}
+		b.WriteString(replace)
+		for range len(replace) {
+			positions = append(positions, m[1])
+		}
+		from = m[1]
+	}
+	copyTo(len(raw))
+	return b.String(), positions
+}
+func normalizeTime(raw string) string { q, _ := clockText(raw); return q }
+
+// Use the local path only for an unambiguous command with a leading time.
+// Requests referring to other turns, quoted examples and edits stay in chat.
+func standaloneSchedule(raw string, now time.Time) bool {
 	q := normalizeTime(strings.TrimSpace(raw))
+	if strings.ContainsAny(quotedTimerText.ReplaceAllString(q, ""), "？?") {
+		return false
+	}
+	_, start := intervalAt(q)
+	if start < 0 {
+		at := calendarPattern.FindStringIndex(q)
+		if at == nil || !(explicitTimer.MatchString(q) || anyText(q, "执行", "提醒", "闹钟", "定时")) {
+			return false
+		}
+		start = at[0]
+	}
+	if strings.TrimSpace(timerWords.ReplaceAllString(q[:start], "")) != "" {
+		return false
+	}
+	t, err := parseSchedule(raw, now)
+	if err != nil || !validGoal(t.Goal) {
+		return false
+	}
+	// Multiple times or quoted examples should go through the normal conversation.
+	rest := normalizeTime(quotedTimerText.ReplaceAllString(t.Goal, ""))
+	return scheduledInterval(rest) == nil && !calendarPattern.MatchString(rest)
+}
+
+var executionSeparator = regexp.MustCompile(`^(?:执行|开始执行|执行任务)(?:[，,。:：\s]+|$)`)
+
+func scheduleBody(prefix, suffix string) string {
+	prefix = strings.Trim(timerWords.ReplaceAllString(strings.TrimSpace(prefix), ""), " ，,：:。")
+	suffix = strings.TrimLeft(suffix, " ，,：:")
+	if prefix == "" {
+		return strings.TrimSpace(executionSeparator.ReplaceAllString(suffix, ""))
+	}
+	if suffix == "" {
+		return prefix
+	}
+	return prefix + " " + suffix
+}
+
+func parseSchedule(raw string, now time.Time) (*Timer, error) {
+	raw = strings.TrimSpace(raw)
+	q, pos := clockText(raw)
+	q = quotedTimerText.ReplaceAllStringFunc(q, func(v string) string { return strings.Repeat("_", len(v)) })
+	offset := 0
 	var t Timer
 	var span string
-	if m := scheduledInterval(q); m != nil {
+	if m, idx := intervalAt(q); m != nil {
+		offset = idx
 		n, _ := strconv.Atoi(m[2])
 		if n < 1 || n > 10000 {
 			return nil, errors.New("请填写有效时间")
@@ -122,6 +214,7 @@ func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
 		period := time.Duration(n) * unit
 		span = m[0]
 		t.When = strings.TrimSpace(span)
+		t.Delay = period.Milliseconds()
 		t.Next = now.Add(period).UnixMilli()
 		if strings.HasPrefix(m[1], "每") {
 			if period < time.Minute {
@@ -130,6 +223,7 @@ func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
 			t.Every = period.Milliseconds()
 		}
 	} else if m := calendarPattern.FindStringSubmatch(q); m != nil {
+		offset = calendarPattern.FindStringIndex(q)[0]
 		hour, _ := strconv.Atoi(m[3])
 		minute, _ := strconv.Atoi(m[4] + m[5])
 		if m[5] == "半" {
@@ -191,9 +285,18 @@ func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
 		t.When = strings.TrimSpace(span)
 		t.Next = at.UnixMilli()
 	} else {
-		return nil, errors.New("请写明时间，例如「每天 09:00」或「10 分钟后」")
+		return nil, errors.New("想在什么时候执行？")
 	}
-	t.Goal = strings.TrimSpace(timerWords.ReplaceAllString(strings.Replace(q, span, "", 1), ""))
+	t.Goal = scheduleBody(raw[:pos[offset]], raw[pos[offset+len(span)]:])
+	return &t, nil
+}
+func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
+	parsed, err := parseSchedule(raw, now)
+	if err != nil {
+		return nil, err
+	}
+	t := *parsed
+	q := normalizeTime(strings.TrimSpace(raw))
 	if wantsRelay(q) || allowSplit(q) && t.Every > 0 {
 		if err := planRelay(&t); err != nil {
 			return nil, err
@@ -202,7 +305,7 @@ func (timerAxon) plan(raw string, now time.Time) (*Timer, error) {
 	if (strings.Contains(raw, "提醒我") || strings.Contains(raw, "闹钟")) && !strings.Contains(t.Goal, "提醒") {
 		t.Goal = "提醒我" + t.Goal
 	}
-	if t.Goal == "" || t.Goal == "提醒我" || len([]rune(t.Goal)) > maxText {
+	if !validGoal(t.Goal) {
 		return nil, errors.New("请补充想要执行的任务")
 	}
 	return &t, nil
@@ -217,22 +320,24 @@ func (e *Engine) proposeTimer(q, source string, now time.Time) {
 	if msg := e.owner().messageByID(source); msg != nil {
 		requested = msg.Work
 	}
-	work := workOptions(q, requested)
-	if work.enabled() && !timerIntent(q) {
+	text, _, _ := strings.Cut(q, "\n附件已存入本机工作目录\n")
+	work := workOptions(text, requested)
+	scheduled := timerIntent(text)
+	if work.enabled() && !scheduled {
 		t = &Timer{Goal: q, When: "每隔 1 分钟", Every: 60000}
 		err = planRelay(t)
-		if err == nil && !roundLimit.MatchString(q) {
-			t.Relay.Limit = 6
-		}
 	} else {
-		t, err = (timerAxon{}).plan(q, now)
-		if err == nil && work.enabled() && t.Relay == nil {
-			e.notice("普通提醒和定时执行不使用任务模式。请关闭任务选项，或明确要求持续推进。", nil)
-			return
+		t, err = (timerAxon{}).plan(text, now)
+		if err == nil && len(attachedPaths(q)) != 0 {
+			t.Goal += "\n附件已存入本机工作目录\n" + strings.Join(attachedPaths(q), "\n")
 		}
 	}
 	if err != nil {
-		e.notice("可以为这件事设置定时任务。"+err.Error()+"。请在下方填入时间和任务内容。", &Card{Kind: "when", Suggestion: clip(q, 500)})
+		if work.enabled() || wantsRelay(q) {
+			e.notice(err.Error(), nil)
+			return
+		}
+		e.incompleteSchedule(q, source, now, err)
 		return
 	}
 	if r := t.Relay; r != nil {
@@ -251,6 +356,18 @@ func (e *Engine) proposeTimer(q, source string, now time.Time) {
 		r.Simple = !work.Strict && requested != nil
 		r.Source = source
 		r.Root = e.state.Workspace
+		if e.localFiles && requested != nil && requested.enabled() && !scheduled {
+			if r.Urgent {
+				t.When = "每轮完成后检查"
+			}
+			if !roundLimit.MatchString(text) {
+				r.Limit = 0
+			}
+			if err := (timerAxon{}).register(e, t, now); err != nil {
+				e.notice(err.Error(), nil)
+			}
+			return
+		}
 		start := "确认后立即开始"
 		if t.Days > 0 {
 			start = "首次执行 " + time.UnixMilli(t.Next).Format("01-02 15:04")
@@ -281,19 +398,25 @@ func (e *Engine) proposeTimer(q, source string, now time.Time) {
 		e.notice(fmt.Sprintf("**持续推进这项工作？**\n\n%s\n\n%s，%s检查一次，最多 %d 轮。每轮结束后检查进度，完成即停止。重要操作仍需你确认。%s", t.Goal, start, t.When, r.Limit, verification), &Card{Kind: "timer", Draft: t, Source: source})
 		return
 	}
-	e.notice(fmt.Sprintf("要创建定时任务吗？\n\n**%s** · %s\n\n首次执行 %s（本机时间）", t.When, t.Goal, time.UnixMilli(t.Next).Format("2006-01-02 15:04:05")), &Card{Kind: "timer", Draft: t})
+	e.previewSchedule(t, source)
 }
 func (timerAxon) register(e *Engine, t *Timer, now time.Time) error {
-	if t == nil || t.Goal == "" {
+	if t == nil || !validGoal(t.Goal) {
 		return errors.New("定时提议无效")
 	}
 	if t.Relay != nil && t.Every > 0 {
 		t.Next = now.UnixMilli()
+	} else if t.Relay == nil && t.Delay > 0 {
+		t.Next = now.UnixMilli() + t.Delay
+	} else if t.Relay == nil && t.Days > 0 && t.Next <= now.UnixMilli() {
+		// A daily or weekly draft can cross its first slot during confirmation.
+		t.advance(now)
+		t.Last = 0
 	} else if t.Next <= now.UnixMilli() {
 		return errors.New("确认时已超过首次执行时间，请重新设置")
 	}
 	for _, old := range e.state.Timers {
-		if old.Goal == t.Goal && old.When == t.When {
+		if old.Goal == t.Goal && (old.When == t.When || (t.Relay == nil && old.Relay == nil && t.Every == old.Every && t.Days == old.Days && (t.Next == old.Next || t.Every > 0))) {
 			return errors.New("相同任务已经存在")
 		}
 	}

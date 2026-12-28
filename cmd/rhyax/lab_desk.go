@@ -26,14 +26,8 @@ func (b *reviewLedger) hasAccess(peer, pin string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	g, ok := b.access[peer]
-	if pin != "" && b.table != nil && b.exp != nil && (!ok || g.pin != pin || g.task != b.exp.TaskID) {
-		if b.access == nil {
-			b.access = map[string]labAccess{}
-		}
-		b.access[peer] = labAccess{pin: pin, task: b.exp.TaskID, nonce: rand.Text()}
-		return true
-	}
-	return ok && g.pin == pin && b.table != nil && b.exp != nil && g.task == b.exp.TaskID
+	// Dashboard polling must never create or renew a grant.
+	return pin != "" && ok && g.pin == pin && b.table != nil && b.exp != nil && g.task == b.exp.TaskID
 }
 
 func (b *reviewLedger) revokeAccess(peer string) {
@@ -119,7 +113,7 @@ func (s *station) serveLab(ctx context.Context, actor string, data json.RawMessa
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	g, ok := b.access[actor]
-	if !ok || g.pin != d.state.Allow[actor] || b.table == nil {
+	if !ok || g.pin != d.state.Allow[actor] || b.table == nil || b.exp == nil || g.task != b.exp.TaskID {
 		return nil, c.ErrDenied
 	}
 	return s.labLocked(ctx, a, actor, g, q.Version)

@@ -4,11 +4,11 @@ import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { answerNext } from "./decision.mjs"
 
+import { enrollDevice } from "./knowledge-eval.mjs"
+
 export async function pairLab(home,viewer) {
   const first = await home.post({mode:"create"},"/api/enroll")
-  const invitation = await home.post({op:"inviteOwn"})
-  const other = await viewer.post({mode:"join",invitation},"/api/enroll")
-  await home.post({op:"complete",payload:other.acceptance})
+  const other = await enrollDevice(home,viewer)
   for (const [client,peer,name] of [[home,other.node,"实验工作站"],[viewer,first.node,"复核设备"]]) {
     const {scan,draft} = await client.post({op:"profile.review"})
     await client.post({op:"profile.save",payload:{scan,draft:{...draft,name}}})
@@ -39,7 +39,7 @@ export async function checkLab(browser,home,viewer,root,control) {
       await page.goto(c.url)
       await page.click("#stationOpen")
       await page.click("#devicesTab")
-      await page.click("#labPanel summary")
+      await page.click("#deviceMenu [data-page=labPanel]")
     }
     const [a,b]=pages
     const see = (page,selector,hasText)=>page.locator(selector).filter({hasText}).first().waitFor()

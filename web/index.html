@@ -21,6 +21,7 @@
       <button class="mapReturn" data-ui="leaveMap"><span data-icon="back"></span>返回工作台</button>
       <button id="back" data-act="back" hidden><span data-icon="back"></span>回到对话</button>
       <div class="spacer"></div>
+      <button id="windowNotice" hidden></button>
       <button id="screenStop" hidden>停止共享</button>
       <button id="coopOpen" title="跨用户协作" aria-label="跨用户协作" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="3.4"/><path d="M2 20v-2a6 6 0 0 1 12 0v2M15 5a3.4 3.4 0 1 1 0 6.6M17 13a6 6 0 0 1 5 6v1"/></svg><i hidden></i></button>
       <button id="stationOpen" title="任务图与设备" aria-label="任务图与设备">
@@ -110,7 +111,7 @@
             ></button>
             <button type="button" data-ui="attach" data-icon="attach" aria-label="添加视频或文件" title="添加视频或文件"></button>
             <input type="file" id="documents" multiple hidden>
-            <button type="button" id="root" data-act="settings" aria-label="工作目录">
+            <button type="button" id="root" data-act="chooseWorkspace" aria-label="工作目录">
               <span data-icon="folder"></span><span id="folderName"></span>
             </button>
             <select id="execScope" aria-label="执行范围" hidden><option value="device">本机</option><option value="plan">司南计划</option><option value="swarm">蜂群协作</option><option value="project">工程协作</option></select>
@@ -208,19 +209,23 @@
         </article>
       </section>
       <section id="deviceBoard" hidden>
+        <aside id="deviceMenu" aria-label="设备设置"></aside>
+        <div class="deviceContent">
+        <div class="deviceSummary">
         <p id="connectHint"></p>
         <div class="row"><strong id="grantStatus" role="status"></strong><button id="grantModel" hidden>模型与 API</button><button id="probeRuntime">检查运行环境</button></div>
-        <small id="workFeedback" role="status"></small>
-        <details id="pair"><summary>连接设备</summary>
+        <small id="workFeedback" role="status"></small></div>
+        <section class="devicePage" id="pair"><h2>连接设备</h2>
           <fieldset id="pairActions">
             <div class="row"><button id="inviteOwn" hidden>添加我的设备</button><button id="invite">创建邀请</button><button id="cancelInvite" hidden>撤销设备邀请</button><button id="returnReceipt" hidden>重新送回回执</button></div>
             <p id="pairHint" role="status"></p>
             <input type="password" id="pairData" autocomplete="off" aria-label="设备配对码" maxlength="65536" placeholder="粘贴邀请或回执，也可拖入文件">
             <div class="row"><button id="accept" hidden>接受邀请</button><button id="complete" hidden>完成配对</button><button id="resetPair" hidden>清除</button></div>
           </fieldset>
-        </details>
-        <details id="myCard" hidden>
-          <summary id="myCardTitle">本机身份与能力</summary>
+          <div id="peers"></div>
+        </section>
+        <section class="devicePage" id="myCard" hidden>
+          <h2 id="myCardTitle">本机身份与能力</h2>
           <details id="cardIdentity"><summary>配对时核对设备</summary><p id="identityText"></p></details>
           <p id="cardFacts"></p>
           <fieldset id="cardEditor" disabled>
@@ -240,44 +245,45 @@
             </div>
           </fieldset>
           <p id="cardStatus" role="status">正在读取本机档案…</p>
-        </details>
-        <details id="scanDetails">
-          <summary>本机资源详情</summary>
+        </section>
+        <section class="devicePage" id="scanDetails">
+          <h2>本机资源详情</h2>
           <div id="localResources"></div>
-        </details>
-        <details id="deskSettings" hidden>
-          <summary>我的设备与默认司南</summary>
+        </section>
+        <section class="devicePage" id="deskSettings" hidden>
+          <h2>我的设备与默认司南</h2>
           <p>同一子网的设备自动同步工作台、任务与消息。切换司南只影响新任务。</p>
           <div id="deskPermissions"></div>
           <label id="backupRow" hidden>工程进度备份 <select id="projectBackup"></select></label>
           <div class="row"><select id="leader" aria-label="默认司南"></select><button id="saveLeader">设为司南</button></div>
           <p id="leaderHint"></p>
-        </details>
-        <details id="routeSettings" hidden>
-          <summary>群体记忆 · 能力发现</summary>
+        </section>
+        <section class="devicePage" id="routeSettings" hidden>
+          <h2>群体记忆 · 能力发现</h2>
           <p>子网内自动同步最近七天找到的能力和时间，帮助设备选择查询路径。</p>
           <div class="row"><span id="routeSummary"></span><button id="clearRoutes">清除本机经验</button></div>
           <div id="routePermissions"></div>
-        </details>
-        <details id="vectorSettings" hidden>
-          <summary>语义检索与 GPU 共享</summary>
+        </section>
+        <section class="devicePage" id="vectorSettings" hidden>
+          <h2>语义检索与 GPU 共享</h2>
           <p id="embeddingInfo" role="status"></p>
           <div id="gpuLocal" hidden>
+            <div class="gpuLine"><div><b>本机显卡</b><small id="gpuHealth" role="status"></small></div><button id="gpuToggle" role="switch" aria-label="使用本机显卡"></button></div>
+            <div class="gpuLine"><div><b>为我的其他设备提供编码</b><small>仅限已配对的自有设备。本机显卡停用时暂停服务。</small></div><button id="gpuShare" role="switch" aria-label="为我的其他设备提供编码"></button></div>
             <div class="row">
               <select id="gpuDevice" aria-label="本机推理显卡"><option value="auto">自动选择显卡</option></select>
               <button id="gpuScan">检测显卡</button>
             </div>
             <div class="row">
               <button id="gpuSetup">准备编码环境</button>
-              <button id="gpuToggle">启用本机 GPU</button>
+              <button id="applyGPU" hidden>应用显卡选择</button>
             </div>
             <p>本机提供编码需要 NVIDIA 显卡和可用驱动。只使用其他设备时，无需安装。</p>
           </div>
           <p>仅用 GPU 编码。没有可用设备时使用基础检索，恢复后自动补齐索引。</p>
-          <p>子网自动查找已启用的 GPU。正文与索引保留在本机。</p>
-        </details>
-        <div id="peers"></div>
-        <details id="labPanel"><summary>外设与实验报告</summary>
+          <p>检索会自动寻找可用的编码设备，索引保留在本机。</p>
+        </section>
+        <section class="devicePage" id="labPanel"><h2>外设与实验报告</h2>
           <div class="row" id="labSourceRow" hidden><label>报告所在设备 <select id="labSource"><option value="">本机</option></select></label></div>
           <div id="labLocal"><p>本机任务可读取已启用的测点。S3、S5 是教学模拟数据，重启后需重新启用。真实测点由本机配置载入，不能用于实验补测。</p>
           <div class="row"><select id="probePoint" aria-label="温度测点"><option value="S3">S3 · 20 秒</option><option value="S5">S5 · 40 秒</option></select><button id="toggleProbe">启用模拟温度探头</button><button id="checkProbe" hidden>重新检测</button><button id="readProbe" hidden>读取一次</button></div>
@@ -297,17 +303,23 @@
           <div id="reviseSample" hidden><div class="row"><button id="useProbe">模拟补测</button><input id="manualSample" aria-label="补测温度" type="number" step="any"><button id="useManual">人工录入</button></div></div>
           <div id="reviewChoice" hidden><p id="proposalText"></p><div class="row"><button id="confirmSample">确认更正</button><button id="rejectSample">保留原报告</button></div></div>
           <div id="labGrants" hidden></div>
-        </details>
-        <details id="sharing" hidden>
-          <summary>共享窗口与进度</summary>
-          <div class="row"><label>发送给 <select id="recipient"></select></label>
-            <button id="shareScreen">共享窗口</button>
+        </section>
+        <section class="devicePage" id="sharing" hidden>
+          <h2>共享窗口与进度</h2>
+          <div class="row"><label>设备 <select id="recipient"></select></label>
+            <button id="viewWindow" hidden>查看窗口</button>
+            <button id="shareScreen">共享本机窗口</button>
+          </div>
+          <div id="windowAccess" hidden>
+            <div class="row"><button id="readyWindow">选择可供查看的窗口</button><span id="windowStatus" role="status"></span></div>
+            <small>只向选中的自有设备开放。对方可随时开始或停止查看。停止授权或关闭窗口即失效。</small>
+            <div id="windowRequests"></div><div id="windowPreview"></div>
           </div>
           <div class="row" id="shareProgress" hidden>
             <label>任务 <select id="shareFlow"></select></label><button id="publishFlow">共享进度</button>
           </div>
-        </details>
-        <div id="grants"></div><div id="incoming"></div><div id="screens"></div>
+        </section>
+        <section id="accessBoard" class="devicePage"><h2>共享记录</h2><div id="grants"></div><div id="incoming"></div><div id="screens"></div></section></div>
       </section>
     </dialog>
   </body>

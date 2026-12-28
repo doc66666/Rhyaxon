@@ -9,7 +9,13 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
+type serverToolUse struct {
+	Search int `json:"tool_search"`
+	Fetch  int `json:"tool_fetch"`
+}
+
 type providerUsage struct {
+	ServerUse serverToolUse `json:"server_tool_use,omitzero"`
 	// Some compatible gateways expose input and output under their native names.
 	Input       int `json:"input_tokens,omitempty"`
 	Generated   int `json:"output_tokens,omitempty"`
@@ -56,6 +62,10 @@ func (u *Usage) record(v providerUsage) {
 	if v.Total == 0 && v.Prompt > 0 && v.Output > 0 {
 		v.Total = v.Prompt + v.Output
 	}
+	if u != nil {
+		u.WebSearches += max(0, v.ServerUse.Search)
+		u.WebReads += max(0, v.ServerUse.Fetch)
+	}
 	if u == nil || v.Total <= 0 {
 		return
 	}
@@ -75,6 +85,8 @@ func (u *Usage) record(v providerUsage) {
 	}
 }
 func (u *Usage) merge(v Usage) {
+	u.WebSearches += v.WebSearches
+	u.WebReads += v.WebReads
 	u.Reuse.add(v.Reuse)
 	u.Calls += v.Calls
 	u.Tokens += v.Tokens

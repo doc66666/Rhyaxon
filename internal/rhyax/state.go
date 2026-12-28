@@ -16,7 +16,7 @@ import (
 const (
 	maxLive    = 12
 	maxPending = 12
-	maxText    = 6000
+	maxText    = 128 << 10
 
 	backgroundSlots = 2
 )
@@ -50,6 +50,8 @@ type Session struct {
 }
 
 type Usage struct {
+	WebSearches        int        `json:"webSearches,omitempty"`
+	WebReads           int        `json:"webReads,omitempty"`
 	ThinkingRecoveries int        `json:"thinkingRecoveries,omitempty"`
 	Patrols            int        `json:"patrols,omitempty"`
 	Interventions      int        `json:"interventions,omitempty"`
@@ -69,10 +71,13 @@ type Usage struct {
 }
 
 type Message struct {
-	RunID  string       `json:"runId,omitempty"`
-	Work   *WorkOptions `json:"work,omitempty"`
-	ranked *rankedMemory
-	Rounds []RoundReceipt `json:"rounds,omitempty"`
+	WebSearches int          `json:"webSearches,omitempty"`
+	WebReads    int          `json:"webReads,omitempty"`
+	Turn        *turnReceipt `json:"turn,omitempty"`
+	RunID       string       `json:"runId,omitempty"`
+	Work        *WorkOptions `json:"work,omitempty"`
+	ranked      *rankedMemory
+	Rounds      []RoundReceipt `json:"rounds,omitempty"`
 	// Bound to the invocation, never just a reusable worker ID.
 	UpdateFor  string   `json:"updateFor,omitempty"`
 	Candidates []string `json:"candidates,omitempty"`

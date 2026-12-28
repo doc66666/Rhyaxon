@@ -201,7 +201,7 @@ func run(args []string) error {
 			explicit = true
 		}
 	})
-	e, err := rhyax.NewAt(*db, model, w, explicit)
+	e, err := rhyax.NewLocalAt(*db, model, w, explicit)
 	if err != nil {
 		return err
 	}

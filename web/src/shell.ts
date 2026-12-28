@@ -1,4 +1,4 @@
-import { receivedFile } from "./received-file"
+import { receivedFile, receivedName } from "./received-file"
 import { taskTitle, actionTitle, summary, prose } from "./presentation"
 import { ask } from "./confirm"
 import { Centers, centerLinks, centerName, isCenter } from "./centers"
@@ -15,7 +15,7 @@ import {
   esc,
   flowKey,
   flowMode,
-  flowPhase,
+  flowPhase, flowControls,
   taskMap,
   offerFile,
   phaseIcon,
@@ -25,6 +25,7 @@ import {
   revokeShare,
   showStation,
   stationView,
+  toggleWindow, windowState,
   peerState,
   refreshPeer,
   title,
@@ -33,7 +34,7 @@ import type { Peer, Profile, View } from "./station"
 import { chatPeers, contactKey, contactRoutes, collaboration } from "./partners"
 import type { Entry, Knowledge } from "./partners"
 import { avatar, baseName, button as btn, bytes, el, empty, nickname, patch, when } from "./ui"
-import { Studio, saveFile } from "./studio"
+import { Studio, saveFile, desktopFiles, outputAction, fileMenu } from "./studio"
 import { coopCards, coopTasks } from "./coop"
 import { drawTaskMap } from "./task-map"
 
@@ -529,11 +530,11 @@ export function createShell(actions: {
           )
         : self
           ? btn("startLocal", "", windowStack + "<span>选择窗口预览</span>", "monitor chooseScreen")
-          : empty("对方未共享桌面", "lock")
+          : windowState(id) ? btn("window",id,windowStack+"<span>"+windowState(id)+"</span>","monitor chooseScreen") : empty("对方未共享桌面", "lock")
       const meta =
         localRoom && !local && !screenData(id)
           ? ""
-          : `<div class="railName">${esc(label(id))}${line}${self && local ? btn("stopLocal", "", "停止预览") : "<small>仅查看</small>"}</div>`
+          : `<div class="railName">${esc(label(id))}${line}${self && local ? btn("stopLocal", "", "停止预览") : !self && screenData(id) && windowState(id) ? btn("window",id,windowState(id)) : "<small>仅查看</small>"}</div>`
       return meta + body
     }
     patch(
@@ -550,10 +551,16 @@ export function createShell(actions: {
       else frame(screenDialog.querySelector("div")!, enlarged)
     }
     const timers = [...(state?.timers ?? [])].sort((a, b) => a.next - b.next)
+    const pendingSchedules = (state?.messages??[]).filter(m=>m.card?.schedule)
     patch(
       "schedule",
       localRoom
         ? `<div class="railLabel">${icon("clock")}定时任务${line}${timers.length ? btn("timer", "", icon("plus"), "", "新建提醒") : ""}${btn("timers", "", icon("right"), "", "管理定时任务")}</div>` +
+            pendingSchedules.map(m=>{
+              const draft=m.card!.schedule!
+              const time=draft.delay?icon("clock"):draft.next?new Date(draft.next).toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false}):"—"
+              return btn("draftSchedule",m.id,`<time>${time}</time>`+item(draft.goal||"补充日程",m.card!.kind==="when"?"信息待补充":draft.delay?draft.when+" · 确认后计时":"待确认"),"listing timerEntry pendingTime")
+            }).join("") +
             (timers
               .map((t) => {
                 const clock = new Date(t.next).toLocaleTimeString("zh-CN", {hour: "2-digit", minute: "2-digit", hour12:false})
@@ -632,7 +639,7 @@ export function createShell(actions: {
       btn("details",selected,(v?.plan ? "查看交接" : "详情与批注")+icon("right"))
     const jump = child ? btn("task",child.id,"本子网执行"+icon("right")) : parent ? btn("task",parent.id,"全局协作"+icon("right")) : ""
     patch("taskRail",list.map(t=>btn("task",t.id,phaseIcon(t.phase)+item(t.goal,t.mode+" · "+t.status),"listing"+(t.id===selected?" chosen":""),t.goal+" · "+t.mode+" · "+t.status)).join(""))
-    patch("taskHeader",`<div class="mapLabel"><span class="taskMode">${icon(modeIcon)}${esc(chosen.mode)}</span><small>${esc(sub)}</small>${line}${jump}${details}</div>
+    patch("taskHeader",`<div class="mapLabel"><span class="taskMode">${icon(modeIcon)}${esc(chosen.mode)}</span><small>${esc(sub)}</small>${line}${jump}${v ? flowControls(v):""}${details}</div>
       <div class="taskHero"><div><b title="${esc(chosen.goal)}">${esc(chosen.goal)}</b>
       <small>${esc(current)}${blocked.length && running.length ? " · "+blocked.length+" 项受阻" : ""}</small></div>
       ${points.length ? `<div class="taskStats">${stats}<span>${points.map(p=>`<i data-state="${esc(p.state)}"></i>`).join("")}</span></div>` : ""}</div>`)
@@ -712,23 +719,94 @@ export function createShell(actions: {
       (filter==="all"||filter==="issue"?failed.map((v) => row("details", flowKey(v), nameFor(v), title(v.flow.phase), "pulse")).join(""):"")
     )
   }
+  function outputPath(path:string) {
+    const root=state?.workspace || ""
+    const full=/^(?:[a-z]:[\\/]|\/)/i.test(path) || !root ? path : root.replace(/[\\/]$/,"")+"/"+path
+    return root.includes("\\") ? full.replaceAll("/","\\") : full
+  }
+  let selectedProject=""
+  const closedFolders=new Set<string>()
+  function showFileMenu(id:string,anchor:HTMLElement,e?:MouseEvent) {
+    const entry=state?.deliveries?.find(f=>f.id===id)
+    if(!entry)return
+    const load=async()=>{
+      const r=await fetch("/api/outputs/"+encodeURIComponent(id))
+      if(!r.ok)throw Error(await r.text())
+      return new File([await r.blob()],baseName(entry.path))
+    }
+    const copyText=async()=>{
+      const file=await load()
+      if(file.size>2*1024*1024)throw Error("文件过大")
+      const value=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer())
+      if(value.includes("\0"))throw Error("二进制文件")
+      return value
+    }
+    fileMenu({id,path:outputPath(entry.path)},anchor,()=>void load().then(saveFile).catch(actions.notify),copyText,e)
+  }
+  body.addEventListener("contextmenu",e=>{
+    const anchor=(e.target as Element).closest<HTMLElement>(".outputLine [data-ui=output]")
+    if(!anchor)return
+    e.preventDefault()
+    showFileMenu(anchor.dataset.value!,anchor,e)
+  })
   function results() {
     const list = [...(state?.deliveries ?? [])].reverse()
     const messages = state?.messages ?? []
     const recorded = messages.filter((m) => m.rounds?.length)
     const active = state?.timers?.filter((t) => t.relay?.history?.length) ?? []
-    const files = list
-      .map((v) => {
-        const flow = views().find((f) => !f.peer && f.flow.taskId === v.task)
-        return row(
-          "output",
-          v.id,
-          baseName(v.path),
-          (flow ? nameFor(flow) : taskTitle(v.task,"任务成果")) + " · " + when(v.at),
-          "web",
-        )
-      })
-      .join("")
+    const groups = new Map<string, typeof list>()
+    for(const f of list) {
+      const group=groups.get(f.task) ?? []
+      group.push(f)
+      groups.set(f.task,group)
+    }
+    const flows=views()
+    if(!groups.has(selectedProject))selectedProject=""
+    const files=Array.from(groups,([task,group])=>{
+      const flow=flows.find(f=>!f.peer && f.flow.taskId===task)
+      const request=messages.find(m=>m.id===task)?.text || (flow ? nameFor(flow) : taskTitle(task,"任务成果"))
+      const goal=request.split(/[，。\n]/).find(part=>part.trim().length>=6)?.trim() || request
+      const phase=flow && flowPhase(flow)
+      const status=phase ? title(phase)+(phase==="completed" ? "" : " · 过程文件") : "文件记录"
+      if(!selectedProject) {
+        const kinds=[...new Set(group.map(f=>baseName(f.path).match(/\.([a-z0-9]{1,9})$/i)?.[1]?.toUpperCase()||"文件"))]
+        const summary=group.map(f=>baseName(f.path)).join("、")
+        return btn("project",task,`<span class="projectMeta">${icon("folder")}<small>${esc(status)}</small>${line}${icon("right")}</span>
+          <strong>${esc(goal)}</strong>
+          <span class="projectKinds">${kinds.slice(0,4).map(k=>"<small>"+esc(k)+"</small>").join("")}</span>
+          <span class="projectMeta"><small>${group.length} 个文件</small>${line}<small>${when(group[0].at)}</small></span>`,
+          "projectCard",request+" · "+summary)
+      }
+      if(task!==selectedProject)return ""
+      const folders=new Map<string,typeof group>()
+      for(const f of group){
+        const path=outputPath(f.path)
+        const dir=path.slice(0,Math.max(path.lastIndexOf("/"),path.lastIndexOf("\\")))
+        const items=folders.get(dir)??[]
+        items.push(f)
+        folders.set(dir,items)
+      }
+      const roots=[...folders.keys()].sort((a,b)=>a.length-b.length||a.localeCompare(b))
+      const below=(path:string,base:string)=>path.startsWith(base+"/")||path.startsWith(base+"\\")
+      const parentOf=new Map(roots.map(dir=>[dir,roots.slice().reverse().find(k=>k!==dir&&below(dir,k))]))
+      const rows=roots.slice().sort((a,b)=>a.localeCompare(b)).map(dir=>{
+        const parent=parentOf.get(dir)
+        if(roots.some(k=>below(dir,k)&&closedFolders.has(JSON.stringify([task,k]))))return ""
+        const folder=parent?dir.slice(parent.length+1):dir
+        const key=JSON.stringify([task,dir])
+        const closed=closedFolders.has(key)
+        const items=folders.get(dir)!
+        const count=items.length+roots.filter(k=>below(k,dir)).reduce((n,k)=>n+folders.get(k)!.length,0)
+        const files=closed?"":items.slice().sort((a,b)=>a.path.localeCompare(b.path)).map(f=>{
+          const path=outputPath(f.path)
+          return `<div class="outputLine">${btn("output",f.id,icon("file")+"<span>"+esc(baseName(path))+"</span>","listing",path)}
+            ${btn("output",f.id,/\.(md|markdown|html?)$/i.test(path)?"预览":"查看","fileAction")}
+            ${btn("fileMenu",f.id,"•••","fileAction","文件操作")}</div>`
+        }).join("")
+        return `<div class="projectFolder${parent?" nested":""}">${btn("foldFolder",key,icon("folder")+"<span>"+esc(folder||"项目根目录")+"</span>"+line+"<small>"+count+" 项</small>"+icon(closed?"right":"down"),"folderBar",dir)}${files}</div>`
+      }).join("")
+      return `<section class="outputGroup">${btn("project","",icon("back")+"全部项目","projectBack")}<header><b>${esc(goal)}</b><small>${esc(status)} · ${group.length} 个文件 · ${when(group[0].at)}</small></header>${rows}</section>`
+    }).join("")
     const rounds =
       recorded
         .reverse()
@@ -743,8 +821,8 @@ export function createShell(actions: {
         )
         .join("") + active.map((t) => row("relay", t.id, t.goal, "查看历轮结果", "graph")).join("")
     return `<div class="sheet library">${sheetHead("任务成果", btn("preview", "", icon("folder") + "打开本地文件"))}
-      ${files ? `<h3>交付文件 · ${list.length}</h3>${files}` : ""}
-      ${rounds ? `<h3>执行记录</h3>${rounds}` : ""}
+      ${selectedProject?files:files ? `<h3>${groups.size} 个项目 · ${list.length} 个文件</h3><div class="projectGrid">${files}</div>` : ""}
+      ${!selectedProject && rounds ? `<h3>执行记录</h3>${rounds}` : ""}
       ${files || rounds ? "" : vacant("folder", "暂无交付记录", "可打开本地文件查看内容。")}</div>`
   }
   function transfers() {
@@ -758,24 +836,25 @@ export function createShell(actions: {
     const download = offers().filter((g) => g.share.kind === "file" && g.share.artifact)
     const sharing = new Set(uploads.map(g=>g.id))
     const log = records
-      .filter(r=>!r.grant || !sharing.has(r.grant))
+      .filter(r=>(!r.grant || !sharing.has(r.grant)) && (!r.incoming || !download.some(g=>g.peer===r.peer&&g.share.id===r.incoming)))
       .map(
         (r) =>
-          `<div class="lineItem">${icon("file")}${item(r.name, label(r.peer) + " · " + when(r.at))}${line}<small>${esc(r.status)}</small></div>`,
+          `<div class="lineItem">${icon("file")}${item(r.name, (r.incoming?"来自 ":"发给 ")+label(r.peer) + " · " + when(r.at))}${line}<small>${esc(r.status)}</small></div>`,
       )
       .join("")
-    const content =
+    const incoming =
       download
         .map(({ peer, share }) => {
           const k = JSON.stringify([peer, share.id])
-          const interrupted=records.find(r=>r.peer===peer&&r.incoming===share.id)?.status==="未完成"
-          return `<div class="lineItem">${item("来自 " + label(peer), bytes(share.artifact!.bytes) + " · " + when(Date.parse(share.expires)) + " 到期")}${line}${btn("receive", k, interrupted?"继续接收并预览":"接收并预览")}${btn("save", k, "保存")}</div>`
+          const receipt=records.find(r=>r.peer===peer&&r.incoming===share.id)
+          const interrupted=receipt?.status==="未完成"
+          return `<div class="lineItem">${icon("file")}${item(receivedName(share.fileName)||(receipt?.name!=="共享文件"&&receipt?.name)||"共享文件 · "+share.artifact!.sha256.slice(0,8), "来自 " + label(peer)+" · "+bytes(share.artifact!.bytes) + " · " + when(Date.parse(share.expires)) + " 到期"+(receipt?" · "+receipt.status:""))}${line}${btn("receive", k, interrupted?"继续接收并预览":"接收并预览")}${btn("save", k, "保存")}</div>`
         })
-        .join("") +
-      uploads
+        .join("")
+    const sent = uploads
         .map(
           (g) =>
-            `<div class="lineItem">${item((outgoing.get(g.id) || "文件") + " → " + label(g.peer), bytes(g.artifact?.bytes ?? 0) + " · " + when(Date.parse(g.expires)) + " 到期")}${line}${btn("revoke", g.id, "撤回")}</div>`,
+            `<div class="lineItem">${icon("file")}${item(receivedName(g.fileName)||outgoing.get(g.id)||"共享文件", "发给 " +label(g.peer)+" · "+bytes(g.artifact?.bytes ?? 0) + " · " + when(Date.parse(g.expires)) + " 到期")}${line}${btn("revoke", g.id, "撤回")}</div>`,
         )
         .join("")
     const recipients = stationView().peers
@@ -786,8 +865,8 @@ export function createShell(actions: {
          </select>`
       : stationView().device?.enabled ? btn("pair", "", icon("plus") + "连接设备") : ""
     return `<div class="sheet library">${sheetHead("文件传输",btn("preview", "", icon("file") + "本地预览") + send)}
-      ${content ? `<h3>共享中</h3>${content}` : ""}${log ? `<h3>传输记录</h3>${log}` : ""}${wire ? `<h3>设备间传输</h3>${wire}` : ""}
-      ${content || log || wire ? "" : vacant("transfer", "还没有传输记录", "配对后可向指定设备共享文件。")}</div>`
+      ${incoming ? `<h3>收到的文件 · ${download.length}</h3>${incoming}` : ""}${sent ? `<h3>我分享的文件 · ${uploads.length}</h3>${sent}` : ""}${log ? `<h3>传输记录</h3>${log}` : ""}${wire ? `<h3>设备间传输</h3>${wire}` : ""}
+      ${incoming || sent || log || wire ? "" : vacant("transfer", "还没有传输记录", "配对后可向指定设备共享文件。")}</div>`
   }
   const memoryFlow = new MemoryFlow()
   const methods = new WorkMethods(actions.notify)
@@ -1023,7 +1102,7 @@ export function createShell(actions: {
     const g = offers().find((o) => o.peer === peer && o.share.id === id && o.share.kind === "file")
     if (!g?.share.artifact) throw Error("文件已撤回或已过期")
     const blob = await receiveFile(peer, g.share)
-    const f = await receivedFile(blob, "收件-" + new Date().toTimeString().slice(0,8).replaceAll(":",""), !save)
+    const f = await receivedFile(blob, "收件-" + new Date().toTimeString().slice(0,8).replaceAll(":",""), !save,g.share.fileName)
     if (save) {
       saveFile(f)
       const record = stationView().transfers.find(r => r.incoming === id && r.peer === peer)
@@ -1195,6 +1274,10 @@ export function createShell(actions: {
         dismiss()
         showStation(op === "rights" || op === "profile" ? "files" : op, id)
         return
+      case "draftSchedule":
+        select({kind:"local"})
+        requestAnimationFrame(()=>document.querySelector(`[data-msg="${CSS.escape(id)}"]`)?.scrollIntoView({block:"center"}))
+        return
       case "timer":
         select({ kind: "local" })
         return actions.run("example", "timer")
@@ -1217,6 +1300,7 @@ export function createShell(actions: {
         select({ kind: "local" })
         actions.reveal(id)
         return
+      case "window": return toggleWindow(id)
       case "startLocal": {
         if (!navigator.mediaDevices?.getDisplayMedia) throw Error("此浏览器不支持窗口预览")
         const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
@@ -1249,13 +1333,33 @@ export function createShell(actions: {
       case "preview":
         el("inspectFiles").click()
         return
+      case "project":
+        selectedProject=id
+        body.scrollTop=0
+        dock()
+        return
+      case "foldFolder":
+        if(!closedFolders.delete(id))closedFolders.add(id)
+        dock()
+        return
+      case "fileMenu": {
+        const anchor=Array.from(body.querySelectorAll<HTMLElement>("[data-ui=fileMenu]")).find(b=>b.dataset.value===id)
+        if(anchor)showFileMenu(id,anchor)
+        return
+      }
+      case "locateOutput":
       case "output": {
-        returnToChat()
         const item = state?.deliveries?.find((f) => f.id === id)
         if (!item) return
+        const location={id,path:outputPath(item.path)}
+        if(op==="locateOutput")return outputAction(location,false)
         const r = await fetch("/api/outputs/" + encodeURIComponent(id))
         if (!r.ok) throw Error(await r.text())
-        await studio.open(new File([await r.blob()], baseName(item.path)))
+        const file = new File([await r.blob()], baseName(item.path))
+        const scroll=body.scrollTop
+        returnToChat()
+        studio.onExit=()=>{chooseTab("results");body.scrollTop=scroll}
+        await studio.open(file,true,location)
         return
       }
       case "offer":

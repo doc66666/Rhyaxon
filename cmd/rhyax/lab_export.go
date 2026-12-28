@@ -36,7 +36,7 @@ func (s *station) labExport(ctx context.Context, a request, v labView) (any, err
 			return nil, c.ErrDenied
 		}
 		b.draft = nil
-		return s.host.Share(ctx, d.Recipient, "file", "", false, []byte(d.CSV))
+		return s.host.Share(ctx, d.Recipient, "file", "实验报告.csv", false, []byte(d.CSV))
 	}
 	var q struct{ Recipient, Base string }
 	if decodeLocal(a.Payload, &q) != nil || v.Digest != q.Base {

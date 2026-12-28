@@ -153,7 +153,7 @@ func wireBytes(messages []wireMessage) int {
 	n := 0
 	for i := range messages {
 		m := &messages[i]
-		n += len(m.Content) + len(m.Reasoning) + len(m.ToolID) + len(m.additionalTools)
+		n += len(m.Content) + len(m.Reasoning) + len(m.ToolID) + len(m.additionalTools) + len(m.ServerCalls)
 		for _, item := range m.responseItems {
 			n += len(item)
 		}

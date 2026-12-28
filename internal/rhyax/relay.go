@@ -89,8 +89,8 @@ func planRelay(t *Timer) error {
 	r := &Relay{Limit: 8, Phase: "waiting"}
 	if match := roundLimit.FindStringSubmatch(t.Goal); match != nil {
 		r.Limit, _ = strconv.Atoi(strings.TrimSuffix(normalizeTime(match[1]+"分钟"), "分钟"))
-		if r.Limit < 1 || r.Limit > 24 {
-			return errors.New("持续推进支持 1 至 24 轮")
+		if r.Limit < 1 {
+			return errors.New("轮次必须为正整数")
 		}
 		t.Goal = strings.Replace(t.Goal, match[0], "", 1)
 	}
@@ -187,8 +187,12 @@ func (t *Timer) wake(now time.Time) {
 	}
 }
 
+func (r *Relay) exhausted() bool { return r.Limit > 0 && r.Round >= r.Limit }
 func (r *Relay) instruction() string {
 	text := fmt.Sprintf("第 %d/%d 轮。%s", r.Round, r.Limit, r.Step)
+	if r.Limit == 0 {
+		text = fmt.Sprintf("第 %d 轮。%s", r.Round, r.Step)
+	}
 	if r.Simple {
 		if r.Summary != "" {
 			text += "\n已有进展：" + clip(r.Summary, 600)
@@ -238,7 +242,10 @@ func (e *Engine) reviewJob(t *Timer) *job {
 	if len(records) > 6 {
 		records = records[len(records)-6:]
 	}
-	contextData := map[string]any{"已派轮数": r.Round, "最多轮数": r.Limit, "之前的进展": r.Summary, "工作报告": records}
+	contextData := map[string]any{"已派轮数": r.Round, "之前的进展": r.Summary, "工作报告": records}
+	if r.Limit > 0 {
+		contextData["最多轮数"] = r.Limit
+	}
 	if r.Team != nil {
 		contextData["task"] = r.Team
 		if r.Urgent {
@@ -263,7 +270,7 @@ func (e *Engine) reviewJob(t *Timer) *job {
 		// A red build or a late request already rules out release. Ask for a
 		// repair plan now and require clause-by-clause evidence on final review.
 		dispatchOnly = v.Auto && v.Plan != nil && v.ContractGap == "" && r.Round > 0 &&
-			r.Round < r.Limit && len(records) > 0 && (contextData["postDelivery"] != nil || !v.Latest.Passed())
+			!r.exhausted() && len(records) > 0 && (contextData["postDelivery"] != nil || !v.Latest.Passed())
 		if dispatchOnly {
 			skipExcerpts = v.Latest.Passed() && !records[len(records)-1].Failed && !r.needsDebugRepair()
 			// Summary describes the decision that started this round. It can
@@ -516,7 +523,7 @@ func (e *Engine) reviewed(j *job, raw string, err error) {
 		if d.Action == "done" && a.Latest.Passed() && len(gaps) == 0 && d.Summary != "" {
 			d.Summary = evidenceSummary(a.Latest) + "\n\n" + d.Summary
 		}
-		if r.Round >= r.Limit && d.Action != "done" {
+		if r.exhausted() && d.Action != "done" {
 			e.closeRelay(t, "已到轮次上限，未完成验收", evidenceSummary(a.Latest)+"\n\n"+clip(strings.Join(gaps, "；"), 850))
 			return
 		}
@@ -534,7 +541,7 @@ func (e *Engine) reviewed(j *job, raw string, err error) {
 		}
 		e.blockRelay(t, d.Summary)
 	case "dispatch":
-		if r.Round >= r.Limit {
+		if r.exhausted() {
 			e.closeRelay(t, "已到轮次上限，进度已保存", d.Summary)
 			return
 		}
@@ -649,7 +656,7 @@ func (e *Engine) closeRelay(t *Timer, title, summary string) {
 
 func (e *Engine) assignRound(t *Timer) {
 	r := t.Relay
-	if r.Round >= r.Limit || r.Root != e.state.Workspace {
+	if r.exhausted() || r.Root != e.state.Workspace {
 		e.blockRelay(t, "请检查剩余轮次和工作目录")
 		return
 	}
@@ -754,7 +761,7 @@ func (e *Engine) roundFinished(t *Timer, a *Axon, result string, err error) {
 	if err != nil {
 		r.Phase = "review"
 		r.Step = ""
-		if r.Round >= r.Limit {
+		if r.exhausted() {
 			e.closeRelay(t, "已到轮次上限", result)
 			return
 		}
@@ -769,7 +776,7 @@ func (e *Engine) roundFinished(t *Timer, a *Axon, result string, err error) {
 		return
 	}
 	if n := len(r.History); n > 1 && len(r.Members) == 0 && r.History[n-1].Result == r.History[n-2].Result && slices.Equal(r.History[n-1].Files, r.History[n-2].Files) {
-		if r.Round >= r.Limit {
+		if r.exhausted() {
 			e.closeRelay(t, "已到轮次上限", "连续两轮返回相同结果，请检查已交付的内容。")
 			return
 		}

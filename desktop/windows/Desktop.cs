@@ -31,6 +31,129 @@ internal sealed class Desktop : DesktopFrame {
         return Uri.TryCreate(address,UriKind.Absolute,out uri) && uri.Scheme==origin.Scheme &&
             uri.Host==origin.Host && uri.Port==origin.Port && uri.UserInfo.Length==0;
     }
+
+    sealed class TrayRenderer : ToolStripProfessionalRenderer {
+        public TrayRenderer(){ RoundedEdges=false; }
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) {
+            e.Graphics.Clear(Color.FromArgb(26,27,30));
+        }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) {
+            using var pen=new Pen(Color.FromArgb(58,60,65));
+            e.Graphics.DrawRectangle(pen,0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1);
+        }
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
+            if(e.Item.Selected){
+                using var brush=new SolidBrush(Color.FromArgb(49,51,56));
+                e.Graphics.FillRectangle(brush,3,1,e.Item.Width-6,e.Item.Height-2);
+            }
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
+            e.TextColor=Color.FromArgb(238,239,241);
+            base.OnRenderItemText(e);
+        }
+    }
+
+    // Only discover fixed application locations on the local machine. The
+    // web UI receives IDs and cannot submit executables or command lines.
+    readonly Dictionary<string,string> viewers=new Dictionary<string,string>();
+    void DiscoverViewers() {
+        string programs=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string localApps=Path.Combine(Local,"Programs");
+        void Add(string id,params string[] candidates) {
+            foreach(var file in candidates)
+                if(File.Exists(file)){viewers.TryAdd(id,file);return;}
+        }
+        void Editor(string id,string folder,string exe) {
+            var key=@"\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\"+exe;
+            var paths=new List<string>{Path.Combine(localApps,folder,exe),Path.Combine(programs,folder,exe)};
+            foreach(var hive in new[]{"HKEY_CURRENT_USER","HKEY_LOCAL_MACHINE"}){
+                var path=(Microsoft.Win32.Registry.GetValue(hive+key,"",null) as string)?.Trim('"');
+                if(!string.IsNullOrEmpty(path)&&Path.IsPathFullyQualified(path)&&!path.StartsWith(@"\\")&&
+                   string.Equals(Path.GetFileName(path),exe,StringComparison.OrdinalIgnoreCase))paths.Add(path);
+            }
+            Add(id,paths.ToArray());
+        }
+        Editor("code","Microsoft VS Code","Code.exe");
+        Editor("cursor","cursor","Cursor.exe");
+        Editor("zed","Zed","Zed.exe");
+        foreach(var root in new[]{Path.Combine(programs,"JetBrains"),localApps}){
+            try{
+                if(!Directory.Exists(root))continue;
+                foreach(var dir in Directory.EnumerateDirectories(root,"IntelliJ IDEA*"))Add("idea",Path.Combine(dir,"bin","idea64.exe"));
+                foreach(var dir in Directory.EnumerateDirectories(root,"PyCharm*"))Add("pycharm",Path.Combine(dir,"bin","pycharm64.exe"));
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        Add("notepad",Path.Combine(Environment.SystemDirectory,"notepad.exe"));
+        Add("terminal",Path.Combine(Local,"Microsoft","WindowsApps","wt.exe"),Path.Combine(Environment.SystemDirectory,"cmd.exe"));
+        using var wsl=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Lxss");
+        if(wsl?.GetValue("DefaultDistribution")!=null)Add("wsl",Path.Combine(Environment.SystemDirectory,"wsl.exe"));
+    }
+
+    void PickWorkspace(CoreWebView2 core, string initial) {
+        if(leaving||!IsLocalPage(core.Source))return;
+        using var dialog=new FolderBrowserDialog{Description="选择潮生工作目录",UseDescriptionForTitle=true,ShowNewFolderButton=true};
+        if(Path.IsPathFullyQualified(initial)&&!initial.StartsWith(@"\\")&&Directory.Exists(initial))dialog.InitialDirectory=initial;
+        if(dialog.ShowDialog(this)==DialogResult.OK && !leaving && IsLocalPage(core.Source))
+            core.PostWebMessageAsJson(JsonSerializer.Serialize(new {type="workspace-picked",path=dialog.SelectedPath}));
+    }
+
+    static void ChooseViewer(string path){
+        var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"rundll32.exe")){UseShellExecute=false};
+        start.ArgumentList.Add("shell32.dll,OpenAs_RunDLL");
+        start.ArgumentList.Add(path);
+        Process.Start(start);
+    }
+    void OpenInViewer(string path,string app) {
+        if(app=="choose"){ChooseViewer(path);return;}
+        if(app=="default"){
+            switch(Path.GetExtension(path).ToLowerInvariant()){
+            case ".html": case ".htm": case ".pdf": case ".png": case ".jpg": case ".jpeg": case ".webp":
+            case ".md": case ".markdown": case ".txt": case ".csv": case ".json": case ".css":
+            case ".docx": case ".xlsx": case ".pptx": case ".svg": case ".mp4": case ".mp3": case ".gif":
+                try{ Process.Start(new ProcessStartInfo(path){UseShellExecute=true});return; }
+                catch(System.ComponentModel.Win32Exception){ChooseViewer(path);return;}
+            default: ChooseViewer(path); return; // never execute a script on preview
+            }
+        }
+        if(!viewers.TryGetValue(app,out var exe))return;
+        string dir=Path.GetDirectoryName(path);
+        var start=new ProcessStartInfo(exe){UseShellExecute=false};
+        if(app=="terminal"||app=="wsl"){
+            if(app=="terminal"&&Path.GetFileName(exe)=="cmd.exe"){
+                start.WorkingDirectory=dir;start.ArgumentList.Add("/d");
+            }else {
+                start.ArgumentList.Add(app=="terminal"?"-d":"--cd");
+                start.ArgumentList.Add(dir);
+            }
+        }else start.ArgumentList.Add(path);
+        Process.Start(start);
+    }
+
+    // Only IDs from the recorded delivery set are accepted from the workbench.
+    void ShowOutput(string id,bool open,string app="default"){
+        try{
+            using var state=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(home,"state.json")));
+            var root=state.RootElement;
+            string workspace=root.GetProperty("workspace").GetString();
+            foreach(var d in root.GetProperty("deliveries").EnumerateArray()){
+                if(d.GetProperty("id").GetString()!=id || d.GetProperty("root").GetString()!=workspace)continue;
+                string path=Path.GetFullPath(d.GetProperty("path").GetString(),workspace);
+                if(path.StartsWith(@"\\") || !File.Exists(path))break;
+                string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                if(!open){
+                    Process.Start(new ProcessStartInfo(Path.Combine(windows,"explorer.exe"),"/select,\""+path+"\""){UseShellExecute=false});
+                    return;
+                }
+                using(var f=File.OpenRead(path)){
+                    string hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(f));
+                    if(!hash.Equals(d.GetProperty("digest").GetString(),StringComparison.OrdinalIgnoreCase))break;
+                }
+                OpenInViewer(path,app);
+                return;
+            }
+            tray.ShowBalloonTip(4500,"潮生","原文件已修改或移动，请在所在目录核对。",ToolTipIcon.Info);
+        }catch(Exception){tray.ShowBalloonTip(4500,"潮生","无法打开，请核对成果页中的文件位置。",ToolTipIcon.Warning);}
+    }
     static Uri LocalOrigin(string line){
         const string prefix="READY http://127.0.0.1:";
         int port;
@@ -81,7 +204,9 @@ internal sealed class Desktop : DesktopFrame {
         loading.TextAlign=ContentAlignment.MiddleCenter; loading.Text="潮生   ·   正在连接本机工作台";
         Controls.Add(loading);
         if(!smoke) {
-            var menu=new ContextMenuStrip{Font=new Font("Microsoft YaHei UI",10)};
+            var menu=new ContextMenuStrip{Font=new Font("Microsoft YaHei UI",10),ShowImageMargin=false,
+                BackColor=Color.FromArgb(26,27,30),ForeColor=Color.WhiteSmoke,Renderer=new TrayRenderer(),Padding=new Padding(4,5,4,5)};
+            menu.ItemAdded+=(s,e)=>e.Item.Padding=new Padding(12,7,12,7);
             menu.Items.Add("打开工作台",null,delegate{Restore();});
             menu.Items.Add("网络入口",null,delegate{if(!inBrowser)Restore();Network();});
             menu.Items.Add("退出潮生",null,delegate{leaving=true;Close();});
@@ -212,7 +337,22 @@ internal sealed class Desktop : DesktopFrame {
             catch(System.ComponentModel.Win32Exception){tray.ShowBalloonTip(4500,"潮生","请检查默认浏览器设置。",ToolTipIcon.Info);}
         };
         core.NavigationStarting+=(sender,e)=>{if(!IsLocalPage(e.Uri))e.Cancel=true;};
-        core.WebMessageReceived+=(sender,e)=>{if(IsLocalPage(e.Source)&&e.WebMessageAsJson=="\"network\"")Network();};
+        core.WebMessageReceived+=(sender,e)=>{
+            if(!IsLocalPage(e.Source) || new Uri(e.Source).AbsolutePath!="/" || !e.WebMessageAsJson.StartsWith("\""))return;
+            var message=e.TryGetWebMessageAsString();
+            if(message=="network")Network();
+            else if(message.StartsWith("choose-workspace:"))BeginInvoke(new Action(()=>PickWorkspace(core,message.Substring("choose-workspace:".Length))));
+            else if(message=="list-viewers"){
+                try{DiscoverViewers();}catch(System.Security.SecurityException){}catch(UnauthorizedAccessException){}
+                core.PostWebMessageAsJson(JsonSerializer.Serialize(new {type="viewers",apps=viewers.Keys}));
+            }
+            else if(message.StartsWith("open-with:")){
+                var parts=message.Split(':',3);
+                if(parts.Length==3)ShowOutput(parts[2],true,parts[1]);
+            }
+            else if(message.StartsWith("open-output:"))ShowOutput(message.Substring(12),true);
+            else if(message.StartsWith("locate-output:"))ShowOutput(message.Substring(14),false);
+        };
         await UseHeader(core,origin);
         if(inBrowser||leaving)return;
         var loaded=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

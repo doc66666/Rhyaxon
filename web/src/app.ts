@@ -3,17 +3,18 @@ import { providerSection, mountProvider } from "./provider"
 import { ask } from "./confirm"
 import { createShell, studio } from "./shell"
 import { setupCoop } from "./coop"
-import { setupStation, refreshStation, showStation } from "./station"
+import { devicePage, setupStation, refreshStation, showStation } from "./station"
 import { beacons, icon } from "./art"
 import { mountBrand } from "./brand"
 import { threads } from "./threads"
 import { md } from "./markup"
 type Card = {
+  schedule?: Pick<Timer,"goal"|"when"|"next"|"delay"|"every">
   targets?: string[]
   kind: string
   scope?: string
   suggestion?: string
-  choices?: { label: string; bytes: number }[]
+  choices?: { key: string; label: string; bytes: number }[]
 }
 type Strength = {
   killed?: string[]
@@ -115,9 +116,13 @@ type Timer = {
   goal: string
   when: string
   next: number
+  delay?: number
+  every?: number
   relay?: Relay
 }
 type Msg = {
+  webSearches?: number
+  webReads?: number
   rounds?: Receipt[]
   updateFor?: string
   at: number
@@ -168,6 +173,8 @@ export type State = {
     calls: number
     tokens: number
     cacheHit?: number
+    webSearches?: number
+    webReads?: number
     cacheMiss?: number
     summaries?: number
     fallbacks?: number
@@ -489,7 +496,7 @@ function taskRow(a: Actor) {
     : (statuses[a.status] ?? "工作中")
   const label =
     timer && projectState
-      ? `${projectState.round}/${projectState.limit} · ${a.status === "waiting" ? "下轮 " + timeOf(timer.next) : status}`
+      ? `${projectState.limit ? projectState.round + "/" + projectState.limit : "第 " + projectState.round + " 轮"} · ${a.status === "waiting" ? "下轮 " + timeOf(timer.next) : status}`
       : status
   return `<div class="task" data-state="${esc(a.status)}">
  <span class="taskState">${icon(paused ? "pause" : a.approval ? "shield" : timer ? "clock" : "pulse")}${esc(label)}</span>
@@ -611,7 +618,7 @@ function renderMessages(msgs: Msg[]) {
         : ""
       node.innerHTML =
         divider +
-        `<div class="message reply"><div class="sender">${beacons}<b>Rhyax</b><time>${when}</time>${m.text ? iconButton("copy", "copy", "复制回复", m.id) : ""}</div><div class="md">${text}</div>${rounds}${inlineCard(m)}</div>`
+        `<div class="message reply"><div class="sender">${beacons}<b>Rhyax</b><time>${when}</time>${m.webSearches || m.webReads ? `<small title="服务商报告的联网调用次数">${[m.webSearches && "搜索 "+Number(m.webSearches)+" 次",m.webReads && "网页读取 "+Number(m.webReads)+" 次"].filter(Boolean).join(" · ")}</small>` : ""}${m.text ? iconButton("copy", "copy", "复制回复", m.id) : ""}</div>${m.card?.schedule && m.card.kind==="timer" ? "" : `<div class="md">${text}</div>`}${rounds}${inlineCard(m)}</div>`
     }
     node.dataset.msg = m.id
     if (!entry) host.append(node)
@@ -680,10 +687,17 @@ function inlineCard(m: Msg) {
   if (!c) return ""
   const kind = c.kind
   if (kind === "route") return routeCard(m)
+  if(kind==="removeSchedule"){
+    const options=c.choices??[]
+    const rows=options.map(v=>`<label><input type="radio" required name="response" value="${esc(v.key)}" ${options.length===1?"checked":""}><span>${esc(v.label)}</span></label>`).join("")
+    return `<div class="inlineCard" data-kind="removeSchedule"><form class="inlineReply removal" data-message="${esc(m.id)}">
+      <div class="removalList">${rows}</div><div class="draftActions"><button type="submit" class="danger">确认移除</button>${button("no","取消",m.id)}</div></form></div>`
+  }
+  if (c.schedule) return scheduleCard(m.id, c.schedule, kind === "timer")
   const items = (c.choices ?? [])
     .map(
-      (v) =>
-        `<li>${esc(v.label)} <small>${Math.max(1, Math.round(v.bytes / 1024))} KiB</small></li>`,
+      (v,i) =>
+        `<li><label><input type="checkbox" name="choice" value="${i+1}"> ${esc(v.label)} <small>${Math.max(1, Math.round(v.bytes / 1024))} KiB</small></label></li>`,
     )
     .join("")
   const scopes = Object.keys(roleNames).concat(
@@ -695,9 +709,7 @@ function inlineCard(m: Msg) {
       ? `<select name="scope" aria-label="偏好适用对象">${scopes.map((id) => `<option value="${esc(id)}" ${id === c.scope ? "selected" : ""}>${esc(preferenceName(id))}</option>`).join("")}</select>`
       : ""
   const placeholders: Record<string, string> = {
-    when: "例如，每天 09:00 提醒我看日报",
-    timer: "输入「可以」确认创建",
-    choose: "填写要清理的编号，如 1、3",
+    when: "告诉我想做什么，时间可以稍后再定",
     preference: "输入希望记住的偏好",
   }
   const labels: Record<string, string> = {
@@ -707,17 +719,56 @@ function inlineCard(m: Msg) {
     preference: "保存偏好",
   }
   const fields =
+    kind === "timer" ? button("yes","确认",m.id,"primary") :
+    kind === "choose" ? '<button class="danger">清理所选</button>' :
     kind === "cleanup"
       ? button("yes", "是", m.id, "primary")
       : `${target}<input name="response" required autocomplete="off" maxlength="${kind === "preference" ? 500 : 6000}" aria-label="${placeholders[kind]}" placeholder="${placeholders[kind]}" value="${esc(c.suggestion ?? "")}"><button class="${kind === "choose" ? "danger" : "primary"}">${labels[kind]}</button>`
-  return `<div class="inlineCard" data-kind="${esc(kind)}">${items ? `<ol>${items}</ol>` : ""}<form class="inlineReply" data-message="${esc(m.id)}">${fields}${button("no", kind === "cleanup" ? "否" : "取消", m.id)}</form></div>`
+  return `<div class="inlineCard" data-kind="${esc(kind)}"><form class="inlineReply" data-message="${esc(m.id)}">${items ? `<ul>${items}</ul>` : ""}${fields}${button("no", kind === "cleanup" ? "否" : "取消", m.id)}</form></div>`
 }
+function scheduleCard(id:string,d:NonNullable<Card["schedule"]>,ready:boolean) {
+  const date = new Date(d.next || Date.now()+3600000)
+  const value = date.toLocaleTimeString("zh-CN",{hour12:false,hour:"2-digit",minute:"2-digit"})
+  const presets = ["每天","今天","明天","后天","指定日期","延时一次","每隔","每周一","每周二","每周三","每周四","每周五","每周六","每周日"]
+  const duration=d.delay || d.every || 0
+  const unit=duration && duration%3600000===0?"小时":duration && duration%60000!==0?"秒":"分钟"
+  const count=duration?duration/({小时:3600000,分钟:60000,秒:1000}[unit]):1
+  const dateValue=[date.getFullYear(),...([date.getMonth()+1,date.getDate()].map(x=>String(x).padStart(2,"0")))].join("-")
+  const freq = d.every?"每隔":d.delay?"延时一次":/^\d{4}-\d\d-\d\d/.test(d.when)?"指定日期":presets.find(p=>d.when.startsWith(p)) || (d.when ? "保留原时间" : "每天")
+  const relative=freq==="延时一次" || freq==="每隔"
+  const goal=d.goal.split("\n附件已存入本机工作目录\n")[0]
+  if(freq==="保留原时间") presets.unshift(freq)
+  const label=ready ? "定时任务草稿" : "补充日程"
+  const show=ready ? `<div class="draftPreview"><strong>${esc(goal)}</strong>${goal!==d.goal?"<span>附有原始文件</span>":""}<span>${esc(d.when)} · 待确认</span><span>${relative?"从确认时开始计时":"首次执行 · "+new Date(d.next).toLocaleString("zh-CN",{hour12:false})+"（本机时间）"}</span>
+    <div class="draftActions">${button("yes","确认",id,"primary")}${button("changeTime","修改",id)}${button("no","取消",id)}</div></div>` : ""
+  return `<div class="inlineCard scheduleCard" data-kind="${ready?"timer":"when"}"><div class="draftLabel">${icon("clock")}${label}</div>
+    <form class="inlineReply" data-schedule="${esc(id)}">${show}
+    <div class="draftEditor" ${ready?"hidden":""}>
+      <input aria-label="任务内容" name="goal" required maxlength="131072" placeholder="到时需要做什么？" value="${esc(goal)}">
+      <div class="draftActions"><select aria-label="重复频率" name="period">${presets.map(p=>`<option value="${p}" ${p===freq?"selected":""}>${p==="保留原时间"?esc(d.when):p}</option>`).join("")}</select>
+      <input type="date" aria-label="执行日期" name="date" value="${dateValue}" ${freq==="指定日期"?"":"hidden disabled"} required>
+      <input type="time" aria-label="执行时刻" name="clock" value="${value}" ${relative || freq==="保留原时间"?"hidden disabled":""} required>
+      <input type="number" min="1" step="1" name="duration" aria-label="间隔数值" value="${count}" ${relative?"":"hidden disabled"} required>
+      <select aria-label="间隔单位" name="unit" ${relative?"":"hidden disabled"}>${["秒","分钟","小时"].map(x=>`<option ${x===unit?"selected":""}>${x}</option>`).join("")}</select></div>
+      <div class="draftActions"><button class="primary">预览</button>${button("no","取消",id)}</div>
+    </div></form></div>`
+}
+document.addEventListener("change",ev=>{
+  const s=ev.target
+  if(s instanceof HTMLSelectElement && s.name==="period" && s.form?.dataset.schedule) {
+    const relative=s.value==="延时一次"||s.value==="每隔"
+    for(const [name,shown] of Object.entries({date:s.value==="指定日期",clock:!relative&&s.value!=="保留原时间",duration:relative,unit:relative})){
+      const field=s.form.elements.namedItem(name) as HTMLInputElement|HTMLSelectElement
+      field.disabled=field.hidden=!shown
+    }
+  }
+})
 function scheduleRows() {
   return (
     (state.timers ?? [])
       .map((t) =>
         t.relay
-          ? `<div class="settingRow"><div>${esc(t.goal)}<br><small>持续推进 · ${t.relay.round}/${t.relay.limit} 轮</small></div>${button("relay", "查看", t.id)}</div>`
+          ? `<div class="settingRow"><div>${esc(t.goal)}<br><small>持续推进 · ${t.relay.round}${t.relay.limit ? "/" + t.relay.limit : ""} 轮</small></div>${button("relay", "查看", t.id)}</div>`
           : `<div class="settingRow"><div>${esc(t.goal)}<br><small>${esc(t.when)} · 下次 ${new Date(t.next).toLocaleString("zh-CN", { hour12: false })}</small></div>${button("unschedule", "停止", t.id)}</div>`,
       )
       .join("") || "<small>还没有任务。试试说「每天 9 点提醒我查看日报」。</small>"
@@ -756,7 +807,13 @@ function selectSettings(page: string) {
     b.setAttribute("aria-pressed", String(b.dataset.id === current))
   })
 }
-function nativeWindow() { return (window as Window & {chrome?:{webview?:{postMessage:(value:string)=>void}}}).chrome?.webview }
+import { desktopFiles as nativeWindow } from "./studio"
+nativeWindow()?.addEventListener?.("message",({data})=>{
+  if(data?.type!=="workspace-picked" || typeof data.path!=="string" || !data.path)return
+  const field=document.querySelector<HTMLInputElement>("dialog[open] #workform input")
+  if(field){field.value=data.path;field.focus();field.setSelectionRange(field.value.length,field.value.length);return}
+  if(data.path!==state.workspace)void command("workspace",{text:data.path}).then(()=>notify("工作目录已更新")).catch(notify)
+})
 function settings(page = "general") {
   const prefs = Object.entries(state.preferences)
     .map(
@@ -775,7 +832,7 @@ function settings(page = "general") {
  <section data-section="general">
  ${button("settingTab",icon("pulse")+"模型与 API · "+esc(state.model),"provider","row")}
  ${nativeWindow() ? button("desktopNetwork",icon("nodes")+"网络入口 · 管理灯塔","network","row") : ""}
- <b>${icon("folder")}工作目录</b><form id="workform"><input aria-label="工作目录" name="path" required value="${esc(state.workspace)}"><button class="primary">应用</button></form>
+ <b>${icon("folder")}工作目录</b><form id="workform"><input aria-label="工作目录" name="path" required value="${esc(state.workspace)}">${nativeWindow()?'<button type="button" data-act="chooseWorkspace">浏览…</button>':""}<button class="primary">应用</button></form>
  <small>新文件默认存入工作目录下的任务文件夹。切换目录会保留历史并暂停原目录的持续任务。</small>
  ${contextWindowForm()}
  </section>
@@ -951,8 +1008,8 @@ function relayDetails(id: string) {
   open(
     "持续推进",
     `<div class="relay"><small>${esc(t.when)} · ${esc(statuses[a.status] ?? a.status)}${next}</small><p>${esc(t.goal)}</p>
-  <div class="roundBar" aria-label="已进行 ${r.round} 轮，最多 ${r.limit} 轮">${Array.from({ length: r.limit }, (_, i) => `<i class="${i < r.round ? "used" : ""}"></i>`).join("")}</div>
-  <small>已进行 ${r.round} / ${r.limit} 轮</small>
+  ${r.limit && r.limit <= 48 ? `<div class="roundBar" aria-label="已进行 ${r.round} 轮，最多 ${r.limit} 轮">${Array.from({ length: r.limit }, (_, i) => `<i class="${i < r.round ? "used" : ""}"></i>`).join("")}</div>` : ""}
+  <small>已进行 ${r.round}${r.limit ? " / " + r.limit : ""} 轮</small>
   ${r.history?.at(-1)?.fallback ? "" : fallbackNotice(r.fallback)}
   ${r.acceptance ? `<p>验收目录 · <code>${esc(r.acceptance.dir)}</code></p>${r.history?.length ? "" : verification(r.acceptance.baseline, undefined, "初始实测")}` : ""}
   ${r.history?.length ? "" : blueprint(r.acceptance?.plan)}
@@ -968,7 +1025,8 @@ function cacheMetrics(u: State["usage"]) {
   const hit = u.cacheHit ?? 0
   const total = hit + (u.cacheMiss ?? 0)
   const rate = total ? "已上报输入缓存命中 " + ((hit * 100) / total).toFixed(1) + "%" : "暂无输入缓存明细"
-  return rate
+  const web = [u.webSearches ? `搜索 ${u.webSearches} 次` : "",u.webReads ? `网页读取 ${u.webReads} 次` : ""].filter(Boolean)
+  return web.length ? rate+" · 已上报"+web.join("、") : rate
 }
 function activity() {
   const x = state
@@ -989,7 +1047,7 @@ function activity() {
     .join("")
   open(
     "本机工作",
-    `<div class="model">${icon("pulse")}<b>${esc(state.model)}</b>${button("settings","模型与 API","provider")}</div><p>${esc(state.workspace)}</p><small>累计 · ${x.usage.calls} 次请求 · ${x.usage.tokens.toLocaleString()} tokens</small><br><small>${cacheMetrics(x.usage)}</small><p>${tasks ? "进行中的工作" : "没有进行中的工作"}</p>${tasks}${revisions ? `<details><summary>近期工作记录</summary>${revisions}</details>` : ""}<small>云端模型会收到相关消息、图片和工具结果。覆盖、回收、运行命令等重要操作会单独确认。</small>`,
+    `<div class="model">${icon("pulse")}<b>${esc(state.model)}</b>${button("settings","模型与 API","provider")}</div><p>${esc(state.workspace)}</p><small>累计 · ${x.usage.calls} 次请求 · ${x.usage.tokens.toLocaleString()} tokens</small><br><small>${cacheMetrics(x.usage)}</small><p>${tasks ? "进行中的工作" : "没有进行中的工作"}</p>${tasks}${revisions ? `<details><summary>近期工作记录</summary>${revisions}</details>` : ""}<small>云端模型会收到相关消息、图片和工具结果。本机文件读写自动执行，覆盖前保留备份。高风险命令另行确认。</small>`,
     "activity",
   )
 }
@@ -1059,8 +1117,9 @@ async function action(act: string, id: string) {
   }
   if (act === "example") {
     panel.close()
+    if(id==="timer"){await command("newSchedule");scroll();return}
     if (input.value.trim() || draft().images.length) {
-      if (id === "timer" || id === "relay") notify("已保留输入内容，请先处理当前草稿。")
+      if (id === "relay") notify("已保留输入内容，请先处理当前草稿。")
       input.focus()
       return
     }
@@ -1068,7 +1127,7 @@ async function action(act: string, id: string) {
     if (!["relay", "timer", "workspace"].includes(id)) return
     input.value = id === "relay"
       ? "每隔 10 分钟持续推进，最多 8 轮。目标是"
-      : id === "timer" ? "每天早上九点提醒我" : "查看当前工作目录"
+      : "查看当前工作目录"
     draft().text = input.value
     controls()
     input.focus()
@@ -1078,9 +1137,24 @@ async function action(act: string, id: string) {
     selectSettings(id)
     return
   }
+  if(act==="chooseWorkspace"){
+    const bridge=nativeWindow()
+    if(bridge)bridge.postMessage("choose-workspace:"+(document.querySelector<HTMLInputElement>("dialog[open] #workform input")?.value||state.workspace))
+    else settings()
+    return
+  }
   if(act==="desktopNetwork"){nativeWindow()?.postMessage("network");return}
   if (act === "settings") {
     settings(id)
+    return
+  }
+  if (act==="changeTime") {
+    const form=timeline.get(id)?.node.querySelector<HTMLFormElement>("form[data-schedule]")
+    if(form){
+      form.querySelector<HTMLElement>(".draftPreview")!.hidden=true
+      form.querySelector<HTMLElement>(".draftEditor")!.hidden=false
+      form.querySelector("input")?.focus()
+    }
     return
   }
   if (act === "yes" || act === "no") {
@@ -1189,10 +1263,18 @@ document.addEventListener("submit", (ev) => {
   ev.preventDefault()
   const data = new FormData(form)
   const go = async () => {
+    if(form.dataset.schedule) {
+      const period=String(data.get("period"))
+      const interval=String(data.get("duration"))+data.get("unit")
+      const request=period==="延时一次"?interval+"后":period==="每隔"?"每隔"+interval:period==="保留原时间"?"":(period==="指定日期"?data.get("date"):period)+" "+data.get("clock")
+      await command("editSchedule",{target:form.dataset.schedule,text:data.get("goal"),request})
+      scroll()
+      return
+    }
     if (form.dataset.message) {
       await command("answer", {
         target: form.dataset.message,
-        text: data.get("response") ?? "",
+        text: data.get("response") ?? data.getAll("choice").join(","),
         scope: data.get("scope") ?? "",
       })
       scroll()
@@ -1297,9 +1379,9 @@ picker.onchange = () => {
 $("firstPair").onclick=()=>showStation("pair")
 $("firstCard").onclick=()=>{
   showStation("devices")
-  ;($("myCard") as HTMLDetailsElement).open=true
+  devicePage("myCard")
 }
-setupStation(() => state?.model?.includes("本机无模型") ?? false, () => settings("provider"))
+setupStation(() => state?.model?.includes("本机无模型") ?? false, () => settings("provider"), id=>workItems().find(a=>a.request===id)?.status)
 setupCoop(studio)
 const shell = createShell({
   notify,

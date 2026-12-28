@@ -41,6 +41,9 @@ func TestDeskLabReview(t *testing.T) {
 		}
 	}
 	status := labResume{Action: "status"}
+	if home.lesson.hasAccess(viewer, "read-only-snapshot") {
+		t.Fatal("reading a snapshot granted report access")
+	}
 	call(status, nil, false)
 	grant := func() { deskDo(t, home, request{Op: "desk.labAllow", Peer: viewer}, nil) }
 	grant()

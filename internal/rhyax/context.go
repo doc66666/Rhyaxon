@@ -186,7 +186,10 @@ func (e *Engine) roster(x *Session, ids []string) string {
 			} else if a := x.workingFor(t.ID); a != nil && a.Approval != nil {
 				status = "待确认"
 			}
-			roster += fmt.Sprintf("\n%s · %s · %d/%d 轮", clip(t.Goal, 60), status, r.Round, r.Limit)
+			roster += fmt.Sprintf("\n%s · %s · 第 %d 轮", clip(t.Goal, 60), status, r.Round)
+			if r.Limit > 0 {
+				roster += fmt.Sprintf("（最多 %d 轮）", r.Limit)
+			}
 			if v := r.Acceptance; v != nil && v.Latest != nil {
 				if v.Latest.Passed() {
 					roster += fmt.Sprintf("\n最近编译通过，%d 项测试通过", len(v.Latest.Tests))

@@ -38,6 +38,7 @@ type deskState struct {
 	Chat         map[string]string `json:",omitempty"`
 	Routes       routeState
 	GPU          bool                      `json:",omitempty"`
+	GPUPrivate   bool                      `json:",omitempty"`
 	GPUDevice    string                    `json:",omitempty"`
 	Embedding    map[string]string         `json:",omitempty"`
 	Projects     map[string]projectJournal `json:",omitempty"`
@@ -52,6 +53,7 @@ type deskState struct {
 	Issued       map[string]deskSubmission
 }
 type deskBook struct {
+	windows map[string]windowRequest
 	methods map[string]*methodInbox
 	hints   map[string]routeHints
 	issue   sync.Mutex
@@ -167,6 +169,7 @@ func (s *station) grantDesk(id string, yes bool) error {
 		}
 	})
 	if !yes && err == nil {
+		s.closeWindowLocked(id)
 		s.lesson.revokeAccess(id)
 	}
 	return err
@@ -195,6 +198,7 @@ func (s *station) chooseLeader(id string, version uint64) error {
 }
 
 type deskPeer struct {
+	Window    string   `json:"window,omitempty"`
 	LabReview bool     `json:"labReview,omitempty"`
 	Chat      bool     `json:"chat,omitempty"`
 	Routes    bool     `json:"routes,omitempty"`
@@ -249,6 +253,13 @@ func (s *station) deskIndex() deskIndex {
 			continue
 		}
 		item := deskPeer{Node: p.Node, Name: p.DisplayName, Online: p.Online || p.Connected, Allowed: epochs[p.Node] == d.state.Allow[p.Node]}
+		if req, ok := d.windows[p.Node]; ok {
+			if item.Allowed && req.epoch == epochs[p.Node] && now.Before(req.until) {
+				item.Window = req.id
+			} else {
+				s.closeWindowLocked(p.Node)
+			}
+		}
 		item.LabReview = item.Allowed && s.lesson.hasAccess(p.Node, epochs[p.Node])
 		item.Embedding = epochs[p.Node] == d.state.Embedding[p.Node]
 		item.Chat = epochs[p.Node] == d.state.Chat[p.Node]
@@ -318,6 +329,10 @@ func (s *station) callDesk(ctx context.Context, peer string, q deskRequest) (any
 
 func (s *station) deskAction(ctx context.Context, a request) (any, error) {
 	switch a.Op {
+	case "desk.window", "desk.windowStop", "desk.windowStatus":
+		return s.callDesk(ctx, a.Peer, deskRequest{Action: strings.TrimPrefix(a.Op, "desk."), ID: a.ID})
+	case "desk.windowAllow", "desk.windowDeny":
+		return s.acceptWindow(ctx, a.Peer, a.ID, a.Op == "desk.windowAllow")
 	case "desk.index":
 		return s.deskIndex(), nil
 	case "desk.chatAllow", "desk.chatRevoke":
@@ -365,6 +380,8 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 		}
 	}
 	switch q.Action {
+	case "window", "windowStop", "windowStatus":
+		return s.windowAction(actor, q)
 	case "lab":
 		return s.serveLab(ctx, actor, q.Data)
 	case "project.save", "project.publish", "project.check", "project.activate", "project.owner":

@@ -9,6 +9,7 @@ import (
 )
 
 func mountFiles(mux *http.ServeMux, e *rhyax.Engine) {
+	mux.HandleFunc("GET /api/project-preview/{id}", projectPreview(e))
 	mux.HandleFunc("GET /api/outputs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		data, err := e.Delivery(r.PathValue("id"))
 		if err != nil {

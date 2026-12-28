@@ -194,7 +194,9 @@ func digest(ms []*Message, day string, budget int, query string) string {
 			}
 			rank := 3
 			required := m.Role == "user" && instruction(m.Text)
-			if len(tags) > 0 && anyText(strings.ToLower(m.Text), tags...) {
+			if m.RunID != "" && i >= len(ms)-2 {
+				rank = 0
+			} else if len(tags) > 0 && anyText(strings.ToLower(m.Text), tags...) {
 				rank = 0
 			} else if required {
 				rank = 1
@@ -205,6 +207,9 @@ func digest(ms []*Message, day string, budget int, query string) string {
 				continue
 			}
 			label := "答"
+			if m.RunID != "" {
+				label = "定时执行结果"
+			}
 			if m.Role == "user" {
 				label = "问"
 				if required {
@@ -233,6 +238,25 @@ func (e *Engine) recalledContext(query string) string {
 	return digest(e.recalled, e.recallDay, 360, query)
 }
 func (e *Engine) window(x *Session, before, query string) string {
+	return e.dialogWindow(x, before, query, false)
+}
+
+// A handoff carries answered conversations, not previous action requests,
+// unrelated outputs, pending suggestions or credentials. Completed work is
+// selected through the version pool and explicit references separately.
+func (e *Engine) dialogWindow(x *Session, before, query string, task bool) string {
+	turns := map[string]bool{}
+	if task {
+		for _, m := range x.Messages {
+			if m.ID == before {
+				break
+			}
+			if m.Role == "assistant" && !m.Notice && !m.Archived && !m.Failed && !m.Local && m.Card == nil && m.Version == "" && m.ReplyTo != "" {
+				turns[m.ReplyTo] = true
+				turns[m.ID] = true
+			}
+		}
+	}
 	end := len(x.Messages)
 	seen := map[string]bool{}
 	for i, m := range x.Messages {
@@ -246,6 +270,35 @@ func (e *Engine) window(x *Session, before, query string) string {
 	for i, m := range x.Messages {
 		if i >= end && !seen[m.ReplyTo] {
 			continue
+		}
+		if task && !turns[m.ID] {
+			// Never inject command stdout, failed content or stale version text.
+			// Preserve chronological status so failed work cannot look delivered.
+			if m.Role != "assistant" || m.Archived || m.Notice || m.Local || m.ReplyTo == "" {
+				continue
+			}
+			marker := *m
+			switch {
+			case m.Failed:
+				marker.Text = "上一项操作失败，未确认完成。"
+			case m.Card != nil:
+				marker.Text = "已有待确认提议，未执行。"
+			case m.Version != "":
+				marker.Text = "已有任务版本 " + m.Version + "，引用时核对该版本的实际交付。"
+				// A follow-up can refer to an automatic run with no user message.
+				// Keep its recorded title, not the command output, at handoff.
+				if m.RunID != "" && i == end-1 && x == e.owner() {
+					for _, r := range e.state.Runs {
+						if r.ID == m.RunID && r.Message == m.ID {
+							marker.Text = r.Title + " · " + marker.Text
+							break
+						}
+					}
+				}
+			default:
+				continue
+			}
+			m = &marker
 		}
 		d := dayOf(m)
 		groups[d] = append(groups[d], m)

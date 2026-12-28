@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/doc66666/Rhyaxon/internal/sandbox"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
@@ -70,7 +69,7 @@ func (s *taskSpace) describe() string {
 	if s == nil {
 		return ""
 	}
-	b := "你的任务目录 " + s.Home + "/。裸文件名属于自己的任务目录。可互读的任务目录 " + strings.Join(s.Roots, "/、") + "/。读取他人成果须带完整相对路径。仅能修改自己的文件。run_command 使用 " + sandbox.Shell + "。工作目录为自己的任务副本，RHYAX_TASKS 下可读同任务成果。每次启动独立，禁止联网。不要先检查环境、版本或运行 dir，查目录用 list_files。不要在测试命令后追加 echo 或其他命令，退出码由运行时提供。仅成功命令对自己目录中普通文本的新增和修改按文件规则写回，删除、二进制和临时文件不写回。"
+	b := "你的任务目录 " + s.Home + "/。裸文件名属于自己的任务目录。可互读的任务目录 " + strings.Join(s.Roots, "/、") + "/。读取他人成果须带完整相对路径。相对路径仅能修改自己负责的文件。run_command 在任务副本中执行。RHYAX_TASKS 下可读同任务成果。参考工具说明选择执行环境，核实退出码和实际写回的文件。"
 	if len(s.Source) > 0 {
 		mapping, _ := json.Marshal(s.Source)
 		b += " 模块归属 " + string(mapping) + "。业务模块统一用 模块名/文件名.go 读写，包括读取依赖。运行时自动定位负责人。" + s.Project + " 仅是收工后的汇集目录，不要查找该目录、探查环境或改用其他路径重复读取。只实现自己的模块。"

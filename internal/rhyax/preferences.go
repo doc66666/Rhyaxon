@@ -143,11 +143,15 @@ func (e *Engine) answer(c Command, now time.Time) error {
 	declined := c.Confirm == "decline" || slices.Contains([]string{"否", "不用", "不", "取消", "不需要", "no"}, strings.ToLower(value))
 	if !declined {
 		switch card.Kind {
+		case "removeSchedule":
+			if err := e.confirmRemoval(card, value); err != nil {
+				return err
+			}
 		case "cleanup":
 			if !yes {
 				return errors.New("请先选择是或否")
 			}
-			e.notice("请填写要清理的编号，例如 1、3。只会删除选中的历史上下文，无法撤销。", &Card{Kind: "choose", Choices: card.Choices})
+			e.notice("请选择要清理的内容。只会删除选中的历史上下文，无法撤销。", &Card{Kind: "choose", Choices: card.Choices})
 		case "choose":
 			picked, err := selection(card.Choices, value)
 			if err != nil {
@@ -169,7 +173,7 @@ func (e *Engine) answer(c Command, now time.Time) error {
 			e.proposeTimer(value, source.ID, now)
 		case "timer":
 			if !yes {
-				return errors.New("请输入「可以」确认，或点取消")
+				return errors.New("请确认或取消这份草稿")
 			}
 			if err := (timerAxon{}).register(e, card.Draft, now); err != nil {
 				return err

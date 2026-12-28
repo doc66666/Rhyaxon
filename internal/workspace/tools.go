@@ -24,8 +24,9 @@ import (
 )
 
 type Workspace struct {
-	root *os.Root
-	mu   sync.Mutex
+	root  *os.Root
+	local bool
+	mu    sync.Mutex
 }
 
 func Open(dir string) (*Workspace, error) {
@@ -46,7 +47,21 @@ func Open(dir string) (*Workspace, error) {
 func (w *Workspace) Close() error { return w.root.Close() }
 func (w *Workspace) Path() string { return w.root.Name() }
 
+func (a Args) data() []byte {
+	if a.Raw != nil {
+		return a.Raw
+	}
+	return []byte(a.Text)
+}
+func (w *Workspace) previous(path string, a Args) ([]byte, fs.FileMode, error) {
+	if a.Raw != nil {
+		return w.readBytes(path)
+	}
+	return w.read(path)
+}
+
 type Args struct {
+	Raw     []byte `json:"-"`
 	Path    string `json:"path"`
 	Query   string `json:"query"`
 	Start   int    `json:"start"`
@@ -86,14 +101,14 @@ func (a Action) Label() string {
 	return a.Tool + " · " + a.Args.Path
 }
 
-var sensitive = regexp.MustCompile(`(?i)(^\.|^node_modules$|^vendor$|^credentials?|^secrets?|^id_(rsa|ed25519)|token|password|api[._-]?key|^desktop\.ini$|\.(env|pem|pfx|p12|key|kdbx|dpapi|exe|dll|lnk|url|reg|gguf|sqlite|db)$)`)
+var sensitive = regexp.MustCompile(`(?i)(^\.|^node_modules$|^vendor$|^credentials?|^secrets?|^id_(rsa|ed25519)|^(?:access[._-]?|auth[._-]?)?tokens?(?:[._-]|$)|password|api[._-]?key|^desktop\.ini$|\.(env|pem|pfx|p12|key|kdbx|dpapi|exe|dll|lnk|url|reg|gguf)$)`)
 var protected = regexp.MustCompile(`(?i)(^|/)(web|scripts|cmd|internal)(/|$)|(^|/)(dockerfile|makefile|package(-lock)?\.json|go\.(mod|sum))$|\.(bat|cmd|ps1|psm1|vbs|sh|js|mjs|cjs|html?|svg|hta|wsf|py|css|ya?ml|toml)$`)
 var credential = redact.Credential
 
 func Redact(text string) string { return redact.Text(text) }
 
 func validPart(p string) bool {
-	return p != "" && !sensitive.MatchString(p) && !strings.ContainsAny(p, ":~\x00\r\n") && !strings.HasSuffix(p, " ") && !strings.HasSuffix(p, ".")
+	return p != "" && !sensitive.MatchString(p) && !strings.ContainsAny(p, ":\x00\r\n") && !strings.HasSuffix(p, " ") && !strings.HasSuffix(p, ".")
 }
 func (w *Workspace) Exists(path string) bool {
 	path, err := w.clean(path, false)
@@ -113,7 +128,7 @@ func (w *Workspace) clean(path string, dir bool) (string, error) {
 	}
 	parts := strings.Split(path, "/")
 	for i, part := range parts {
-		if !validPart(part) {
+		if !validPart(part) && !(w.local && localPart(part)) {
 			return "", errors.New("拒绝访问隐藏目录、凭据或受保护文件")
 		}
 		st, err := w.root.Lstat(strings.Join(parts[:i+1], "/"))
@@ -127,7 +142,7 @@ func (w *Workspace) clean(path string, dir bool) (string, error) {
 	return filepath.FromSlash(path), nil
 }
 
-const maxBytes = 512 << 10
+const maxBytes = AssetLimit
 
 func (w *Workspace) read(path string) ([]byte, fs.FileMode, error) {
 	f, err := w.root.Open(path)
@@ -137,7 +152,7 @@ func (w *Workspace) read(path string) ([]byte, fs.FileMode, error) {
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() || st.Size() > maxBytes {
-		return nil, 0, errors.New("仅支持 512 KiB 内的普通文本文件")
+		return nil, 0, errors.New("请传入普通文本文件，超过 64 MiB 可用脚本分段处理")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil || len(b) > maxBytes || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
@@ -175,7 +190,10 @@ func (w *Workspace) Prepare(tool string, args Args) (Action, error) {
 	if len(args.Text) > maxBytes || len(args.Old) > maxBytes || !utf8.ValidString(args.Text) || credential.MatchString(args.Text) || credential.MatchString(args.Old) {
 		return a, errors.New("输入过长或包含敏感内容")
 	}
-	old, mode, err := w.read(path)
+	if args.Raw != nil && (tool != "write_file" || len(args.Raw) > AssetLimit || credential.Match(args.Raw)) {
+		return a, errors.New("无效或受保护的二进制内容")
+	}
+	old, mode, err := w.previous(path, args)
 	if err == nil {
 		a.exists = true
 		a.before = sha256.Sum256(old)
@@ -194,7 +212,7 @@ func (w *Workspace) Prepare(tool string, args Args) (Action, error) {
 		a.Reason = "文件将移出原位置，可从本地备份恢复"
 		a.Preview = "移入回收区 · " + path
 	case "write_file":
-		if a.exists && !bytes.Equal(old, []byte(args.Text)) {
+		if a.exists && !bytes.Equal(old, args.data()) {
 			a.Reason = "覆盖已有文件，执行前保存原件"
 		}
 		a.Preview = args.Text
@@ -211,10 +229,10 @@ func (w *Workspace) Prepare(tool string, args Args) (Action, error) {
 		a.Preview = "原文\n" + args.Old + "\n替换为\n" + args.Text
 	}
 	if tool == "write_file" {
-		a.after = sha256.Sum256([]byte(args.Text))
+		a.after = sha256.Sum256(args.data())
 	}
 	if tool == "edit_file" {
-		a.after = sha256.Sum256(bytes.Replace(old, []byte(args.Old), []byte(args.Text), 1))
+		a.after = sha256.Sum256(bytes.Replace(old, []byte(args.Old), args.data(), 1))
 	}
 	return a, nil
 }
@@ -255,12 +273,7 @@ func (w *Workspace) Execute(ctx context.Context, a Action, approved bool) (strin
 		if err != nil {
 			return "", err
 		}
-		lines := strings.Split(Redact(string(data)), "\n")
-		start := max(0, a.Args.Start-1)
-		if start >= len(lines) {
-			return "已到文件末尾", nil
-		}
-		return bounded(strings.Join(lines[start:min(len(lines), start+120)], "\n"), 8000), nil
+		return textPage(Redact(string(data)), a.Args.Start), nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -280,11 +293,11 @@ func (w *Workspace) Execute(ctx context.Context, a Action, approved bool) (strin
 	if a.before != curr.before || a.exists != curr.exists || curr.restricted != a.restricted || curr.Reason != a.Reason {
 		return "", errors.New("文件已变化，需要重新读取")
 	}
-	data := []byte(a.Args.Text)
+	data := a.Args.data()
 	mode := fs.FileMode(0644)
 	note := ""
 	if a.exists {
-		prev, m, err := w.read(path)
+		prev, m, err := w.previous(path, a.Args)
 		if err != nil || sha256.Sum256(prev) != a.before {
 			return "", errors.New("文件版本已变化")
 		}
@@ -335,6 +348,9 @@ func (w *Workspace) Execute(ctx context.Context, a Action, approved bool) (strin
 	} else if err := w.root.Rename(tmp, path); err != nil {
 		return "", err
 	}
+	if a.Args.Raw != nil {
+		return fmt.Sprintf("已写入 %s，%d 字节", path, len(data)) + note, nil
+	}
 	// Count the published bytes, including the unchanged parts of an edit.
 	// This lets an agent check a length requirement without invoking a shell.
 	total, visible, han := 0, 0, 0
@@ -350,6 +366,51 @@ func (w *Workspace) Execute(ctx context.Context, a Action, approved bool) (strin
 	return fmt.Sprintf("已写入 %s · %d 字节 · 全文 %d 字符，非空白 %d，汉字 %d%s", path, len(data), total, visible, han, note), nil
 }
 
+// Line numbers refer to display lines, splitting only exceptionally long records.
+// A cursor always advances, even for a single minified line.
+func textPage(s string, start int) string {
+	const width = 8000
+	var out strings.Builder
+	line := 1
+	first := max(1, start)
+	for {
+		row, rest, more := strings.Cut(s, "\n")
+		for {
+			n := 0
+			end := len(row)
+			for i := range row {
+				if n == width {
+					end = i
+					break
+				}
+				n++
+			}
+			if line >= first {
+				if line > first && (line-first >= 120 || utf8.RuneCountInString(out.String())+n+1 > width) {
+					return out.String() + fmt.Sprintf("\n[后续内容用 start=%d]", line)
+				}
+				if line > first {
+					out.WriteByte('\n')
+				}
+				out.WriteString(row[:end])
+			}
+			line++
+			if end == len(row) {
+				break
+			}
+			row = row[end:]
+		}
+		if !more {
+			break
+		}
+		s = rest
+	}
+	if first >= line {
+		return "已到文件末尾"
+	}
+	return out.String()
+}
+
 func (w *Workspace) scan(ctx context.Context, a Action) (string, error) {
 	var lines []string
 	dir := filepath.ToSlash(a.Args.Path)
@@ -358,7 +419,23 @@ func (w *Workspace) scan(ctx context.Context, a Action) (string, error) {
 	if search && query == "" {
 		return "", errors.New("请指定搜索词")
 	}
-	seen := 0
+	seen, skipped, size := 0, 0, 0
+	start := max(0, a.Args.Start)
+	add := func(line string) error {
+		if seen < start {
+			seen++
+			return nil
+		}
+		n := utf8.RuneCountInString(line) + 1
+		if len(lines) >= 120 || (len(lines) > 0 && size+n > 7600) {
+			lines = append(lines, fmt.Sprintf("[下页用 start=%d]", seen))
+			return fs.SkipAll
+		}
+		size += n
+		lines = append(lines, line)
+		seen++
+		return nil
+	}
 	err := fs.WalkDir(w.root.FS(), dir, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -367,42 +444,55 @@ func (w *Workspace) scan(ctx context.Context, a Action) (string, error) {
 			if p == dir {
 				return err
 			}
+			skipped++
 			return nil
 		}
 		if p == dir {
 			return nil
 		}
-		seen++
-		if seen > 800 || len(lines) >= 120 {
-			lines = append(lines, "… 已截断")
-			return fs.SkipAll
-		}
-		if !validPart(d.Name()) || d.Type()&fs.ModeSymlink != 0 {
+		if (!validPart(d.Name()) && !(w.local && d.IsDir() && localPart(d.Name()))) || d.Type()&fs.ModeSymlink != 0 {
+			skipped++
 			if d.IsDir() {
 				return fs.SkipDir
 			}
-			return nil
-		}
-		if !search {
-			if d.IsDir() {
-				lines = append(lines, p+"/")
-				return fs.SkipDir
-			}
-			lines = append(lines, p)
 			return nil
 		}
 		if d.IsDir() {
+			if search {
+				return nil
+			}
+			if err := add(p + "/"); err != nil {
+				return err
+			}
+			return fs.SkipDir
+		}
+		if !search {
+			return add(p)
+		}
+		if !d.Type().IsRegular() {
+			skipped++
 			return nil
 		}
 		b, _, err := w.read(filepath.FromSlash(p))
 		if err != nil {
+			skipped++
 			return nil
 		}
-		for i, s := range strings.Split(Redact(string(b)), "\n") {
-			if strings.Contains(strings.ToLower(s), query) {
-				lines = append(lines, fmt.Sprintf("%s:%d %s", p, i+1, bounded(s, 180)))
-				if len(lines) >= 120 {
-					break
+		i := 0
+		for s := range strings.SplitSeq(Redact(string(b)), "\n") {
+			i++
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			lower := strings.ToLower(s)
+			if at := strings.Index(lower, query); at >= 0 {
+				pos := max(0, utf8.RuneCountInString(lower[:at])-80)
+				excerpt := s
+				if pos > 0 {
+					excerpt = "…" + string([]rune(s)[pos:])
+				}
+				if err := add(fmt.Sprintf("%s:%d %s", p, i, bounded(excerpt, 240))); err != nil {
+					return err
 				}
 			}
 		}
@@ -411,10 +501,16 @@ func (w *Workspace) scan(ctx context.Context, a Action) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if skipped > 0 {
+		lines = append(lines, fmt.Sprintf("[未覆盖 %d 项，包括不可读、非文本或受保护的项目]", skipped))
+	}
 	if len(lines) == 0 {
+		if start > 0 {
+			return "已到列表末尾", nil
+		}
 		return "无匹配项", nil
 	}
-	return bounded(strings.Join(lines, "\n"), 6000), nil
+	return strings.Join(lines, "\n"), nil
 }
 
 func bounded(s string, n int) string {

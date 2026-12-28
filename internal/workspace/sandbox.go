@@ -17,14 +17,18 @@ import (
 
 // The scheduler supplies the mounts. The command cannot specify a host path.
 type TaskMounts struct {
-	Cwd     string
-	Home    string
-	Roots   []string
-	Project string
-	Modules map[string]string
-	Review  bool
+	Local           bool
+	Inputs          map[string][]byte
+	Outputs, Images []string
+	Cwd             string
+	Home            string
+	Roots           []string
+	Project         string
+	Modules         map[string]string
+	Review          bool
 }
 type ShellEdit struct {
+	Raw        []byte
 	Path, Text string
 	before     [32]byte
 	existed    bool
@@ -35,6 +39,7 @@ func (s ShellEdit) Matches(a Action) bool {
 }
 
 type ShellResult struct {
+	Images []string
 	Output string
 	Code   int
 	Edits  []ShellEdit
@@ -48,7 +53,7 @@ func writeStage(root, rel string, data []byte) error {
 	return os.WriteFile(name, data, 0600)
 }
 
-func walkSources(ctx context.Context, w *Workspace, dir string, visit func(string, []byte) error) error {
+func walkSources(ctx context.Context, w *Workspace, dir string, localTask bool, visit func(string, []byte) error) error {
 	count, total := 0, 0
 	if _, err := w.clean(dir, true); err != nil {
 		return err
@@ -64,10 +69,10 @@ func walkSources(ctx context.Context, w *Workspace, dir string, visit func(strin
 			return err
 		}
 		count++
-		if count > 4096 || total > 24<<20 {
+		if !localTask && (count > 4096 || total > 24<<20) {
 			return errors.New("任务文件数量或大小超出沙箱限制")
 		}
-		if !validPart(d.Name()) || d.Name() == "node_modules" || d.Name() == "target" || d.Type()&fs.ModeSymlink != 0 {
+		if (p != dir && !validPart(d.Name())) || d.Name() == "node_modules" || d.Name() == "target" || d.Type()&fs.ModeSymlink != 0 {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -80,12 +85,35 @@ func walkSources(ctx context.Context, w *Workspace, dir string, visit func(strin
 		if err != nil {
 			return err
 		}
-		data, _, err := w.read(local)
+		var data []byte
+		if localTask {
+			data, _, err = w.readBytes(local)
+		} else {
+			data, _, err = w.read(local)
+		}
+		if localTask && err != nil {
+			return fmt.Errorf("无法同步 %s: %w", p, err)
+		}
 		if err != nil || credential.Match(data) {
 			return nil
 		}
 		total += len(data)
 		return visit(p, data)
+	})
+}
+
+// Directory inputs preserve relative structure. Validate the root before walking.
+func (w *Workspace) InputTree(ctx context.Context, dir string, visit func(string, []byte) error) error {
+	p, err := w.clean(dir, true)
+	if err != nil {
+		return err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	root := filepath.ToSlash(p)
+	return walkSources(ctx, w, root, true, func(name string, data []byte) error {
+		return visit(strings.TrimPrefix(name, root+"/"), data)
 	})
 }
 
@@ -156,6 +184,8 @@ func (w *Workspace) RunTask(ctx context.Context, m TaskMounts, command string) (
 	start := ""
 	if m.Cwd != "" && m.Cwd != "." {
 		switch {
+		case m.Local && !m.Review && m.Project == "" && len(m.Modules) == 0 && os.PathSeparator == '\\' && filepath.IsAbs(m.Cwd):
+			start = filepath.Clean(m.Cwd)
 		case m.Cwd == "project" && m.Project != "" && (m.Review || len(m.Modules) == 0):
 			start = "project"
 		case slices.Contains(m.Roots, m.Cwd):
@@ -183,7 +213,7 @@ func (w *Workspace) RunTask(ctx context.Context, m TaskMounts, command string) (
 		if err = os.MkdirAll(filepath.Join(tmp, "tasks", dir), 0700); err != nil {
 			return result, fmt.Errorf("%w: %w", sandbox.ErrUnavailable, err)
 		}
-		err = walkSources(ctx, w, dir, func(p string, b []byte) error {
+		err = walkSources(ctx, w, dir, m.Local && dir == m.Home, func(p string, b []byte) error {
 			if dir == m.Home {
 				before[p] = sha256.Sum256(b)
 			}
@@ -193,10 +223,13 @@ func (w *Workspace) RunTask(ctx context.Context, m TaskMounts, command string) (
 			return result, err
 		}
 	}
+	if err = m.prepareAssets(tmp, before); err != nil {
+		return result, err
+	}
 	if err = w.stageProject(tmp, m); err != nil {
 		return result, err
 	}
-	v := sandbox.View{Root: tmp, Home: m.Home, Review: m.Review, Start: start}
+	v := sandbox.View{Local: m.Local && !m.Review && m.Project == "" && len(m.Modules) == 0, Root: tmp, Home: m.Home, Review: m.Review, Start: start}
 	output, code, err := v.Run(ctx, command)
 	if err != nil {
 		return result, err
@@ -214,7 +247,11 @@ func (w *Workspace) RunTask(ctx context.Context, m TaskMounts, command string) (
 	}
 	defer work.Close()
 	total := 0
-	err = walkSources(ctx, work, m.Home, func(p string, b []byte) error {
+	err = walkSources(ctx, work, m.Home, m.Local, func(p string, b []byte) error {
+		rel := strings.TrimPrefix(p, m.Home+"/")
+		if m.transient(rel) || slices.Contains(m.Outputs, rel) || slices.Contains(m.Images, rel) {
+			return nil
+		}
 		digest, exists := before[p]
 		if exists && digest == sha256.Sum256(b) {
 			return nil
@@ -230,11 +267,20 @@ func (w *Workspace) RunTask(ctx context.Context, m TaskMounts, command string) (
 			return nil
 		}
 		total += len(b)
-		if len(result.Edits) >= 16 || total > 2<<20 {
+		if !m.Local && (len(result.Edits) >= 16 || total > 2<<20) {
 			return errors.New("命令生成过多文件，未写回。请将构建产物写入临时目录")
 		}
-		result.Edits = append(result.Edits, ShellEdit{p, string(b), digest, exists})
+		edit := ShellEdit{Path: p, before: digest, existed: exists}
+		if m.Local {
+			edit.Raw = b
+		} else {
+			edit.Text = string(b)
+		}
+		result.Edits = append(result.Edits, edit)
 		return nil
 	})
+	if err == nil {
+		err = m.collectAssets(work, &result, before)
+	}
 	return result, err
 }

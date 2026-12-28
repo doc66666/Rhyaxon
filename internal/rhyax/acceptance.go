@@ -64,7 +64,7 @@ func (r *Relay) configureAcceptance(goal string) error {
 	return nil
 }
 func (v *Acceptance) instructions() string {
-	b := "本次 Go 自动验收目录为 " + v.Dir + "。使用该目录的相对路径和文件工具。初始测试不可修改，可以增加独立测试文件。使用纯 Go 标准库，在单包内实现。可用 run_command 在 RHYAX_PROJECT 的只读副本上调试，运行时另会执行正式编译与隔离测试。修改现有代码前先读取文件，保留已通过行为和用户原有格式。每个 edit_file 只替换一处真正有问题的语句，old 仅含唯一定位需要的最少原文，勿夹带无关的上下文行或整体重排函数。大规模修改和重写仍须确认。不要向用户索要测试结果。"
+	b := "本次 Go 自动验收目录为 " + v.Dir + "。使用该目录的相对路径和文件工具。初始测试不可修改，可以增加独立测试文件。使用纯 Go 标准库，在单包内实现。可用 run_command 在 RHYAX_PROJECT 的只读副本上调试，运行时另会执行正式编译与隔离测试。修改现有代码前先读取文件，保留已通过行为和用户原有格式。每个 edit_file 只替换一处真正有问题的语句，old 仅含唯一定位需要的最少原文，勿夹带无关的上下文行或整体重排函数。大规模修改和重写前核对已有内容，保留原件。不要向用户索要测试结果。"
 	if v.Plan != nil {
 		b = "Go 1.25，使用标准库与 project.local/模块名，保持无环。以下是共享接口，只实现自己负责的模块。保留公开签名，用实际逻辑替换占位函数。"
 		if v.Latest == v.Baseline || v.Latest != nil && v.Baseline != nil && v.Latest.Digest == v.Baseline.Digest {
@@ -311,7 +311,7 @@ func (e *Engine) verified(j *job, err error) {
 			}
 			a.FocusedRisks = nil
 		}
-		if n > 1 && r.Round < r.Limit && sameFailure(r.History[n-2], r.History[n-1]) {
+		if n > 1 && !r.exhausted() && sameFailure(r.History[n-2], r.History[n-1]) {
 			r.Phase = "review"
 			if j.verify.recheck {
 				if n == 2 || !sameFailure(r.History[n-3], r.History[n-2]) {

@@ -1,0 +1,46 @@
+{
+  "et_xmlfile-2.0.0-py3-none-any.whl": [
+    "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+    "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa"
+  ],
+  "lxml-6.2.1-cp313-cp313-win_amd64.whl": [
+    "https://files.pythonhosted.org/packages/44/6b/c168017b37756c556810023f65fb3cb19ee7ec2fdf06dd40801d1e7c899a/lxml-6.2.1-cp313-cp313-win_amd64.whl",
+    "312dcab1b25318de631490c7ba849bf4fcaa93715a3f79ac1ef05c4f2835a368"
+  ],
+  "openpyxl-3.1.5-py2.py3-none-any.whl": [
+    "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+    "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2"
+  ],
+  "pillow-13.0.0-cp313-cp313-win_amd64.whl": [
+    "https://files.pythonhosted.org/packages/d7/ed/1b16fb66a37e1b9e41370b93b2c614c7da761a5b2a41dc333f7af4639962/pillow-13.0.0-cp313-cp313-win_amd64.whl",
+    "9dda0788a9932776a75d8bcc020076edc308ce2508b51f6739a45e3158b3fc42"
+  ],
+  "pip-26.3.1-py3-none-any.whl": [
+    "https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/pip-26.3.1-py3-none-any.whl",
+    "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
+  ],
+  "pypdf-7.4.2-py3-none-any.whl": [
+    "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl",
+    "50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7"
+  ],
+  "pypdfium2-5.16.1-py3-none-win_amd64.whl": [
+    "https://files.pythonhosted.org/packages/27/50/73023b28115d518e2e6a5b8f55e597bc6f64302bedc0fb80abb90fbe2e1c/pypdfium2-5.16.1-py3-none-win_amd64.whl",
+    "90e3484ee3eec10daddf2d1509e7d7bd06e845437b76941e870720633df13391"
+  ],
+  "python_docx-1.2.0-py3-none-any.whl": [
+    "https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-1.2.0-py3-none-any.whl",
+    "3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7"
+  ],
+  "python_pptx-1.0.2-py3-none-any.whl": [
+    "https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl",
+    "160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba"
+  ],
+  "typing_extensions-4.16.0-py3-none-any.whl": [
+    "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+    "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+  ],
+  "xlsxwriter-3.3.7-py3-none-any.whl": [
+    "https://files.pythonhosted.org/packages/ec/ae/fff452ce6310e87e8b94ea9b941123320b0b1567367466afab7c9ef8d60c/xlsxwriter-3.3.7-py3-none-any.whl",
+    "84de3a3305e003b4d5a8dfaa48af9b62dc0f3c8a216bda967d032e9e6ec738ae"
+  ]
+}

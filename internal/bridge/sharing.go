@@ -18,6 +18,7 @@ const ChunkSize = c.MaxChunkSize
 
 // Share is a live, recipient-specific grant. No grant is restored on restart.
 type Share struct {
+	FileName      string        `json:"fileName,omitempty"` // display name only, never used for addressing or disk access
 	Automatic     bool          `json:"automatic,omitempty"`
 	Branch        bool          `json:"branch,omitempty"` // single-recipient checkpoint, verified by grant ID
 	Reuse         *ProjectReuse `json:"reuse,omitempty"`
@@ -155,10 +156,14 @@ func (h *Host) share(ctx context.Context, peer, kind, task string, guide bool, d
 		}
 		s.Guide = guide
 	case "screen":
+		s.Expires = time.Now().Add(24 * time.Hour)
 		s.Task = s.ID
 	case "file":
 		if len(data) > MaxFile {
 			return Share{}, c.ErrInvalid
+		}
+		if scope == normalShare {
+			s.FileName = task
 		}
 		s.Task = s.ID
 		s.Artifact = &c.Artifact{Ref: s.ID, SHA256: hash(data), Bytes: int64(len(data))}

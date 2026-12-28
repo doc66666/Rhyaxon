@@ -66,12 +66,31 @@ with zipfile.ZipFile(payload,'w',zipfile.ZIP_DEFLATED,compresslevel=3) as w:
                 path=item.filename[len(strip):]
                 if path.startswith('/') or '\\' in path or ':' in path or '..' in path.split('/'):
                     raise ValueError('Invalid archive path: '+path)
-                w.writestr('Tools/'+prefix+'/'+path,z.read(item))
+                data=z.read(item)
+                if archive==tc.PYTHON and path.endswith('._pth'):
+                    data+=b'\r\nLib/site-packages\r\n'
+                w.writestr('Tools/'+prefix+'/'+path,data)
+    # Embed importable packages (including licenses), never build packages
+    # or resolve dependencies on the end user's computer.
+    wheels=json.loads((root/'scripts/windows-wheels.json').read_text('ascii'))
+    tc.URLS.update(wheels)
+    for wheel, (url,digest) in wheels.items():
+        sources.extend([url, 'SHA256 '+digest])
+        with zipfile.ZipFile(tc.fetch(wheel)) as z:
+            for item in z.infolist():
+                path=pathlib.PurePosixPath(item.filename)
+                if item.is_dir() or path.parts[0].endswith('.data'):
+                    continue
+                if path.is_absolute() or '..' in path.parts or ':' in item.filename or '\\' in item.filename:
+                    raise ValueError('Unsafe wheel entry '+item.filename)
+                w.writestr('Tools/python/Lib/site-packages/'+item.filename,z.read(item))
     w.write(tc.sandbox_go(),'Tools/go/bin/rhyaxon-go.exe')
     w.writestr('Tools/SOURCES.txt','\n'.join(sources)+'\n')
     required={'node/node.exe','node/node_modules/npm/bin/npm-cli.js','node/npm.cmd','git/cmd/git.exe',
               'go/bin/go.exe','go/bin/rhyaxon-go.exe','go/src/os/exec/exec.go','python/python.exe',
-              'python/python313.zip','python/python313.dll'}
+              'python/python313.zip','python/python313.dll',
+              'python/Lib/site-packages/openpyxl/__init__.py','python/Lib/site-packages/pptx/__init__.py',
+              'python/Lib/site-packages/pypdfium2/__init__.py'}
     if not {'Tools/'+v for v in required} <= set(w.namelist()):
         raise ValueError('Incomplete Windows runtime bundle')
     if len(w.namelist())!=len(set(n.casefold() for n in w.namelist())):

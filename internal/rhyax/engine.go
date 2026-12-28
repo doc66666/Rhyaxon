@@ -24,6 +24,13 @@ type Model interface {
 }
 
 type Input struct {
+	toolImages      *[]string
+	localFiles      bool
+	attachmentPaths []string
+	recentIssues    string
+	receipt         *turnReceipt
+	drafts          []string
+	scheduleChoices []Choice
 	projectTurn     *ProjectTurn
 	planPrompt      string
 	delegatedTools  *DelegatedTools
@@ -75,6 +82,8 @@ type Input struct {
 }
 
 type job struct {
+	unpublished           map[string]string
+	toolImages            []string
 	plan                  *PlanLane
 	delivery              bool
 	debugFailed           bool
@@ -130,6 +139,9 @@ type job struct {
 // Only a bounded number of actual inference calls exist, regardless of how many
 // sessions, pending messages and suspended actors the manager is tracking.
 type Engine struct {
+	localFiles      bool
+	localFileMu     sync.Mutex
+	externalWriters map[string]*job
 	chatMCP         mcpSession
 	rounds          map[roundKey]roundTranscript
 	network, health string
@@ -182,6 +194,15 @@ func NewWithWorkspace(path string, model Model, w *workspace.Workspace) (*Engine
 }
 
 func NewAt(path string, model Model, w *workspace.Workspace, explicit bool) (*Engine, error) {
+	return newAt(path, model, w, explicit, false)
+}
+
+// NewLocalAt is the loopback application. Embedded engines retain their
+// caller-managed approval policy. Sessions received from peers never inherit it.
+func NewLocalAt(path string, model Model, w *workspace.Workspace, explicit bool) (*Engine, error) {
+	return newAt(path, model, w, explicit, true)
+}
+func newAt(path string, model Model, w *workspace.Workspace, explicit, localFiles bool) (*Engine, error) {
 	if model == nil {
 		return nil, errors.New("missing model")
 	}
@@ -246,13 +267,14 @@ func NewAt(path string, model Model, w *workspace.Workspace, explicit bool) (*En
 			s.Provider = "本地模型"
 		}
 	}
-	e := &Engine{pool: p, media: base + ".media", temp: temp, state: s, path: path, model: model, running: make(map[string]*job), changed: make(chan struct{}), space: w, stream: make(chan struct{})}
+	e := &Engine{localFiles: localFiles, pool: p, media: base + ".media", temp: temp, state: s, path: path, model: model, running: make(map[string]*job), changed: make(chan struct{}), space: w, stream: make(chan struct{})}
 	e.days = base + ".days"
 	e.probeSandbox = sandbox.Probe
 	e.owned = owned
 	e.quit = make(chan struct{})
 	e.subnet = make(chan SubnetNotice, 32)
 	e.mu.Lock()
+	e.reviewLegacySchedules()
 	err = e.commit()
 	e.mu.Unlock()
 	if err != nil {
@@ -575,7 +597,12 @@ func (e *Engine) schedule() error {
 				if !m.Pending {
 					continue
 				}
-				j := &job{key: m.ID, message: m.ID, session: x.ID, images: m.Images, input: Input{Role: "chat", Network: e.network, Health: e.health, Goal: m.Text, Workspace: e.state.Workspace, Context: e.foregroundContext(x, m), Roster: e.roster(x, m.Candidates), Preference: e.preference("front"), Targets: m.Candidates}}
+				agenda, drafts, choices := e.scheduleSnapshot(x, m.ID)
+				var recent string
+				if x == e.owner() {
+					recent = e.recentChatIssues(time.Now())
+				}
+				j := &job{key: m.ID, message: m.ID, session: x.ID, images: m.Images, input: Input{Role: "chat", Network: e.network, Health: e.health, Goal: m.Text, Workspace: e.state.Workspace, Context: e.foregroundContext(x, m), Roster: e.roster(x, m.Candidates) + agenda, drafts: drafts, scheduleChoices: choices, recentIssues: recent, Preference: e.preference("front"), Targets: m.Candidates}}
 				launch = append(launch, j)
 				fore++
 				break
@@ -598,6 +625,11 @@ func (e *Engine) schedule() error {
 				}
 			}
 			var excerpt string
+			// Reuse the bounded owner conversation for a new local handoff. A
+			// pinned version, quote or resumed branch already has its own history.
+			if x == e.owner() && a.Timer == "" && a.Relay == "" && !a.Local && a.Quote == "" && a.RunQuote == nil && len(a.Parents) == 0 && !pool.HasSelector(a.Goal) && x.messageByID(a.Request) != nil {
+				excerpt = workspace.Redact(e.dialogWindow(x, a.Request, a.Goal, true))
+			}
 			if x == e.owner() && a.Timer == "" && len(e.recalled) > 0 && !pool.HasSelector(a.Goal) &&
 				anyText(a.Goal, "暂存", "调回", "调取", "载入", "找回", e.recallDay) {
 				excerpt = e.recalledContext(a.Goal)
@@ -668,7 +700,7 @@ func (e *Engine) schedule() error {
 			if a.RunQuote != nil {
 				launch[len(launch)-1].input.Quote = a.RunQuote
 			}
-			launch[len(launch)-1].input.Simple = a.Timer == "" && (project == nil || project.Relay.Simple)
+			launch[len(launch)-1].input.Simple = project == nil || project.Relay.Simple
 			launch[len(launch)-1].input.Unsandboxed = a.Unsandboxed || scope != nil && scope.Unsandboxed
 			if len(owned) == 1 && !scope.Unsandboxed {
 				launch[len(launch)-1].input.DebugModule = owned[0]
@@ -704,6 +736,10 @@ func (e *Engine) schedule() error {
 	for _, j := range launch {
 		if m, ok := e.currentModel().(*ChatModel); ok {
 			j.input.contextOverride = e.state.ContextWindows[m.windowKey()]
+		}
+		j.input.localFiles = e.localFiles && j.session == e.owner().ID && j.plan == nil && j.input.projectTurn == nil && j.input.planPrompt == ""
+		if j.input.assetAccess() && !j.timer && j.input.TaskID == "" && len(attachedPaths(j.input.Goal)) == 0 {
+			j.input.attachmentPaths = e.owner().recentInputs(j.input.Home)
 		}
 		e.takeTranscript(j)
 		timeout := 90 * time.Second
@@ -1009,7 +1045,15 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		stage = "scheduled"
 	}
 	record := workspace.Redact(result)
-	if _, direct := directTool(in.Goal); j.plan == nil && err == nil && !direct && in.Simple && declaresIncomplete(result) {
+	if err == nil && len(j.unpublished) > 0 {
+		var missing []string
+		for path, reason := range j.unpublished {
+			missing = append(missing, path+" · "+reason)
+		}
+		result = "以下成果未通过保存核验。\n" + strings.Join(missing, "\n")
+		err = errIncompleteWork
+	}
+	if _, direct := directTool(in.Goal); j.plan == nil && err == nil && !direct && in.Simple && (declaresIncomplete(result) || j.lastTool.id == "" && !strings.Contains(result, "\n") && strings.HasPrefix(strings.TrimSpace(result), "未完成：")) {
 		err = errIncompleteWork
 	}
 	if err != nil {
@@ -1038,7 +1082,11 @@ func (e *Engine) run(j *job) {
 	defer e.wg.Done()
 	defer j.cancel()
 	in := j.input
+	in.toolImages = &j.toolImages
 	in.Usage = &Usage{}
+	if j.message != "" {
+		in.receipt = &turnReceipt{}
+	}
 	result, err := e.infer(j, in)
 	if j.idleWatch != nil && errors.Is(context.Cause(j.ctx), context.DeadlineExceeded) {
 		if in.Simple {
@@ -1089,6 +1137,10 @@ func (e *Engine) run(j *job) {
 				continue
 			}
 			m.Pending = false
+			if in.receipt != nil && (in.Usage.Calls != 0 || in.receipt.Issue != "") {
+				in.receipt.Calls, in.receipt.Tokens = in.Usage.Calls, in.Usage.Tokens
+				m.Turn = in.receipt
+			}
 			var steer *steerRequest
 			if errors.As(err, &steer) {
 				err = e.forward(x, m, steer.Request)
@@ -1096,16 +1148,44 @@ func (e *Engine) run(j *job) {
 					break
 				}
 			}
-			if errors.Is(err, errInspect) {
-				(doctorAxon{}).inspect(e, time.Now(), true)
-				break
+			var change *scheduleChange
+			if errors.As(err, &change) && x == e.owner() {
+				if change.Action == "remove" {
+					e.proposeRemoval(change.Target, m.ID, in.scheduleChoices)
+					break
+				}
+				if change.Draft == "" && change.When == "" && change.Goal == "" && len(in.drafts) == 0 {
+					e.proposeTimer(m.Text, m.ID, time.Now())
+					break
+				}
+				if change.Draft == "" && len(in.drafts) > 0 && (change.Goal == "" || change.When == "") {
+					e.notice("还不能确定要修改哪份日程，请在对应的草稿中修改。", nil)
+					break
+				}
+				err = e.reviseSchedule(*change, m.ID, in.drafts, time.Now())
+				if errors.Is(err, errScheduleTime) {
+					// Leave a usable draft. Never confirm or mutate an unrelated registration.
+					if change.Draft != "" {
+						e.notice("时间还不明确，已保留原草稿。", nil)
+					} else {
+						e.notice("想在什么时候执行？", &Card{Kind: "when", Source: m.ID, Draft: &Timer{Goal: change.Goal}})
+					}
+					break
+				}
+				if err == nil {
+					break
+				}
 			}
-			if errors.Is(err, errSuggestTimer) {
-				e.proposeTimer(m.Text, m.ID, time.Now())
-				break
-			}
-			if errors.Is(err, errSuggestPreference) {
-				e.proposePreference(m.Text, "front")
+			var pref *preferenceChange
+			if errors.As(err, &pref) && x == e.owner() {
+				if e.hasCard("preference") {
+					e.notice("还有一条偏好待确认，请先保存或取消。", nil)
+					break
+				}
+				if pref.Text == "" {
+					pref.Text = m.Text
+				}
+				e.proposePreference(pref.Text, pref.Scope)
 				m.Reviewed = true
 				break
 			}
@@ -1120,6 +1200,7 @@ func (e *Engine) run(j *job) {
 			}
 			reply := e.state.message(x, "assistant", result)
 			reply.ReplyTo = m.ID
+			reply.WebSearches, reply.WebReads = in.Usage.WebSearches, in.Usage.WebReads
 			reply.Failed = err != nil
 			break
 		}
@@ -1166,6 +1247,7 @@ func (e *Engine) run(j *job) {
 				e.roundFinished(t, a, result, err)
 			} else {
 				m := e.state.message(x, "assistant", result)
+				m.WebSearches, m.WebReads = in.Usage.WebSearches, in.Usage.WebReads
 				m.Failed = err != nil
 				if j.timer {
 					m.Text = "定时任务 · " + clip(a.Goal, 60) + "\n\n" + result

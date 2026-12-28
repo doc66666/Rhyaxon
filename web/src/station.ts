@@ -1,9 +1,10 @@
-import { receivedFile } from "./received-file"
+import { receivedFile, receivedName } from "./received-file"
 import { taskTitle, prose, summary, identity, userNotice } from "./presentation"
 import { showReport, type Review } from "./lab-review"
 import { pairing } from "./pairing"
 import { ask } from "./confirm"
 import { icon } from "./art"
+import { architecture } from "./presentation"
 import { drawTaskMap, type TaskMap } from "./task-map"
 
 type Step = { stepId: string; attemptId: string; state: string }
@@ -57,6 +58,7 @@ type Profile = {
 export type MapRow = {id:string; name?:string; links?:{to:string;route:string}[]; hops?:number; age?:number}
 type Peer = { directFamily?:string; punchAttempts?:number; punchTimeouts?:number; displayName?:string; legacy?:boolean; mapId?:string; chatEpoch?: string; chatVersion?: number; nodeVersion?: number; incoming?: number; readCount?:number; subject?: string; node: string; online: boolean; route: string; observedAt?: number; connected?: boolean; tier?: string; shares?: Share[] }
 type Share = {
+  fileName?: string
   project?: boolean
   automatic?: boolean
   boundTask?: string
@@ -71,8 +73,8 @@ type Share = {
 }
 export type DeskNotice = { source: string; id: string; timer: string; title: string; at: number; read?: boolean; failed?: boolean }
 type GPUDevice = { uuid:string; index:number; name:string; total:number; free:number; busy:number }
-type VectorStatus = { enabled:boolean; gpu:boolean; supported:boolean; selected?:string; installing?:boolean; free?:number; batch?:number; device?:string; providers:number; indexed:number; pending:number; total:number; info?:string }
-export type DeskIndex = { methods?: import("./work-methods").Method[]; knowledge?: Omit<import("./partners").Knowledge,"adoptedBy">[]; experience?:string[]; vectors?:VectorStatus; node: string; peers: { node: string; name?: string; online: boolean; allowed: boolean; labReview?: boolean; chat?:boolean; routes?:boolean; hints?:string[]; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
+type VectorStatus = { enabled:boolean; gpu:boolean; sharing:boolean; supported:boolean; selected?:string; installing?:boolean; free?:number; batch?:number; device?:string; providers:number; indexed:number; pending:number; total:number; info?:string }
+export type DeskIndex = { methods?: import("./work-methods").Method[]; knowledge?: Omit<import("./partners").Knowledge,"adoptedBy">[]; experience?:string[]; vectors?:VectorStatus; node: string; peers: { node: string; name?: string; window?:string; online: boolean; allowed: boolean; labReview?: boolean; chat?:boolean; routes?:boolean; hints?:string[]; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
 type Plan = {
   paused?: boolean
   parent?: string
@@ -171,7 +173,9 @@ const esc = (s: unknown) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
 const note = (s: string) => {
-  el("stationStatus").textContent = userNotice(s)
+  const target=el("stationStatus")
+  target.textContent = userNotice(s)
+  if(s==="引导已交给当前任务" || s==="已记录")window.setTimeout(()=>{if(target.textContent===s)target.textContent=""},3500)
 }
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init)
@@ -271,6 +275,17 @@ export const flowPhase = (v: View) => {
   if (snapshotStale && !["completed","failed","cancelled","blocked"].includes(v.flow.phase)) return "stale"
   return v.plan?.paused ? "paused" : v.flow.phase
 }
+let localStatus: (id:string)=>string|undefined = ()=>undefined
+export function flowControls(v:View) {
+  if(v.peer || v.plan?.parent || snapshotStale) return ""
+  const p=v.plan, status=p?.phase ?? localStatus(v.flow.taskId)
+  const active=p ? ["planning","running","review"].includes(p.phase) : !!status
+  if(!active && !p?.resumable) return ""
+  const control=(op:string,label:string)=>p
+    ? `<button type="button" data-plan-control="${op}" data-id="${esc(p.id)}">${label}</button>`
+    : `<button type="button" data-act="${op}" data-id="${esc(v.flow.taskId)}">${label}</button>`
+  return '<span class="flowControls">'+(p?.paused || status==="paused" || !active ? control("resume","继续") : control("pause","暂停"))+(active?control(p?"stop":"cancel","终止"):"")+"</span>"
+}
 export function taskMap(v: View): TaskMap {
   const {flow:f,plan} = v
   const phase = flowPhase(v)
@@ -357,7 +372,7 @@ function draw() {
     return
   }
   selected = s.stepId
-  const next = JSON.stringify([current, selected, f.revision, v.share?.id, s.attemptId, v.plan?.editable, v.plan?.pendingStep, flowPhase(v),f.steps])
+  const next = JSON.stringify([current, selected, f.revision, v.share?.id, s.attemptId, v.plan?.editable, v.plan?.pendingStep, flowPhase(v),flowControls(v),f.steps])
   if (next === sig) return
   sig = next
   el("flowTitle").textContent =
@@ -380,8 +395,8 @@ function draw() {
         f.phase === "running" &&
         ["queued", "running", "recovering", "completed"].includes(s.state)))
   el("extendStep").hidden = !canExtend
-  el("guide").hidden = !!plan && !(canEdit && (live || canRedo))
-  box("note").hidden = el("guide").hidden && !canExtend
+  el("guide").hidden = plan ? !(canEdit && (live || canRedo)) : !v.peer && !localStatus(f.taskId)
+  box("note").hidden = !!plan && el("guide").hidden && !canExtend
   el("guide").textContent = !plan ? "发送引导" : live ? "补充给当前步骤" : s.state === "queued" ? "修改待执行要求" : "从这里重做"
   box("note").placeholder = plan?.swarm ? "补充给正在工作的设备" : plan ? "写下本环节的新要求，司南会同步相关下游" : "记录判断，或把补充要求交给当前任务"
   if (plan) {
@@ -411,6 +426,7 @@ function draw() {
         !canEdit ? info("当前进度", title(f.phase) + "，暂不可修改") : "",
     ].join("")
   }
+  el("flowTitle").insertAdjacentHTML("beforeend",flowControls(v))
   el("marks").innerHTML = (f.marks ?? [])
     .filter((m) => m.stepId === selected)
     .map(
@@ -487,38 +503,129 @@ async function annotate(kind: string) {
     sending = false
   }
 }
-let capture: { id: string; stream: MediaStream } | undefined
+let capture: { id: string; stream: MediaStream;peer:string;request:string } | undefined
 async function binary(path: string, data: Blob) {
   return upload(path, data)
 }
-function stop() {
-  const old = capture
-  capture = undefined
-  old?.stream.getTracks().forEach((t) => t.stop())
-  el("screenStop").hidden = true
-  el("shareScreen").textContent = "共享窗口"
-  if (old) void call("revoke", { id: old.id }).catch(() => note("画面已停止发送，请核对共享状态"))
+let ready: {peer:string;stream:MediaStream;until:number}|undefined
+let starting=false
+const watchingWindows=new Map<string,string>()
+function ownWindowPeer(peer:string){
+  return device?.desk?.peers?.find(p=>p.node===peer&&p.allowed)
+}
+export function windowState(peer:string){
+  if(watchingWindows.has(peer))return frames.has(peer)?"停止查看":"取消查看请求"
+  if(!ownWindowPeer(peer)||offers.some(o=>o.peer===peer&&o.share.kind==="screen"))return ""
+  return "查看对方窗口"
+}
+export async function toggleWindow(peer:string){
+  const prior=watchingWindows.get(peer)
+  if(prior) {
+    await call("desk.windowStop",{peer,id:prior})
+    watchingWindows.delete(peer)
+    frames.delete(peer)
+    offers=offers.filter(o=>o.peer!==peer||o.share.kind!=="screen")
+  }else{
+    if(!ownWindowPeer(peer)?.online)throw Error("这台设备当前不在线")
+    const id=crypto.randomUUID()
+    await call("desk.window",{peer,id})
+    watchingWindows.set(peer,id)
+    note("")
+  }
+  windowUI()
+  refreshStation()
+  void poll()
+}
+function windowUI(){
+  const peer=sel("recipient").value,own=ownWindowPeer(peer)
+  const pending=device?.desk?.peers?.filter(p=>p.allowed&&p.window&&p.window!==capture?.request)??[]
+  const btn=el("viewWindow") as HTMLButtonElement
+  btn.hidden=!windowState(peer)
+  btn.textContent=windowState(peer)
+  btn.disabled=!own?.online&&!watchingWindows.has(peer)
+  el("windowAccess").hidden=!own&&!ready&&!pending.length
+  el("readyWindow").textContent=ready?"停止授权":"选择可供查看的窗口"
+  ;(el("readyWindow") as HTMLButtonElement).disabled=!ready&&(!own||!!capture)
+  el("windowStatus").textContent=watchingWindows.has(peer)?frames.has(peer)?"正在查看 · 只读":"等待对方选择窗口或连接画面":ready?"已为 "+deviceLabel(ready.peer)+" 准备窗口，最长 24 小时":""
+  el("windowNotice").hidden=!pending.length
+  el("windowNotice").textContent=pending.length?deviceLabel(pending[0].node)+" 请求查看窗口":""
+  el("screenStop").hidden=!capture&&!ready
+  el("screenStop").textContent=capture?"停止共享 · "+deviceLabel(capture.peer):ready?"停止授权 · "+deviceLabel(ready.peer):"停止共享"
+  el("shareScreen").textContent=capture?"停止共享":"共享本机窗口"
+  ;(el("shareScreen") as HTMLButtonElement).disabled=!!ready&&!capture
+  replace("windowRequests",pending.map(p=>`<div class="row">${esc(deviceLabel(p.node))} 请求查看本机窗口 <button data-accept-window="${esc(p.node)}">选择窗口并共享</button><button data-deny-window="${esc(p.node)}">拒绝</button></div>`).join(""))
+  const img=frames.get(peer)
+  const host=el("windowPreview")
+  if(!img)host.replaceChildren()
+  else {
+    const pic=host.querySelector("img")??new Image()
+    const src="data:image/jpeg;base64,"+img
+    if(pic.src!==src)pic.src=src
+    if(!pic.isConnected){pic.alt="远端窗口只读预览";host.replaceChildren(pic)}
+  }
+}
+function stop(keepReady=false) {
+  const old=capture
+  if(old?.request){const p=ownWindowPeer(old.peer);if(p?.window===old.request)delete p.window}
+  capture=undefined
+  if(!keepReady||old?.stream!==ready?.stream)old?.stream.getTracks().forEach(t=>t.stop())
+  if(!keepReady){
+    ready?.stream.getTracks().forEach(t=>t.stop())
+    ready=undefined
+  }
+  if(old){
+    void call("revoke",{id:old.id}).catch(()=>note("画面已停止发送，请核对共享状态"))
+    if(old.request)void call("desk.windowDeny",{peer:old.peer,id:old.request}).catch(()=>{})
+  }
+  windowUI()
   refreshStation()
 }
-async function startScreen() {
-  if (capture) {
-    stop()
-    return
+async function syncWindows(){
+  if(ready&&(!ready.stream.active||!ownWindowPeer(ready.peer)||Date.now()>ready.until))stop()
+  if(capture?.request&&ownWindowPeer(capture.peer)?.window!==capture.request)stop(true)
+  if(!starting&&!capture&&ready){
+    const id=ownWindowPeer(ready.peer)?.window
+    if(id)await startScreen(ready.peer,id,ready.stream).catch(e=>{stop();note(e.message)})
   }
-  const peer = sel("recipient").value
+  windowUI()
+}
+let checkingWindows=false
+async function checkWindows(){
+  if(checkingWindows)return
+  checkingWindows=true
+  try{
+    for(const [peer,id] of watchingWindows){
+      try{
+        const state=await call<string>("desk.windowStatus",{peer,id})
+        if(state==="closed"&&watchingWindows.get(peer)===id){
+          watchingWindows.delete(peer);frames.delete(peer);note(deviceLabel(peer)+" 已结束查看")
+        }
+      }catch{frames.delete(peer);if(!ownWindowPeer(peer))watchingWindows.delete(peer)}
+    }
+    windowUI()
+  }finally{checkingWindows=false}
+}
+async function startScreen(peer=sel("recipient").value,request="",existing?:MediaStream) {
+  if (capture) {if(!request)stop();return}
+  if(starting)return
   if (!peer || !navigator.mediaDevices?.getDisplayMedia)
     throw new Error("请使用支持窗口共享的桌面浏览器并选择接收设备")
-  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+  starting=true
+  let selected:MediaStream|undefined
   try {
+    const stream=selected=existing??await navigator.mediaDevices.getDisplayMedia({video:true,audio:false})
     const video = document.createElement("video")
     video.muted = true
     video.srcObject = stream
     await video.play()
-    const share = await call<Share>("screen", { peer })
-    capture = { id: share.id, stream }
-    el("screenStop").hidden = false
-    el("shareScreen").textContent = "停止共享"
-    stream.getVideoTracks()[0].onended = stop
+    const share = await call<Share>(request?"desk.windowAllow":"screen", { peer,id:request })
+    if(!stream.active||existing&&ready?.stream!==existing) {
+      await call("revoke",{id:share.id})
+      return
+    }
+    capture = { id: share.id, stream,peer,request }
+    windowUI()
+    stream.getVideoTracks()[0].onended = ()=>stop()
     const canvas = document.createElement("canvas"),
       ctx = canvas.getContext("2d")!
     async function frame() {
@@ -544,17 +651,17 @@ async function startScreen() {
         setTimeout(frame, Math.max(300,(document.hidden ? 2200 : 1000) - (performance.now()-start)))
       } catch {
         if (capture?.id === share.id) {
-          stop()
-          note("共享已停止，请重新选择窗口")
+          stop(!!request && stream===ready?.stream)
+          note(request?"对方已停止查看或连接中断":"共享已停止，请重新选择窗口")
         }
       }
     }
     void frame()
     refreshStation()
   } catch (err) {
-    stream.getTracks().forEach((t) => t.stop())
+    selected?.getTracks().forEach((t) => t.stop())
     throw err
-  }
+  }finally{starting=false}
 }
 export const probeStatus = (d: Probe) => {
   const age = Date.now() - d.checkedAt
@@ -608,7 +715,23 @@ function clearPreview() {
   el("labCSV").textContent = ""
 }
 let labPeer = "", labEpoch = 0, labBusy = false
-const labOpen = () => dlg().open && (el("labPanel") as HTMLDetailsElement).open && !el("deviceBoard").hidden
+const deviceSections:Record<string,string>={"pair":"连接设备","myCard":"设备档案","scanDetails":"本机资源","deskSettings":"我的设备","routeSettings":"能力发现","vectorSettings":"语义检索","labPanel":"外设与报告","sharing":"窗口与进度","accessBoard":"共享记录"}
+let selectedPage="pair"
+export function devicePage(id=selectedPage) {
+  const buttons=el("deviceMenu").querySelectorAll<HTMLButtonElement>("button")
+  for(const b of buttons)b.hidden=el(b.dataset.page!).hidden
+  if(!deviceSections[id]||el(id).hidden) id=Object.keys(deviceSections).find(k=>!el(k).hidden) || "scanDetails"
+  if (id!==selectedPage) el("deviceBoard").querySelector<HTMLElement>(".deviceContent")!.scrollTop=0
+  selectedPage=id
+  for(const b of buttons){
+    const page=el(b.dataset.page!),active=page.id===id
+    b.setAttribute("aria-pressed",String(active))
+    if(page.classList.contains("currentPage")===active)continue
+    page.classList.toggle("currentPage",active)
+    page.dispatchEvent(new Event("toggle"))
+  }
+}
+const labOpen = () => dlg().open && selectedPage==="labPanel" && !el("deviceBoard").hidden
 function labSources() {
   const peers = device?.desk?.peers?.filter(p=>p.allowed) ?? []
   el("labSourceRow").hidden = !peers.length
@@ -619,7 +742,9 @@ function labSources() {
     el("labMessage").textContent = "设备连接已变化，正在刷新报告。"
   }
   sel("labSource").value = labPeer
-  el("labGrants").hidden = true
+  el("labGrants").hidden = !!labPeer || !review?.task || !peers.length
+  replace("labGrants", "<small>仅共享这份报告，可随时撤回。重启后需重新授权。</small>" + peers.map(p=>
+    `<div class="row"><span>${esc(deviceLabel(p.node))}</span><button data-review-grant="${esc(p.node)}" data-enable="${!p.labReview}">${p.labReview?"撤回接续":"允许接续"}</button></div>`).join(""))
 }
 function resetLab(peer: string) {
   labEpoch++
@@ -675,12 +800,27 @@ function bindLab() {
   })
   dlg().addEventListener("close", () => {
     if (labPeer) { resetLab(""); sel("labSource").value="" }
-    ;(el("labPanel") as HTMLDetailsElement).open=false
+    if(selectedPage==="labPanel") devicePage("pair")
   })
   setInterval(()=>{
     if (labOpen() && !document.hidden && review && (labPeer || review.pending || device?.desk?.peers?.some(p=>p.labReview)))
       void update("status",{},true)
   },5000)
+  el("labGrants").onclick=async e=>{
+    const b=(e.target as Element).closest<HTMLButtonElement>("[data-review-grant]")
+    if(!b||!review?.task||labPeer)return
+    const enable=b.dataset.enable==="true", peer=b.dataset.reviewGrant!, task=review.task
+    if(enable && !await ask("允许“"+deviceLabel(peer)+"”查看、录入并确认这份报告的更正？"))return
+    if (labPeer || review?.task!==task) return
+    try {
+      await call(enable?"desk.labAllow":"desk.labRevoke",{peer})
+      refreshStation()
+      if (!labPeer && labOpen()) {
+        await update("status")
+        if (review && !labPeer) el("labMessage").textContent = enable ? "已允许接续这份报告。" : "已撤回接续授权。"
+      }
+    } catch { note("授权未更新，请核对两端工作台权限。") }
+  }
   sel("probePoint").addEventListener("change", renderProbe)
   sel("recipient").addEventListener("change", renderProbe)
   on("toggleProbe", async () => {
@@ -747,7 +887,7 @@ function describe(p: Profile) {
   return [
     p.displayName, p.role, p.description, p.profileVersion ? "档案 v" + p.profileVersion : "",
     identity(p.node),
-    p.os + "/" + p.arch,
+    p.os + "/" + architecture(p.arch),
     p.cpu + " 线程",
     p.slots + " 个空闲任务位",
     p.tools?.join(" · "),
@@ -853,7 +993,7 @@ async function loadCard(scan = false, saved?: Card) {
   }
   el("identityText").textContent = identity(p.node)
   el("cardFacts").textContent = [
-    p.os + " / " + p.arch, p.cpu + " 线程", p.slots + " 个空闲任务位",
+    p.os + " / " + architecture(p.arch), p.cpu + " 线程", p.slots + " 个空闲任务位",
     p.material ? "已登记资料 " + p.material : "暂无登记资料",
     ...(p.devices?.length ? p.devices.map(d => (d.sample || d.source) + " · " + probeStatus(d)) : ["暂无登记外设"]), "扫描于 " + stamp(current.checked),
   ].join("　")
@@ -870,10 +1010,10 @@ function bindCard() {
   el("myCard").addEventListener("input", () => { editingCard = true; dismissProposal() })
   on("suggestCard", suggestCard)
   on("dismissProposal", dismissProposal)
-  el("myCard").ontoggle = () => {
-    if ((el("myCard") as HTMLDetailsElement).open)
+  el("myCard").addEventListener("toggle", () => {
+    if (selectedPage==="myCard")
       void loadCard().catch(err => note(err.message))
-  }
+  })
   on("scanCard", async () => {
     cardEditor().disabled = true
     try { await loadCard(true) }
@@ -949,8 +1089,8 @@ function deskSettings(){
   const v = d.vectors
   if(v) {
     const summary = v.providers ? `${v.indexed && !v.pending ? "语义检索" : "基础检索"} · ${v.providers} 台 GPU 可用` : "基础检索"
-    const progress = v.enabled ? `已索引 ${v.indexed}/${v.total}` + (v.pending ? ` · 待补 ${v.pending}` : "") : ""
-    const card=v.device ? `${v.device} · 空闲 ${v.free} MiB · 每批最多 ${v.batch} 条` : ""
+    const progress = v.enabled ? (v.total ? `已索引 ${v.indexed}/${v.total}` + (v.pending ? ` · 待补 ${v.pending}` : "") : "暂无可索引的任务成果，完成后会自动建立索引") : ""
+    const card=v.device ? `${v.device} · 空闲 ${v.free} MiB` : ""
     el("embeddingInfo").textContent = [summary,card,progress,v.info].filter(Boolean).join(" · ")
     el("gpuLocal").hidden=!v.supported
     const gpu=sel("gpuDevice")
@@ -960,12 +1100,15 @@ function deskSettings(){
         gpu.add(new Option("已指定显卡 · "+v.selected.slice(-6),v.selected))
       gpu.value=gpu.dataset.saved
     }
-    gpu.disabled=v.gpu||!!v.installing
+    gpu.disabled=!!v.installing
+    el("applyGPU").hidden=!v.gpu||gpu.value===gpu.dataset.saved
     el("gpuScan").toggleAttribute("disabled",!!v.installing)
-    el("gpuSetup").toggleAttribute("disabled",v.gpu)
+    el("gpuSetup").hidden=v.gpu
     el("gpuSetup").textContent=v.installing?"取消准备":"准备编码环境"
     el("gpuToggle").toggleAttribute("disabled",!!v.installing)
-    el("gpuToggle").textContent = v.gpu ? "停用本机 GPU" : "启用本机 GPU"
+    el("gpuToggle").setAttribute("aria-checked",String(v.gpu))
+    el("gpuShare").setAttribute("aria-checked",String(!!v.sharing))
+    el("gpuHealth").textContent=v.installing?"正在准备编码环境":v.device?"显卡已就绪":v.gpu?(v.info?v.info:"正在检查显卡和编码环境"):"已停用，启用前可检测显卡或准备环境"
   }
   replace("deskPermissions",list.map(p=>{
     const name = deskName(p.node), code = p.node.slice(-6)
@@ -1073,7 +1216,7 @@ function devices() {
     openingCard = true
     if (location.hash === "#my-device") history.replaceState(null, "", location.pathname)
     showStation("devices")
-    ;(el("myCard") as HTMLDetailsElement).open = true
+    ;devicePage("myCard")
   }
   el("connectHint").textContent = device.enabled
     ? "自己的设备配对后即可协作。其他用户的任务在聊天中确认，窗口预览只读。"
@@ -1107,7 +1250,9 @@ function devices() {
   labSources()
   renderProbe()
   renderGrantStatus()
-  el("sharing").hidden = !peers.length
+  el("sharing").hidden = !peers.length&&!ready&&!capture
+  windowUI()
+  devicePage()
   el("shareProgress").hidden = !sel("shareFlow").options.length
   replace(
     "grants",
@@ -1145,7 +1290,7 @@ function devices() {
     files
       .map(
         ({ peer, share: s }) =>
-          `<div class="row">来自 ${esc(deviceLabel(peer))} · ${Number(s.artifact!.bytes)} 字节<button>接收并保存</button></div>`,
+          `<div class="row">${esc(receivedName(s.fileName)||"共享文件")} · 来自 ${esc(deviceLabel(peer))} · ${Number(s.artifact!.bytes)} 字节<button>接收并保存</button></div>`,
       )
       .join(""),
   )
@@ -1157,7 +1302,7 @@ function devices() {
           btn.disabled = true
           try {
             const incoming = await receiveFile(files[i].peer, files[i].share)
-            const file = await receivedFile(incoming, "rhyaxon-" + files[i].share.artifact!.sha256.slice(0, 12))
+            const file = await receivedFile(incoming, "rhyaxon-" + files[i].share.artifact!.sha256.slice(0, 12),false,files[i].share.fileName)
             const url = URL.createObjectURL(file),
               a = document.createElement("a")
             a.href = url
@@ -1204,6 +1349,7 @@ function clearInvite(message:string){
 // never authorize remote operations or keep a live screen preview visible.
 const waitingForNetwork="正在重新确认设备，已保留上次看到的成员"
 function markNetworkStale(){
+  if(capture?.request)stop()
   el("screens").replaceChildren()
   remote = []
   offers = []
@@ -1216,7 +1362,7 @@ function markNetworkStale(){
   note(waitingForNetwork)
 }
 async function poll() {
-  if (!device?.enabled || polling || document.hidden) return
+  if (!device?.enabled || polling || document.hidden&&!ready&&!capture&&!watchingWindows.size) return
   polling = true
   lastPoll = Date.now()
   const gen = epoch
@@ -1326,6 +1472,7 @@ export function refreshStation() {
       snapshotStale = false
       device = data
       device.shares ??= []
+      void syncWindows().catch(e=>note(e.message))
       devices()
       draw()
       refreshWorkspace()
@@ -1350,7 +1497,19 @@ export function refreshStation() {
     })
 }
 let renderGrantStatus = () => {}
-export function setupStation(networkOnly: () => boolean, modelSettings: () => void) {
+export function setupStation(networkOnly: () => boolean, modelSettings: () => void, status:(id:string)=>string|undefined) {
+  localStatus=status
+  document.addEventListener("click", async e=>{
+    const b=(e.target as HTMLElement).closest<HTMLButtonElement>("button[data-plan-control]")
+    if(!b || b.disabled) return
+    const action=b.dataset.planControl
+    if(action==="stop" && !await ask("停止继续派发？已接单的设备可能仍在完成当前步骤。"))return
+    b.disabled=true
+    try {
+      await call(action==="resume"?"resumePlan":action==="pause"?"pausePlan":"stopPlan",{id:b.dataset.id})
+      await refreshStation()
+    } catch(err){note(String(err))} finally {b.disabled=false}
+  })
   renderGrantStatus = () => {
     if (!device?.resources) return
     const offline = networkOnly()
@@ -1404,12 +1563,34 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
     }finally{pairActions.disabled=false}
   })
   bindCard()
+  sel("gpuDevice").onchange=()=>{const gpu=sel("gpuDevice");el("applyGPU").hidden=!device.desk?.vectors?.gpu || gpu.value===gpu.dataset.saved}
+  el("applyGPU").onclick=async()=>{
+    const button=el("applyGPU") as HTMLButtonElement, gpu=sel("gpuDevice")
+    if(button.disabled || gpu.value===gpu.dataset.saved)return
+    const id=gpu.value
+    button.disabled=true
+    note("正在提交显卡选择…")
+    try{
+      await call("embedding.start",{id},AbortSignal.timeout(12000))
+      if(el("stationStatus").textContent==="正在提交显卡选择…")note("")
+      // The service validates the selected device asynchronously. gpuHealth
+      // owns readiness and errors, never mark the device ready from this ACK.
+      button.hidden=true
+    }catch(err){note(String(err))}
+    finally{button.disabled=false;refreshStation()}
+  }
+  el("gpuShare").onclick=async()=>{
+    const v=device.desk?.vectors
+    if(!v)return
+    try{await call(v.sharing?"embedding.private":"embedding.share");refreshStation()}
+    catch(err){note(String(err))}
+  }
   el("gpuScan").onclick=async()=>{
     try {
       const cards=await call<GPUDevice[]>("embedding.devices")
       const gpu=sel("gpuDevice"),prev=gpu.value
       gpu.replaceChildren(new Option("自动选择显卡","auto"),...cards.map(c=>
-        new Option(`#${c.index} ${c.name} · 空闲 ${c.free}/${c.total} MiB · 负载 ${c.busy}%`,c.uuid)))
+        new Option(`#${c.index} ${c.name} · 显存 ${c.total} MiB`,c.uuid)))
       if(prev!=="auto"&&!cards.some(c=>c.uuid===prev))gpu.add(new Option("已指定显卡暂不可用",prev))
       gpu.value=prev
       note(`检测到 ${cards.length} 张 NVIDIA 显卡`)
@@ -1440,13 +1621,21 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
       note("已指定司南，仅对新计划生效")
     }catch(err){note(String(err))}
   }
+  for(const [id,title] of Object.entries(deviceSections)){
+    const b=document.createElement("button")
+    b.dataset.page=id
+    b.textContent=title
+    b.setAttribute("aria-controls",id)
+    b.onclick=()=>{devicePage(id);dlg().scrollTop=0;el("deviceBoard").scrollTop=0}
+    el("deviceMenu").append(b)
+  }
   const tab = (tasks: boolean) => {
     el("taskBoard").hidden = !tasks
     el("deviceBoard").hidden = tasks
     el("tasksTab").setAttribute("aria-pressed", String(tasks))
     el("devicesTab").setAttribute("aria-pressed", String(!tasks))
     if (tasks) el("screens").replaceChildren()
-    else void poll()
+    else {devicePage();void poll()}
   }
   on("stationOpen", () => showStation("tasks"))
   on("closeStation", () => dlg().close())
@@ -1510,8 +1699,8 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
       if(op==="complete") el("pairHint").textContent="设备已配对"
       note(op === "complete" ? "设备已配对" : op === "inviteOwn" ? "请在新设备导入邀请，核对身份后加入" : "请复制给配对方")
       if (payload) {
-        if (!device.resources.profileVersion && op === "complete") (el("myCard") as HTMLDetailsElement).open = true
-        if ((el("myCard") as HTMLDetailsElement).open) await loadCard()
+        if (!device.resources.profileVersion && op === "complete") devicePage("myCard")
+        if (selectedPage==="myCard") await loadCard()
         refreshStation()
       }
       void poll()
@@ -1570,9 +1759,36 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
         .catch((err) => note(String(err)))
     }
   })
-  on("screenStop", stop)
-  on("shareScreen", startScreen)
-  window.addEventListener("pagehide", stop)
+  on("screenStop", ()=>stop())
+  on("shareScreen", ()=>startScreen())
+  on("windowNotice",()=>showStation("files",device.desk?.peers?.find(p=>p.window&&p.window!==capture?.request)?.node))
+  on("viewWindow",()=>toggleWindow(sel("recipient").value))
+  sel("recipient").addEventListener("change",windowUI)
+  on("readyWindow",async()=>{
+    if(ready){stop();return}
+    const peer=sel("recipient").value
+    if(!ownWindowPeer(peer)||capture||starting)return
+    const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false})
+    if(!ownWindowPeer(peer)||capture||starting||ready){stream.getTracks().forEach(t=>t.stop());return}
+    ready={peer,stream,until:Date.now()+86400000}
+    stream.getVideoTracks()[0].onended=()=>stop()
+    await syncWindows()
+  })
+  el("windowRequests").onclick=ev=>{
+    const b=(ev.target as HTMLElement).closest("button")
+    if(!b)return
+    const peer=b.dataset.acceptWindow||b.dataset.denyWindow||"",id=ownWindowPeer(peer)?.window
+    if(!id)return
+    if(b.dataset.denyWindow)void call("desk.windowDeny",{peer,id}).then(refreshStation).catch(e=>note(e.message))
+    else if(!capture&&!ready)void startScreen(peer,id).catch(e=>note(e.message))
+    else note("请先停止当前窗口共享或授权")
+  }
+  setInterval(()=>{if(watchingWindows.size)void checkWindows()},4500)
+  window.addEventListener("pagehide", ()=>{
+    for(const [peer,id] of watchingWindows)void fetch("/api/station",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({op:"desk.windowStop",peer,id}),keepalive:true}).catch(()=>{})
+    watchingWindows.clear()
+    stop()
+  })
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       refreshStation()
@@ -1580,7 +1796,7 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
     }
   })
   setInterval(() => {
-    if (document.hidden || device?.enabled===false) return
+    if (document.hidden&&!ready&&!capture&&!watchingWindows.size || device?.enabled===false) return
     // A first failed /api/flows read has no device yet. Keep retrying.
     const idle=device && !snapshotStale && !dlg().open && !currentInvite && !peers.length &&
       !device.flows?.length && !device.plans?.length && !device.desk?.peers?.length
@@ -1622,6 +1838,7 @@ export function showStation(
   el(section === "tasks" ? "tasksTab" : "devicesTab").click()
   if (section === "files" && !peers.length) section = "pair"
   if (peer && peers.some((p) => p.node === peer)) sel("recipient").value = peer
+  windowUI()
   renderGrantStatus()
   renderProbe()
   const target = {
@@ -1632,7 +1849,7 @@ export function showStation(
     files: "sharing",
     pair: "pair",
   }[section]
-  if (el(target) instanceof HTMLDetailsElement) (el(target) as HTMLDetailsElement).open = true
+  if (deviceSections[target]) devicePage(target)
   requestAnimationFrame(() => {
     if (section === "devices" || section === "tasks") dlg().scrollTop = 0
     else el(target).scrollIntoView({ block: "nearest" })
@@ -1659,7 +1876,7 @@ async function transfer(peer: string, data: File | Share): Promise<Blob> {
   const upload = data instanceof File
   const entry: Transfer = {
     incoming: upload ? undefined : data.id,
-    name: upload ? data.name : "共享文件",
+    name: upload ? data.name : receivedName(data.fileName)||"共享文件",
     peer,
     at: Date.now(),
     status: upload ? "正在上传" : "正在接收与校验",
@@ -1670,7 +1887,7 @@ async function transfer(peer: string, data: File | Share): Promise<Blob> {
   try {
     const result = await new Promise<Blob>((resolve, reject) => {
       const xhr = new XMLHttpRequest()
-      xhr.open("POST", upload ? "/api/station/file?peer=" + encodeURIComponent(peer) : "/api/station")
+      xhr.open("POST", upload ? "/api/station/file?peer=" + encodeURIComponent(peer) + "&name="+encodeURIComponent(receivedName(data.name)) : "/api/station")
       xhr.setRequestHeader("Content-Type", upload ? "application/octet-stream" : "application/json")
       xhr.responseType = "blob"
       const progress = upload ? xhr.upload : xhr

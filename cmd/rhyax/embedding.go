@@ -23,6 +23,7 @@ type vectorPeer struct {
 	info    emb.Description
 }
 type embeddingStatus struct {
+	Sharing bool `json:"sharing"`
 	emb.Counts
 	Supported  bool   `json:"supported"`
 	Installing bool   `json:"installing,omitempty"`
@@ -47,6 +48,7 @@ type vectorService struct {
 	wg                          sync.WaitGroup
 	mu                          sync.RWMutex
 	local                       *emb.Server
+	activeDevice                string
 	peers                       map[string]vectorPeer
 	index                       *emb.Index
 	experience                  *emb.Index
@@ -172,16 +174,19 @@ func (v *vectorService) action(ctx context.Context, a request) (any, error) {
 	if a.Op == "embedding.allow" && epoch == "" {
 		return nil, c.ErrDenied
 	}
-	if !slices.Contains([]string{"embedding.allow", "embedding.revoke", "embedding.start", "embedding.stop"}, a.Op) {
+	if !slices.Contains([]string{"embedding.allow", "embedding.revoke", "embedding.start", "embedding.stop", "embedding.share", "embedding.private"}, a.Op) {
 		return nil, c.ErrInvalid
 	}
 	d.mu.Lock()
-	if a.Op == "embedding.start" && d.state.GPU {
+	switching := a.Op == "embedding.start" && d.state.GPU
+	if switching && (a.ID == "" || a.ID == d.state.GPUDevice) {
 		d.mu.Unlock()
 		return nil, c.ErrConflict
 	}
 	err := d.update(func(st *deskState) {
 		switch a.Op {
+		case "embedding.share", "embedding.private":
+			st.GPUPrivate = a.Op == "embedding.private"
 		case "embedding.allow":
 			if st.Embedding == nil {
 				st.Embedding = map[string]string{}
@@ -201,7 +206,7 @@ func (v *vectorService) action(ctx context.Context, a request) (any, error) {
 		return nil, err
 	}
 	v.mu.Lock()
-	if a.Op == "embedding.stop" {
+	if a.Op == "embedding.stop" || switching {
 		v.note = ""
 		if v.cancelGPU != nil {
 			v.cancelGPU()
@@ -218,6 +223,7 @@ func (v *vectorService) status() embeddingStatus {
 	s.Supported = emb.Supported()
 	v.s.desk.mu.Lock()
 	s.Selected = v.s.desk.state.GPUDevice
+	s.Sharing = !v.s.desk.state.GPUPrivate
 	v.s.desk.mu.Unlock()
 	v.mu.RLock()
 	defer v.mu.RUnlock()
@@ -226,7 +232,7 @@ func (v *vectorService) status() embeddingStatus {
 	if s.Info == "" && v.indexWarning {
 		s.Info = "向量索引更新失败，稍后重试"
 	}
-	if gpu && v.local != nil {
+	if gpu && v.local != nil && v.activeDevice == s.Selected {
 		if info := v.local.Info(); info.Ready() {
 			s.Device = info.GPU
 			s.Free, s.Batch = info.FreeMiB, info.Batch
@@ -274,6 +280,7 @@ func (v *vectorService) prepareGPU(ctx context.Context) {
 // VRAM, unverified placement or process failure never launches a CPU build.
 func (v *vectorService) manageGPU() {
 	var server *emb.Server
+	var current string
 	defer func() {
 		if server != nil {
 			server.Close()
@@ -291,7 +298,10 @@ func (v *vectorService) manageGPU() {
 		case <-tick.C:
 		}
 		on, _ := v.settings()
-		if server != nil && (!on || !server.Info().Ready()) {
+		v.s.desk.mu.Lock()
+		requested := v.s.desk.state.GPUDevice
+		v.s.desk.mu.Unlock()
+		if server != nil && (!on || requested != current || !server.Info().Ready()) {
 			v.mu.Lock()
 			if v.cancelGPU != nil {
 				v.cancelGPU()
@@ -359,9 +369,11 @@ func (v *vectorService) manageGPU() {
 			continue
 		}
 		delay = 2 * time.Second
+		current = selected
 		server = emb.NewServer(gpu)
 		v.mu.Lock()
 		v.local = server
+		v.activeDevice = selected
 		v.note = ""
 		v.mu.Unlock()
 		select {
@@ -370,11 +382,23 @@ func (v *vectorService) manageGPU() {
 		}
 	}
 }
+
+// Blocking inbound encoding does not revoke pairing or disable local search.
+func (v *vectorService) serving(id string) string {
+	d := &v.s.desk
+	d.mu.Lock()
+	private := d.state.GPUPrivate
+	d.mu.Unlock()
+	if private {
+		return ""
+	}
+	return v.permission(id)
+}
 func (v *vectorService) serve(ctx context.Context, p c.Principal, r c.Request) (any, error) {
 	if !v.started.Load() {
 		return nil, c.ErrDisabled
 	}
-	epoch := v.permission(p.Node)
+	epoch := v.serving(p.Node)
 	if epoch == "" {
 		return nil, c.ErrDenied
 	}
@@ -399,7 +423,7 @@ func (v *vectorService) serve(ctx context.Context, p c.Principal, r c.Request) (
 	if err != nil {
 		return nil, c.ErrOffline
 	}
-	if epoch != v.permission(p.Node) || v.gpu() != server {
+	if epoch != v.serving(p.Node) || v.gpu() != server {
 		return nil, c.ErrDenied
 	}
 	return reply, nil

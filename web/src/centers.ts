@@ -2,7 +2,8 @@ import { ask } from "./confirm"
 import { extension, openExtension, type ExtensionKey } from "./extensions"
 import type { State } from "./app"
 import { icon } from "./art"
-import { call, chooseLeader, deviceLabel, esc, peerState, probeName, probeStatus, refreshStation, showStation, stationView, type Profile, type Share } from "./station"
+import { architecture } from "./presentation"
+import { devicePage, call, chooseLeader, deviceLabel, esc, peerState, probeName, probeStatus, refreshStation, showStation, stationView, type Profile, type Share } from "./station"
 import { avatar, button as btn, bytes, when } from "./ui"
 
 const pages = {
@@ -42,7 +43,7 @@ const figure = (page:Center) => {
     if (page==="abilities") return `<ellipse cx="69" cy="49" rx="57" ry="22" transform="rotate(${-38+i*5} 69 49)"/>`
     return `<ellipse cx="${38+i*4.1}" cy="48" rx="28" ry="${22+17*Math.sin(k*Math.PI)}" transform="rotate(-18 ${38+i*4.1} 48)"/>`
   }).join("")
-  return `<svg class="hubArt" viewBox="0 0 138 96" aria-hidden="true" stroke="currentColor" stroke-width=".8" fill="none">${strokes}</svg>`
+  return `<svg class="hubArt" viewBox="0 0 138 96" aria-hidden="true" stroke="currentColor" stroke-width=".8" fill="none"><g class="waterLines">${strokes}</g></svg>`
 }
 const selection = (id:string,chosen:boolean,mark:string,label:string,sub:string) =>
   `<button type="button" data-ui="hubSelect" data-value="${esc(id)}" class="hubChoice" aria-pressed="${chosen}">
@@ -196,11 +197,7 @@ export class Centers {
     }
     if(op==="hubOpen") {
       showStation("devices")
-      const detail=document.getElementById(value)
-      if(detail instanceof HTMLDetailsElement) {
-        detail.open=true
-        requestAnimationFrame(()=>detail.scrollIntoView({block:"start"}))
-      }
+      devicePage(value)
       return
     }
     if (this.active) return
@@ -303,7 +300,7 @@ export class Centers {
       return title("本机外设 · "+devices.length,action("lab","","外设管理","settings"))+
         (probes||empty("plug","暂无登记外设","接入设备后，可在这里检查连接或读取当前值。"))+
         (vectors ? `<section>${title("语义检索",action("hubOpen","vectorSettings","GPU 共享","gpu"))}
-          <dl class="hubValues">${meta("可用 GPU 节点",String(vectors.providers))+meta("已建立索引",vectors.indexed+" / "+vectors.total)+meta("待处理",String(vectors.pending))}</dl>
+          <dl class="hubValues">${meta("可用 GPU 节点",String(vectors.providers))+meta("已建立索引",vectors.total?vectors.indexed+" / "+vectors.total:"暂无可索引的任务成果")+meta("待处理",String(vectors.pending))}</dl>
           ${note(vectors.info || (vectors.providers?"可用节点按需提供向量编码。":"当前使用基础检索。"))}</section>` : "")
     }
     if (this.section===2) {
@@ -335,7 +332,7 @@ export class Centers {
 
   private profile(p:Profile) {
     return `<dl class="hubValues">${meta("操作系统",[({windows:"Windows",linux:"Linux",darwin:"macOS",android:"Android"} as Record<string,string>)[p.os]||p.os,
-        p.arch==="amd64"?"x64":p.arch].filter(Boolean).join(" / ")||"未提供")+
+        architecture(p.arch)].filter(Boolean).join(" / ")||"未提供")+
       meta("CPU 线程",String(p.cpu??"—"))+meta("可用任务位",String(p.slots??"—"))}</dl>
       ${p.description?note(p.description):""}
       ${p.tags?.length?title("能力标签")+tokens(p.tags):""}

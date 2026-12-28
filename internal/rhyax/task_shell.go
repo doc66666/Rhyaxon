@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -43,9 +45,11 @@ func (e *Engine) currentShell(j *job) (*Relay, bool) {
 
 func (e *Engine) taskShell(ctx context.Context, j *job, call functionCall) (string, error) {
 	var req struct {
-		Command string `json:"command"`
-		Cwd     string `json:"cwd"`
-		Purpose string `json:"purpose"`
+		Command                 string `json:"command"`
+		Inputs, Outputs, Images []string
+		Script                  string
+		Cwd                     string `json:"cwd"`
+		Purpose                 string `json:"purpose"`
 	}
 	dec := json.NewDecoder(strings.NewReader(call.Arguments))
 	dec.DisallowUnknownFields()
@@ -79,7 +83,73 @@ func (e *Engine) taskShell(ctx context.Context, j *job, call functionCall) (stri
 		runCtx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
-	res, err := e.space.RunTask(runCtx, workspace.TaskMounts{Home: s.Home, Roots: s.Roots, Project: s.Project, Modules: s.Source, Review: j.review, Cwd: req.Cwd}, req.Command)
+	if (!j.input.assetAccess() || j.review || j.goDir != "") && (len(req.Outputs)+len(req.Images) > 0) {
+		return "", errors.New("本任务不支持附件输出")
+	}
+	inputs, cmd, err := e.stageInputs(j, req.Inputs, req.Script, req.Command)
+	if err != nil {
+		return "", err
+	}
+	local := j.input.assetAccess() && !j.review && j.goDir == "" && s.Project == "" && len(s.Source) == 0
+	hostDir := local && os.PathSeparator == '\\' && filepath.IsAbs(req.Cwd)
+	if hostDir {
+		if req.Script != "" {
+			cmd = strings.Replace(cmd, " axon_scratch.", ` "%RHYAX_HOME%\axon_scratch.`, 1) + `"`
+		}
+		for i, p := range req.Outputs {
+			if !filepath.IsAbs(p) {
+				req.Outputs[i] = filepath.Join(req.Cwd, p)
+			}
+		}
+	}
+	if len(inputs) > 0 && !hostDir && req.Cwd != "" && req.Cwd != "." && req.Cwd != s.Home {
+		return "", errors.New("输入副本位于本任务，请省略 cwd")
+	}
+	var watch outputWatch
+	if local {
+		req.Outputs, watch = watchOutputs(j.input.Goal+"\n"+j.instructions, req.Command+"\n"+req.Script, req.Outputs)
+		paths := make([]string, 0, len(watch))
+		for p := range watch {
+			paths = append(paths, p)
+		}
+		if len(paths) > 0 {
+			release, claimErr := e.claimOutputs(j, paths)
+			if claimErr != nil {
+				for p, stamp := range watch {
+					if stamp.required {
+						j.publication(p, claimErr)
+					}
+				}
+				return "", claimErr
+			}
+			defer release()
+		}
+	}
+	res, err := e.space.RunTask(runCtx, workspace.TaskMounts{Local: local, Inputs: inputs, Outputs: req.Outputs, Images: req.Images, Home: s.Home, Roots: s.Roots, Project: s.Project, Modules: s.Source, Review: j.review, Cwd: req.Cwd}, cmd)
+	var external map[string]string
+	var publishErr error
+	if local {
+		problem := err
+		if problem == nil && res.Code != 0 {
+			problem = fmt.Errorf("命令退出码 %d", res.Code)
+		}
+		for _, name := range req.Outputs {
+			j.publication(s.Home+"/"+name, problem)
+		}
+		if problem == nil {
+			external, publishErr = e.verifyExternal(j, watch)
+		} else {
+			for p, stamp := range watch {
+				if stamp.required {
+					j.publication(p, problem)
+				}
+			}
+		}
+	}
+	if err == nil && len(res.Images) > 0 {
+		j.toolImages = append(j.toolImages, res.Images...)
+		res.Output += fmt.Sprintf("\n已附 %d 张图片供核对", len(res.Images))
+	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -108,13 +178,19 @@ func (e *Engine) taskShell(ctx context.Context, j *job, call functionCall) (stri
 					return "", writeErr
 				}
 				check.Stale = true
+				j.publication(edit.Path, writeErr)
 				check.Log += "\n未写回 " + edit.Path + " " + writeErr.Error()
 				res.Output += "\n未写回 " + edit.Path + " " + writeErr.Error()
 				continue
 			}
+			delete(j.unpublished, edit.Path)
 			res.Output += "\n已写回 " + edit.Path
 			j.lastTool.wrote = true
 		}
+	}
+	if check.Stale {
+		check.Exit = -1
+		err = fmt.Errorf("命令输出没有全部保存。请读取当前版本后重试，不能报告交付成功。%s", check.Log)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -122,30 +198,40 @@ func (e *Engine) taskShell(ctx context.Context, j *job, call functionCall) (stri
 	if !valid {
 		return "", context.Canceled
 	}
-	if r == nil {
-		if j.input.Simple && !j.review && (strings.Contains(body, "拒绝访问。") || strings.Contains(strings.ToLower(body), "access is denied.")) {
-			res.Output += "\n命令输出含访问拒绝。不要假定前面的步骤成功。请使用独立文件工具读写，编译或测试只执行一条命令，不重定向、不拼接。"
+	if len(external) > 0 {
+		a := e.owner().axon(j.key)
+		if a == nil {
+			return "", context.Canceled
 		}
-		return res.Output, err
-	}
-	if j.review && !check.Probe {
-		if check.Exit != 0 {
-			j.reviewFailure = fmt.Sprintf("exit %d %s %s", check.Exit, clip(check.Command, 160), clip(check.Log, 360))
-		} else {
-			j.reviewFailure = ""
+		for p, digest := range external {
+			e.recordVerified(a, p, digest)
+			res.Output += "\n已核验 " + p
+			j.lastTool.wrote = true
 		}
 	}
-	r.Commands = append(r.Commands, check)
-	if len(r.Commands) > 24 {
-		r.Commands = slices.Clone(r.Commands[len(r.Commands)-24:])
+	if r == nil && len(external) == 0 {
+		return res.Output, errors.Join(err, publishErr)
 	}
-	if n := len(r.History); n > 0 && len(r.History) == r.Round {
-		r.History[n-1].Commands = slices.Clone(r.Commands)
+	if r != nil {
+		if j.review && !check.Probe {
+			if check.Exit != 0 {
+				j.reviewFailure = fmt.Sprintf("exit %d %s %s", check.Exit, clip(check.Command, 160), clip(check.Log, 360))
+			} else {
+				j.reviewFailure = ""
+			}
+		}
+		r.Commands = append(r.Commands, check)
+		if len(r.Commands) > 24 {
+			r.Commands = slices.Clone(r.Commands[len(r.Commands)-24:])
+		}
+		if n := len(r.History); n > 0 && len(r.History) == r.Round {
+			r.History[n-1].Commands = slices.Clone(r.Commands)
+		}
 	}
 	if saveErr := e.commit(); saveErr != nil {
 		e.rollback()
 		j.cancel()
 		return "", saveErr
 	}
-	return res.Output, err
+	return res.Output, errors.Join(err, publishErr)
 }

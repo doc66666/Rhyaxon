@@ -35,13 +35,14 @@ type Resident struct {
 	Timers         []*Timer            `json:"timers"`
 }
 type Card struct {
-	Source     string   `json:"source,omitempty"`
-	Targets    []string `json:"targets,omitempty"`
-	Kind       string   `json:"kind"`
-	Scope      string   `json:"scope,omitempty"`
-	Suggestion string   `json:"suggestion,omitempty"`
-	Choices    []Choice `json:"choices,omitempty"`
-	Draft      *Timer   `json:"draft,omitempty"`
+	Fields     *scheduleFields `json:"schedule,omitempty"`
+	Source     string          `json:"source,omitempty"`
+	Targets    []string        `json:"targets,omitempty"`
+	Kind       string          `json:"kind"`
+	Scope      string          `json:"scope,omitempty"`
+	Suggestion string          `json:"suggestion,omitempty"`
+	Choices    []Choice        `json:"choices,omitempty"`
+	Draft      *Timer          `json:"draft,omitempty"`
 }
 
 func (s *State) unify() {
