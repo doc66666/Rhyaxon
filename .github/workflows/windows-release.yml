@@ -39,6 +39,9 @@ jobs:
           Write-Output "SHA256 $actual"
       - name: Isolated setup, browser fallback, bundled tools, npm MCP and Skill
         shell: pwsh
+        env:
+          # Preserve Chinese diagnostic text on English Windows runners.
+          PYTHONUTF8: "1"
         run: python scripts/desktop-window-eval.py --release --installer .local/release/Rhyaxon-Setup-x64.exe
       - name: Report desktop startup errors
         if: failure()
