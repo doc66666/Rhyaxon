@@ -1538,11 +1538,12 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
       const own=input?.joinerAudience==="own-device"
       const incoming=!input?.accepter && typeof input?.inviter?.node==="string"
       const receipt=!input?.inviter && typeof input?.accepter?.node==="string"
-      el("accept").hidden=!incoming || own
-      el("complete").hidden=!receipt
+      el("accept").hidden=!incoming || own || input.inviter?.node===device.node
+      el("complete").hidden=!receipt || input.accepter?.node===device.node
       el("resetPair").hidden=pairField.value===ownInviteData || reading
       pairField.hidden=!!pairField.value
       if (reading) el("pairHint").textContent=""
+      else if (incoming && input.inviter?.node===device.node && !own) el("pairHint").textContent="联系人邀请 · 24 小时内可重复使用"
       else if (incoming && own) el("pairHint").textContent="请在新设备首次启动时导入这份邀请。当前设备已经有子网。"
       else if (incoming || receipt) el("pairHint").textContent=(receipt?"收到回执 · ":"收到邀请 · ")+identity((input.accepter ?? input.inviter)!.node)
       else if(pairField.value && data!==undefined)el("pairHint").textContent="未识别到邀请或回执。请重新导入。"
@@ -1671,7 +1672,7 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
     if(!currentInvite)return
     const id=currentInvite
     const cancelled=await call<boolean>("cancelInvite",{id})
-    if(id===currentInvite)clearInvite(cancelled?"设备邀请已撤销":"邀请已结束")
+    if(id===currentInvite)clearInvite(cancelled?"邀请已撤销":"邀请已结束")
   })
   for (const op of ["invite", "inviteOwn", "accept", "complete"])
     on(op, async () => {
@@ -1682,15 +1683,35 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
         if(!(op==="accept"?payload?.inviter:payload?.accepter)?.node)throw Error(op==="accept"?"请使用对方的邀请":"请使用配对方发回的回执")
       }
       const other = payload?.inviter ?? payload?.accepter
-      if (payload && !await ask("请在对端核对用户与设备身份。\n" + identity(other.node) +
+      if (payload && !(op==="accept" && device.networkSetup) && !await ask("请在对端核对用户与设备身份。\n" + identity(other.node) +
         (device.managed && other?.subject === device.resources.subject ? "\n仅在两台设备均属于你时确认。" : ""))) return
       if(pairActions.disabled || (op==="inviteOwn" && currentInvite))return
       pairActions.disabled=true
       let value
       try{
-        value=await call<{id:string;expiresAt:string}>(op, { payload })
+        if(op==="accept" && device.networkSetup){
+          const reply=await call<true|{id:string;expiresAt:string}|{queued:true;receipt:unknown}>("acceptContact",{payload})
+          if(reply===true){
+            pairField.value=ownInviteData
+            updatePair()
+            el("pairHint").textContent="已建立联系，可在「用户网络」中对话和委托。"
+            note("已建立联系")
+            refreshStation()
+            void poll()
+            return
+          }
+          if("queued" in reply){
+            pairField.value=JSON.stringify(reply.receipt)
+            updatePair()
+            el("pairHint").textContent="已保存联系信息，双方在线后自动重试。也可把回执发给使用旧版的联系人。"
+            note("等待对方上线")
+            refreshStation()
+            return
+          }
+          value=reply
+        }else value=await call<{id:string;expiresAt:string}>(op, { payload })
       }finally{pairActions.disabled=false}
-      if(op==="inviteOwn"){
+      if(op==="inviteOwn" || op==="invite" && device.networkSetup){
         currentInvite=value.id
         expiresAt=Date.parse(value.expiresAt)
         el("cancelInvite").hidden=false
@@ -1700,6 +1721,8 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
       else if(op==="accept")el("pairHint").textContent="请将回执发回邀请方，由对方完成配对。"
       box("pairData").value = op === "complete" ? ownInviteData : JSON.stringify(value)
       updatePair()
+      if(op==="invite" && device.networkSetup)el("pairHint").textContent="私发给要联系的人，24 小时内可重复使用。对方接受后自动建立联系。"
+      if(op==="accept" && device.networkSetup)el("pairHint").textContent="对方暂时无法接收，请将回执发回，或在对方上线后重新导入邀请。"
       if(op==="complete") el("pairHint").textContent="设备已配对"
       note(op === "complete" ? "设备已配对" : op === "inviteOwn" ? "请在新设备导入邀请，核对身份后加入" : "请复制给配对方")
       if (payload) {
@@ -1854,6 +1877,7 @@ export function showStation(
     pair: "pair",
   }[section]
   if (deviceSections[target]) devicePage(target)
+  if(target==="pair" && device.networkSetup && el("pairActions").hidden)el("externalPair").click()
   requestAnimationFrame(() => {
     if (section === "devices" || section === "tasks") dlg().scrollTop = 0
     else el(target).scrollIntoView({ block: "nearest" })

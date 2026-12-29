@@ -182,7 +182,7 @@
     <div id="notice" hidden role="alert"></div>
     <dialog id="runResult" aria-label="定时任务结果"><div id="runBody"></div></dialog>
     <dialog id="coop" aria-label="跨用户协作">
-      <header><strong>跨用户协作</strong><span class="spacer"></span><button data-co="profile">子网身份与能力</button><button data-co="close" aria-label="关闭">×</button></header>
+      <header><strong>跨用户协作</strong><span class="spacer"></span><button data-co="profile">联系人与子网档案</button><button data-co="close" aria-label="关闭">×</button></header>
       <div class="co-body">
         <aside><button data-co="new">＋ 发起协作</button><div id="coHistory"></div></aside>
         <section><div id="coMain"></div><div id="coActions"></div><p role="status" id="coNotice"></p></section>
@@ -221,7 +221,7 @@
             <div class="row"><button id="networkInvite">管理灯塔与子网</button><button id="externalPair" aria-expanded="false">跨用户协作</button></div>
           </div>
           <fieldset id="pairActions">
-            <div class="row"><button id="inviteOwn" hidden>添加我的设备</button><button id="invite">创建邀请</button><button id="cancelInvite" hidden>撤销设备邀请</button><button id="returnReceipt" hidden>重新送回回执</button></div>
+            <div class="row"><button id="inviteOwn" hidden>添加我的设备</button><button id="invite">创建邀请</button><button id="cancelInvite" hidden>撤销邀请</button><button id="returnReceipt" hidden>重新送回回执</button></div>
             <p id="pairHint" role="status"></p>
             <input type="password" id="pairData" autocomplete="off" aria-label="设备配对码" maxlength="65536" placeholder="粘贴邀请或回执，也可拖入文件">
             <div class="row"><button id="accept" hidden>接受邀请</button><button id="complete" hidden>完成配对</button><button id="resetPair" hidden>清除</button></div>

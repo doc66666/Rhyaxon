@@ -45,12 +45,13 @@ func (f OfferPolicyFunc) Decide(ctx context.Context, p c.Principal, offer c.Offe
 // the host; this package ships no default executor and never opens local files.
 type Config struct {
 	// AcceptOwnReply is set by the interactive same-owner enrollment flow only.
-	AcceptOwnReply func(Acceptance) error
-	Dir            string
-	Node           string
-	Subject        string
-	OwnerAudience  string
-	ListenAddr     string
+	AcceptContactReply func(Acceptance) error
+	AcceptOwnReply     func(Acceptance) error
+	Dir                string
+	Node               string
+	Subject            string
+	OwnerAudience      string
+	ListenAddr         string
 	// AdvertiseAddresses optionally overrides the dialing candidates published
 	// in invitations, signed address records and LAN discovery beacons. When
 	// empty, a bound wildcard listener is expanded to local IPv4 interface
@@ -118,9 +119,10 @@ type Node struct {
 	addressSeqMu sync.Mutex
 	addressSeq   uint64
 
-	pendingMu sync.Mutex
-	pending   map[string]Invitation
-	autoReply map[string]bool
+	pendingMu      sync.Mutex
+	pending        map[string]Invitation
+	autoReply      map[string]bool
+	contactReplies map[string]*contactReceipt
 
 	sessionsMu sync.Mutex
 	sessions   map[*Session]struct{}
@@ -252,6 +254,8 @@ func NewNode(cfg Config) (*Node, error) {
 		return nil, err
 	}
 	n.restoreOffer()
+	n.restoreContacts()
+	n.restoreContactReplies()
 	return n, nil
 }
 
@@ -494,7 +498,7 @@ func (n *Node) serveConn(raw net.Conn) {
 		return
 	}
 	conf := serverTLSConfig(cert)
-	if n.cfg.AcceptOwnReply != nil {
+	if n.cfg.AcceptOwnReply != nil || n.cfg.AcceptContactReply != nil {
 		conf.NextProtos = append(conf.NextProtos, pairProtocol)
 	}
 	tlsConn := tls.Server(raw, conf)
@@ -714,6 +718,7 @@ func (n *Node) dialPeer(ctx context.Context, target TrustedPeer) (*tls.Conn, err
 var errSilentDelivery = fmt.Errorf("%w: lost QUIC path, delivery unknown", c.ErrOffline)
 
 func (n *Node) attemptRPC(ctx context.Context, target TrustedPeer, frame wireFrame) (wireReply, error) {
+	start := time.Now()
 	conn, err := n.openPeerStream(ctx, target, streamRPC)
 	if err != nil {
 		return wireReply{}, err
@@ -733,6 +738,9 @@ func (n *Node) attemptRPC(ctx context.Context, target TrustedPeer, frame wireFra
 		return wireReply{}, fmt.Errorf("%w: %v", c.ErrOffline, err)
 	}
 	reply, err := readReply(conn)
+	if err == nil && reply.Version == uint32(c.Version) && reply.RPCID == frame.RPCID {
+		n.observePath(target, conn, time.Since(start))
+	}
 	if err != nil {
 		if s, ok := conn.(*udpStream); ok && frame.Kind == kindPing && ctx.Err() != context.Canceled {
 			if w := n.publicNet(); w != nil {

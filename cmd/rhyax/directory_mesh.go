@@ -156,6 +156,7 @@ func (l *meshLink) localPeers() localNetwork {
 			peer.Incoming = t.incoming.Load()
 		}
 		if r := p.history[id]; r != nil {
+			peer.measuredCost = r.forwardCost(now)
 			if !r.seen.IsZero() {
 				peer.ObservedAt = r.seen.UnixMilli()
 				switch {
@@ -265,8 +266,14 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 			}
 		}
 		return nil, c.ErrNotFound
+	case "directory.contact.path":
+		if !l.contact(p) {
+			return nil, c.ErrDenied
+		}
+		return contactPath{l.ICENetwork(), l.IPv6Candidates()}, nil
 	case "directory.ice", "directory.ice.report":
-		if p.Subject != l.station.host.Owner || p.Audience != "own-device" || !managedOwner(p.Subject) || l.ownerEpochs()[p.Node] == "" || len(r.Arguments) > 3072 {
+		contact := r.Capability == "directory.ice" && l.contact(p)
+		if (!contact && (p.Subject != l.station.host.Owner || p.Audience != "own-device" || !managedOwner(p.Subject) || l.ownerEpochs()[p.Node] == "")) || len(r.Arguments) > 3072 {
 			return nil, c.ErrDenied
 		}
 		if r.Capability == "directory.ice.report" {
@@ -280,9 +287,15 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		if decodeLocal(r.Arguments, &offer) != nil {
 			return nil, c.ErrInvalid
 		}
+		if contact {
+			offer.ContactOnly()
+			x, err := l.AnswerICE(p.Node, offer, nil)
+			x.ContactOnly()
+			return x, err
+		}
 		return l.AnswerICE(p.Node, offer, l.iceNotify(p.Node, l.coopPin(p.Node)))
 	case "directory.ipv6":
-		if p.Subject != l.station.host.Owner || p.Audience != "own-device" || !managedOwner(p.Subject) || l.ownerEpochs()[p.Node] == "" {
+		if !l.contact(p) && (p.Subject != l.station.host.Owner || p.Audience != "own-device" || !managedOwner(p.Subject) || l.ownerEpochs()[p.Node] == "") {
 			return nil, c.ErrDenied
 		}
 		var candidates []netip.AddrPort
@@ -550,6 +563,7 @@ func directoryGrantKey(g bridge.Share) string {
 // limited to live grants, so a restarted recipient catches up without a scan.
 func (l *meshLink) maintain(ctx context.Context) {
 	l.maintainMap(ctx)
+	l.RetryContactReply(ctx)
 	l.syncDepartures(ctx)
 	p, h := l.pool, l.station.host
 	local := map[string][]string{}
@@ -638,7 +652,7 @@ func (l *meshLink) maintain(ctx context.Context) {
 func (p *peerPool) replenish(known []mesh.TrustedPeer, now time.Time) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.peers) >= p.policy.low {
+	if len(p.peers) >= p.policy.high {
 		return ""
 	}
 	// Do not buy another grace period just as the last work ages out.
@@ -652,7 +666,32 @@ func (p *peerPool) replenish(known []mesh.TrustedPeer, now time.Time) string {
 		}
 	}
 	if order := p.rankLocked(ids, now); len(order) > 0 {
-		return order[0].id
+		if len(p.peers) < p.policy.low {
+			return order[0].id
+		}
+		// At a full low watermark only try a recently recurring peer with
+		// measured advantage, at most once per independent business touch.
+		// No removal here. Existing sessions drain under the idle policy.
+		var floor float64
+		found := false
+		for id, v := range p.peers {
+			if v.active() || v.session == nil || !v.session.State().Idle || now.Sub(v.last) < p.policy.grace {
+				continue
+			}
+			if score := p.benefitLocked(id, now); !found || score < floor {
+				floor = score
+				found = true
+			}
+		}
+		if found {
+			for _, c := range order {
+				r := p.history[c.id]
+				if r.connected && !r.previousTouch.IsZero() && r.lastTouch.After(r.lastTrial) && now.Sub(r.lastTouch) < p.policy.warm && r.forwardCost(now) > 0 && c.score > floor+1 {
+					r.lastTrial = now
+					return c.id
+				}
+			}
+		}
 	}
 	return ""
 }

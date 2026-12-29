@@ -409,6 +409,26 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 			return l.CancelOwnInvitation(a.ID), nil
 		}
 		return false, c.ErrUnsupported
+	case "acceptContact":
+		var inv struct{ JoinerAudience string }
+		if !s.networkSetup || json.Unmarshal(a.Payload, &inv) != nil || inv.JoinerAudience != "member" {
+			return nil, c.ErrDenied
+		}
+		acc, err := s.link.Pair("accept", a.Payload)
+		if err != nil {
+			return nil, err
+		}
+		if back, ok := s.link.(interface {
+			returnEnrollment(context.Context, json.RawMessage, any) bool
+		}); ok && back.returnEnrollment(ctx, a.Payload, acc) {
+			return true, nil
+		}
+		if queue, ok := s.link.(interface {
+			queueContact(json.RawMessage, any) bool
+		}); ok && queue.queueContact(a.Payload, acc) {
+			return map[string]any{"queued": true, "receipt": acc}, nil
+		}
+		return acc, nil
 	case "invite", "inviteOwn", "accept", "complete":
 		if s.networkSetup && a.Op == "inviteOwn" {
 			return nil, c.ErrDisabled

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"time"
 )
 
 type planLifetime struct{}
@@ -24,19 +25,20 @@ type networkCounters struct {
 	FileBytes      int64 `json:"fileBytes"`
 }
 type localPeer struct {
-	directoryStale bool   // private hint for targeted renewal at submission
-	ownerEpoch     string // same-owner pairing at the time of this snapshot
-	DirectFamily   string `json:"directFamily,omitempty"`
-	PunchAttempts  uint64 `json:"punchAttempts,omitempty"`
-	PunchTimeouts  uint64 `json:"punchTimeouts,omitempty"`
-	DisplayName    string `json:"displayName,omitempty"`
-	Legacy         bool   `json:"legacy,omitempty"`
-	MapID          string `json:"mapId,omitempty"`
-	ChatEpoch      string `json:"chatEpoch,omitempty"`
-	ChatVersion    uint64 `json:"chatVersion,omitempty"`
-	NodeVersion    uint64 `json:"nodeVersion,omitempty"`
-	ReadCount      uint64 `json:"readCount,omitempty"`
-	Incoming       uint64 `json:"incoming,omitempty"`
+	measuredCost   time.Duration // local only, not part of peer identity
+	directoryStale bool          // private hint for targeted renewal at submission
+	ownerEpoch     string        // same-owner pairing at the time of this snapshot
+	DirectFamily   string        `json:"directFamily,omitempty"`
+	PunchAttempts  uint64        `json:"punchAttempts,omitempty"`
+	PunchTimeouts  uint64        `json:"punchTimeouts,omitempty"`
+	DisplayName    string        `json:"displayName,omitempty"`
+	Legacy         bool          `json:"legacy,omitempty"`
+	MapID          string        `json:"mapId,omitempty"`
+	ChatEpoch      string        `json:"chatEpoch,omitempty"`
+	ChatVersion    uint64        `json:"chatVersion,omitempty"`
+	NodeVersion    uint64        `json:"nodeVersion,omitempty"`
+	ReadCount      uint64        `json:"readCount,omitempty"`
+	Incoming       uint64        `json:"incoming,omitempty"`
 	c.VisiblePeer
 	Subject    string         `json:"subject"`
 	ObservedAt int64          `json:"observedAt,omitempty"`

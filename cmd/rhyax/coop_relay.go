@@ -96,7 +96,7 @@ func (j *coopJob) upstream(k, i int) bool {
 }
 
 func (s *station) replaceLocked(j *coopJob, old, next string) error {
-	if j.Spec.Origin != s.host.Node || !j.Spec.Project || !j.Bound || j.Phase != "running" || j.Spec.Until <= time.Now().UnixMilli() {
+	if j.Spec.Origin != s.host.Node || !j.Spec.Project || !j.Bound || j.Phase != "running" {
 		return c.ErrDenied
 	}
 	i := slices.IndexFunc(j.Spec.Parties, func(p coopParty) bool { return p.Peer == old })

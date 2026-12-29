@@ -16,13 +16,19 @@ import (
 
 // IPv6 is an additional route to an already paired device. A separate
 // transport keeps the IPv4 socket (including its NAT mapping) unchanged.
+type ipv6Attempt struct {
+	gate punchGate
+	peer TrustedPeer
+}
+
 type ipv6PathService struct {
-	server    *tls.Config
-	socket    *net.UDPConn
-	transport *quic.Transport
-	listener  *quic.Listener
-	bound     netip.AddrPort
-	gates     map[string]punchGate // protected by publicNet.mu
+	coordinating map[string]ipv6Attempt // protected by publicNet.mu
+	server       *tls.Config
+	socket       *net.UDPConn
+	transport    *quic.Transport
+	listener     *quic.Listener
+	bound        netip.AddrPort
+	gates        map[string]punchGate // protected by publicNet.mu
 }
 
 func openIPv6(bind string, server *tls.Config) *ipv6PathService {
@@ -146,7 +152,7 @@ func (n *Node) BeginIPv6(id string, remote []netip.AddrPort, coordinate func(con
 		return false
 	}
 	target, ok := n.trust.get(id)
-	if !ok || target.Audience != "own-device" || target.Subject != n.cfg.Subject {
+	if !ok || !n.pathPeer(target) {
 		return false
 	}
 	local := w.v6.candidates()
@@ -171,18 +177,41 @@ func (n *Node) BeginIPv6(id string, remote []netip.AddrPort, coordinate func(con
 	}
 	w.mu.Lock()
 	g := w.v6.gates[id]
-	if w.existingLocked(target) != nil || (g.addr == remote[0] && time.Now().Before(g.until)) {
+	if w.existingLocked(target) != nil {
 		w.mu.Unlock()
-		return false
+		return coordinate == nil
+	}
+	if g.addr == remote[0] && time.Now().Before(g.until) {
+		// A simultaneous offer from this authenticated peer can join our
+		// pending round. Never acknowledge an expired or replaced round.
+		a, active := w.v6.coordinating[id]
+		joined := coordinate == nil && active && a.gate == g && samePair(a.peer, target)
+		w.mu.Unlock()
+		return joined
 	}
 	if g.addr != remote[0] {
 		g = punchGate{addr: remote[0]}
 	}
 	g.until = time.Now().Add(6 * time.Second)
 	w.v6.gates[id] = g
+	if coordinate != nil {
+		if w.v6.coordinating == nil {
+			w.v6.coordinating = make(map[string]ipv6Attempt)
+		}
+		w.v6.coordinating[id] = ipv6Attempt{g, target}
+	}
 	w.stats.IPv6Attempts++
 	w.mu.Unlock()
 	n.wg.Go(func() {
+		if coordinate != nil {
+			defer func() {
+				w.mu.Lock()
+				if w.v6.coordinating[id].gate == g {
+					delete(w.v6.coordinating, id)
+				}
+				w.mu.Unlock()
+			}()
+		}
 		ctx, cancel := context.WithTimeout(w.ctx, 5*time.Second)
 		defer cancel()
 		eligible := func() bool {

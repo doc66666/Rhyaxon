@@ -42,7 +42,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 	j := b.state.Jobs[id]
 	initial := coopCopy(j)
 	b.Unlock()
-	if !initial.Bound {
+	if !initial.Bound && initial.Phase == "draft" {
 		if err := s.coopPropose(ctx, initial); err != nil {
 			b.Lock()
 			if !j.terminal() {
@@ -69,12 +69,14 @@ func (s *station) driveCoop(id string, run *coopRun) {
 	invites := make([]*coopSpec, len(offered))
 	knownMoves := make([]int, len(offered))
 	knownNotes := make([]int, len(offered))
-	if initial.Bound {
+	if initial.Bound || initial.Phase != "draft" {
 		for i, p := range initial.Spec.Parties {
 			if initial.Reports[i].State != "" {
 				offered[i] = p.Peer
 			}
-			pending[i] = initial.Build.Pending[i]
+			if initial.Build != nil {
+				pending[i] = initial.Build.Pending[i]
+			}
 		}
 	}
 	for ctx.Err() == nil {

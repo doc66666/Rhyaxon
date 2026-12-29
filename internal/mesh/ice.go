@@ -186,7 +186,7 @@ func (n *Node) newICERound(id, tag, round string, lead bool) *iceRound {
 		return nil
 	}
 	p, ok := n.trust.get(id)
-	if !ok || p.Subject != n.cfg.Subject || p.Audience != "own-device" {
+	if !ok || !n.pathPeer(p) {
 		return nil
 	}
 	addrs, own := w.iceLocal()
@@ -529,4 +529,22 @@ func (n *Node) IPv6Declined() error {
 		w.mu.Unlock()
 	}
 	return errors.New("peer did not start IPv6 checks")
+}
+
+// Only a bilateral pin can negotiate paths. Project readers are not contacts.
+func (n *Node) pathPeer(p TrustedPeer) bool {
+	if p.Subject == n.cfg.Subject {
+		return p.Audience == "own-device"
+	}
+	return p.Audience == "member" && p.Subject != ""
+}
+
+// Do not exchange private LAN or diagnostic candidates across account boundaries.
+func (x *ICEExchange) ContactOnly() {
+	x.Control = nil
+	private := func(a netip.AddrPort) bool {
+		return !publicICE4(a.Addr()) && !publicV6(a.Addr()) && !a.Addr().IsLoopback()
+	}
+	x.Main.Host = slices.DeleteFunc(slices.Clone(x.Main.Host), private)
+	x.Main.Reflexive = slices.DeleteFunc(slices.Clone(x.Main.Reflexive), private)
 }

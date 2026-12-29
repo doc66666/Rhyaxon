@@ -30,6 +30,12 @@ func defaultPolicy() linkPolicy {
 }
 
 type peerRecord struct {
+	lastTrial                        time.Time
+	forward                          rpcEstimate
+	samples                          int
+	recent                           [3]time.Duration
+	returned                         bool
+	cold                             rpcEstimate
 	estimates                        map[controlKey]rpcEstimate
 	suspectSince                     time.Time
 	lending                          bool
@@ -135,6 +141,7 @@ func (p *peerPool) touchLocked(peer string, v *peerConn, now time.Time) {
 	r := p.recordFor(peer, v.pin)
 	// A burst of receipt checks or chunks counts as one use.
 	if now.Sub(r.lastTouch) >= 15*time.Second {
+		r.returned = !r.lastTouch.IsZero() && r.lastTouch.Before(v.opened) && now.Sub(r.lastTouch) < p.policy.warm
 		r.countUse(now)
 	}
 	r.lastWork = now
@@ -167,6 +174,7 @@ func (p *peerPool) record(ctx context.Context, peer string, passive bool, size i
 		// Count a plan once, irrespective of duration or receipt polling rate.
 		r := p.recordFor(peer, v.pin)
 		if _, seen := v.tasks[done]; !seen && r.lastPlan != done {
+			r.returned = !r.lastTouch.IsZero() && r.lastTouch.Before(v.opened) && now.Sub(r.lastTouch) < p.policy.warm
 			r.countUse(now)
 			r.lastPlan = done
 		}
@@ -319,6 +327,15 @@ func (p *peerPool) idleCandidatesLocked(now time.Time) []idleCandidate {
 	// across the session boundary. A scan or a maintenance refill cannot
 	// buy more capacity on its own.
 	recurringLimit := max(p.policy.low, p.policy.high-1)
+	// Remember a recent repeated miss even after the losing session was
+	// evicted. Retain one slot within the existing high watermark until
+	// the evidence cools. No prefetch or increase in maximum degree.
+	for id, r := range p.history {
+		if r.returned && p.peers[id] == nil && now.Sub(r.lastTouch) < p.policy.warm {
+			recurringLimit = p.policy.high
+			break
+		}
+	}
 	for _, e := range order {
 		r, v := p.history[e.id], p.peers[e.id]
 		if keep[e.id] && r != nil && !r.previousTouch.IsZero() && r.previousTouch.Before(v.opened) && !r.lastTouch.Before(v.opened) &&
@@ -341,7 +358,7 @@ func (p *peerPool) idleCandidatesLocked(now time.Time) []idleCandidate {
 				c.limit = p.policy.high
 			case age < p.policy.warm && r.value(now) > 1.2:
 				c.limit = recurringLimit
-				c.midpoint = r.previousTouch.Add(r.lastTouch.Sub(r.previousTouch) / 2)
+				c.midpoint = r.previousTouch.Add(r.lastTouch.Sub(r.previousTouch) / 2).Add(r.reuseBias(now))
 			}
 		}
 		idle = append(idle, c)
@@ -378,7 +395,7 @@ func (l *meshLink) planBenefit(id string) float64 {
 func (p *peerPool) benefitLocked(id string, now time.Time) float64 {
 	var score float64
 	if r := p.history[id]; r != nil {
-		score = 4*r.value(now) - float64(r.failures) - min(2, r.latency.Seconds())
+		score = r.utility(now)
 		if now.Sub(r.lastWork) < time.Minute {
 			score += 2
 		}
@@ -387,4 +404,47 @@ func (p *peerPool) benefitLocked(id string, now time.Time) float64 {
 		score++
 	}
 	return score
+}
+
+// Reuse value and forwarding value are different. A costly handshake makes
+// reuse more valuable, but persistent delay should not win a routing contest.
+func (r *peerRecord) utility(now time.Time) float64 {
+	delay := r.forwardCost(now)
+	if delay == 0 {
+		delay = r.latency
+	}
+	ms := float64(delay) / float64(time.Millisecond)
+	heat := r.value(now)
+	return 4*math.Log2(1+heat) - 3*math.Log2(1+ms/40) - float64(r.failures)
+}
+func (r *peerRecord) forwardCost(now time.Time) time.Duration {
+	if r.samples < 2 || now.Sub(r.forward.last) > directoryTTL {
+		return 0
+	}
+	if r.samples < 3 {
+		return r.forward.mean
+	}
+	a, b, c := r.recent[0], r.recent[1], r.recent[2]
+	median := max(min(a, b), min(max(a, b), c))
+	return (median*3 + r.forward.mean) / 4
+}
+func (r *peerRecord) reuseBias(now time.Time) time.Duration {
+	if r.cold.mean == 0 || now.Sub(r.cold.last) > 10*time.Minute || r.previousTouch.IsZero() {
+		return 0
+	}
+	// Compare avoided setup to the cost of one warm exchange, with a
+	// bounded credit. Recency still wins when a hotspot moves.
+	ratio := float64(r.cold.mean) / float64(max(time.Millisecond, r.forwardCost(now)))
+	credit := min(3., math.Log2(1+ratio))
+	return time.Duration(float64(4*time.Second) * credit)
+}
+
+func (r *peerRecord) observeForward(d time.Duration, now time.Time) {
+	if now.Sub(r.forward.last) > directoryTTL {
+		r.samples = 0
+		r.forward = rpcEstimate{}
+	}
+	r.recent[r.samples%len(r.recent)] = d
+	r.samples++
+	r.forward.sample(d, now)
 }

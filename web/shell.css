@@ -2913,3 +2913,9 @@ select { color-scheme:dark }
 .fileMenu .glyph {width:17px;height:17px;color:#b6bbc3}
 .fileMenu span+.glyph {margin-left:auto}
 .fileMenu hr {margin:4px 6px;border:0;border-top:1px solid #ffffff14}
+
+#coop .co-contact {display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 0}
+#coop .co-contact label {display:flex;gap:8px;align-items:center;overflow-wrap:anywhere;flex:1}
+#coop .co-label {display:flex;align-items:center;gap:6px}
+#coop .co-label input {width:clamp(110px,15vw,210px)}
+#coop .co-contact [role=switch][aria-checked=true] {background:var(--text,#ededed);color:var(--bg,#151515)}

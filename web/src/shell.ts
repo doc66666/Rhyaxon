@@ -1,3 +1,4 @@
+import {contactName} from "./contact"
 import { receivedFile, receivedName } from "./received-file"
 import { taskTitle, actionTitle, summary, prose } from "./presentation"
 import { ask } from "./confirm"
@@ -135,7 +136,7 @@ export function createShell(actions: {
   const desk = createDesk(label,peer=>select(peer?{kind:"device",peer}:{kind:"local"}),render,actions.notify)
   const own = (p: Peer) => !!p.subject && p.subject === stationView().device?.resources.subject
   const available = (x: string) => stationView().peers.find((p) => p.node === x) ?? stationView().chatMirrors.find(p=>p.node===x)
-  const personName = (p:Peer) => p.subject?.startsWith("u-") ? "用户 "+p.subject.slice(-6) : p.subject || "已配对用户"
+  const personName = (p:Peer) => contactName(localName(),p.node) || (p.subject?.startsWith("u-") ? "用户 "+p.subject.slice(-6) : p.subject || "已配对用户")
   const allowedPeers = (group: string) => {
     const { peers, device } = stationView()
     return peers.filter(p => (!!p.subject && p.subject === device?.resources.subject) === (group === "own"))
@@ -430,7 +431,7 @@ export function createShell(actions: {
         }
         const add = (files:FileList) => {
           const next = [...d.files,...Array.from(files)]
-          if (next.length>8 || next.reduce((size,f)=>size+f.size,0)>64*1024*1024) return actions.notify("每条消息最多 8 个附件，合计不超过 64 MiB")
+          if (next.reduce((size,f)=>size+f.size,0)>64*1024*1024) return actions.notify("附件合计不超过 64 MiB")
           d.files = next
           d.nonce = crypto.randomUUID()
           render()
@@ -1415,12 +1416,12 @@ export function createShell(actions: {
         const d=draft(epoch)
         const text=d.text.trim(), nonce=d.nonce
         if ((!text && !d.files.length) || d.busy) return
-        if (new TextEncoder().encode(text).length>16384) throw Error("消息过长，请拆开发送或添加为文件")
+        if (new TextEncoder().encode(text).length>128*1024) throw Error("消息过长，请拆开发送或添加为文件")
         d.busy=true
         render()
         try {
           const message=d.quote?"> "+d.quote+"\n\n"+text:text
-          if(new TextEncoder().encode(message).length>16384)throw Error("消息和引用合计过长，请缩短后发送")
+          if(new TextEncoder().encode(message).length>128*1024)throw Error("消息和引用合计过长，请缩短后发送")
           await port.send(id,message,d.files,nonce)
           if (d.nonce===nonce) {
             d.text=""

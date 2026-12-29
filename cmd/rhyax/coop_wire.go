@@ -27,6 +27,12 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 		return s.coopReceiveOffer(p, pin, r.Arguments)
 	}
 	if r.Capability == "collab.profile" {
+		// Reading a published card must not start a paid request on the other account.
+		if s.networkSetup {
+			b.Lock()
+			defer b.Unlock()
+			return b.state.Profile, nil
+		}
 		return s.coopCard(ctx), nil
 	}
 	var m coopWire
@@ -67,11 +73,11 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 		if spec == nil || spec.ID != m.ID || spec.Origin != p.Node || !validSpec(*spec) {
 			return nil, c.ErrInvalid
 		}
-		if len(m.Notes) > 32 {
+		if !coopNotesFit(m.Notes, "") {
 			return nil, c.ErrInvalid
 		}
 		for _, note := range m.Notes {
-			if !cleanCoop(note, 4096) {
+			if !cleanCoop(note, 128<<10) {
 				return nil, c.ErrInvalid
 			}
 		}
@@ -85,10 +91,10 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 			}
 			return j.Reports[i], nil
 		}
-		if len(b.state.Jobs) > 0 {
+		if len(b.state.Jobs) > 0 && (spec.Mode != "simple" || b.state.SimpleGrants[p.Node] != pin) {
 			pending := 0
 			for _, old := range b.state.Jobs {
-				if old.Spec.Origin == p.Node && !old.terminal() {
+				if old.Spec.Origin == p.Node && old.Phase == "invited" {
 					pending++
 				}
 			}
@@ -97,6 +103,9 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 			}
 		}
 		state := "invited"
+		if spec.Mode == "simple" && !spec.Project && b.state.SimpleGrants[p.Node] == pin {
+			state = "accepted"
+		}
 		j = &coopJob{Spec: *spec, Notes: m.Notes, Index: i, Phase: state, OriginPin: pin, Reports: make([]coopReport, len(spec.Parties))}
 		if spec.Project {
 			j.Build = newCoopBuild(len(spec.Parties))
@@ -108,7 +117,7 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 			return nil, err
 		}
 		b.run(j)
-		b.spawn(func() { s.coopCard(b.ctx) })
+
 		return j.Reports[i], nil
 	case "collab.control":
 		if j == nil || j.Spec.Origin != p.Node || j.OriginPin != pin || j.Index < 0 {
@@ -153,7 +162,7 @@ func (s *station) branchProgress(j *coopJob) *coopProgress {
 
 func validSpec(t coopSpec) bool {
 	now := time.Now()
-	if t.Round < 1 || t.Until <= now.UnixMilli() || t.Until > now.Add(25*time.Hour).UnixMilli() || t.Goal == "" || !cleanCoop(t.Goal, 8000) || len(t.Parties) < 1 || len(t.Parties) > 13 {
+	if t.Round < 1 || t.Until <= now.UnixMilli() || t.Until > now.Add(25*time.Hour).UnixMilli() || t.Goal == "" || !cleanCoop(t.Goal, 8000) || len(t.Parties) < 1 || len(t.Parties) > 64 {
 		return false
 	}
 	if t.Project && t.Mode != "joint" || !cleanCoop(t.Contract, 8192) || t.Mode != "simple" && t.Mode != "joint" || t.Mode == "simple" && len(t.Parties) != 1 {
@@ -216,7 +225,7 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 	if j.terminal() {
 		return *r, nil
 	}
-	if j.Spec.Until <= time.Now().UnixMilli() {
+	if j.Phase == "invited" && j.Spec.Until <= time.Now().UnixMilli() {
 		j.Phase = "hung"
 		r.State = "left"
 		s.cancelCoopLocked(j)
@@ -231,11 +240,11 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 	if m.SameNotes {
 		m.Notes = j.Notes
 	}
-	if len(m.Notes) > 32 || len(m.Notes) < len(j.Notes) || !slices.Equal(j.Notes, m.Notes[:len(j.Notes)]) {
+	if !coopNotesFit(m.Notes, "") || len(m.Notes) < len(j.Notes) || !slices.Equal(j.Notes, m.Notes[:len(j.Notes)]) {
 		return coopReport{}, c.ErrConflict
 	}
 	for _, note := range m.Notes {
-		if !cleanCoop(note, 4096) {
+		if !cleanCoop(note, 128<<10) {
 			return coopReport{}, c.ErrInvalid
 		}
 	}

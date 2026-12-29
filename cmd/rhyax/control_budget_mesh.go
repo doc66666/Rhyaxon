@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
@@ -80,6 +81,12 @@ func (p *peerPool) observeControlLocked(id, pin string, k controlKey, started ti
 		}
 		e := r.estimates[k]
 		e.sample(now.Sub(started), now)
+		if k.op == "dial" {
+			r.cold.sample(now.Sub(started), now)
+		}
+		if strings.HasPrefix(k.op, "directory.topology") {
+			r.observeForward(now.Sub(started), now)
+		}
 		r.estimates[k] = e
 	} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, c.ErrOffline) {
 		// Multiple calls already in flight count as one observation. Only a

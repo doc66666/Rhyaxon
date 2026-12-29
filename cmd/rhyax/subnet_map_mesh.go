@@ -57,6 +57,8 @@ func (l *meshLink) mapUpdates() <-chan struct{} {
 }
 
 type subnetMap struct {
+	contacts map[string]time.Time
+
 	updates                     chan struct{}
 	registered, lostReservation bool
 	ledger                      mapLedger
@@ -345,6 +347,7 @@ func (l *meshLink) exchangeMap(p c.Principal, raw []byte, full bool) (any, error
 }
 
 func (l *meshLink) maintainMap(ctx context.Context) {
+	l.maintainContacts(ctx)
 	v := &l.view
 	now := time.Now()
 	v.mu.Lock()
@@ -537,36 +540,100 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 				}
 				if !legacy {
 					lan := l.TryLocalQUIC(cctx, id, reply.Local)
-					if len(reply.ICE) == 12 && (!lan || l.ICELab()) {
-						l.BeginICE(id, reply.ICE, func(ctx context.Context, offer mesh.ICEExchange) (mesh.ICEExchange, error) {
-							var answer mesh.ICEExchange
-							if l.coopPin(id) != epoch {
-								return answer, c.ErrDenied
-							}
-							err := l.control(ctx, id, "directory.ice", offer, &answer)
-							return answer, err
-						}, l.iceNotify(id, epoch))
-					}
-					if !lan && len(reply.IPv6) > 0 {
-						l.BeginIPv6(id, reply.IPv6, func(ctx context.Context, local []netip.AddrPort) error {
-							if l.coopPin(id) != epoch {
-								return c.ErrDenied
-							}
-							var started bool
-							if err := l.control(ctx, id, "directory.ipv6", local, &started); err != nil {
-								return err
-							}
-							if !started {
-								return l.IPv6Declined()
-							}
-							return nil
-						})
-					}
+					l.negotiatePath(id, epoch, lan, reply.ICE, reply.IPv6, false)
 				}
 			} else if err != nil {
 				v.mu.Lock()
 				v.next[id] = time.Now().Add(2 * time.Second)
 				v.mu.Unlock()
+			}
+		}()
+	}
+}
+
+func (l *meshLink) negotiatePath(id, epoch string, lan bool, tag string, v6 []netip.AddrPort, contact bool) {
+	var notify mesh.ICENotify
+	if !contact {
+		notify = l.iceNotify(id, epoch)
+	}
+	if len(tag) == 12 && (!lan || l.ICELab()) {
+		l.BeginICE(id, tag, func(ctx context.Context, offer mesh.ICEExchange) (mesh.ICEExchange, error) {
+			var answer mesh.ICEExchange
+			if l.coopPin(id) != epoch {
+				return answer, c.ErrDenied
+			}
+			if contact {
+				offer.ContactOnly()
+			}
+			err := l.control(ctx, id, "directory.ice", offer, &answer)
+			if contact {
+				answer.ContactOnly()
+			}
+			return answer, err
+		}, notify)
+	}
+	if !lan && len(v6) > 0 {
+		l.BeginIPv6(id, v6, func(ctx context.Context, local []netip.AddrPort) error {
+			if l.coopPin(id) != epoch {
+				return c.ErrDenied
+			}
+			var started bool
+			if err := l.control(ctx, id, "directory.ipv6", local, &started); err != nil {
+				return err
+			}
+			if !started {
+				return l.IPv6Declined()
+			}
+			return nil
+		})
+	}
+}
+
+type contactPath struct {
+	ICE  string
+	IPv6 []netip.AddrPort
+}
+
+func (l *meshLink) contact(p c.Principal) bool {
+	return p.Audience == "member" && managedOwner(l.station.host.Owner) && managedOwner(p.Subject) && validManagedNode(p.Node, p.Subject) && p.Subject != l.station.host.Owner && !l.station.leaving.Load() && !l.retired(p.Node) && l.station.coopEpoch(p.Node) != ""
+}
+
+// A recent relay stream, not a row in the address book, triggers negotiation.
+// A distinct schedule avoids populating the subnet ledger with other users.
+func (l *meshLink) maintainContacts(ctx context.Context) {
+	if !managedOwner(l.station.host.Owner) || ctx.Err() != nil {
+		return
+	}
+	v := &l.view
+	now := time.Now()
+	for _, p := range l.TrustedPeers() {
+		if p.Audience != "member" || l.HasDirectPath(p.Node) || now.Sub(l.RelayActivity(p.Node)) > time.Minute {
+			continue
+		}
+		id, epoch := p.Node, l.station.coopEpoch(p.Node)
+		if epoch == "" || l.retired(id) {
+			continue
+		}
+		v.mu.Lock()
+		if v.contacts == nil {
+			v.contacts = map[string]time.Time{}
+		}
+		// An exchange also uses the relay. Its own traffic must not keep
+		// an idle contact alive forever. Require activity beyond this round.
+		if !l.RelayActivity(id).After(v.contacts[id]) || v.active >= 8 {
+			v.mu.Unlock()
+			continue
+		}
+		v.contacts[id] = now.Add(15 * time.Second)
+		v.active++
+		v.mu.Unlock()
+		go func() {
+			defer func() { v.mu.Lock(); v.active--; v.mu.Unlock() }()
+			call, stop := context.WithTimeout(ctx, l.controlBudget(id, "directory.contact.path", 3*time.Second))
+			defer stop()
+			var x contactPath
+			if l.station.coopEpoch(id) == epoch && l.control(call, id, "directory.contact.path", nil, &x) == nil && len(x.IPv6) <= 2 && l.station.coopEpoch(id) == epoch {
+				l.negotiatePath(id, epoch, false, x.ICE, x.IPv6, true)
 			}
 		}()
 	}

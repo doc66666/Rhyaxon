@@ -16,7 +16,7 @@ import (
 const pairProtocol = "rhyaxon-own-receipt/v1"
 
 // Only an explicit local user action enables automatic receipt delivery.
-// Introductions and other-user invitations retain the manual approval path.
+// Introductions never enable automatic receipts.
 func (n *Node) OwnInvitation() (*Invitation, error) {
 	inv, err := n.CreateInvitation(24*time.Hour, "own-device")
 	if err != nil {
@@ -41,7 +41,11 @@ func (n *Node) CancelOwnInvitation(id string) bool {
 	if !n.autoReply[id] {
 		return false
 	}
-	if !n.dropOfferLocked(id) {
+	if n.pending[id].JoinerAudience == "member" {
+		if n.saveContactsLocked(id) != nil {
+			return false
+		}
+	} else if !n.dropOfferLocked(id) {
 		return false
 	}
 	delete(n.autoReply, id)
@@ -50,20 +54,29 @@ func (n *Node) CancelOwnInvitation(id string) bool {
 }
 
 func (n *Node) receivePairReply(conn *tls.Conn, pub []byte) {
-	if n.cfg.AcceptOwnReply == nil || conn.ConnectionState().NegotiatedProtocol != pairProtocol {
+	if conn.ConnectionState().NegotiatedProtocol != pairProtocol {
 		return
 	}
 	var acc Acceptance
-	if json.NewDecoder(io.LimitReader(conn, 16<<10)).Decode(&acc) != nil || !bytes.Equal(pub, acc.Accepter.PublicKey) || acc.Accepter.Subject != n.cfg.Subject {
+	if json.NewDecoder(io.LimitReader(conn, 16<<10)).Decode(&acc) != nil || !bytes.Equal(pub, acc.Accepter.PublicKey) {
 		return
 	}
 	n.pendingMu.Lock()
-	allowed := n.autoReply[acc.InvitationID]
+	inv := n.pending[acc.InvitationID]
+	accept := n.cfg.AcceptOwnReply
+	same := acc.Accepter.Subject == n.cfg.Subject
+	if !same && inv.JoinerAudience == "member" {
+		accept = n.cfg.AcceptContactReply
+	} else if !same || inv.JoinerAudience != "own-device" {
+		n.pendingMu.Unlock()
+		return
+	}
+	allowed := accept != nil && n.autoReply[acc.InvitationID] && n.now().Before(inv.ExpiresAt)
 	replay := allowed && n.alreadyPairedLocked(acc)
 	n.pendingMu.Unlock()
 	// A lost acknowledgement can be retried without repinning that device.
 	// New devices each complete their own signed acceptance.
-	if replay || (allowed && n.cfg.AcceptOwnReply(acc) == nil) {
+	if replay || (allowed && accept(acc) == nil) {
 		_, _ = conn.Write([]byte{lightOK})
 	}
 }
@@ -72,7 +85,7 @@ func (n *Node) receivePairReply(conn *tls.Conn, pub []byte) {
 // already pinned by AcceptInvitation. The lighthouse cannot read it.
 func (n *Node) ReturnAcceptance(ctx context.Context, inv Invitation, acc Acceptance) error {
 	peer, ok := n.trust.get(inv.Inviter.Node)
-	if !ok || inv.JoinerAudience != "own-device" || peer.Audience != "own-device" || peer.Subject != n.cfg.Subject || !bytes.Equal(peer.PublicKey, inv.Inviter.PublicKey) || acc.Accepter.Node != n.cfg.Node || validateAcceptance(acc, inv) != nil {
+	if !ok || peer.Audience != inv.JoinerAudience || !n.pathPeer(peer) || !bytes.Equal(peer.PublicKey, inv.Inviter.PublicKey) || acc.Accepter.Node != n.cfg.Node || validateAcceptance(acc, inv) != nil {
 		return c.ErrDenied
 	}
 	cert, err := n.currentCertificate()

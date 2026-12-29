@@ -79,6 +79,7 @@ type coopState struct {
 	Local, Topology string
 	Profile         coopProfile
 	Auto            []coopRule
+	SimpleGrants    map[string]string
 	Jobs            map[string]*coopJob
 }
 type coopBook struct {
@@ -153,6 +154,9 @@ func (s *station) openCoop(dir string) error {
 			return c.ErrInvalid
 		}
 		for _, j := range b.state.Jobs {
+			if s.resumeSimple(j) {
+				continue
+			}
 			if s.canRecoverProject(j) && (j.Spec.Origin == s.host.Node || s.resumeCommitted) {
 				if j.Spec.Origin == s.host.Node && !s.resumeCommitted {
 					j.Phase = "recovering"
@@ -177,7 +181,17 @@ func (s *station) openCoop(dir string) error {
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	b.runs = map[string]*coopRun{}
 	for _, j := range b.state.Jobs {
-		if j.Phase == "invited" {
+		if s.resumeSimple(j) {
+			r := b.run(j)
+			if j.Spec.Origin == s.host.Node {
+				if j.Phase == "review" {
+					j.Phase = "running"
+				}
+				b.spawn(func() { s.driveCoop(j.Spec.ID, r) })
+			} else if state := j.Reports[j.Index].State; state == "preparing" || state == "ready" || state == "bound" {
+				b.spawn(func() { s.coopWorker(r.ctx, j.Spec.ID, r.gate) })
+			}
+		} else if j.Phase == "invited" {
 			b.run(j)
 		} else if s.resumeCommitted && s.canRecoverProject(j) {
 			if err := s.recoverProjectLocked(j); err != nil {
@@ -238,26 +252,32 @@ func (j *coopJob) terminal() bool {
 	return j.Phase == "done" || j.Phase == "stopped" || j.Phase == "hung" || j.Phase == "left"
 }
 func (b *coopBook) run(j *coopJob) *coopRun {
-	ctx, cancel := context.WithDeadline(b.ctx, time.UnixMilli(j.Spec.Until))
+	ctx, cancel := context.WithCancel(b.ctx)
 	r := &coopRun{ctx: ctx, cancel: cancel, gate: &coopGate{j.Spec.ID, make(chan []coopStep, 1), make(chan string, 1)}}
 	b.runs[j.Spec.ID] = r
 	// A recipient may never hear from the origin again. Expire stale
 	// invitations even when no fresh network traffic reaches this device.
-	if j.OriginPin != "" {
+	if j.Phase == "invited" || j.Phase == "draft" || j.Phase == "asking" {
+		deadline := time.UnixMilli(j.Spec.Until) // snapshot under the book lock before planning replaces Spec
 		b.spawn(func() {
-			<-ctx.Done()
-			if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			timer := time.NewTimer(time.Until(deadline))
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
 				return
+			case <-timer.C:
 			}
 			b.Lock()
 			defer b.Unlock()
-			if j.terminal() || b.runs[j.Spec.ID] != r {
+			if b.runs[j.Spec.ID] != r || (j.Phase != "invited" && j.Phase != "asking" && j.Phase != "draft") || (j.Phase == "asking" && j.every("accepted", "done")) {
 				return
 			}
 			j.Phase = "hung"
 			j.Paused = false
-			j.Reason = "本轮协作已过期"
-			j.Reports[j.Index].State = "left"
+			j.Reason = "协作邀请已过期"
+			if j.Index >= 0 && j.OriginPin != "" {
+				j.Reports[j.Index].State = "left"
+			}
 			_ = b.change(j)
 		})
 	}
@@ -311,6 +331,11 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 		b.Lock()
 		defer b.Unlock()
 		var auto []coopRule
+		for _, p := range peers {
+			if epoch := b.state.SimpleGrants[p.Peer]; epoch != "" && epoch == s.coopEpoch(p.Peer) {
+				auto = append(auto, coopRule{Peer: p.Peer, Simple: true})
+			}
+		}
 		versions := make(map[string]int64, len(b.state.Jobs))
 		for id, j := range b.state.Jobs {
 			versions[id] = j.Updated
@@ -345,6 +370,27 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 		var profile coopProfile
 		err := s.coopCall(ctx, a.Peer, pin, "profile", nil, &profile)
 		return profile, err
+	case "coop.trust":
+		b.Lock()
+		defer b.Unlock()
+		epoch := s.coopEpoch(a.Peer)
+		if epoch == "" || a.Peer == s.host.Node || q.Text != "allow" && q.Text != "ask" {
+			return nil, c.ErrDenied
+		}
+		if b.state.SimpleGrants == nil {
+			b.state.SimpleGrants = map[string]string{}
+		}
+		old := b.state.SimpleGrants[a.Peer]
+		if q.Text == "allow" {
+			b.state.SimpleGrants[a.Peer] = epoch
+		} else {
+			delete(b.state.SimpleGrants, a.Peer)
+		}
+		if err := b.save(); err != nil {
+			b.state.SimpleGrants[a.Peer] = old
+			return nil, err
+		}
+		return true, nil
 	case "coop.settings":
 		if !cleanCoop(q.Name, 96) || !cleanCoop(q.Manual, 512) {
 			return nil, c.ErrInvalid
@@ -429,7 +475,7 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 		j.Paused = a.Op == "coop.pause"
 		s.pauseChild(j)
 	case "coop.add":
-		if !local || j.terminal() || strings.TrimSpace(q.Text) == "" || !cleanCoop(q.Text, 4096) || len(j.Notes) >= 32 {
+		if !local || j.terminal() || strings.TrimSpace(q.Text) == "" || !cleanCoop(q.Text, 128<<10) || !coopNotesFit(j.Notes, q.Text) {
 			return nil, c.ErrDenied
 		}
 		j.Notes = append(j.Notes, q.Text)
@@ -453,7 +499,7 @@ func (s *station) pauseChild(j *coopJob) {
 	}
 }
 func (s *station) startCoop(q coopCommand) (string, error) {
-	if q.Project && q.Mode != "joint" || q.Mode != "joint" && q.Mode != "simple" || len(q.Parties) < 1 || len(q.Parties) > 12 || strings.TrimSpace(q.Goal) == "" || !cleanCoop(q.Goal, 8000) {
+	if q.Project && q.Mode != "joint" || q.Mode != "joint" && q.Mode != "simple" || len(q.Parties) < 1 || len(q.Parties) > 64 || strings.TrimSpace(q.Goal) == "" || !cleanCoop(q.Goal, 8000) {
 		return "", c.ErrInvalid
 	}
 	self := s.host.Node
@@ -463,7 +509,7 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 	if q.Mode == "joint" && !slices.ContainsFunc(q.Parties, func(p coopParty) bool { return p.Peer == self }) {
 		q.Parties = append([]coopParty{{Peer: self}}, q.Parties...)
 	}
-	if q.Mode == "joint" && len(q.Parties) < 2 {
+	if q.Mode == "joint" && (len(q.Parties) < 2 || len(q.Parties) > 64) {
 		return "", c.ErrInvalid
 	}
 	spec := coopSpec{Project: q.Project, ID: "C-" + rand.Text(), Origin: self, Mode: q.Mode, Goal: q.Goal, Round: 1, Parties: q.Parties, Until: time.Now().Add(24 * time.Hour).UnixMilli()}
@@ -527,9 +573,27 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 		return "", err
 	}
 	r := b.run(j)
-	if spec.Mode == "simple" && managedOwner(s.host.Owner) {
-		b.spawn(func() { s.coopCard(b.ctx) })
-	}
+
 	b.spawn(func() { s.driveCoop(spec.ID, r) })
 	return spec.ID, nil
+}
+
+func coopNotesFit(notes []string, extra string) bool {
+	if extra != "" {
+		notes = append(slices.Clone(notes), extra)
+	}
+	raw, _ := json.Marshal(notes)
+	return len(raw) <= 128<<10
+}
+
+// Restore the polling origin, or an accepted but not yet started recipient.
+// Never replay an indeterminate local invocation.
+func (s *station) resumeSimple(j *coopJob) bool {
+	if !s.resumeCommitted || j.Spec.Mode != "simple" || j.Spec.Project || j.terminal() || len(j.Spec.Parties) != 1 || len(j.Reports) != 1 || j.Child != "" {
+		return false
+	}
+	if j.Spec.Origin == s.host.Node {
+		return j.Index == -1 && len(j.Pins) == 1 && j.Pins[0] != "" && s.coopEpoch(j.Spec.Parties[0].Peer) == j.Pins[0] && (j.Phase == "asking" || j.Phase == "preparing" || j.Phase == "binding" || j.Phase == "running" || j.Phase == "review")
+	}
+	return j.Index == 0 && j.OriginPin != "" && j.OriginPin == s.coopEpoch(j.Spec.Origin) && slices.Contains([]string{"accepted", "preparing", "ready", "bound", "done"}, j.Reports[0].State)
 }

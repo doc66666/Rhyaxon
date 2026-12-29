@@ -1,3 +1,4 @@
+import {contactName, renameContact} from "./contact"
 import { summary,identity,userNotice } from "./presentation"
 import { ask } from "./confirm"
 import { call, esc, stationView, showStation } from "./station"
@@ -57,7 +58,7 @@ type Snapshot = {
   Self: string
   Profile: Profile
   Auto: Rule[] | null
-  Peers: { Peer: string; Owner: string }[] | null
+  Peers: { Peer: string; Owner: string; Online:boolean }[] | null
   Jobs: Record<string, Job>
 }
 const labels: Record<string, string> = {
@@ -100,8 +101,10 @@ const short = (s: string) => (s.length > 30 ? s.slice(0, 22) + "…" + s.slice(-
 const input = (id: string) => el(id) as HTMLInputElement
 const who = (id: string) => {
   if (data?.Self===id) return "我的子网"
+  const alias=contactName(data?.Self || "",id)
+  if(alias)return alias
   const owner = id.split("/")[0]
-  return /^u-[a-f0-9]{32}$/.test(owner) ? "子网 "+owner.slice(-6) : short(owner)
+  return /^u-[a-f0-9]{32}$/.test(owner) ? "用户 "+owner.slice(-6) : short(owner)
 }
 const url = (id: string, name: string) => "/api/delivery?" + new URLSearchParams({ id, name })
 const terminal = (j: Job) => ["left", "stopped", "hung", "done"].includes(j.Phase)
@@ -305,7 +308,7 @@ function compose(previous?: Job, peer = "") {
     const old = previous?.Spec.Parties.find((p) => p.Peer === id)
     const active = old && previous?.Reports[previous.Spec.Parties.indexOf(old)].State !== "left"
     return `<div class="co-person" data-peer="${esc(id)}" ${own ? 'data-own="yes"' : ""}>
-   <label title="${esc(identity(id))}"><input type="checkbox" ${own ? "checked disabled" : active || peer === id ? "checked" : ""}> ${esc(who(id))} <small>${own ? "" : esc(id.split("/").at(-1)?.slice(-8))}</small></label>
+   <label title="${esc(identity(id))}"><input type="checkbox" ${own ? "checked disabled" : active || peer === id ? "checked" : ""}> ${esc(who(id))} <small>${own ? "" : (data?.Peers?.find(p=>p.Peer===id)?.Online?"在线":"暂离")+" · "+esc(id.slice(-6))}</small></label>
    ${own ? "" : btn("card", "能力说明", id)}<small class="co-desc"></small>
    <div class="co-job"><select aria-label="分工方式"><option value="auto">自主分工</option><option value="fixed" ${old?.Role ? "selected" : ""}>指定负责</option><option value="prefer">优先负责</option></select>
    <input type="text" placeholder="可指定负责内容" value="${esc(old?.Role || "")}"></div></div>`
@@ -352,8 +355,16 @@ function settings() {
   const p = data.Profile
   content(`<h2>子网档案</h2><label>称呼<input id="coName" value="${esc(p.Name)}"></label>
  <label>手动说明<textarea id="coManual" rows="3">${esc(p.Manual)}</textarea></label>
- <small>自动概括 · 拓扑变化后，在连接或协作时更新</small><p>${esc(p.Summary || "尚未生成")}</p>
- <p>跨子网的每项任务都会在对话里收到邀请。接受后，该任务的分工、补充和结果自动同步。</p>${btn("settings","保存设置")}`)
+ <small>能力概括 · 按需更新</small><p>${esc(p.Summary || "尚未生成")}</p>
+ <div class="co-send">${btn("settings","保存档案")}</div>
+ <h3>联系人</h3><p>直接委托默认逐项询问。开启自动接收后，该设备可使用本机模型处理普通委托，可能产生费用。联合计划和工程仍需确认。</p>
+ ${(data.Peers||[]).map(p=>{
+ const auto=data?.Auto?.some(r=>r.Peer===p.Peer && r.Simple)
+ return `<div class="co-person co-contact" data-peer="${esc(p.Peer)}">
+ <label title="${esc(identity(p.Peer))}">${esc(who(p.Peer))} · ${esc(p.Peer.slice(-6))}<small>${p.Online?"在线":"暂离"}</small></label>
+ <div class="co-label"><input aria-label="本机备注" placeholder="本机备注" value="${esc(contactName(data!.Self,p.Peer))}">${btn("rename","保存备注",p.Peer)}</div>
+ <button type="button" data-co="${auto?"ask":"allow"}" data-id="${esc(p.Peer)}" role="switch" aria-checked="${!!auto}">自动接收 · ${auto?"开":"关"}</button></div>`
+ }).join("")||btn("pair","添加联系人")}`)
   history()
 }
 
@@ -462,6 +473,23 @@ export function setupCoop(studio: Studio) {
       desc.textContent = "读取中…"
       const p = await call<Profile>("coop.profile", { peer: id })
       desc.textContent = [p.Name, p.Manual, p.Summary].filter(Boolean).join(" · ") || "暂无能力说明"
+      return
+    }
+    if(op==="rename"){
+      const field=target.closest(".co-contact")?.querySelector("input")
+      if(field instanceof HTMLInputElement){
+        renameContact(data.Self,id,field.value)
+        document.dispatchEvent(new Event("cooprefresh"))
+        settings()
+        notice("备注已保存")
+      }
+      return
+    }
+    if(op==="allow" || op==="ask"){
+      await call("coop.trust",{peer:id,payload:{Text:op}})
+      await sync()
+      settings()
+      notice(op==="allow"?"已开启自动接收":"已恢复逐项询问")
       return
     }
     if (op === "settings") {

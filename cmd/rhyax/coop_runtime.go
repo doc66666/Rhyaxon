@@ -344,9 +344,12 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 		return
 	}
 	r := &j.Reports[idx]
-	r.Graph = graph
-	r.State = "ready"
-	_ = b.change(j)
+	// A restarted receiver may already have agreed to this graph.
+	if !j.Bound {
+		r.Graph = graph
+		r.State = "ready"
+		_ = b.change(j)
+	}
 	b.Unlock()
 	var input string
 	select {
@@ -377,23 +380,11 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 		}
 		answer = p.Answer
 	} else {
-		// A one-device swarm may only finish locally. No neighbour outside
-		// the accepting account is a permissible handoff target.
-		if simple {
-			var raw string
-			raw, failure = s.coopAsk(ctx, "delegate", swarmInstruction, map[string]any{
-				"instruction": task, "swarm": map[string]any{"self": s.host.Node, "peers": []string{}},
-			})
-			if failure == nil {
-				d, err := decodeSwarmDecision(raw)
-				if err != nil || d.Action != "complete" {
-					failure = errors.New("本机无法独立完成本次委托")
-					return
-				}
-				answer = d.Text
-			}
-		} else {
-			answer, failure = s.coopAsk(ctx, "delegate", "完成已授权的任务，直接交付所需内容。", task)
+		// A standalone recipient has no routing choice. Older workers may
+		// still return a swarm envelope. Never deliver a routing instruction as text.
+		answer, failure = s.coopAsk(ctx, "delegate", "完成已授权的任务，直接交付所需内容。", task)
+		if simple && failure == nil {
+			answer, failure = contactAnswer(answer)
 		}
 		if failure != nil {
 			return
@@ -445,4 +436,17 @@ func coopContext(notes, inputs []string) string {
 	}
 	data, _ := json.Marshal(map[string]any{"补充": notes, "上游成果": inputs})
 	return fmt.Sprintf("交接信息 %s", data)
+}
+
+// Business JSON can also contain "action". Only interpret a valid swarm
+// decision, including the fenced form used by older workers.
+func contactAnswer(raw string) (string, error) {
+	d, err := decodeSwarmDecision(raw)
+	if err != nil {
+		return raw, nil
+	}
+	if d.Action != "complete" {
+		return "", c.ErrInvalid
+	}
+	return d.Text, nil
 }

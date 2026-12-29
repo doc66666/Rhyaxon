@@ -135,28 +135,32 @@ type WANStats struct {
 	Remapped        uint64   `json:"remapped"`
 	Fallbacks       uint64   `json:"tcpFallbacks"`
 	// Current QUIC paths only, including framing and retransmissions.
-	Sent          uint64             `json:"sent"`
-	Received      uint64             `json:"received"`
-	Lost          uint64             `json:"lost"`
-	Lighthouses   []LighthouseStatus `json:"lighthouses,omitempty"`
-	RelaySwitches uint64             `json:"relaySwitches,omitempty"`
-	Reserved      bool               `json:"reserved,omitempty"`
-	Observed      bool               `json:"observed,omitempty"`
-	Reservations  uint64             `json:"reservations,omitempty"`
-	Renewals      uint64             `json:"renewals,omitempty"`
-	LateRenewals  uint64             `json:"lateRenewals,omitempty"`
-	RelayStreams  uint64             `json:"relayStreams,omitempty"`
-	SyncAttempts  uint64             `json:"syncAttempts,omitempty"`
-	SyncTimeouts  uint64             `json:"syncTimeouts,omitempty"`
-	SyncSuccess   uint64             `json:"syncSuccess,omitempty"`
-	ReverseWins   uint64             `json:"reverseWins,omitempty"`
-	DialTimeouts  uint64             `json:"dialTimeouts,omitempty"`
-	BackoffHits   uint64             `json:"backoffHits,omitempty"`
-	Retired       uint64             `json:"retired,omitempty"`
-	tcpOutbound   map[string]pathObservation
-	relays        map[string]pathObservation
-	active        map[string]pathObservation
-	probes        map[string]probeSummary
+	Sent              uint64             `json:"sent"`
+	Received          uint64             `json:"received"`
+	Lost              uint64             `json:"lost"`
+	Lighthouses       []LighthouseStatus `json:"lighthouses,omitempty"`
+	RelaySwitches     uint64             `json:"relaySwitches,omitempty"`
+	Reserved          bool               `json:"reserved,omitempty"`
+	Observed          bool               `json:"observed,omitempty"`
+	Reservations      uint64             `json:"reservations,omitempty"`
+	Renewals          uint64             `json:"renewals,omitempty"`
+	LateRenewals      uint64             `json:"lateRenewals,omitempty"`
+	RelayStreams      uint64             `json:"relayStreams,omitempty"`
+	SyncAttempts      uint64             `json:"syncAttempts,omitempty"`
+	SyncTimeouts      uint64             `json:"syncTimeouts,omitempty"`
+	SyncSuccess       uint64             `json:"syncSuccess,omitempty"`
+	ReverseWins       uint64             `json:"reverseWins,omitempty"`
+	DialTimeouts      uint64             `json:"dialTimeouts,omitempty"`
+	PathTrials        uint64             `json:"pathTrials,omitempty"`
+	PathPromotions    uint64             `json:"pathPromotions,omitempty"`
+	PathRollbacks     uint64             `json:"pathRollbacks,omitempty"`
+	InteractiveRelays uint64             `json:"interactiveRelays,omitempty"`
+	BackoffHits       uint64             `json:"backoffHits,omitempty"`
+	Retired           uint64             `json:"retired,omitempty"`
+	tcpOutbound       map[string]pathObservation
+	relays            map[string]pathObservation
+	active            map[string]pathObservation
+	probes            map[string]probeSummary
 }
 
 type probeSummary struct {
@@ -219,6 +223,8 @@ func (s *WANStats) LastAuthenticated(peer TrustedPeer) time.Time {
 }
 
 type publicNet struct {
+	trials     map[string]*pathTrial
+	measuring  int
 	forwarding int
 	labUntil   time.Time
 	ice        iceState
@@ -534,6 +540,7 @@ func (w *publicNet) register(conn *quic.Conn, expected *TrustedPeer) (*udpPath, 
 			f.cancel()
 		}
 	}
+	delete(w.trials, peer.Node)
 	delete(w.routes, peer.Node)
 	w.finishChecks(peer.Node, now)
 	if conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Is6() {
@@ -577,6 +584,7 @@ func (w *publicNet) register(conn *quic.Conn, expected *TrustedPeer) (*udpPath, 
 
 func (w *publicNet) disconnect(peer string) {
 	w.mu.Lock()
+	delete(w.trials, peer)
 	delete(w.routes, peer)
 	delete(w.probes, peer)
 	w.ice.forget(peer)

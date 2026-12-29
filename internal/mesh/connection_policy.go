@@ -156,6 +156,14 @@ func (n *Node) openPeerStream(ctx context.Context, p TrustedPeer, kind byte) (me
 		return n.openTCP(ctx, tcp, kind)
 	}
 	opts := w.choices(p, len(tcp.Addresses) > 0, time.Now())
+	var trial time.Duration
+	if kind == streamRPC && len(opts) > 1 && opts[0].kind == directUDP && opts[len(opts)-1].kind == relay {
+		trial = w.fasterRelay(p)
+	}
+	if trial > 0 {
+		copy(opts[1:], opts[:len(opts)-1])
+		opts[0] = pathChoice{kind: relay}
+	}
 	var last error
 	failedDirect := false
 	for i, o := range opts {
@@ -170,7 +178,11 @@ func (n *Node) openPeerStream(ctx context.Context, p TrustedPeer, kind byte) (me
 			relayCtx := ctx
 			if i+1 < len(opts) {
 				var cancel context.CancelFunc
-				relayCtx, cancel = setupBudget(ctx, lightHandshake, 2)
+				limit := lightHandshake
+				if trial > 0 {
+					limit = min(limit, 2*trial)
+				} // setupBudget divides this across the two paths.
+				relayCtx, cancel = setupBudget(ctx, limit, 2)
 				defer cancel()
 			}
 			link, last = w.openRelay(relayCtx, p, kind)
@@ -202,8 +214,16 @@ func (n *Node) openPeerStream(ctx context.Context, p TrustedPeer, kind byte) (me
 			cancel()
 		}
 		if last == nil {
+			if trial > 0 && o.kind == relay {
+				w.mu.Lock()
+				w.stats.InteractiveRelays++
+				w.mu.Unlock()
+			}
 			w.rememberFallback(p, o.kind, failedDirect)
 			return link, nil
+		}
+		if o.kind == relay && kind == streamRPC {
+			w.forgetPreference(p)
 		}
 		if errors.Is(last, c.ErrDenied) {
 			return nil, c.ErrDenied

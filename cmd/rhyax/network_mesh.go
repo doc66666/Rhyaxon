@@ -93,6 +93,15 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	}
 	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: chatExecutor{h, s},
 		ProjectReader: h.ResolveProjectReader,
+		AcceptContactReply: func(acc mesh.Acceptance) error {
+			if !s.networkSetup || s.leaving.Load() || l.retired(acc.Accepter.Node) || !managedOwner(h.Owner) {
+				return c.ErrDenied
+			}
+			_, err := l.CompletePair(&acc, func(aud, node, owner string) bool {
+				return aud == "member" && owner != h.Owner && managedOwner(owner) && validManagedNode(node, owner)
+			})
+			return err
+		},
 		AcceptOwnReply: func(acc mesh.Acceptance) error {
 			if s.leaving.Load() || l.retired(acc.Accepter.Node) || (s.networkSetup && s.card.version() == 0) || !managedOwner(h.Owner) || acc.Accepter.Subject != h.Owner || !validManagedNode(acc.Accepter.Node, h.Owner) {
 				return c.ErrDenied
@@ -271,6 +280,9 @@ func (l *meshLink) Pair(op string, b json.RawMessage) (any, error) {
 		}
 		return l.OwnInvitation()
 	case "invite":
+		if l.station.networkSetup && managedOwner(owner) {
+			return l.ContactInvitation()
+		}
 		return l.CreateInvitation(24*time.Hour, "member")
 	case "accept":
 		var inv mesh.Invitation
@@ -331,4 +343,10 @@ func (l *meshLink) returnEnrollment(ctx context.Context, raw json.RawMessage, va
 	var inv mesh.Invitation
 	acc, ok := value.(*mesh.Acceptance)
 	return ok && acc != nil && json.Unmarshal(raw, &inv) == nil && l.ReturnAcceptance(ctx, inv, *acc) == nil
+}
+
+func (l *meshLink) queueContact(raw json.RawMessage, value any) bool {
+	var inv mesh.Invitation
+	a, ok := value.(*mesh.Acceptance)
+	return ok && a != nil && json.Unmarshal(raw, &inv) == nil && l.HoldContactReply(inv, *a)
 }

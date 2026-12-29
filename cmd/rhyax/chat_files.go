@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,7 +31,7 @@ func chatFilename(name string) bool {
 		!strings.ContainsAny(name, "/\\:") && strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
 }
 func validMessage(m chatMessage) bool {
-	if !messageID.MatchString(m.ID) || !utf8.ValidString(m.Text) || len(m.Text) > 16<<10 || len(m.Attachments) > 8 || len(m.Attachments) == 0 && strings.TrimSpace(m.Text) == "" {
+	if !messageID.MatchString(m.ID) || !utf8.ValidString(m.Text) || len(m.Text) > 128<<10 || len(m.Attachments) == 0 && strings.TrimSpace(m.Text) == "" {
 		return false
 	}
 	var size int64
@@ -40,7 +41,9 @@ func validMessage(m chatMessage) bool {
 		}
 		size += f.Bytes
 	}
-	return size <= bridge.MaxFile
+	meta, _ := json.Marshal(m)
+	// A delivery frame also carries a base64-encoded block.
+	return size <= bridge.MaxFile && len(meta) <= 256<<10 && (len(m.Attachments) == 0 || len(meta) <= 192<<10)
 }
 
 func (t *chatThread) attachment(id string, mine bool) (chatFile, error) {
@@ -168,7 +171,7 @@ func (s *station) fetchChatFrom(ctx context.Context, t *chatThread, f chatFile, 
 
 // Stage the entire local submission before publishing any item to the outbox.
 func (s *station) submitChat(w http.ResponseWriter, r *http.Request, t *chatThread) error {
-	r.Body = http.MaxBytesReader(w, r.Body, bridge.MaxFile+(128<<10))
+	r.Body = http.MaxBytesReader(w, r.Body, bridge.MaxFile+(512<<10))
 	reader, err := r.MultipartReader()
 	if err != nil {
 		return c.ErrInvalid
@@ -184,6 +187,7 @@ func (s *station) submitChat(w http.ResponseWriter, r *http.Request, t *chatThre
 		}
 	}()
 	total := int64(0)
+	metaBytes := 0
 	for {
 		p, err := reader.NextPart()
 		if err == io.EOF {
@@ -193,14 +197,14 @@ func (s *station) submitChat(w http.ResponseWriter, r *http.Request, t *chatThre
 			return c.ErrInvalid
 		}
 		if p.FormName() == "text" {
-			raw, err := io.ReadAll(io.LimitReader(p, (16<<10)+1))
-			if err != nil || len(raw) > 16<<10 {
+			raw, err := io.ReadAll(io.LimitReader(p, (128<<10)+1))
+			if err != nil || len(raw) > 128<<10 {
 				return c.ErrInvalid
 			}
 			m.Text = string(raw)
 			continue
 		}
-		if p.FormName() != "file" || len(staged) >= 8 || !chatFilename(p.FileName()) {
+		if p.FormName() != "file" || !chatFilename(p.FileName()) {
 			return c.ErrInvalid
 		}
 		dir := filepath.Join(t.dir, "files")
@@ -221,7 +225,13 @@ func (s *station) submitChat(w http.ResponseWriter, r *http.Request, t *chatThre
 			return c.ErrInvalid
 		}
 		total += n
-		m.Attachments = append(m.Attachments, chatFile{m.ID + "." + strconv.Itoa(len(m.Attachments)), p.FileName(), n, hex.EncodeToString(digest.Sum(nil))})
+		f := chatFile{m.ID + "." + strconv.Itoa(len(m.Attachments)), p.FileName(), n, hex.EncodeToString(digest.Sum(nil))}
+		raw, _ := json.Marshal(f)
+		metaBytes += len(raw)
+		if metaBytes > 256<<10 {
+			return c.ErrInvalid
+		}
+		m.Attachments = append(m.Attachments, f)
 	}
 	if !validMessage(m) {
 		return c.ErrInvalid

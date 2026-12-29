@@ -19,16 +19,22 @@ const mapHub = 12
 // both directions and one hop of coverage. A forwarder must never itself
 // delegate, even during competing elections at adjacent hubs.
 func (db *mapLedger) balance(peers []localPeer, epochs map[string]string, reports map[string]mapReport, now time.Time) {
-	for _, cur := range db.peers {
+	was := make(map[string]bool)
+	for id, cur := range db.peers {
+		was[id] = cur.covered
 		cur.covered = false
 	}
 	if len(epochs) < mapHub {
 		return
 	}
 	byKey := make(map[string]string, len(epochs))
+	cost := make(map[string]time.Duration, len(epochs))
 	for _, p := range peers {
 		if p.Online && epochs[p.Node] != "" {
 			byKey[mapKey(p.Node)] = p.Node
+			// Smoothed observations from independent authenticated heartbeats.
+			// Use coarse bands and an incumbent margin to avoid chasing jitter.
+			cost[mapKey(p.Node)] = p.measuredCost
 		}
 	}
 	links := make(map[string][]string)
@@ -54,7 +60,7 @@ func (db *mapLedger) balance(peers []localPeer, epochs map[string]string, report
 		if d := len(links[b]) - len(links[a]); d != 0 {
 			return d
 		}
-		return cmp.Compare(a, b)
+		return cmp.Or(cmp.Compare(forwardBand(cost[a], was[byKey[a]]), forwardBand(cost[b], was[byKey[b]])), cmp.Compare(a, b))
 	})
 	chosen := make(map[string]bool)
 	for _, key := range order {
@@ -124,4 +130,16 @@ func (v *subnetMap) unpackHub(id, epoch string, f hubFrame) (mapDelta, error) {
 	}
 	r.Name, r.Links = prev.Name, prev.Links
 	return d, nil
+}
+
+// Break equal-coverage ties only. A missing sample is neutral, not zero RTT.
+func forwardBand(d time.Duration, challenger bool) int {
+	if d <= 0 {
+		d = 60 * time.Millisecond
+		challenger = false
+	}
+	if challenger {
+		d += max(8*time.Millisecond, d/5)
+	}
+	return int(d / (10 * time.Millisecond))
 }

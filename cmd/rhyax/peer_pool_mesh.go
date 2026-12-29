@@ -286,7 +286,11 @@ func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out 
 		return out, err
 	}
 	defer release()
-	out, err = sess.Send(ctx, who, r)
+	if (r.TaskID == "collaboration" || r.Capability == "directory.chat") && len(r.Arguments) <= chatBlock {
+		out, err = sess.SendInteractive(ctx, who, r)
+	} else {
+		out, err = sess.Send(ctx, who, r)
+	}
 	if errors.Is(err, mesh.ErrNoMuxHandler) {
 		out, err = l.Node.Send(ctx, who, r)
 	}

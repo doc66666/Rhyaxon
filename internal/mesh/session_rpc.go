@@ -272,3 +272,43 @@ func (s *Session) serveRPC(ctx context.Context, in, out *Stream) {
 	}
 	_ = sendEnvelope(ctx, out, b.Bytes())
 }
+
+// SendInteractive lets a short exchange use a measured faster relay without
+// moving the mux or interrupting other streams. Pick once before dispatch.
+// Keep the exact pinned epoch and never replay a submitted request.
+func (s *Session) SendInteractive(ctx context.Context, p c.Principal, r c.Request) (c.Receipt, error) {
+	if s.readOnly || s.server || r.To != s.peer.Node || r.From != p.Node || r.TaskID != p.TaskID || r.ProtocolVersion != c.Version || r.MessageID == "" || r.OperationID == "" {
+		return s.Send(ctx, p, r)
+	}
+	w := s.node.publicNet()
+	if w == nil || len(w.lights) == 0 {
+		return s.Send(ctx, p, r)
+	}
+	if w.fasterRelay(s.peer) > 0 {
+		if err := s.node.checkLocal(p, true); err != nil {
+			return c.Receipt{}, err
+		}
+		target, err := s.node.target(r.To)
+		if err != nil || !samePair(target, s.peer) {
+			return c.Receipt{}, c.ErrDenied
+		}
+		id, err := newRPCID()
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		reply, err := s.node.rpc(ctx, target, wireFrame{Version: uint32(c.Version), RPCID: id, Kind: kindSend, Request: &r}, 1)
+		if err != nil {
+			return c.Receipt{}, err
+		}
+		if reply.Receipt == nil {
+			return c.Receipt{}, ErrProtocol
+		}
+		return *reply.Receipt, nil
+	}
+	start := time.Now()
+	out, err := s.Send(ctx, p, r)
+	if err == nil {
+		s.node.observePath(s.peer, s.conn, time.Since(start))
+	}
+	return out, err
+}

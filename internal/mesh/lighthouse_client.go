@@ -528,7 +528,7 @@ func (l *lightClient) incoming(parent context.Context, s *yamux.Session, st *yam
 	}
 	if header[0] == lightPair {
 		n := l.w.node
-		if n.cfg.AcceptOwnReply == nil {
+		if n.cfg.AcceptOwnReply == nil && n.cfg.AcceptContactReply == nil {
 			return
 		}
 		cert, err := n.currentCertificate()

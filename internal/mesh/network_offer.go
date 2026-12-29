@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Only the explicitly published desktop invitation survives a restart.
@@ -37,7 +38,7 @@ func (n *Node) SaveNetworkOffer(id string) error {
 	n.pendingMu.Lock()
 	defer n.pendingMu.Unlock()
 	inv, ok := n.pending[id]
-	if !ok || !n.autoReply[id] {
+	if !ok || inv.JoinerAudience != "own-device" || !n.autoReply[id] {
 		return errors.New("邀请已失效")
 	}
 	old, _ := n.readOffer()
@@ -63,6 +64,54 @@ func (n *Node) alreadyPairedLocked(a Acceptance) bool {
 		return false
 	}
 	p, ok := n.trust.get(a.Accepter.Node)
-	return ok && p.Audience == "own-device" && p.Subject == a.Accepter.Subject &&
+	return ok && p.Audience == inv.JoinerAudience && p.Subject == a.Accepter.Subject &&
 		bytes.Equal(p.PublicKey, a.Accepter.PublicKey) && validateAcceptance(a, inv) == nil
+}
+
+// Separate from the own-device offer. Multiple explicitly issued contact
+// invitations may overlap. Each expires on its original signed deadline.
+func (n *Node) contactFile() string { return filepath.Join(n.cfg.Dir, "contact-offers.json") }
+func (n *Node) restoreContacts() {
+	var offers []Invitation
+	raw, err := os.ReadFile(n.contactFile())
+	if err != nil || decodeStrict(raw, &offers) != nil {
+		return
+	}
+	for _, inv := range offers {
+		if inv.JoinerAudience != "member" || inv.Inviter.Node != n.identity.Node || !bytes.Equal(inv.Inviter.PublicKey, n.identity.PublicKey) || CheckInvitation(inv, n.now()) != nil || !n.now().Before(inv.ExpiresAt) {
+			continue
+		}
+		if n.autoReply == nil {
+			n.autoReply = map[string]bool{}
+		}
+		n.pending[inv.ID] = inv
+		n.autoReply[inv.ID] = true
+	}
+}
+func (n *Node) saveContactsLocked(skip string) error {
+	var offers []Invitation
+	for id, inv := range n.pending {
+		if id != skip && n.autoReply[id] && inv.JoinerAudience == "member" && n.now().Before(inv.ExpiresAt) {
+			offers = append(offers, inv)
+		}
+	}
+	return writeJSONAtomic(n.contactFile(), offers, 0600)
+}
+func (n *Node) ContactInvitation() (*Invitation, error) {
+	inv, err := n.CreateInvitation(24*time.Hour, "member")
+	if err != nil {
+		return nil, err
+	}
+	n.pendingMu.Lock()
+	defer n.pendingMu.Unlock()
+	if n.autoReply == nil {
+		n.autoReply = map[string]bool{}
+	}
+	n.autoReply[inv.ID] = true
+	if err = n.saveContactsLocked(""); err != nil {
+		delete(n.pending, inv.ID)
+		delete(n.autoReply, inv.ID)
+		return nil, err
+	}
+	return inv, nil
 }

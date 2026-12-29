@@ -175,3 +175,57 @@ func TestPionRetryKeepsSelectedPort(t *testing.T) {
 		}
 	}
 }
+
+// Both peers may start the relay-to-IPv6 upgrade in the same maintenance tick.
+// Do not let two in-flight requests mistake each other for cooldown.
+func TestContactSimultaneousIPv6(t *testing.T) {
+	a, b := pairedICENodes(t)
+	if len(a.IPv6Candidates()) == 0 || len(b.IPv6Candidates()) == 0 {
+		t.Skip("no loopback IPv6")
+	}
+	ready := make(chan struct{}, 2)
+	syncStart := make(chan struct{})
+	answers := make(chan bool, 2)
+	start := func(x, y *Node) {
+		if !x.BeginIPv6(y.cfg.Node, y.IPv6Candidates(), func(ctx context.Context, local []netip.AddrPort) error {
+			ready <- struct{}{}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-syncStart:
+			}
+			ok := y.BeginIPv6(x.cfg.Node, local, nil)
+			answers <- ok
+			if !ok {
+				return x.IPv6Declined()
+			}
+			return nil
+		}) {
+			t.Fatal("initial coordination declined")
+		}
+	}
+	start(a, b)
+	start(b, a)
+	for range 2 {
+		select {
+		case <-ready:
+		case <-time.After(time.Second):
+			t.Fatal("missing coordinator")
+		}
+	}
+	close(syncStart)
+	for range 2 {
+		select {
+		case ok := <-answers:
+			if !ok {
+				t.Fatal("crossed request denied")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing reply")
+		}
+	}
+	lightAwait(t, func() bool { return a.HasDirectPath(b.cfg.Node) && b.HasDirectPath(a.cfg.Node) })
+	if a.WANStatus().IPv6Attempts != 1 || b.WANStatus().IPv6Attempts != 1 {
+		t.Fatal("duplicate dial round")
+	}
+}
