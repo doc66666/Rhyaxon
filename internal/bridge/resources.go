@@ -254,6 +254,17 @@ func covers(have, need []string) bool {
 	return true
 }
 
+// A slot may be taken between discovery, acceptance and dispatch. The Axon
+// queue serializes that race. All non-capacity checks still apply, and
+// exclusive project work must reserve an actually available executor.
+func matchAdmission(profile c.Resources, needs c.Needs, project bool) bool {
+	if !project && profile.Queueable && profile.Slots == 0 {
+		profile.Slots = 1
+	}
+	matches, err := Match([]c.Resources{profile}, needs, time.Now())
+	return err == nil && len(matches) != 0
+}
+
 // Match only ever consumes the host's authenticated, scoped projection.
 // Unknown dependencies, expired profiles and busy nodes fail closed.
 func Match(profiles []c.Resources, n c.Needs, now time.Time) ([]c.Resources, error) {

@@ -1,0 +1,110 @@
+[
+  {
+    "run": "queue",
+    "limit": 1,
+    "nodes": {
+      "sinan": {
+        "整理": "A",
+        "复核": "B",
+        "交付": "C"
+      },
+      "swarm": {
+        "1": "A"
+      }
+    },
+    "queued": true,
+    "peaks": {
+      "A": 1,
+      "B": 1,
+      "C": 1
+    },
+    "chat_ms": 2647,
+    "second_submit_ms": 4,
+    "both_done_ms": 34531,
+    "calls": 7,
+    "input": 28432,
+    "cached": 13575,
+    "output": 1451
+  },
+  {
+    "run": "r2",
+    "limit": 0,
+    "nodes": {
+      "sinan": {
+        "north_review": "B",
+        "south_review": "C",
+        "summary": "A"
+      },
+      "swarm": {
+        "1": "B"
+      }
+    },
+    "queued": false,
+    "peaks": {
+      "A": 1,
+      "B": 1,
+      "C": 1
+    },
+    "chat_ms": 2041,
+    "second_submit_ms": 3,
+    "both_done_ms": 23952,
+    "calls": 7,
+    "input": 27808,
+    "cached": 24883,
+    "output": 1258
+  },
+  {
+    "run": "r3",
+    "limit": 0,
+    "nodes": {
+      "sinan": {
+        "东区审核": "A",
+        "西区审核": "B",
+        "合计复核": "C"
+      },
+      "swarm": {
+        "1": "A"
+      }
+    },
+    "queued": false,
+    "peaks": {
+      "A": 2,
+      "B": 1,
+      "C": 1
+    },
+    "chat_ms": 1905,
+    "second_submit_ms": 5,
+    "both_done_ms": 27963,
+    "calls": 7,
+    "input": 27953,
+    "cached": 24883,
+    "output": 1599
+  },
+  {
+    "run": "r4",
+    "limit": 1,
+    "nodes": {
+      "sinan": {
+        "东区审核": "A",
+        "西区审核": "B",
+        "合计复核": "C"
+      },
+      "swarm": {
+        "1": "A"
+      }
+    },
+    "queued": true,
+    "peaks": {
+      "A": 1,
+      "B": 1,
+      "C": 1
+    },
+    "chat_ms": 1967,
+    "second_submit_ms": 5,
+    "both_done_ms": 27247,
+    "calls": 7,
+    "input": 27926,
+    "cached": 24883,
+    "output": 1416
+  }
+]

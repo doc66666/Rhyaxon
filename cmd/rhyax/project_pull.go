@@ -189,14 +189,14 @@ func (s *station) pullProject(ctx context.Context, leader string, idx *bridge.Pr
 			q.Have = part.Digest
 		}
 		var chunk []byte
-		t, stop := context.WithTimeout(ctx, 2500*time.Millisecond)
+		t, stop := context.WithTimeout(ctx, s.directoryWait(node))
 		if route != nil && node != leader {
 			t = context.WithValue(t, dependencyKey{}, route)
 		}
 		err := s.host.Call(t, s.link, node, bridge.Share{ID: token, Task: idx.Task}, "project.chunk", q, &chunk)
 		stop()
 		if unavailable(err) && ctx.Err() == nil {
-			if node != leader {
+			if node != leader && idx.Backup != "" {
 				node, token = leader, idx.Backup
 				continue
 			}

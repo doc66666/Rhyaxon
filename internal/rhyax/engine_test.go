@@ -120,6 +120,11 @@ func TestModelHTTP(t *testing.T) {
 
 func TestForegroundAndDispatch(t *testing.T) {
 	e, p := start(t, "")
+	const backgroundSlots = 2
+	limit := backgroundSlots
+	if _, err := e.Send(Command{Op: "axonLimit", AxonLimit: &limit}); err != nil {
+		t.Fatal(err)
+	}
 	send(t, e, "chat", "后台处理 #blue 提案", "")
 	bg := p.next(t, "execute")
 	send(t, e, "chat", "后台处理 #green 资料", "")

@@ -78,6 +78,10 @@ func TestPionSharedSocketPromotesQUIC(t *testing.T) {
 			if !a.probe(t.Context(), a.TrustedPeers()[0]) || a.WANStatus().RelayStreams != 0 {
 				t.Fatal("probe did not stay direct")
 			}
+			ls, rs := a.WANStatus().ICE.Recent, b.WANStatus().ICE.Recent
+			if len(ls) != 1 || len(rs) != 1 || ls[0].Round != rs[0].Round || ls[0].Peer == rs[0].Peer || ls[0].Stage != "checked" || ls[0].QUIC != "authenticated" || ls[0].Main.Pairs < 1 {
+				t.Fatalf("invalid round evidence: %+v %+v", ls, rs)
+			}
 			t.Logf("shared sockets: %+v %+v", x.Main, y.Main)
 			return
 		}

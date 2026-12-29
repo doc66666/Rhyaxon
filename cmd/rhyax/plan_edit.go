@@ -156,7 +156,7 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 			return c.ErrDenied
 		}
 		for peer := range v.recovery.Grants {
-			if s.link.Pin(peer) != v.recovery.Pins[peer] {
+			if s.planPin(peer) != v.recovery.Pins[peer] {
 				return c.ErrDenied
 			}
 		}

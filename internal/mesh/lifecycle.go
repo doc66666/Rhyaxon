@@ -23,6 +23,7 @@ const (
 // SessionSnapshot is a read-only view of one authenticated mux session. It is
 // taken from local memory only; never dials, probes or waits for peer I/O.
 type SessionSnapshot struct {
+	Relayed     bool      `json:"relayed,omitempty"`
 	Peer        string    `json:"peer"`
 	Inbound     bool      `json:"inbound"`
 	ReadOnly    bool      `json:"readOnly,omitempty"`
@@ -64,7 +65,7 @@ func (s *Session) State() SessionSnapshot {
 	defer s.mu.Unlock()
 	idle := !s.closed && len(s.streams) == 0 && s.activeOps == 0
 	return SessionSnapshot{
-		Peer: s.peer.Node, Inbound: s.server, ReadOnly: s.readOnly,
+		Peer: s.peer.Node, Inbound: s.server, ReadOnly: s.readOnly, Relayed: s.Relayed(),
 		OpenStreams: len(s.streams), ActiveOps: s.activeOps,
 		Idle: idle, Closed: s.closed, StartedAt: s.startedAt,
 	}

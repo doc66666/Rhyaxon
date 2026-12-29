@@ -271,6 +271,9 @@ func TestDockStaleChoiceAndKeepOwner(t *testing.T) {
 			}
 			return "receipt-ok", nil
 		}))
+		limit := 2
+		_, err := b.engine.Send(rhyax.Command{Op: "axonLimit", AxonLimit: &limit})
+		mustPlan(t, err)
 		b.host.Profile = func() c.Resources {
 			r := b.localResources()
 			if name == "first" {

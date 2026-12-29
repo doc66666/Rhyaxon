@@ -13,6 +13,7 @@ import (
 )
 
 type Command struct {
+	AxonLimit      *int         `json:"axonLimit,omitempty"`
 	AttachmentRoot string       `json:"attachmentRoot,omitempty"`
 	ContextTokens  *int         `json:"contextTokens,omitempty"`
 	Work           *WorkOptions `json:"work,omitempty"`
@@ -106,14 +107,12 @@ func (Manager) assign(slots []slot, choices []pool.Version, goal string) (assign
 		}
 	}
 	for _, s := range slots {
-		if s.Idle && (s.Scene == "" || d.Scene == "" || len(slots) >= maxLive) {
+		if s.Idle && (s.Scene == "" || d.Scene == "") {
 			d.Actor = s.ID
 			return d, nil
 		}
 	}
-	if len(slots) >= maxLive {
-		return d, errors.New("当前任务已满，请稍后再试")
-	}
+
 	return d, nil
 }
 
@@ -486,15 +485,6 @@ func (e *Engine) submit(x *Session, text string, images []string, peer bool, req
 }
 
 func queueConversation(x *Session, m *Message) error {
-	count := 0
-	for _, v := range x.Messages {
-		if v.Pending {
-			count++
-		}
-	}
-	if count >= maxPending {
-		return errors.New("请稍后再发，消息队列已满")
-	}
 	m.Pending = true
 	return nil
 }

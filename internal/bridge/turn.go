@@ -27,7 +27,8 @@ type PlanGuide struct {
 }
 
 type TextWork struct {
-	Downstream []string `json:"downstreamSteps,omitempty"`
+	UserRequest string   `json:"userRequest,omitempty"`
+	Downstream  []string `json:"downstreamSteps,omitempty"`
 	// Supplied only by the receiver, never from the wire.
 	GrantedTags    []string                 `json:"-"`
 	GrantedDevices []c.Peripheral           `json:"-"`
@@ -130,7 +131,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 			return c.Receipt{}, c.ErrDenied
 		}
 		for id, read := range work.Reads {
-			if id == "" || len(id) > 128 || work.Inputs[id] != "" || read.Node == h.Node || read.Node == p.Node || read.Task != r.TaskID || read.Attempt != r.AttemptID || read.Token == "" || read.Pin == "" || read.Bytes <= 0 || read.Bytes > 32<<10 || len(read.Digest) != 64 {
+			if id == "" || len(id) > 128 || work.Inputs[id] != "" || read.Node == h.Node || read.Node == p.Node && (work.Swarm == nil || p.Subject != h.Owner || !sameSwarmOwner(h.Owner, p.Node)) || read.Task != r.TaskID || read.Attempt != r.AttemptID || read.Token == "" || read.Pin == "" || read.Bytes <= 0 || read.Bytes > 32<<10 || len(read.Digest) != 64 {
 				return c.Receipt{}, c.ErrDenied
 			}
 		}
@@ -214,7 +215,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	if work.Project && work.Requires.Evidence() {
 		return c.Receipt{}, c.ErrDenied
 	}
-	if match, err := Match([]c.Resources{profile}, work.Requires, time.Now()); err != nil || len(match) == 0 {
+	if !matchAdmission(profile, work.Requires, work.Project) {
 		return c.Receipt{}, c.ErrConflict
 	}
 	if ctx.Err() != nil {

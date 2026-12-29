@@ -333,7 +333,7 @@ export class Centers {
   private profile(p:Profile) {
     return `<dl class="hubValues">${meta("操作系统",[({windows:"Windows",linux:"Linux",darwin:"macOS",android:"Android"} as Record<string,string>)[p.os]||p.os,
         architecture(p.arch)].filter(Boolean).join(" / ")||"未提供")+
-      meta("CPU 线程",String(p.cpu??"—"))+meta("可用任务位",String(p.slots??"—"))}</dl>
+      meta("CPU 线程",String(p.cpu??"—"))+meta("可用任务位",p.unlimited?"不限":p.queueable?"忙碌，可排队":String(p.slots??"—"))}</dl>
       ${p.description?note(p.description):""}
       ${p.tags?.length?title("能力标签")+tokens(p.tags):""}
       ${p.tools?.length?title("可用工具")+tokens(p.tools):""}

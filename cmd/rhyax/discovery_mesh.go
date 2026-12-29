@@ -45,7 +45,7 @@ func matchGrant(peer localPeer, q searchSpec) (bridge.Share, bool) {
 		if want == "project" {
 			want = "plan"
 		}
-		if (g.Kind == want || (want == "profile" || want == "intro") && g.Kind == "plan" && g.Automatic) && g.Project == (q.Kind == "project") && g.ID != "" && g.BoundTask == "" && g.Profile != nil && g.Profile.Slots > 0 && bridge.HasCapabilities(*g.Profile, q.Tags) {
+		if (g.Kind == want || (want == "profile" || want == "intro") && g.Kind == "plan" && g.Automatic) && g.Project == (q.Kind == "project") && g.ID != "" && g.BoundTask == "" && g.Profile != nil && (g.Profile.Slots > 0 || g.Profile.Queueable && !g.Project) && bridge.HasCapabilities(*g.Profile, q.Tags) {
 			return g, true
 		}
 	}

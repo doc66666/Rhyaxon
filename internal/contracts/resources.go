@@ -37,6 +37,8 @@ type ToolHint struct {
 // Identity comes from the authenticated peer pin. Resources are hints for
 // planning, never evidence of a grant. Tools describe presence, not versions.
 type Resources struct {
+	Queueable      bool         `json:"queueable,omitempty"` // saturated but still accepting work
+	Unlimited      bool         `json:"unlimited,omitempty"`
 	MCP            []ToolHint   `json:"mcp,omitempty"`
 	Skills         []SkillHint  `json:"skills,omitempty"`
 	CapabilityIDs  []string     `json:"capabilityIds,omitempty"`

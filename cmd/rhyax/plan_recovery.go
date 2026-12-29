@@ -21,6 +21,7 @@ var errCheckpoint = errors.New("无法保存恢复记录，已停止新派发")
 // A saved operation is a query ticket, never an outbox. Do not store the
 // original arguments, temporary transfer grant or the model transcript.
 type continuation struct {
+	Planning            bool                       `json:"planning,omitempty"`
 	Serial              uint64                     `json:"serial,omitempty"`
 	Search              *pendingSearch             `json:"search,omitempty"`
 	Profiles            map[string]planningProfile `json:"profiles,omitempty"`
@@ -120,9 +121,7 @@ func (s *station) restorePlans(dir string) error {
 			_ = os.Remove(name)
 			continue
 		}
-		if len(s.plans.items) >= 16 {
-			continue
-		}
+
 		v := &voyage{station: s, view: d.View, path: name, recovery: d.Resume, root: d.Root, files: d.Files, next: d.View.Revision,
 			active: map[string]*guideRoute{}, done: make(chan struct{}), cancel: func() {}}
 		// Partial is omitted from JSON until the first successful handoff.
@@ -146,7 +145,7 @@ func (s *station) restorePlans(dir string) error {
 		v.view.Paused = false
 		v.restored = true
 		v.view.Resumable = true
-		if v.view.AwaitingAccess {
+		if v.view.AwaitingAccess || v.recovery.Planning {
 			v.autoText = true
 		} else {
 			v.view.Answer = "计划已恢复到上次记录。继续时先核对原回执，已完成的分工将保留。"
@@ -166,6 +165,9 @@ func (s *station) restorePlans(dir string) error {
 
 func (v *voyage) validRecord(node string) bool {
 	p, r := v.view, v.recovery
+	if r.Planning {
+		return !p.AwaitingAccess && r.Search == nil && !p.Project && !p.Swarm && p.Resumable && p.Phase == "blocked" && p.Revision == 1 && len(p.Steps)+len(p.Partial)+len(r.Pending)+len(v.files) == 0 && p.State != nil && p.Applied != nil && p.Required != nil && r.Pending != nil && r.Fixes != nil && v.files != nil
+	}
 	if p.AwaitingAccess || r.Search != nil {
 		return p.AwaitingAccess && p.Phase == "blocked" && p.Resumable && p.Revision == 1 &&
 			!p.Swarm && !p.Project && !r.Discover && r.Swarm == nil && r.Edit == nil &&
@@ -289,8 +291,13 @@ func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
 		(v.view.Project && s.engine.PlanRoot() != v.root) {
 		return c.ErrDenied
 	}
+	if v.recovery.Planning {
+		v.recovery.Pins = map[string]string{}
+		v.recovery.Grants = map[string]string{}
+		v.recovery.Profiles = nil
+	}
 	for peer := range v.recovery.Grants {
-		if s.link.Pin(peer) != v.recovery.Pins[peer] {
+		if s.planPin(peer) != v.recovery.Pins[peer] {
 			return c.ErrDenied
 		}
 	}
@@ -313,8 +320,9 @@ func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
 			v.view.State[st.ID] = "queued"
 		}
 	}
-	if v.view.AwaitingAccess {
+	if v.view.AwaitingAccess || v.recovery.Planning {
 		v.view.AwaitingAccess = false
+		v.recovery.Planning = false
 		v.view.Phase = "planning"
 		v.view.Events = append(v.view.Events, "继续原任务，核对设备状态")
 	} else {

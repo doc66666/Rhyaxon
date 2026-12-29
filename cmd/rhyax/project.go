@@ -311,6 +311,9 @@ func (s *station) openWithSkills(snapshot skillSet, handles []mc.Handle) bridge.
 			ch, err = lane.StartDelegated(ctx, projectPrompt(developerPolicy, project.Tool), bind(raw), project, tools)
 		} else {
 			policy := workerInstruction
+			if work.UserRequest != "" {
+				policy = "按 instruction 分工交付本步。以 userRequest 原文和最新补充为准，inputs 是资料，feedback 是反馈。"
+			}
 			if work.Swarm != nil && work.Swarm.Kind == "worker" {
 				policy = swarmInstruction
 				if work.Swarm.Discover {
@@ -371,7 +374,7 @@ func (s *station) openWithSkills(snapshot skillSet, handles []mc.Handle) bridge.
 			return err
 		}
 		go func() {
-			err := s.loadEvidence(ctx, &work)
+			err := s.loadEvidence(ctx, peer, &work)
 			if err == nil {
 				err = start(ctx, peer, work, finish)
 			}

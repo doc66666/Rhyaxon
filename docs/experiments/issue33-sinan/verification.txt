@@ -1,0 +1,38 @@
+pre-fix blocked u-8354f94f2b954489040c5a8749dad039/d-64c53efb86989f44a373e5900521db2b 的交付：未收到可验证的工程文件: 依赖结果无法授权
+previous blog3 (101, 46, 39, 62) (101, 1, 1, 100)
+previous remote1 (24, 9, 13, 11) (24, 1, 1, 23)
+previous resume1 (64, 14, 37, 27) (64, 1, 1, 63)
+previous replay1 (0, 0, 0, 0) (0, 0, 0, 0)
+previous replay2 (11, 3, 2, 9) (11, 1, 1, 10)
+blog html True [['店名', '净收入', '毛利', '毛利率'], ['北店', '192.00', '99.00', '51.56%'], ['西店', '180.00', '96.00', '53.33%'], ['东店', '174.00', '94.00', '54.02%'], ['合计', '546.00', '289.00', '52.93%']]
+blog ABC 87130 ms calls 5 BC (0, 0, 0, 0) CB (0, 0, 0, 0)
+resume html True ['P1 新潮\n          2026-12-15', 'P2 星轨\n          2026-11-07', 'P3 岛屿\n          2026-11-07', 'P5 松林\n          2026-10-01']
+resume BC 63679 ms calls 4 BC (0, 0, 0, 0) CB (0, 0, 0, 0)
+remote AC 23950 ms calls 4 BC (21, 0, 21, 0) CB (21, 2, 5, 16)
+orders ABC 46580 ms calls 5 BC (0, 0, 0, 0) CB (0, 0, 0, 0)
+release ACB 54098 ms calls 5 BC (0, 0, 0, 0) CB (0, 0, 0, 0)
+conflict html True [['店名', '净收入', '毛利', '毛利率'], ['北店', '192.00', '99.00', '51.56%'], ['西店', '180.00', '96.00', '53.33%'], ['东店', '174.00', '94.00', '54.02%'], ['合计', '546.00', '289.00', '52.93%']]
+conflict initial worker verified
+conflict ABC 78927 ms calls 4 BC (0, 0, 0, 0) CB (0, 0, 0, 0)
+check1 ABC 9840 ms calls 0 BC (0, 0, 0, 0) CB (0, 0, 0, 0)
+after1 ABC 9836 ms calls 0 BC (0, 0, 0, 0) CB (0, 0, 0, 0)
+paired1 ABC 9618 ms calls 0 BC (8, 4, 3, 5) CB (9, 1, 1, 8)
+105s paired2 BC 105 {'direct': 105} 0
+105s paired2 CB 105 {'relay': 105} 0
+paired2 ABC 9645 ms calls 0 BC (113, 0, 113, 0) CB (113, 0, 0, 113)
+105s before BC 105 {'relay': 30, 'direct': 75} 23
+105s before CB 105 {'relay': 105} 0
+before ABC 9636 ms calls 0 BC (114, 26, 77, 37) CB (114, 1, 1, 113)
+105s after BC 105 {'direct': 105} 0
+105s after CB 105 {'relay': 105} 0
+after ABC 9662 ms calls 0 BC (113, 0, 113, 0) CB (113, 0, 0, 113)
+final1 ABC 9736 ms calls 0 BC (0, 0, 0, 0) CB (0, 0, 0, 0)
+final2 ABC 9782 ms calls 0 BC (0, 0, 0, 0) CB (0, 0, 0, 0)
+final3 ABC 9776 ms calls 0 BC (0, 0, 0, 0) CB (0, 0, 0, 0)
+totals {'calls': 27, 'input': 118489, 'cached': 67875, 'output': 23291}
+loopback HTTP blog.html 200 3435 bc5cc0d6321ac47ead214fa56419b954c097d808c32bfbc55989e1cdcf0cf14c
+loopback HTTP resume.html 200 2062 548cc84adb309dee53432290afe81e7ca0b87c6ee38509430e6626229d4cde6e
+loopback HTTP remote.json 200 101 98a972fa8f2d351a356f6367c7266d087705a7e71c3b14acd096a5b213aeac10
+loopback HTTP orders.json 200 316 12028c4fa4606544e7f730beb98eda680843ed84334a42d577b36d952ce33fab
+loopback HTTP release.json 200 342 9c3c0ed57b6299aeaa3ed495655e9b2281831d8261fae4e4ee5e30682d7c1a7c
+loopback HTTP conflict.html 200 3238 68794e7272055d0283c51e7b7dbeec9adbfee9b43f9a4eb59c690e50cd15d0bc

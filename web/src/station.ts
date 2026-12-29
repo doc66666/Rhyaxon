@@ -49,6 +49,8 @@ type Profile = {
   fingerprint: string
   cpu: number
   slots: number
+  unlimited?: boolean
+  queueable?: boolean
   tools: string[]
   tags?: string[]
   arch: string
@@ -890,7 +892,7 @@ function describe(p: Profile) {
     identity(p.node),
     p.os + "/" + architecture(p.arch),
     p.cpu + " 线程",
-    p.slots + " 个空闲任务位",
+    p.unlimited ? "Axon 并行不限" : p.queueable ? "忙碌，可排队" : p.slots + " 个空闲任务位",
     p.tools?.join(" · "),
     p.tags?.join(" · "),
     p.capabilityIds?.length ? p.capabilityIds.length+" 项标准能力" : "",
@@ -994,7 +996,7 @@ async function loadCard(scan = false, saved?: Card) {
   }
   el("identityText").textContent = identity(p.node)
   el("cardFacts").textContent = [
-    p.os + " / " + architecture(p.arch), p.cpu + " 线程", p.slots + " 个空闲任务位",
+    p.os + " / " + architecture(p.arch), p.cpu + " 线程", p.unlimited ? "Axon 并行不限" : p.queueable ? "忙碌，可排队" : p.slots + " 个空闲任务位",
     p.material ? "已登记资料 " + p.material : "暂无登记资料",
     ...(p.devices?.length ? p.devices.map(d => (d.sample || d.source) + " · " + probeStatus(d)) : ["暂无登记外设"]), "扫描于 " + stamp(current.checked),
   ].join("　")
@@ -1127,7 +1129,7 @@ function deskSettings(){
   el("leaderHint").textContent = "当前司南 · " + deskName(d.choice.node) + "　更换只影响新计划，已有任务仍由原设备负责。" + (candidate && candidate.node!==d.choice.node ? " 可选空闲设备 · "+deskName(candidate.node) : "")
 }
 // All plan starts go through the composer. The existing coordinator chooses
-// workers from the subnet, and swarm discovery needs exactly one entry node.
+// workers from the subnet, and the station selects the first swarm holder unless explicitly specified.
 export async function submitPlan(goal: string, mode: string, id: string, preferred = "") {
   if (!device?.enabled || !["plan", "project", "swarm"].includes(mode))
     throw Error("请先连接子网")
@@ -1139,16 +1141,8 @@ export async function submitPlan(goal: string, mode: string, id: string, preferr
     if (backup && !el("backupRow").hidden && !el("deskSettings").hidden) payload.backup = backup
   }
   if (mode === "swarm") {
-    const candidates = offers.filter(({ peer, share }) =>
-      share.kind === "swarm" && !share.boundTask && Date.parse(share.expires) > Date.now() &&
-      peer.split("/")[0] === device.node.split("/")[0] && (share.profile?.slots ?? 1) > 0)
-    const leader = device.desk?.choice.node
-    const score = (peer: string) => peer === preferred ? 2 : peer === leader ? 1 : 0
-    candidates.sort((a,b) => score(b.peer) - score(a.peer) ||
-      (b.share.profile?.slots ?? 0) - (a.share.profile?.slots ?? 0) || a.peer.localeCompare(b.peer))
-    const entry = candidates[0]?.peer
-    if (!entry) throw Error("暂无空闲的蜂群设备，请确认子网内有其他设备在线并已启用模型。")
-    Object.assign(payload, { swarm: true, peers: [entry], entry })
+    payload.swarm = true
+    if (preferred) Object.assign(payload, { peers: [preferred], entry: preferred })
   }
   const result = await call<string>("plan", { id, payload })
   refreshStation()
@@ -1516,7 +1510,7 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
   renderGrantStatus = () => {
     if (!device?.resources) return
     const offline = networkOnly()
-    const ready = offline ? "本机仅联网，启用模型后即可接单" : device.resources.slots > 0 ? "本机可接单" : "本机忙碌"
+    const ready = offline ? "本机仅联网，启用模型后即可接单" : device.resources.slots > 0 ? "本机可接单" : device.resources.queueable ? "本机忙碌，新任务将排队" : "本机忙碌"
     el("grantStatus").textContent = ready + (device.managed ? " · 子网自动协作" : "")
     el("grantModel").hidden = !offline
   }

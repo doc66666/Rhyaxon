@@ -1,0 +1,51 @@
+{
+  "creator": "u-9fe88d9eb2e436b933381382683bdf51/d-9e1985323b9d0616298d89fb6886acb6",
+  "coordinator": "u-9fe88d9eb2e436b933381382683bdf51/d-9e1985323b9d0616298d89fb6886acb6",
+  "coordinatorPin": "455ec76d3862e2da",
+  "generation": 1,
+  "issuer": "u-9fe88d9eb2e436b933381382683bdf51/d-9e1985323b9d0616298d89fb6886acb6",
+  "deadline": 1798524544058,
+  "assignments": {
+    "1": {
+      "version": 1,
+      "name": "云电脑",
+      "role": ""
+    }
+  },
+  "swarm": true,
+  "round": 1,
+  "revision": 1,
+  "required": {
+    "1": 1
+  },
+  "applied": {
+    "1": 1
+  },
+  "updated": 1798523832184,
+  "id": "S-d61f1424d773babf81c0f206",
+  "goal": "把以下 IPv4 访问量记录按分钟去重统计。只按相同分钟、相同来源和相同路径三者相同去重。09:00 A /x，09:00 A /y，09:00 A /x，09:01 A /x，09:01 B /x，09:01 B /x，09:02 C /y。给出每分钟去重后的访问量、各路径总访问量、去重后的总计，使用 JSON，键为 minutes、paths、total。",
+  "phase": "completed",
+  "steps": [
+    {
+      "requires": {},
+      "id": "1",
+      "node": "u-9fe88d9eb2e436b933381382683bdf51/d-dbb778b39f2d30726b135597d5c702ce",
+      "capability": "plan.text",
+      "check": "把以下 IPv4 访问量记录按分钟去重统计。只按相同分钟、相同来源和相同路径三者相同去重。09:00 A /x，09:00 A /y，09:00 A /x，09:01 A /x，09:01 B /x，09:01 B /x，09:02 C /y。给出每分钟去重后的访问量、各路径总访问量、去重后的总计，使用 JSON，键为 minutes、paths、total。",
+      "depends": null
+    }
+  ],
+  "state": {
+    "1": "completed"
+  },
+  "events": [
+    "蜂群已启动，由当前持有者决定下一步",
+    "1 u-9fe88d9eb2e436b933381382683bdf51/d-dbb778b39f2d30726b135597d5c702ce 接单",
+    "1 u-9fe88d9eb2e436b933381382683bdf51/d-dbb778b39f2d30726b135597d5c702ce 接手",
+    "1 u-9fe88d9eb2e436b933381382683bdf51/d-dbb778b39f2d30726b135597d5c702ce 已交付"
+  ],
+  "partial": {
+    "1": "{\"minutes\":{\"09:00\":2,\"09:01\":2,\"09:02\":1},\"paths\":{\"/x\":3,\"/y\":2},\"total\":5}"
+  },
+  "answer": "{\"minutes\":{\"09:00\":2,\"09:01\":2,\"09:02\":1},\"paths\":{\"/x\":3,\"/y\":2},\"total\":5}"
+}

@@ -71,15 +71,24 @@ func (l *meshLink) localPeers() localNetwork {
 				// A signed new route can bypass the old route's cooldown.
 				// Repeated beacons for the same address must not defeat backoff.
 				r.failures, r.retry = 0, time.Time{}
+				r.estimates = nil
+				r.latency = 0
+				r.suspectSince = time.Time{}
 			}
 		}
 	}
 	l.known = current
 	now := time.Now()
 	connected := make(map[string]bool)
+	// One-shot probes can take a different path from the live business
+	// session. Prefer the pooled sender, then an authenticated live mux.
+	live := make(map[string]mesh.SessionSnapshot)
 	for _, sess := range snap.Sessions {
 		if !sess.Closed && !sess.ReadOnly {
 			connected[sess.Peer] = true
+			if old, ok := live[sess.Peer]; !ok || old.Inbound && !sess.Inbound || old.Inbound == sess.Inbound && sess.StartedAt.After(old.StartedAt) {
+				live[sess.Peer] = sess
+			}
 			// An authenticated inbound mux is visible before its first RPC.
 			// A later failure must still supersede this handshake.
 			if sess.Inbound && pins[sess.Peer] != "" && !sess.StartedAt.Before(current[sess.Peer].PairedAt) {
@@ -99,6 +108,10 @@ func (l *meshLink) localPeers() localNetwork {
 		}
 		if v.route != nil || v.pin != pins[id] {
 			p.retireLocked(id, v)
+		} else if v.session != nil {
+			if state := v.session.State(); !state.Closed && !state.ReadOnly {
+				live[id] = state
+			}
 		}
 	}
 	for id, r := range p.history {
@@ -151,7 +164,22 @@ func (l *meshLink) localPeers() localNetwork {
 				case r.connected:
 					peer.Online = true
 					peer.Route = "direct"
-					if wan.Relayed(current[id]) {
+					session, open := live[id]
+					switch {
+					case open && !session.Inbound:
+						if session.Relayed {
+							peer.Route = "relay"
+						}
+					case !wan.LastAuthenticated(current[id]).IsZero() || now.Sub(wan.LastOutboundTCP(current[id])) < directoryTTL:
+						// Reverse control traffic cannot overwrite our outbound path.
+						peer.Route = "direct"
+					case wan.Relayed(current[id]) && now.Sub(wan.LastRelay(current[id])) < directoryTTL:
+						peer.Route = "relay"
+					case open:
+						if session.Relayed {
+							peer.Route = "relay"
+						}
+					case wan.Relayed(current[id]):
 						peer.Route = "relay"
 					}
 				default:
@@ -223,6 +251,20 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		return nil, c.ErrDenied
 	}
 	switch r.Capability {
+	case "directory.resolve":
+		if p.Subject != l.station.host.Owner || p.Audience != "own-device" || !managedOwner(p.Subject) || l.ownerEpochs()[p.Node] == "" {
+			return nil, c.ErrDenied
+		}
+		var key string
+		if len(r.Arguments) > 128 || decodeLocal(r.Arguments, &key) != nil || !validMapKey(key) {
+			return nil, c.ErrInvalid
+		}
+		for id := range l.ownerEpochs() {
+			if id != p.Node && mapKey(id) == key {
+				return id, nil
+			}
+		}
+		return nil, c.ErrNotFound
 	case "directory.ice", "directory.ice.report":
 		if p.Subject != l.station.host.Owner || p.Audience != "own-device" || !managedOwner(p.Subject) || l.ownerEpochs()[p.Node] == "" || len(r.Arguments) > 3072 {
 			return nil, c.ErrDenied
@@ -273,6 +315,12 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		var q deskRequest
 		if decodeLocal(r.Arguments, &q) != nil {
 			return nil, c.ErrInvalid
+		}
+		if q.Action == "own.workStatus" {
+			if l.station.workEpoch(p) == "" {
+				return nil, c.ErrDenied
+			}
+			return workStatus{Paused: l.station.ownWorkPaused(), ProfileReady: l.station.card.version() != 0, Slots: l.station.localResources().Slots}, nil
 		}
 		if q.Action == "own.refer" || q.Action == "own.accept" {
 			return l.serveIntroduction(ctx, p.Node, q)
@@ -341,6 +389,10 @@ func (t controlLink) Send(ctx context.Context, who c.Principal, r c.Request) (c.
 	if pin == "" {
 		return c.Receipt{}, c.ErrDenied
 	}
+	via := !t.Node.RelayActivity(r.To).IsZero() && !t.Node.HasDirectPath(r.To)
+	t.link.pool.mu.Lock()
+	key := t.link.pool.controlKeyLocked(r.To, r.Capability, via)
+	t.link.pool.mu.Unlock()
 	start := time.Now()
 	out, err := t.Node.Send(ctx, who, r)
 	if t.link.Pin(r.To) != pin {
@@ -363,7 +415,7 @@ func (t controlLink) Send(ctx context.Context, who c.Principal, r c.Request) (c.
 				return out, err
 			}
 		}
-		p.observeLocked(r.To, pin, err, time.Since(start))
+		p.observeControlLocked(r.To, pin, key, start, err)
 	}
 	return out, err
 }
@@ -371,11 +423,17 @@ func (l *meshLink) control(ctx context.Context, to, op string, in, out any) erro
 	return l.station.host.Call(ctx, controlLink{l.Node, l}, to, bridge.Share{Task: "directory"}, op, in, out)
 }
 func (l *meshLink) probeOffline(ctx context.Context, id, pin string) bool {
-	probe, stop := context.WithTimeout(ctx, 1100*time.Millisecond)
+	probe, stop := context.WithTimeout(ctx, l.controlBudget(id, "share.list", 1100*time.Millisecond))
 	defer stop()
 	var out []bridge.Share
 	err := l.control(probe, id, "share.list", bridge.DirectoryFilter{Kind: "heartbeat"}, &out)
-	return ctx.Err() == nil && l.Pin(id) == pin && (errors.Is(err, c.ErrOffline) || errors.Is(err, context.DeadlineExceeded))
+	if ctx.Err() != nil || l.Pin(id) != pin || (!errors.Is(err, c.ErrOffline) && !errors.Is(err, context.DeadlineExceeded)) {
+		return false
+	}
+	l.pool.mu.Lock()
+	defer l.pool.mu.Unlock()
+	r := l.pool.history[id]
+	return r != nil && r.pin == pin && !r.connected
 }
 
 // Collapse concurrent manual, maintenance and search refreshes. A change
@@ -403,7 +461,7 @@ func (l *meshLink) refresh(ctx context.Context, id string) error {
 	version, digest := r.dirty, r.digest
 	p.mu.Unlock()
 	var reply syncAnswer
-	probe, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	probe, cancel := context.WithTimeout(ctx, l.controlBudget(id, "directory.sync", 1500*time.Millisecond))
 	defer cancel()
 	started := time.Now()
 	err := l.control(probe, id, "directory.sync", syncQuery{digest}, &reply)
@@ -436,7 +494,7 @@ func (l *meshLink) refresh(ctx context.Context, id string) error {
 		if r.dirty == version {
 			r.dirty = 0
 		}
-	} else {
+	} else if !(r.connected && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, c.ErrOffline) || errors.Is(err, context.Canceled))) {
 		r.digest = ""
 		r.shares = nil
 		if !time.Now().Before(r.retry) {
@@ -516,7 +574,7 @@ func (l *meshLink) maintain(ctx context.Context) {
 		if r != nil && r.pin == pin && !r.verifyAfter.IsZero() && !now.Before(r.verifyAfter) {
 			r.verifyAfter = time.Time{}
 			jobs = append(jobs, func() {
-				probe, cancel := context.WithTimeout(ctx, 2200*time.Millisecond)
+				probe, cancel := context.WithTimeout(ctx, l.controlBudget(id, "share.list", 2200*time.Millisecond))
 				defer cancel()
 				_ = l.control(probe, id, "share.list", bridge.DirectoryFilter{Kind: "heartbeat"}, nil)
 			})
@@ -532,7 +590,7 @@ func (l *meshLink) maintain(ctx context.Context) {
 					op = "directory.pulse"
 				}
 				jobs = append(jobs, func() {
-					send, stop := context.WithTimeout(ctx, time.Second)
+					send, stop := context.WithTimeout(ctx, l.controlBudget(id, op, time.Second))
 					defer stop()
 					err := l.control(send, id, op, nil, nil)
 					p.mu.Lock()
@@ -541,7 +599,7 @@ func (l *meshLink) maintain(ctx context.Context) {
 					if err == nil {
 						r.advertised = key
 						r.announceAfter = time.Now().Add(25 * time.Second)
-					} else if !time.Now().Before(r.retry) {
+					} else if r.suspectSince.IsZero() && !time.Now().Before(r.retry) {
 						r.retry = time.Now().Add(10 * time.Second)
 					}
 				})
@@ -560,7 +618,7 @@ func (l *meshLink) maintain(ctx context.Context) {
 	// even with an outstanding profile grant, never justifies a warm socket.
 	if id := p.replenish(trusted, now); id != "" {
 		wg.Go(func() {
-			probe, stop := context.WithTimeout(ctx, time.Second)
+			probe, stop := context.WithTimeout(ctx, l.controlBudget(id, "dial", time.Second))
 			defer stop()
 			if _, release, err := l.acquire(probe, id); err == nil {
 				release()

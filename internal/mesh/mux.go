@@ -404,22 +404,50 @@ func (s *Session) OpenStream(ctx context.Context, open c.StreamOpen) (*Stream, e
 		st.fail(err)
 		return nil, err
 	}
-	select {
-	case err := <-st.openResult:
-		if err != nil {
-			s.removeStream(open.StreamID, st)
-			st.fail(err)
-			return nil, err
+	// Keep the ordinary RPC watcher unchanged: a slow worker can be
+	// acknowledged without returning data. Here we are still waiting for
+	// stream admission. Re-sample after the early ACKs on slower opens.
+	var sample <-chan time.Time
+	var tail pathWatch
+	var sent uint64
+	if watch.link != nil {
+		stats := watch.link.path.conn.ConnectionStats()
+		delay := max(100*time.Millisecond, 2*stats.SmoothedRTT+4*stats.MeanDeviation)
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > delay+300*time.Millisecond {
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			sample = timer.C
 		}
-		return st, nil
-	case <-ctx.Done():
-		s.removeStream(open.StreamID, st)
-		st.fail(ctx.Err())
-		_ = s.enqueue(priorityControl, open.Kind, muxFrame{Type: frameReset, StreamID: open.StreamID, Payload: []byte("open-cancelled")})
-		watch.retireSilent(ctx.Err(), 0)
-		return nil, ctx.Err()
-	case <-s.done:
-		return nil, s.Err()
+	}
+	for {
+		select {
+		case <-sample:
+			sample = nil
+			tail = watchPath(s.conn)
+			sent = tail.link.path.conn.ConnectionStats().PacketsSent
+			continue
+		case err := <-st.openResult:
+			if err != nil {
+				s.removeStream(open.StreamID, st)
+				st.fail(err)
+				return nil, err
+			}
+			return st, nil
+		case <-ctx.Done():
+			s.removeStream(open.StreamID, st)
+			st.fail(ctx.Err())
+			_ = s.enqueue(priorityControl, open.Kind, muxFrame{Type: frameReset, StreamID: open.StreamID, Payload: []byte("open-cancelled")})
+			// A single early ACK is insufficient when the transport kept
+			// retransmitting and the second window was completely silent.
+			if !watch.retireSilent(ctx.Err(), 0) && tail.link != nil {
+				if tail.link.path.conn.ConnectionStats().PacketsSent > sent {
+					tail.retireSilent(ctx.Err(), 0)
+				}
+			}
+			return nil, ctx.Err()
+		case <-s.done:
+			return nil, s.Err()
+		}
 	}
 }
 

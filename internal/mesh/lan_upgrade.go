@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -78,17 +79,31 @@ func (n *Node) TryLocalQUIC(ctx context.Context, id string, candidates []netip.A
 		return false
 	}
 	local := privateInterfaces()
+	// Prefer the most specific network. Bound total time spent on stale LAN hints.
+	candidates = slices.Clone(candidates)
+	score := func(dst netip.AddrPort) int {
+		n := 0
+		for _, p := range local {
+			if p.Contains(dst.Addr()) {
+				n = max(n, p.Bits())
+			}
+		}
+		return n
+	}
+	slices.SortStableFunc(candidates, func(a, b netip.AddrPort) int { return score(b) - score(a) })
+	lan, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+	defer cancel()
 	for _, dst := range candidates {
 		if !sameLAN(dst, local) {
 			continue
 		}
-		probe, stop := context.WithTimeout(ctx, 600*time.Millisecond)
+		probe, stop := context.WithTimeout(lan, 600*time.Millisecond)
 		_, err := w.dial(probe, peer, dst)
 		stop()
 		if err == nil {
 			return true
 		}
-		if ctx.Err() != nil {
+		if lan.Err() != nil {
 			break
 		}
 	}

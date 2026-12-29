@@ -62,6 +62,42 @@ type swarmResult struct {
 	err             error
 }
 
+// Choose an initial holder from the local directory, without dialing all
+// neighbours. Every offer is revalidated before a turn is admitted.
+func (s *station) swarmEntry() string {
+	var options []candidate
+	if s.engine != nil && !s.ownWorkPaused() {
+		r := s.localResources()
+		if r.Slots > 0 || r.Queueable {
+			options = append(options, candidate{Resources: r})
+		}
+	}
+	for _, p := range s.link.localPeers().Peers {
+		if !p.Online || p.Subject != s.host.Owner {
+			continue
+		}
+		for _, g := range p.Shares {
+			if g.Kind != "swarm" || g.Peer != s.host.Node || g.BoundTask != "" || g.Profile == nil || !g.Expires.After(time.Now()) {
+				continue
+			}
+			r := *g.Profile
+			if r.Slots == 0 && !r.Queueable {
+				continue
+			}
+			r.Node, r.Route = p.Node, p.Route
+			a := candidate{Resources: r}
+			if metric, ok := s.link.(interface{ planBenefit(string) float64 }); ok {
+				a.linkBenefit = metric.planBenefit(p.Node)
+			}
+			options = append(options, a)
+			break
+		}
+	}
+	if len(options) == 0 {
+		return ""
+	}
+	return slices.MinFunc(options, func(a, b candidate) int { return comparePlanBenefit(a, b, c.PlanStep{}) }).Node
+}
 func (s *station) runSwarm(ctx context.Context, v *voyage) (string, error) {
 	ledger := v.recovery.Swarm
 	if ledger == nil || v.view.Project {
@@ -120,6 +156,9 @@ func (s *station) swarmPins(v *voyage, job swarmJob) map[string]string {
 		}
 		return pins
 	}
+	if approved[s.host.Node] != "" {
+		pins[s.host.Node] = approved[s.host.Node]
+	}
 	if len(approved) <= maxHints+1 {
 		return approved
 	}
@@ -163,7 +202,7 @@ func (s *station) swarmRoster(ctx context.Context, v *voyage, job swarmJob) (can
 		}
 		peers = append(peers, info)
 	}
-	if target.Node == "" || target.Slots < 1 {
+	if target.Node == "" || target.Slots < 1 && !target.Queueable {
 		return candidate{}, nil, errAwaitPeer
 	}
 	return target, peers, nil
@@ -236,13 +275,34 @@ func (s *station) swarmTurn(ctx context.Context, v *voyage, j swarmJob) (string,
 	p := candidate{Resources: c.Resources{Node: j.node, PeerReads: true}, grant: grant}
 	if req.OperationID == "" {
 		var err error
-		p, peers, err = s.swarmRoster(ctx, v, j)
-		if err != nil {
-			return "", fmt.Errorf("%s %w", j.node, err)
+		for waiting := false; ; {
+			p, peers, err = s.swarmRoster(ctx, v, j)
+			if err != nil {
+				return "", fmt.Errorf("%s %w", j.node, err)
+			}
+			if p.Slots > 0 {
+				break
+			}
+			if !waiting {
+				v.mark(j.id, j.node, "queued", "等待空闲 Axon")
+				waiting = true
+			}
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(availabilityInterval):
+			}
+			if err := v.awaitResume(ctx); err != nil {
+				return "", err
+			}
 		}
 		offer := bridge.SwarmOffer{Task: v.view.ID, Step: j.id, Kind: j.kind, Requires: j.needs}
 		call, cancel := context.WithTimeout(ctx, 3*time.Second)
-		err = s.host.Call(call, s.link, j.node, bridge.Share{Task: grant, ID: grant}, "swarm.offer", offer, &ticket)
+		if j.node == s.host.Node {
+			ticket, err = s.host.LocalOffer(offer)
+		} else {
+			err = s.host.Call(call, s.link, j.node, bridge.Share{Task: grant, ID: grant}, "swarm.offer", offer, &ticket)
+		}
 		cancel()
 		if err != nil || ticket == "" {
 			return "", fmt.Errorf("%s 未确认接单，工作未启动：%w", j.node, errAwaitPeer)

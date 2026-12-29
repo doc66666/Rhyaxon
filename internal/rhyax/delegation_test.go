@@ -15,6 +15,11 @@ func TestDelegationSaturationSteerCancelAndIsolate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.Close()
+	const backgroundSlots = 2
+	limit := backgroundSlots
+	if _, err := e.Send(Command{Op: "axonLimit", AxonLimit: &limit}); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	release := make(chan struct{})

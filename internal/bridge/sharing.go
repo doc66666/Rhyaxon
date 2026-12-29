@@ -253,7 +253,7 @@ func (h *Host) listShares(peer, projectTask string) []Share {
 	h.prune()
 	out := []Share{}
 	for _, v := range h.live {
-		if v.Kind == readKind || v.Branch {
+		if v.Peer == h.Node || v.Kind == readKind || v.Branch {
 			continue
 		}
 		if peer == "" || peer == v.Peer {
@@ -269,7 +269,7 @@ func (h *Host) listShares(peer, projectTask string) []Share {
 				r.Skills = slices.Clone(r.Skills)
 				scopeTools(v, &r)
 				r.Tools = h.approvedTools(s.Profile)
-				r.Slots = current.Slots
+				r.Slots, r.Queueable, r.Unlimited = current.Slots, current.Queueable, current.Unlimited
 				if r.Material != current.Material {
 					r.Material = ""
 				}

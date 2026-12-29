@@ -170,11 +170,11 @@ func (s *station) observeReturn(ctx context.Context, v *voyage, old c.Request) {
 		case <-tick.C:
 			tick.Reset(1500 * time.Millisecond)
 		}
-		if s.link.Pin(old.To) != v.recovery.Pins[old.To] {
+		if s.planPin(old.To) != v.recovery.Pins[old.To] {
 			return
 		}
 		call, cancel := context.WithTimeout(ctx, time.Second)
-		r, err := s.link.Query(call, s.host.OwnerFor(old.TaskID), old.Operation())
+		r, err := s.queryPlan(call, s.host.OwnerFor(old.TaskID), old.Operation())
 		cancel()
 		if ctx.Err() != nil {
 			return
@@ -202,7 +202,10 @@ func (s *station) offlineProjectPeer(ctx context.Context, v *voyage, req c.Reque
 // Directory uses a fresh authenticated connection, independent of the
 // pooled receipt path. A directory error or a missing identity proves nothing.
 func (s *station) confirmOffline(ctx context.Context, v *voyage, node string) bool {
-	if ctx.Err() != nil || v.recovery.Pins[node] == "" || s.link.Pin(node) != v.recovery.Pins[node] {
+	if ctx.Err() != nil || v.recovery.Pins[node] == "" || s.planPin(node) != v.recovery.Pins[node] {
+		return false
+	}
+	if node == s.host.Node {
 		return false
 	}
 	if probe, ok := s.link.(interface {
@@ -295,7 +298,7 @@ func (s *station) releaseAttempt(ctx context.Context, v *voyage, old c.Request) 
 	}
 	v.mu.Unlock()
 	for peer, src := range sources {
-		if s.link.Pin(peer) != v.recovery.Pins[peer] {
+		if s.planPin(peer) != v.recovery.Pins[peer] {
 			continue
 		}
 		call, cancel := context.WithTimeout(ctx, time.Second)

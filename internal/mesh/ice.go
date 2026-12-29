@@ -3,6 +3,8 @@ package mesh
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net"
 	"net/netip"
@@ -24,7 +26,20 @@ type ICEReport struct {
 
 func (n *Node) ICELab() bool { w := n.publicNet(); return w != nil && time.Now().Before(w.labUntil) }
 
+// Peer matches the pseudonymous topology row. Never log ICE credentials or IPs.
+type ICETrace struct {
+	Peer           string    `json:"peer"`
+	Round          string    `json:"round"`
+	At             time.Time `json:"at"`
+	Stage          string    `json:"stage"`
+	Lead           bool      `json:"lead"`
+	Local4, Local6 int
+	Main           ICEOutcome `json:"main"`
+	QUIC           string     `json:"quic,omitempty"`
+}
 type ICEStats struct {
+	Recent []ICETrace `json:"recent,omitempty"`
+
 	FreshAttempts uint64     `json:"freshAttempts,omitempty"`
 	FreshVerified uint64     `json:"freshVerified,omitempty"`
 	FreshRound    string     `json:"freshRound,omitempty"`
@@ -145,6 +160,8 @@ func (n *Node) ICENetwork() string {
 type ICECoordinate func(context.Context, ICEExchange) (ICEExchange, error)
 type ICENotify func(context.Context, ICEReport)
 type iceRound struct {
+	stage                        string
+	reported                     bool
 	light, lightServer, external netip.AddrPort
 	checked                      bool
 	fresh, retryFresh            bool
@@ -206,7 +223,7 @@ func (n *Node) newICERound(id, tag, round string, lead bool) *iceRound {
 		roundBudget = 32 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, roundBudget)
-	r := &iceRound{w: w, peer: p, ctx: ctx, cancel: cancel, local: addrs, offer: ICEExchange{Network: own, Round: round}, active: true, lead: lead, remoteTag: tag}
+	r := &iceRound{w: w, peer: p, ctx: ctx, cancel: cancel, local: addrs, offer: ICEExchange{Network: own, Round: round}, active: true, stage: "prepare", lead: lead, remoteTag: tag}
 	if old := w.ice.rounds[id]; old != nil && !old.active && old.remoteTag == tag && w.existingLocked(p) == nil {
 		r.fresh = old.retryFresh
 	}
@@ -232,8 +249,19 @@ func (r *iceRound) prepare() error {
 	var err error
 	v6 := w.v6
 	if r.fresh && v6 != nil {
+		// Try the second actual v6 source on its own socket after a silent round.
+		original := slices.Clone(r.local)
+		if choices := v6.candidates(); len(choices) > 1 {
+			for i, ap := range r.local {
+				if ap.Addr().Is6() {
+					r.local[i] = choices[1]
+				}
+			}
+		}
 		if r.openAlternate() {
 			v6 = r.alternate
+		} else {
+			r.local = original
 		}
 	}
 	var server netip.AddrPort
@@ -296,6 +324,24 @@ func (r *iceRound) prepare() error {
 	}
 	return nil
 }
+func (r *iceRound) traceLocked(stage string, main ICEOutcome, quic string) {
+	if r.reported {
+		return
+	}
+	r.reported = true
+	sum := sha256.Sum256([]byte("rhyaxon/topology/v1/" + r.peer.Node))
+	trace := ICETrace{Peer: hex.EncodeToString(sum[:12]), Round: r.offer.Round, At: time.Now().UTC(), Stage: stage, Lead: r.lead, Main: main, QUIC: quic}
+	for _, ap := range r.offer.Main.Host {
+		if ap.Addr().Is4() {
+			trace.Local4++
+		} else {
+			trace.Local6++
+		}
+	}
+	st := &r.w.stats.ICE
+	// Copy on write: snapshots already returned to callers are immutable.
+	st.Recent = append(slices.Clone(st.Recent[max(0, len(st.Recent)-23):]), trace)
+}
 func (r *iceRound) finish() {
 	r.cancel()
 	r.main.close()
@@ -306,6 +352,9 @@ func (r *iceRound) finish() {
 	w := r.w
 	w.mu.Lock()
 	r.active = false
+	if !r.reported {
+		r.traceLocked(r.stage, ICEOutcome{State: "incomplete"}, "")
+	}
 	// A peer can still be finishing a previous exchange. An unanswered
 	// coordination RPC says nothing about reachability of the nominated tuple.
 	if !r.checked {
@@ -326,6 +375,7 @@ func (r *iceRound) finish() {
 }
 func (r *iceRound) run(other ICEExchange, lead bool, notify ICENotify) {
 	w := r.w
+	r.stage = "checks-interrupted"
 	report := ICEReport{Round: r.offer.Round, At: time.Now().UTC(), QUIC: "not-selected"}
 	w.mu.Lock()
 	hint := w.ice.hints[r.peer.Node]
@@ -400,6 +450,7 @@ func (r *iceRound) run(other ICEExchange, lead bool, notify ICENotify) {
 		w.stats.ICE.Verified++
 	}
 	w.stats.ICE.Last = &report
+	r.traceLocked("checked", report.Main, report.QUIC)
 	w.mu.Unlock()
 	if notify != nil && time.Now().Before(w.labUntil) {
 		call, stop := context.WithTimeout(r.ctx, 1800*time.Millisecond)
@@ -421,12 +472,18 @@ func (n *Node) BeginICE(id, tag string, exchange ICECoordinate, notify ICENotify
 		if r.prepare() != nil {
 			return
 		}
+		r.stage = "exchange"
 		exchangeBudget := 4 * time.Second
 		if time.Now().Before(r.w.labUntil) {
 			exchangeBudget = 10 * time.Second
 		}
 		call, cancel := context.WithTimeout(r.ctx, exchangeBudget)
 		other, err := exchange(call, r.offer)
+		if errors.Is(err, context.DeadlineExceeded) || call.Err() == context.DeadlineExceeded {
+			r.stage = "exchange-timeout"
+		} else if err == nil {
+			r.stage = "invalid-answer"
+		}
 		cancel()
 		if err == nil && other.Round == r.offer.Round && other.Main.valid() {
 			r.run(other, true, notify)

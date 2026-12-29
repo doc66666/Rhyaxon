@@ -96,10 +96,14 @@ func (v *ipv6PathService) candidates() []netip.AddrPort {
 			out = append(out, ap)
 		}
 	}
-	if len(out) < 2 {
-		return out
+	// Lookup only, no datagram. Include the kernel's preferred source
+	// when the interface enumeration is restricted or incomplete.
+	preferred := source6(netip.MustParseAddrPort("[2001:db8::1]:443"))
+	ap := netip.AddrPortFrom(preferred, v.bound.Port())
+	if publicV6(preferred) && !slices.Contains(out, ap) {
+		out = append(out, ap)
 	}
-	return prioritize6(out, source6(netip.MustParseAddrPort("[2001:db8::1]:443")))
+	return prioritize6(out, preferred)
 }
 
 // Send over a pair-scoped encrypted exchange only. These observations

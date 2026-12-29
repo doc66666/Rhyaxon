@@ -130,7 +130,7 @@ func (e *Engine) Console() []byte {
 	timers := consoleTimers(s.Timers)
 	usage := x.Usage
 	usage.Reuse = reuseStats{}
-	b, _ := json.Marshal(map[string]any{"version": s.Version, "model": s.Model, "provider": s.Provider, "workspace": s.Workspace, "contextWindow": e.contextSettings(),
+	b, _ := json.Marshal(map[string]any{"version": s.Version, "model": s.Model, "provider": s.Provider, "workspace": s.Workspace, "axonLimit": s.AxonLimit, "contextWindow": e.contextSettings(),
 		"deliveries": e.visibleDeliveries(), "messages": visible, "tasks": consoleTasks(x), "usage": usage, "day": s.Day, "days": days, "timers": timers, "preferences": s.Preferences, "used": e.used(), "limit": s.Limit})
 	e.console = b
 	return e.console
@@ -169,6 +169,11 @@ func (e *Engine) settings(c Command) (string, error) {
 		e.space = w
 		e.owned = true
 		return e.owner().ID, nil
+	case "axonLimit":
+		if c.AxonLimit == nil || *c.AxonLimit < 0 {
+			return "", errors.New("请输入正整数，留空表示不限")
+		}
+		s.AxonLimit = *c.AxonLimit
 	case "contextWindow":
 		w := e.contextSettings()
 		if w == nil || c.ContextTokens == nil {

@@ -219,7 +219,7 @@ function inspector(input: MapInput, selected?: Entry) {
     : selected ? "未共享能力档案" : "正在读取"
   const state = selected ? peerState(selected.members[0]) : "本机"
   const metrics = [
-    ["逻辑核", card?.cpu ?? "—"], ["空闲执行位", card?.slots ?? "—"], ["连接", state],
+    ["逻辑核", card?.cpu ?? "—"], ["空闲执行位", card?.unlimited ? "不限" : card?.queueable ? "忙碌，可排队" : card?.slots ?? "—"], ["连接", state],
   ].map(([key,value]) => `<div><dt>${key}</dt><dd>${esc(value)}</dd></div>`).join("")
   const tools = [...(card?.tools ?? []), ...(card?.tags ?? [])]
   const member=selected?.members[0]

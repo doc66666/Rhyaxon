@@ -81,6 +81,10 @@ type guideRoute struct {
 	request c.Request
 }
 type voyage struct {
+	targets      map[string]string
+	targetNames  map[string]string
+	unavailable  map[string]string
+	minNodes     int
 	pause        chan struct{}
 	gate         *coopGate
 	probing      bool
@@ -198,6 +202,13 @@ func (s *station) startPlan(in planInput) (string, error) {
 	in.Goal = strings.TrimSpace(in.Goal)
 	var grants map[string]string
 	autoText := in.Discover && !in.Project && !in.Swarm
+	if in.Swarm && in.Discover && in.Entry == "" && len(in.Peers) == 0 && s.link != nil {
+		in.Entry = s.swarmEntry()
+		if in.Entry == "" {
+			return "", errors.New("蜂群没有已启用模型且允许接单的设备")
+		}
+		in.Peers = []string{in.Entry}
+	}
 	if in.Swarm && in.Discover && (s.link == nil || len(in.Peers) != 1 || in.Peers[0] != in.Entry) {
 		return "", c.ErrInvalid
 	}
@@ -223,13 +234,13 @@ func (s *station) startPlan(in planInput) (string, error) {
 	pins := map[string]string{}
 	own := s.ownerEpochs()
 	for _, id := range in.Peers {
-		if managedOwner(s.host.Owner) && own[id] == "" {
+		if id == s.host.Node && in.Project || id != s.host.Node && managedOwner(s.host.Owner) && own[id] == "" {
 			return "", c.ErrDenied
 		}
 		if owner, _, ok := strings.Cut(id, "/"); in.Swarm && (!ok || owner != s.host.Owner) {
 			return "", c.ErrDenied
 		}
-		pin := s.link.Pin(id)
+		pin := s.planPin(id)
 		if pin == "" || pins[id] != "" {
 			return "", c.ErrDenied
 		}
@@ -249,7 +260,8 @@ func (s *station) startPlan(in planInput) (string, error) {
 			}
 		}
 	}
-	if len(b.items) >= 16 {
+	// Trim closed history only. Active and resumable work must never be evicted.
+	for len(b.items) >= 16 {
 		i := slices.IndexFunc(b.items, func(v *voyage) bool {
 			select {
 			case <-v.done:
@@ -259,7 +271,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 			}
 		})
 		if i < 0 {
-			return "", c.ErrConflict
+			break
 		}
 		if err := b.items[i].forget(); err != nil {
 			return "", err
@@ -333,6 +345,7 @@ func (s *station) launch(v *voyage) {
 		v.view.AwaitingAccess = ctx.Err() == nil && errors.Is(err, errAwaitAccess)
 		v.view.Paused = false
 		v.pause = nil
+		v.recovery.Planning = v.autoText && len(v.view.Steps) == 0 && errors.Is(err, errAwaitPeer)
 		v.view.Resumable = v.view.Parent == "" && ctx.Err() == nil && (v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAwaitPeer)) && time.Now().Before(v.recovery.Until)
 		if v.view.Folder != "" {
 			answer += "\n已保存到工作区的 " + v.view.Folder + " 目录。"
@@ -375,6 +388,13 @@ func (s *station) launch(v *voyage) {
 		// A completed plan must no longer keep idle connections alive when
 		// observers see done, even if posting the chat notice takes time.
 		cancel()
+		if !v.view.Project && (!v.view.Resumable || !v.view.Swarm && len(v.view.Steps) == 0) {
+			s.host.CloseLocalPlan(v.view.ID)
+		}
+		label := "司南"
+		if v.view.Swarm {
+			label = "蜂群"
+		}
 		close(v.done)
 		v.mu.Unlock()
 		if len(skills) > 0 {
@@ -383,7 +403,8 @@ func (s *station) launch(v *voyage) {
 		if len(name) > 28 {
 			name = append(name[:28], '…')
 		}
-		s.engine.PlanNotice(string(name) + "\n" + answer)
+
+		s.engine.PlanNotice(label + " · " + string(name) + "\n" + answer)
 	}()
 }
 func (s *station) guidePlan(ctx context.Context, id, step, peer, attempt, text string) error {
@@ -440,9 +461,9 @@ func (s *station) steer(ctx context.Context, id, step, peer, attempt, text, auth
 	who := s.host.OwnerFor(id)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	rec, err := s.link.Send(ctx, who, req)
+	rec, err := s.sendPlan(ctx, who, req)
 	if err != nil && ctx.Err() == nil {
-		rec, err = s.link.Query(ctx, who, req.Operation())
+		rec, err = s.queryPlan(ctx, who, req.Operation())
 	}
 	if err != nil {
 		return err
@@ -503,6 +524,12 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 	switch role {
 	case "navigator":
 		format = plannerShape
+		if data["assignments"] != nil {
+			format += " assignments 是用户指定的 node 到原文分工的映射。每台都要接单，在对应步骤 check 中保留该分工原文，再补充验收要求。"
+		}
+		if data["minimumDevices"] != nil {
+			format += " 至少使用 minimumDevices 台不同设备。"
+		}
 		if _, ok := data["evidence"]; ok {
 			format += `单独采样可填 requires.sample，指定设备用 requires.devices，资料摘录填 requires.material。每步只取一项原始结果，不做计算。模拟值须注明。`
 		}
@@ -558,6 +585,7 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 }
 
 type candidate struct {
+	linkBenefit float64
 	c.Resources
 	reuse         *bridge.ProjectReuse
 	localReceipts bool
@@ -576,15 +604,45 @@ func (s *station) availableFor(ctx context.Context, task string, pins map[string
 	return s.availableKind(ctx, task, pins, "plan")
 }
 func (s *station) availableKind(ctx context.Context, task string, pins map[string]string, kind string) []candidate {
-	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-	defer cancel()
+	return s.inspectCandidates(ctx, task, pins, kind, nil)
+}
+func (s *station) inspectCandidates(ctx context.Context, task string, pins map[string]string, kind string, unavailable map[string]string) []candidate {
+	var whyMu sync.Mutex
+	report := func(id, reason string) {
+		if unavailable != nil {
+			whyMu.Lock()
+			unavailable[id] = reason
+			whyMu.Unlock()
+		}
+	}
+	routes := map[string]string{}
+	if s.link != nil && len(pins) > 0 {
+		for _, p := range s.link.localPeers().Peers {
+			routes[p.Node] = p.Route
+		}
+	}
 	ready := make(chan candidate, len(pins))
 	var wg sync.WaitGroup
 	var peers []candidate
 	for id, pin := range pins {
 		wg.Go(func() {
+			if id == s.host.Node {
+				if (kind == "plan" || kind == "swarm") && pin != "" && pin == s.fingerprint {
+					if p, ok := s.localCandidate(ctx, task, kind); ok {
+						ready <- p
+					} else if s.ownWorkPaused() {
+						report(id, "本机已暂停接单")
+					} else {
+						report(id, "本机执行槽位或模型不可用")
+					}
+				}
+				return
+			}
+			ctx, cancel := context.WithTimeout(ctx, s.directoryWait(id))
+			defer cancel()
 			p, ok := s.link.Identity(id)
 			if !ok || pin == "" || pin != s.link.Pin(id) || p.Node != id {
+				report(id, "身份或配对已变化")
 				return
 			}
 			var shares []bridge.Share
@@ -596,7 +654,8 @@ func (s *station) availableKind(ctx context.Context, task string, pins map[strin
 			if want == "plan" {
 				filter.ProjectTask = task
 			}
-			if s.host.Call(ctx, s.link, id, bridge.Share{Task: "directory"}, "share.list", filter, &shares) != nil {
+			if err := s.host.Call(ctx, s.link, id, bridge.Share{Task: "directory"}, "share.list", filter, &shares); err != nil {
+				report(id, directoryReason(err))
 				return
 			}
 			// An additional approval may coexist with the current task's grant.
@@ -611,6 +670,9 @@ func (s *station) availableKind(ctx context.Context, task string, pins map[strin
 					continue
 				}
 				r := *g.Profile
+				if r.Slots < 1 {
+					report(id, "执行槽位已满")
+				}
 				if !validCardText(r.DisplayName, r.Role, r.Description) {
 					continue
 				}
@@ -627,7 +689,10 @@ func (s *station) availableKind(ctx context.Context, task string, pins map[strin
 					continue
 				}
 				r.Node, r.Subject, r.Fingerprint = id, p.Subject, pin
-				r.Tools, r.Tags, r.Files, r.Expires, r.Online, r.Route = tools, tags, nil, g.Expires, true, "direct"
+				r.Tools, r.Tags, r.Files, r.Expires, r.Online, r.Route = tools, tags, nil, g.Expires, true, routes[id]
+				if r.Route == "" || r.Route == "offline" || r.Route == "stale" {
+					r.Route = "unknown"
+				}
 				if len(r.Skills) > len(tags) {
 					r.Skills = nil
 				}
@@ -646,13 +711,24 @@ func (s *station) availableKind(ctx context.Context, task string, pins map[strin
 					pick.reuse = g.Reuse
 				}
 				ready <- pick
-				break
+				return
+			}
+			// A withdrawn automatic share carries no reason. Ask only on
+			// an admission miss, over the existing authenticated desk RPC.
+			if unavailable != nil && kind == "plan" && s.workEpoch(p) != "" {
+				var status workStatus
+				if err := s.host.Call(ctx, s.link, id, bridge.Share{Task: "directory"}, "directory.desk", deskRequest{Action: "own.workStatus"}, &status); err == nil && s.link.Pin(id) == pin {
+					report(id, status.reason())
+				}
 			}
 		})
 	}
 	wg.Wait()
 	close(ready)
 	for p := range ready {
+		if score, ok := s.link.(interface{ planBenefit(string) float64 }); ok && p.Node != s.host.Node {
+			p.linkBenefit = score.planBenefit(p.Node)
+		}
 		peers = append(peers, p)
 	}
 	slices.SortFunc(peers, func(a, b candidate) int { return strings.Compare(a.Node, b.Node) })
@@ -660,6 +736,17 @@ func (s *station) availableKind(ctx context.Context, task string, pins map[strin
 }
 
 // Keep the planner's choice first and retain Match's ordering for backups.
+// During planning a temporarily occupied executor can satisfy a named
+// assignment. The execution pass still matches the real free count.
+func planChoices(peers []candidate, step c.PlanStep, now time.Time) []candidate {
+	candidates := slices.Clone(peers)
+	for i, p := range candidates {
+		if !p.project && p.Queueable && p.Slots == 0 {
+			candidates[i].Slots = 1
+		}
+	}
+	return eligible(candidates, step, now)
+}
 func eligible(peers []candidate, step c.PlanStep, now time.Time) []candidate {
 	var needs c.Needs
 	if step.Requires != nil {
@@ -669,7 +756,7 @@ func eligible(peers []candidate, step c.PlanStep, now time.Time) []candidate {
 	byID := make(map[string]candidate, len(peers))
 	_, physical := bridge.SensorFor(needs.Sample)
 	for _, p := range peers {
-		if physical && step.Node != "" && p.Node != step.Node {
+		if (physical || step.Pinned) && step.Node != "" && p.Node != step.Node {
 			continue
 		}
 		profiles = append(profiles, p.Resources)
@@ -679,6 +766,14 @@ func eligible(peers []candidate, step c.PlanStep, now time.Time) []candidate {
 	if err != nil {
 		return nil
 	}
+	// Match already eliminated unavailable and incapable candidates.
+	// Break equal capacity ties with actual route cost and warm state.
+	slices.SortStableFunc(ranked, func(a, b c.Resources) int {
+		if a.Slots != b.Slots || a.CPU != b.CPU {
+			return 0
+		}
+		return comparePlanBenefit(byID[a.Node], byID[b.Node], step)
+	})
 	options := make([]candidate, 0, len(ranked))
 	for _, p := range ranked {
 		if p.Node == step.Node {
@@ -703,6 +798,9 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 		r.Fingerprint, r.Expires = "", time.Time{}
 		roster = append(roster, r)
 	}
+	if !v.view.Project {
+		slices.SortStableFunc(peers, func(a, b candidate) int { return comparePlanBenefit(a, b, c.PlanStep{}) })
+	}
 	for _, p := range peers {
 		if v.view.Project && !slices.Contains(p.Tools, projectLanguage(v.view.Goal)) {
 			if extension == nil {
@@ -710,7 +808,8 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 			}
 			continue
 		}
-		if p.Slots <= 0 {
+		_, named := v.targets[p.Node]
+		if p.Slots <= 0 && (!p.Queueable || v.view.Project || !named && v.minNodes <= 1 && slices.ContainsFunc(peers, func(other candidate) bool { return other.Slots > 0 })) {
 			if extension == nil {
 				v.mark("", "", "planning", p.Node+" 忙碌，跳过")
 			}
@@ -728,6 +827,14 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 		return nil, errors.New("没有可用的空闲设备，请检查设备连接和模型状态。")
 	}
 	data := map[string]any{"goal": v.view.Goal, "devices": planningDevices(roster)}
+	if extension == nil {
+		if len(v.targets) > 0 {
+			data["assignments"] = v.targets
+		}
+		if v.minNodes > 1 {
+			data["minimumDevices"] = v.minNodes
+		}
+	}
 	skillGoal := v.view.Goal
 	if extension != nil {
 		skillGoal = extension.Edit.Text
@@ -809,11 +916,15 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 			Blocked    string             `json:"blocked"`
 		}
 		err := v.decide(ctx, "navigator", data, &out, lookup)
-		if err == nil && searchErr != nil && (len(roster) == 0 || out.Blocked != "") {
+		if err == nil && searchErr != nil && len(roster) == 0 && out.Blocked == "" {
 			return nil, searchErr
 		}
 		if err == nil && v.autoText && strings.TrimSpace(out.Blocked) != "" {
-			return nil, errors.New("无法继续分工：" + clipReport(workspace.Redact(out.Blocked)))
+			reason := "无法继续分工：" + clipReport(workspace.Redact(out.Blocked))
+			if extension == nil && v.recovery.Search == nil {
+				return nil, waitReason(reason)
+			}
+			return nil, errors.New(reason)
 		}
 		if err != nil && !errors.Is(err, c.ErrInvalid) {
 			var syntax *json.SyntaxError
@@ -831,6 +942,7 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 		}
 		for i := range out.Steps {
 			step := &out.Steps[i]
+			step.Pinned = v.targets[step.Node] != "" || v.minNodes > 1
 			idx := slices.IndexFunc(roster, func(p c.Resources) bool { return p.Node == step.Node })
 			if idx < 0 || strings.TrimSpace(step.ID) == "" || len(step.ID) > 128 {
 				ok = false
@@ -853,13 +965,17 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 				// A role fallback must not silently select all installed Skills.
 				step.Requires.Tags = planningTags(roster[idx].Tags)
 			}
-			choices := eligible(peers, *step, time.Now())
+			choices := planChoices(peers, *step, time.Now())
 			if len(choices) == 0 || (v.view.Project || step.Requires.Evidence()) && choices[0].Node != step.Node {
 				ok = false
 				break
 			}
 			step.Node = choices[0].Node
 			step.Capability = capability(v)
+		}
+		if ok && extension == nil && !v.checkAssignments(out.Steps) {
+			data["correction"] = "分工遗漏或错配了用户指定的设备、工作或设备数量。请核对 assignments 与 minimumDevices。"
+			continue
 		}
 		if ok && !bindNamedSkill(out.Steps, skillHosts, named) {
 			data["skillsByNode"] = namedSkills(skillHosts, named)
@@ -893,6 +1009,9 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 			}
 		}
 		data["correction"] = "上次分工无法执行。请从可用设备中选择，使用完整 node，给出 1 到 8 个名称唯一且无循环依赖的步骤，check 不可为空。"
+	}
+	if v.autoText && (len(v.targets) > 0 || v.minNodes > 1) {
+		return nil, waitReason("分工未满足指定的设备或工作要求，尚未派发")
 	}
 	return nil, errors.New("没有生成可执行的分工，已停止。")
 }
@@ -970,12 +1089,12 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 			issued = time.Now()
 			work.LeaseUntil = issued.Add(bridge.ProjectLease - leaseLag).UnixMilli()
 			if len(src) > 0 {
-				v.mark(step.ID, p.Node, "running", fmt.Sprintf("提供 %d 个依赖文件的目录 · 需求 v%d", len(src), work.Revision))
+				v.mark(step.ID, p.Node, "queued", fmt.Sprintf("提供 %d 个依赖文件的目录 · 需求 v%d", len(src), work.Revision))
 			}
 		}
 		if !work.Project && p.PeerReads && len(work.Inputs) > 0 {
 			if err := s.prepareEvidence(ctx, v, p, attempt, &work); err != nil {
-				return "", fmt.Errorf("%w: 依赖结果无法授权", errSource)
+				return "", err
 			}
 		}
 		raw, _ := json.Marshal(work)
@@ -1031,22 +1150,23 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 		WaitForPeer(context.Context, string, string) error
 	})
 	epoch := ""
-	if canWait {
+	if canWait && request.To != s.host.Node {
 		epoch = recoveryLink.TransferEpoch(request.To)
 	}
 	var receipt c.Receipt
 	var err error
 	if resuming {
 		v.mark(step.ID, p.Node, "recovering", "仅查询原操作，未重复派发")
-		receipt, err = s.link.Query(ctx, who, request.Operation())
+		receipt, err = s.queryPlan(ctx, who, request.Operation())
 	} else {
 		sendCtx, cancel := context.WithDeadline(ctx, request.ExpiresAt)
-		receipt, err = s.link.Send(sendCtx, who, request)
+		receipt, err = s.sendPlan(sendCtx, who, request)
 		cancel()
 		if errors.Is(err, c.ErrConflict) || errors.Is(err, c.ErrDenied) || errors.Is(err, c.ErrUnsupported) || errors.Is(err, c.ErrInvalid) {
 			return "", err
 		}
 	}
+	acknowledged := false
 	lost, unreachable := 0, 0
 	for {
 		if canWait && epoch != "" && recoveryLink.TransferEpoch(request.To) != epoch {
@@ -1094,9 +1214,9 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				// The worker may already have committed. Only query its saved
 				// operation. Never extend a project lease or send work twice.
 				if !work.Project && unreachable == lost && canWait && epoch != "" &&
-					s.link.Pin(request.To) == v.recovery.Pins[request.To] && ctx.Err() == nil {
+					s.planPin(request.To) == v.recovery.Pins[request.To] && ctx.Err() == nil {
 					if recoveryLink.WaitForPeer(ctx, request.To, epoch) == nil {
-						receipt, err = s.link.Query(ctx, who, request.Operation())
+						receipt, err = s.queryPlan(ctx, who, request.Operation())
 						if err == nil {
 							continue
 						}
@@ -1111,11 +1231,16 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 			if receipt.Operation != request.Operation() || receipt.TaskID != request.TaskID {
 				return "", errUncertain
 			}
-			if lost > 0 || resuming {
-				resuming = false
-				v.mark(step.ID, p.Node, "running", "已找回原回执")
-				lost, unreachable = 0, 0
+			if receipt.Status == c.Accepted || receipt.Status == c.Committed {
+				if lost > 0 || resuming {
+					v.mark(step.ID, p.Node, "running", "已找回原回执")
+				} else if !acknowledged {
+					v.mark(step.ID, p.Node, "running", "接手")
+				}
+				acknowledged = true
 			}
+			resuming = false
+			lost, unreachable = 0, 0
 			switch receipt.Status {
 			case c.Committed:
 				if work.Project && v.recovery.Discover {
@@ -1228,7 +1353,7 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 			return "", errUncertain
 		case <-time.After(350 * time.Millisecond * time.Duration(1+lost)):
 		}
-		receipt, err = s.link.Query(ctx, who, request.Operation())
+		receipt, err = s.queryPlan(ctx, who, request.Operation())
 	}
 }
 
@@ -1259,9 +1384,17 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 		var roster []candidate
 		var err error
 		auto := v.autoText && len(pins) == 0
+		if auto && v.recovery.Search == nil {
+			if err := s.resolveTargets(ctx, v); err != nil {
+				return "", err
+			}
+		}
 		allowLookup := auto && v.recovery.Search == nil && v.leader.SupportsPlanTools()
-		if allowLookup {
+		if allowLookup || auto && (len(v.targets) > 0 || v.minNodes > 1) {
 			roster = s.knownPlan(ctx, v)
+			if err := s.checkTargets(v, roster); err != nil {
+				return "", err
+			}
 		} else if auto {
 			roster, err = s.discoverPlan(ctx, v)
 			if err != nil {

@@ -1,0 +1,121 @@
+﻿version,run,seq,end_rtt_ms,op,budget_ms,elapsed_ms,error,route,tier
+before,1,1,50,probe,4200,888,<nil>,relay,neighbor
+before,1,2,50,pulse,1000,418,<nil>,relay,neighbor
+before,1,3,50,sync,1500,416,<nil>,relay,neighbor
+before,1,4,50,probe,4200,413,<nil>,relay,neighbor
+before,1,5,230,probe,4200,1134,<nil>,relay,neighbor
+before,1,6,230,pulse,1000,1000,context deadline exceeded,offline,cooldown
+before,1,7,230,sync,1500,1500,context deadline exceeded,relay,neighbor
+before,1,8,230,probe,4200,1138,<nil>,relay,neighbor
+before,1,9,230,probe,4200,1131,<nil>,relay,neighbor
+before,1,10,230,pulse,1000,1000,context deadline exceeded,offline,cooldown
+before,1,11,230,sync,1500,1500,context deadline exceeded,offline,cooldown
+before,1,12,230,probe,4200,1584,<nil>,relay,neighbor
+before,1,13,270,probe,4200,1295,<nil>,relay,neighbor
+before,1,14,270,pulse,1000,1000,context deadline exceeded,offline,cooldown
+before,1,15,270,sync,1500,1500,context deadline exceeded,offline,cooldown
+before,1,16,270,probe,4200,1294,<nil>,relay,neighbor
+before,1,17,50,probe,4200,418,<nil>,relay,neighbor
+before,1,18,50,pulse,1000,417,<nil>,relay,neighbor
+before,1,19,50,sync,1500,417,<nil>,relay,neighbor
+before,1,20,50,probe,4200,414,<nil>,relay,neighbor
+before,2,1,50,probe,4200,867,<nil>,relay,neighbor
+before,2,2,50,pulse,1000,412,<nil>,relay,neighbor
+before,2,3,50,sync,1500,409,<nil>,relay,neighbor
+before,2,4,50,probe,4200,416,<nil>,relay,neighbor
+before,2,5,230,probe,4200,1136,<nil>,relay,neighbor
+before,2,6,230,pulse,1000,1000,context deadline exceeded,offline,cooldown
+before,2,7,230,sync,1500,1500,context deadline exceeded,relay,neighbor
+before,2,8,230,probe,4200,1136,<nil>,relay,neighbor
+before,2,9,230,probe,4200,1135,<nil>,relay,neighbor
+before,2,10,230,pulse,1000,1000,context deadline exceeded,offline,cooldown
+before,2,11,230,sync,1500,1500,context deadline exceeded,offline,cooldown
+before,2,12,230,probe,4200,1592,<nil>,relay,neighbor
+before,2,13,270,probe,4200,1301,<nil>,relay,neighbor
+before,2,14,270,pulse,1000,1000,context deadline exceeded,offline,cooldown
+before,2,15,270,sync,1500,1500,context deadline exceeded,offline,cooldown
+before,2,16,270,probe,4200,1295,<nil>,relay,neighbor
+before,2,17,50,probe,4200,417,<nil>,relay,neighbor
+before,2,18,50,pulse,1000,415,<nil>,relay,neighbor
+before,2,19,50,sync,1500,418,<nil>,relay,neighbor
+before,2,20,50,probe,4200,421,<nil>,relay,neighbor
+before,3,1,50,probe,4200,868,<nil>,relay,neighbor
+before,3,2,50,pulse,1000,417,<nil>,relay,neighbor
+before,3,3,50,sync,1500,420,<nil>,relay,neighbor
+before,3,4,50,probe,4200,418,<nil>,relay,neighbor
+before,3,5,230,probe,4200,1137,<nil>,relay,neighbor
+before,3,6,230,pulse,1000,1000,context deadline exceeded,offline,cooldown
+before,3,7,230,sync,1500,1500,context deadline exceeded,relay,neighbor
+before,3,8,230,probe,4200,1139,<nil>,relay,neighbor
+before,3,9,230,probe,4200,1137,<nil>,relay,neighbor
+before,3,10,230,pulse,1000,1000,context deadline exceeded,offline,cooldown
+before,3,11,230,sync,1500,1500,context deadline exceeded,offline,cooldown
+before,3,12,230,probe,4200,1591,<nil>,relay,neighbor
+before,3,13,270,probe,4200,1300,<nil>,relay,neighbor
+before,3,14,270,pulse,1000,1001,context deadline exceeded,offline,cooldown
+before,3,15,270,sync,1500,1501,context deadline exceeded,offline,cooldown
+before,3,16,270,probe,4200,1294,<nil>,relay,neighbor
+before,3,17,50,probe,4200,415,<nil>,relay,neighbor
+before,3,18,50,pulse,1000,420,<nil>,relay,neighbor
+before,3,19,50,sync,1500,412,<nil>,relay,neighbor
+before,3,20,50,probe,4200,411,<nil>,relay,neighbor
+final,1,1,50,probe,4200,882,<nil>,relay,neighbor
+final,1,2,50,pulse,2500,409,<nil>,relay,neighbor
+final,1,3,50,sync,2500,411,<nil>,relay,neighbor
+final,1,4,50,probe,4200,410,<nil>,relay,neighbor
+final,1,5,230,probe,4200,1131,<nil>,relay,neighbor
+final,1,6,230,pulse,2500,1579,<nil>,relay,neighbor
+final,1,7,230,sync,2500,1130,<nil>,relay,neighbor
+final,1,8,230,probe,4200,1128,<nil>,relay,neighbor
+final,1,9,230,probe,4200,1131,<nil>,relay,neighbor
+final,1,10,230,pulse,2591,1129,<nil>,relay,neighbor
+final,1,11,230,sync,2500,1582,<nil>,relay,neighbor
+final,1,12,230,probe,4200,1131,<nil>,relay,neighbor
+final,1,13,270,probe,4200,1292,<nil>,relay,neighbor
+final,1,14,270,pulse,2790,1289,<nil>,relay,neighbor
+final,1,15,270,sync,2970,1288,<nil>,relay,neighbor
+final,1,16,270,probe,4200,1290,<nil>,relay,neighbor
+final,1,17,50,probe,4200,410,<nil>,relay,neighbor
+final,1,18,50,pulse,3056,409,<nil>,relay,neighbor
+final,1,19,50,sync,3183,411,<nil>,relay,neighbor
+final,1,20,50,probe,4200,409,<nil>,relay,neighbor
+final,2,1,50,probe,4200,860,<nil>,relay,neighbor
+final,2,2,50,pulse,2500,408,<nil>,relay,neighbor
+final,2,3,50,sync,2500,410,<nil>,relay,neighbor
+final,2,4,50,probe,4200,409,<nil>,relay,neighbor
+final,2,5,230,probe,4200,1128,<nil>,relay,neighbor
+final,2,6,230,pulse,2500,1579,<nil>,relay,neighbor
+final,2,7,230,sync,2500,1130,<nil>,relay,neighbor
+final,2,8,230,probe,4200,1129,<nil>,relay,neighbor
+final,2,9,230,probe,4200,1130,<nil>,relay,neighbor
+final,2,10,230,pulse,2589,1139,<nil>,relay,neighbor
+final,2,11,230,sync,2500,1580,<nil>,relay,neighbor
+final,2,12,230,probe,4200,1130,<nil>,relay,neighbor
+final,2,13,270,probe,4200,1290,<nil>,relay,neighbor
+final,2,14,270,pulse,2801,1289,<nil>,relay,neighbor
+final,2,15,270,sync,2967,1289,<nil>,relay,neighbor
+final,2,16,270,probe,4200,1290,<nil>,relay,neighbor
+final,2,17,50,probe,4200,408,<nil>,relay,neighbor
+final,2,18,50,pulse,3064,411,<nil>,relay,neighbor
+final,2,19,50,sync,3183,410,<nil>,relay,neighbor
+final,2,20,50,probe,4200,410,<nil>,relay,neighbor
+final,3,1,50,probe,4200,864,<nil>,relay,neighbor
+final,3,2,50,pulse,2500,411,<nil>,relay,neighbor
+final,3,3,50,sync,2500,410,<nil>,relay,neighbor
+final,3,4,50,probe,4200,411,<nil>,relay,neighbor
+final,3,5,230,probe,4200,1129,<nil>,relay,neighbor
+final,3,6,230,pulse,2500,1578,<nil>,relay,neighbor
+final,3,7,230,sync,2500,1128,<nil>,relay,neighbor
+final,3,8,230,probe,4200,1130,<nil>,relay,neighbor
+final,3,9,230,probe,4200,1130,<nil>,relay,neighbor
+final,3,10,230,pulse,2591,1128,<nil>,relay,neighbor
+final,3,11,230,sync,2500,1579,<nil>,relay,neighbor
+final,3,12,230,probe,4200,1130,<nil>,relay,neighbor
+final,3,13,270,probe,4200,1290,<nil>,relay,neighbor
+final,3,14,270,pulse,2788,1291,<nil>,relay,neighbor
+final,3,15,270,sync,2964,1288,<nil>,relay,neighbor
+final,3,16,270,probe,4200,1288,<nil>,relay,neighbor
+final,3,17,50,probe,4200,412,<nil>,relay,neighbor
+final,3,18,50,pulse,3057,410,<nil>,relay,neighbor
+final,3,19,50,sync,3179,410,<nil>,relay,neighbor
+final,3,20,50,probe,4200,410,<nil>,relay,neighbor

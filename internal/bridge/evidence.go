@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
@@ -15,6 +16,7 @@ type EvidenceDelegation struct {
 type EvidenceRead struct {
 	Task, Attempt, Node, Pin, Token, Digest string
 	Bytes                                   int
+	Route                                   *ProjectRoute `json:"route,omitempty"`
 }
 
 type LocalEvidence struct {
@@ -62,8 +64,9 @@ func (h *Host) delegateEvidence(parent *live, d EvidenceDelegation) (string, err
 	if parent.Kind == "swarm" && !sameSwarmOwner(h.Owner, r.Peer) {
 		return "", c.ErrDenied
 	}
-	if h.ProjectPin == nil || r.Pin == "" || h.ProjectPin(r.Peer) != r.Pin || r.Peer == parent.Peer || r.Peer == h.Node {
-		return "", c.ErrDenied
+	readerKey, err := h.checkReader(parent.Peer, r)
+	if err != nil {
+		return "", err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -82,6 +85,10 @@ func (h *Host) delegateEvidence(parent *live, d EvidenceDelegation) (string, err
 		id, err := h.exposeLocked(r, map[string]string{"result.txt": text}, parent.ID, minTime(parent.Expires, time.Now().Add(2*time.Minute)))
 		if err == nil {
 			h.live[id].device = t.device
+			if len(readerKey) > 0 {
+				h.live[id].readerKey = bytes.Clone(readerKey)
+				h.live[id].issuerPin = h.ProjectPin(parent.Peer)
+			}
 		}
 		return id, err
 	}

@@ -14,14 +14,11 @@ import (
 )
 
 const (
-	maxLive    = 12
-	maxPending = 12
-	maxText    = 128 << 10
-
-	backgroundSlots = 2
+	maxText = 128 << 10
 )
 
 type State struct {
+	AxonLimit      int                     `json:"axonLimit,omitempty"`
 	Runs           []TimerRun              `json:"timerRuns,omitempty"`
 	DeviceRequests []deviceReceipt         `json:"deviceRequests,omitempty"`
 	Deliveries     []Delivery              `json:"deliveries,omitempty"`

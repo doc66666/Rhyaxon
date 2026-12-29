@@ -150,6 +150,7 @@ type Actor = {
 }
 export type State = {
   deliveries?: { id: string; task: string; path: string; at: number }[] | null
+  axonLimit?: number
   contextWindow?: {
     model: string
     source: "api" | "reference" | "service" | "unknown"
@@ -834,6 +835,9 @@ function settings(page = "general") {
  ${stationView().device?.networkSetup ? button("desktopNetwork",icon("nodes")+"灯塔与子网邀请","network","row") : ""}
  <b>${icon("folder")}工作目录</b><form id="workform"><input aria-label="工作目录" name="path" required value="${esc(state.workspace)}">${nativeWindow()?'<button type="button" data-act="chooseWorkspace">浏览…</button>':""}<button class="primary">应用</button></form>
  <small>新文件默认存入工作目录下的任务文件夹。切换目录会保留历史并暂停原目录的持续任务。</small>
+ <b><label for="axonLimit">Axon 并行数量</label></b>
+ <form id="axonform"><input id="axonLimit" name="axonLimit" type="number" inputmode="numeric" min="1" step="1" placeholder="不限" value="${state.axonLimit || ""}"><button type="button" data-act="unlimitAxon">不限</button><button class="primary">应用</button></form>
+ <small>本机任务、司南和蜂群共用。留空不限，满载时自动排队。调低后已运行的任务继续，前台对话不占名额。</small>
  ${contextWindowForm()}
  </section>
  <section data-section="history" hidden>
@@ -1166,6 +1170,12 @@ async function action(act: string, id: string) {
     scroll()
     return
   }
+  if (act === "unlimitAxon") {
+    const field = $("axonLimit") as HTMLInputElement
+    field.value = ""
+    field.focus()
+    return
+  }
   if (["review", "recall", "unschedule", "forget"].includes(act)) {
     if (
       (act === "unschedule" || act === "forget") &&
@@ -1284,6 +1294,14 @@ document.addEventListener("submit", (ev) => {
       await command("workspace", { text: data.get("path") })
       panel.close()
       notify("工作目录已更新")
+    }
+    if (form.id === "axonform") {
+      const axonLimit = Number(data.get("axonLimit"))
+      if (!Number.isSafeInteger(axonLimit) || axonLimit < 0) throw Error("请输入正整数，留空表示不限")
+      await command("axonLimit", { axonLimit })
+      panel.close()
+      notify(axonLimit ? `Axon 并行数量已设为 ${axonLimit}` : "Axon 并行数量不限")
+      return
     }
     if (form.id === "contextform") {
       const contextTokens = Number(data.get("contextTokens"))

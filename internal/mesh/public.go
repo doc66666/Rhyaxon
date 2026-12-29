@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -152,6 +153,7 @@ type WANStats struct {
 	DialTimeouts  uint64             `json:"dialTimeouts,omitempty"`
 	BackoffHits   uint64             `json:"backoffHits,omitempty"`
 	Retired       uint64             `json:"retired,omitempty"`
+	tcpOutbound   map[string]pathObservation
 	relays        map[string]pathObservation
 	active        map[string]pathObservation
 	probes        map[string]probeSummary
@@ -193,6 +195,16 @@ func (w *publicNet) countSync(p TrustedPeer, timeout bool) {
 type pathObservation struct {
 	peer TrustedPeer
 	at   time.Time
+}
+
+// LastOutboundTCP is directional display evidence, not a liveness signal.
+func (s *WANStats) LastOutboundTCP(peer TrustedPeer) time.Time {
+	if s != nil {
+		if a, ok := s.tcpOutbound[peer.Node]; ok && samePair(a.peer, peer) && a.peer.AddressSeq == peer.AddressSeq && slices.Equal(a.peer.Addresses, peer.Addresses) {
+			return a.at
+		}
+	}
+	return time.Time{}
 }
 
 // LastAuthenticated only reports activity in the current trust epoch.
@@ -265,6 +277,14 @@ func (n *Node) WANStatus() *WANStats {
 		s.probes[k] = v
 	}
 	s.active = make(map[string]pathObservation)
+	for id, r := range w.routes {
+		if !r.outboundTCP.IsZero() {
+			if s.tcpOutbound == nil {
+				s.tcpOutbound = make(map[string]pathObservation)
+			}
+			s.tcpOutbound[id] = pathObservation{peer: r.peer, at: r.outboundTCP}
+		}
+	}
 	if len(w.lights) > 0 {
 		s.relays = make(map[string]pathObservation)
 		for i, l := range w.lights {

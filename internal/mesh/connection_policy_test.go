@@ -261,6 +261,12 @@ func TestLighthousePolicyBlockedDirectAndRelayLoss(t *testing.T) {
 
 // Drop both directions, or only replies after a remote write was delivered.
 func policyProxy(t *testing.T, a, b *Node, repliesOnly bool) *atomic.Bool {
+	return policyProxyWithTail(t, a, b, repliesOnly, false)
+}
+
+// A single reply at the start of a stream open can advance the transport
+// counter even though all subsequent packets are lost.
+func policyProxyWithTail(t *testing.T, a, b *Node, repliesOnly, tail bool) *atomic.Bool {
 	t.Helper()
 	proxy := policySocket(t)
 	var drop atomic.Bool
@@ -269,18 +275,30 @@ func policyProxy(t *testing.T, a, b *Node, repliesOnly bool) *atomic.Bool {
 	go func() {
 		defer close(done)
 		buf := make([]byte, 2048)
+		allowOne := tail
 		for {
 			n, src, err := proxy.ReadFromUDPAddrPort(buf)
 			if err != nil {
 				return
 			}
 			if drop.Load() && (!repliesOnly || src == to) {
+				if allowOne {
+					if src == from {
+						_, _ = proxy.WriteToUDPAddrPort(buf[:n], to)
+					}
+					if src == to {
+						time.Sleep(30 * time.Millisecond)
+						_, _ = proxy.WriteToUDPAddrPort(buf[:n], from)
+						allowOne = false
+					}
+				}
 				continue
 			}
 			switch src {
 			case from:
 				_, _ = proxy.WriteToUDPAddrPort(buf[:n], to)
 			case to:
+
 				_, _ = proxy.WriteToUDPAddrPort(buf[:n], from)
 			}
 		}
@@ -328,7 +346,7 @@ func TestLighthouseSilentLossAndRecovery(t *testing.T) {
 }
 
 func TestLighthouseSilentRPCRecovery(t *testing.T) {
-	for _, mode := range []string{"control", "mux"} {
+	for _, mode := range []string{"control", "mux", "mux-late-packet"} {
 		t.Run(mode, func(t *testing.T) {
 			_, file, _ := startLight(t, false)
 			tune := func(cfg *Config) {
@@ -341,7 +359,7 @@ func TestLighthouseSilentRPCRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			lightAwait(t, func() bool { return a.WANStatus().Reserved && b.WANStatus().Reserved })
-			drop := policyProxy(t, a, b, mode == "control")
+			drop := policyProxyWithTail(t, a, b, mode == "control", mode == "mux-late-packet")
 			p := a.TrustedPeers()[0]
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -354,6 +372,7 @@ func TestLighthouseSilentRPCRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer release()
+			stats := session.conn.(*udpStream).path.conn.ConnectionStats()
 			drop.Store(true)
 			if mode == "control" {
 				// Only replies are lost. Do not retry this potentially mutating
@@ -367,7 +386,8 @@ func TestLighthouseSilentRPCRecovery(t *testing.T) {
 				}
 			}
 			if a.HasDirectPath(p.Node) || !session.Draining() || session.State().Closed {
-				t.Fatal("dead path reused or outstanding lease interrupted")
+				end := session.conn.(*udpStream).path.conn.ConnectionStats()
+				t.Fatalf("dead path reused or outstanding lease interrupted: direct=%v draining=%v closed=%v rx_delta=%d tx_delta=%d srtt=%v", a.HasDirectPath(p.Node), session.Draining(), session.State().Closed, end.PacketsReceived-stats.PacketsReceived, end.PacketsSent-stats.PacketsSent, end.SmoothedRTT)
 			}
 			dial := dialMuxTest(t, a, b)
 			if !dial.Relayed() {

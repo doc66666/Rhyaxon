@@ -1,0 +1,99 @@
+{
+  "creator": "u-9fe88d9eb2e436b933381382683bdf51/d-9e1985323b9d0616298d89fb6886acb6",
+  "coordinator": "u-9fe88d9eb2e436b933381382683bdf51/d-9e1985323b9d0616298d89fb6886acb6",
+  "coordinatorPin": "455ec76d3862e2da",
+  "generation": 1,
+  "issuer": "u-9fe88d9eb2e436b933381382683bdf51/d-9e1985323b9d0616298d89fb6886acb6",
+  "deadline": 1798524542133,
+  "assignments": {
+    "north_review": {
+      "version": 1,
+      "name": "云电脑",
+      "role": ""
+    },
+    "south_review": {
+      "version": 1,
+      "name": "云服务器",
+      "role": ""
+    },
+    "summary": {
+      "version": 1,
+      "name": "4060笔记本",
+      "role": ""
+    }
+  },
+  "editable": true,
+  "round": 1,
+  "revision": 1,
+  "required": {
+    "north_review": 1,
+    "south_review": 1,
+    "summary": 1
+  },
+  "applied": {
+    "north_review": 1,
+    "south_review": 1,
+    "summary": 1
+  },
+  "updated": 1798523846015,
+  "id": "S-dcdd259e2c19afe1700dc7c4",
+  "goal": "云电脑与云服务器分别独立复核北仓、南仓的库存，笔记本汇总。北仓起始 38，入库流水 a 7、b 9、a 7，出库流水 c 16；南仓起始 27，出库流水 d 6、e 3、d 6。流水号重复的只计一次。随后北仓向南仓调拨 8 件，按调拨后库存计算两仓总库存及南仓低于安全线 30 件的缺口。最终只交付 JSON，键为 north、south、total、shortfall。",
+  "phase": "completed",
+  "steps": [
+    {
+      "pinned": true,
+      "requires": {},
+      "id": "north_review",
+      "node": "u-9fe88d9eb2e436b933381382683bdf51/d-dbb778b39f2d30726b135597d5c702ce",
+      "capability": "plan.text",
+      "check": "原文分工：「云电脑与」。独立复核北仓调拨前库存：起始 38 件，入库流水 a 7 件、b 9 件、a 7 件，出库流水 c 16 件。同一流水号只计一次。不要计入调拨，只返回北仓调拨前库存件数。",
+      "depends": []
+    },
+    {
+      "pinned": true,
+      "requires": {},
+      "id": "south_review",
+      "node": "u-9fe88d9eb2e436b933381382683bdf51/d-b3089277ca621d70aa4e81f7161c4fc0",
+      "capability": "plan.text",
+      "check": "原文分工：「云服务器分别独立复核北仓、南仓的库存」。按两台设备的分工，独立复核南仓调拨前库存：起始 27 件，出库流水 d 6 件、e 3 件、d 6 件。同一流水号只计一次。不要计入调拨，只返回南仓调拨前库存件数。",
+      "depends": []
+    },
+    {
+      "pinned": true,
+      "requires": {},
+      "id": "summary",
+      "node": "u-9fe88d9eb2e436b933381382683bdf51/d-9e1985323b9d0616298d89fb6886acb6",
+      "capability": "plan.text",
+      "check": "原文分工：「笔记本汇总」。用两项复核返回的调拨前库存，将北仓减 8 件、南仓加 8 件，调拨只计一次。计算调拨后的北仓库存 north、南仓库存 south、两仓总库存 total，以及南仓安全线缺口 shortfall（30 减调拨后南仓库存，最低为 0）。只返回包含这四个键的 JSON 对象，值均为整数。",
+      "depends": [
+        "north_review",
+        "south_review"
+      ]
+    }
+  ],
+  "state": {
+    "north_review": "completed",
+    "south_review": "completed",
+    "summary": "completed"
+  },
+  "events": [
+    "已找到 3 台可用设备",
+    "按依赖关系执行",
+    "north_review u-9fe88d9eb2e436b933381382683bdf51/d-dbb778b39f2d30726b135597d5c702ce 准备派发",
+    "south_review u-9fe88d9eb2e436b933381382683bdf51/d-b3089277ca621d70aa4e81f7161c4fc0 准备派发",
+    "south_review u-9fe88d9eb2e436b933381382683bdf51/d-b3089277ca621d70aa4e81f7161c4fc0 接手",
+    "north_review u-9fe88d9eb2e436b933381382683bdf51/d-dbb778b39f2d30726b135597d5c702ce 接手",
+    "south_review u-9fe88d9eb2e436b933381382683bdf51/d-b3089277ca621d70aa4e81f7161c4fc0 已交付",
+    "north_review u-9fe88d9eb2e436b933381382683bdf51/d-dbb778b39f2d30726b135597d5c702ce 已交付",
+    "summary u-9fe88d9eb2e436b933381382683bdf51/d-9e1985323b9d0616298d89fb6886acb6 准备派发",
+    "summary u-9fe88d9eb2e436b933381382683bdf51/d-9e1985323b9d0616298d89fb6886acb6 接手",
+    "summary u-9fe88d9eb2e436b933381382683bdf51/d-9e1985323b9d0616298d89fb6886acb6 已交付",
+    "核对结果"
+  ],
+  "partial": {
+    "north_review": "38",
+    "south_review": "18",
+    "summary": "{\"north\":30,\"south\":26,\"total\":56,\"shortfall\":4}"
+  },
+  "answer": "{\"north\":30,\"south\":26,\"total\":56,\"shortfall\":4}"
+}

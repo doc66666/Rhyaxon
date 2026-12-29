@@ -280,6 +280,7 @@ func TestNetworkAuditNamespace(t *testing.T) {
 			t.Errorf("worker runs %d", calls.Load())
 		}
 	}()
+	traced := map[string]bool{}
 	for !ready("stop") {
 		v := auditView(t, s)
 		if time.Now().After(nextGraph) {
@@ -312,6 +313,13 @@ func TestNetworkAuditNamespace(t *testing.T) {
 				fields = map[string]uint64{"active": stats.PeerActive, "moved": stats.Migrations, "missed": stats.MigrationMisses, "peak": stats.PeerPeak, "bytes": stats.PeerBytes, "busy": stats.PeerBusy, "circuits": stats.PeerCircuits}
 				out, _ := json.Marshal(fields)
 				log("load %s", out)
+			}
+			for _, r := range w.ICE.Recent {
+				if traced[r.Round] {
+					continue
+				}
+				traced[r.Round] = true
+				log("ice peer=%d round=%s lead=%t stage=%s local4=%d local6=%d pairs=%d sent4=%d sent6=%d recv4=%d recv6=%d result=%s quic=%s", ordinal[r.Peer], r.Round, r.Lead, r.Stage, r.Local4, r.Local6, r.Main.Pairs, r.Main.Sent4, r.Main.Sent6, r.Main.Received4, r.Main.Received6, r.Main.State, r.QUIC)
 			}
 			if r := w.ICE.Last; r != nil && r.NAT.Destinations != "" {
 				log("nat observations=%s outcome=%s", r.NAT.Destinations, r.Main.State)

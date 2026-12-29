@@ -13,6 +13,8 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/sandbox"
 )
 
+const maxSlotHint = 4096
+
 var _ c.Directory = (*station)(nil)
 
 func (s *station) localResources() c.Resources {
@@ -24,7 +26,10 @@ func (s *station) localResources() c.Resources {
 			material = name
 		}
 	}
-	r := c.Resources{Material: material, PeerReads: true, Devices: s.peripherals.snapshot(), Node: h.Node, Subject: h.Owner, Fingerprint: s.fingerprint, OS: runtime.GOOS, Arch: runtime.GOARCH, CPU: runtime.NumCPU(), Slots: s.engine.FreeSlots(), Tools: s.tools, Online: true, Route: "local"}
+	free, queueable, unlimited := s.engine.Capacity()
+	// Legacy peers understand only a bounded availability hint. This
+	// projection never changes how many jobs the local scheduler admits.
+	r := c.Resources{Queueable: queueable, Unlimited: unlimited, Material: material, PeerReads: true, Devices: s.peripherals.snapshot(), Node: h.Node, Subject: h.Owner, Fingerprint: s.fingerprint, OS: runtime.GOOS, Arch: runtime.GOARCH, CPU: runtime.NumCPU(), Slots: min(free, maxSlotHint), Tools: s.tools, Online: true, Route: "local"}
 	s.card.apply(&r)
 	r.CapabilityIDs = bridge.CapabilityIDs(r)
 	return r
@@ -84,7 +89,7 @@ func (s *station) profiles(peers []localPeer) []c.Resources {
 				r := item.Profile
 				// Never take identity, online status, lease, or file catalog from
 				// self-advertised profile fields.
-				if r.CPU <= 0 || r.CPU > 65536 || r.Slots < 0 || r.Slots > 4096 {
+				if r.CPU <= 0 || r.CPU > 65536 || r.Slots < 0 || r.Slots > maxSlotHint {
 					continue
 				}
 				if _, err := bridge.Labels([]string{r.Arch, r.OS}); err != nil {
@@ -101,7 +106,7 @@ func (s *station) profiles(peers []localPeer) []c.Resources {
 				if !validCardText(r.DisplayName, r.Role, r.Description) {
 					continue
 				}
-				profile = &c.Resources{ProfileVersion: r.ProfileVersion, DisplayName: r.DisplayName, Role: r.Role, Description: r.Description, Devices: bridge.DeviceView(r.Devices, true), Node: peer.Node, Subject: p.Subject, Fingerprint: s.link.Pin(peer.Node), Online: true, Route: peer.Route, Expires: item.Expires, OS: r.OS, Arch: r.Arch, CPU: r.CPU, Slots: r.Slots, Tags: tags, Tools: tools}
+				profile = &c.Resources{ProfileVersion: r.ProfileVersion, DisplayName: r.DisplayName, Role: r.Role, Description: r.Description, Devices: bridge.DeviceView(r.Devices, true), Node: peer.Node, Subject: p.Subject, Fingerprint: s.link.Pin(peer.Node), Online: true, Route: peer.Route, Expires: item.Expires, OS: r.OS, Arch: r.Arch, CPU: r.CPU, Slots: r.Slots, Unlimited: r.Unlimited, Queueable: r.Queueable, Tags: tags, Tools: tools}
 			}
 			if item.Kind == "file" && item.Artifact != nil && item.Artifact.Ref == item.ID {
 				files = append(files, *item.Artifact)

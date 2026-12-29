@@ -117,6 +117,24 @@ func (s *station) ownerOffers(ctx context.Context) (any, error) {
 	return offers, nil
 }
 func (s *station) routePlan(ctx context.Context, in planInput, key string) (string, error) {
+	if in.Discover && !in.Swarm && !in.Project && len(in.Peers) == 0 && continuePlan.MatchString(strings.TrimSpace(in.Goal)) {
+		plans := s.allPlans()
+		for i := len(plans) - 1; i >= 0; i-- {
+			p := plans[i]
+			if p.Creator != s.host.Node || p.Parent != "" {
+				continue
+			}
+			if p.Phase == "blocked" && p.Resumable {
+				_, err := s.action(ctx, request{Op: "resumePlan", ID: p.ID})
+				return p.ID, err
+			}
+			if p.Phase == "running" || p.Phase == "planning" || p.Phase == "review" {
+				return p.ID, nil
+			}
+			return p.ID, c.ErrConflict
+		}
+		return "", c.ErrNotFound
+	}
 	d := &s.desk
 	d.mu.Lock()
 	choice := d.state.Choice

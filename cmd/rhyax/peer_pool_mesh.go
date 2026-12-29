@@ -20,16 +20,17 @@ import (
 // One pending dial per identity. Only host operations hold leases. Idle
 // eviction cannot race an RPC, a reader waiting for credit or a task handoff.
 type peerPool struct {
-	ctx     context.Context
-	stop    context.CancelFunc
-	mu      sync.Mutex
-	peers   map[string]*peerConn
-	wg      sync.WaitGroup
-	history map[string]*peerRecord
-	policy  linkPolicy
-	stats   networkCounters
-	seen    map[string]time.Time
-	queries map[string]*routeFlight
+	schedulerLag time.Duration
+	ctx          context.Context
+	stop         context.CancelFunc
+	mu           sync.Mutex
+	peers        map[string]*peerConn
+	wg           sync.WaitGroup
+	history      map[string]*peerRecord
+	policy       linkPolicy
+	stats        networkCounters
+	seen         map[string]time.Time
+	queries      map[string]*routeFlight
 }
 type peerConn struct {
 	ready        chan struct{}
@@ -56,6 +57,10 @@ func newPeerPool() *peerPool {
 			case <-ctx.Done():
 				return
 			case now := <-tick.C:
+				// Time the local scheduler, independently of remote traffic.
+				p.mu.Lock()
+				p.schedulerLag = min(time.Second, max(time.Since(now), p.schedulerLag/2))
+				p.mu.Unlock()
 				p.reap(now)
 			}
 		}
@@ -74,7 +79,8 @@ func (p *peerPool) retireLocked(id string, v *peerConn) {
 
 func (l *meshLink) dial(id string, v *peerConn) {
 	p := l.pool
-	dial, stop := context.WithTimeout(p.ctx, 5*time.Second)
+	via := !l.Node.RelayActivity(id).IsZero() && !l.Node.HasDirectPath(id)
+	dial, stop := context.WithTimeout(p.ctx, l.controlBudget(id, "dial", 5*time.Second))
 	start := time.Now()
 	var session *mesh.Session
 	var err error
@@ -92,7 +98,7 @@ func (l *meshLink) dial(id string, v *peerConn) {
 	p.mu.Lock()
 	v.session, v.err = session, err
 	if p.peers[id] == v {
-		p.observeLocked(id, v.pin, err, time.Since(start))
+		p.observeControlLocked(id, v.pin, controlKey{op: "dial", cold: true, relay: via}, start, err)
 		if err != nil {
 			delete(p.peers, id)
 		} else {

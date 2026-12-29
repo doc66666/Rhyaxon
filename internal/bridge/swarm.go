@@ -3,7 +3,6 @@ package bridge
 import (
 	"context"
 	"strings"
-	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
@@ -79,8 +78,7 @@ func (h *Host) offerSwarm(v *live, q SwarmOffer) (string, error) {
 		return "", c.ErrConflict
 	}
 	profile = h.admissionProfile(v, profile)
-	matches, err := Match([]c.Resources{profile}, q.Requires, time.Now())
-	if err != nil || len(matches) == 0 {
+	if !matchAdmission(profile, q.Requires, false) {
 		return "", c.ErrConflict
 	}
 	if v.offers == nil {
@@ -145,7 +143,7 @@ func (h *Host) validSwarmTurn(v *live, r c.Request, w TextWork) bool {
 	if w.Swarm == nil {
 		return v.Kind == "plan"
 	}
-	if v.Kind != "swarm" || w.Project || w.Swarm.Ticket == "" || len(w.Swarm.Peers) > 16 || len(w.Inputs) > 0 || len(w.Swarm.Local)+len(w.Reads) > 16 || w.Swarm.Kind == "consult" && (len(w.Swarm.Local)+len(w.Reads) > 0 || len(w.Swarm.Peers) > 0) {
+	if v.Kind != "swarm" || w.Project || w.Swarm.Ticket == "" || len(w.Swarm.Peers) > 16 || len(w.Inputs) > 0 && (r.From != h.Node || v.Peer != h.Node || w.Swarm.Kind != "worker") || len(w.Swarm.Local)+len(w.Reads) > 16 || w.Swarm.Kind == "consult" && (len(w.Swarm.Local)+len(w.Reads) > 0 || len(w.Swarm.Peers) > 0) {
 		return false
 	}
 	for _, read := range w.Reads {

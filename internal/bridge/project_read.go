@@ -221,21 +221,32 @@ func (h *Host) releaseReaderLocked(r ProjectReader, issuer string) {
 	}
 }
 
-func (h *Host) delegateProject(output *live, r ProjectReader) (ProjectTicket, error) {
-	if h.ProjectPin == nil || r.Peer == h.Node || r.Peer == output.Peer || r.Pin == "" {
-		return ProjectTicket{}, c.ErrDenied
+// A pre-existing pairing always wins, including a pin mismatch. An unpaired
+// reader needs a same-owner introduction from the authenticated issuer.
+// This never writes to the trust store or authorizes general RPC.
+func (h *Host) checkReader(issuer string, r ProjectReader) ([]byte, error) {
+	if h.ProjectPin == nil || r.Peer == h.Node || r.Peer == issuer || r.Pin == "" {
+		return nil, c.ErrDenied
 	}
 	var readerKey []byte
 	if pin := h.ProjectPin(r.Peer); pin == "" {
 		if len(r.Key) == 0 || h.ProjectEdge == nil {
-			return ProjectTicket{}, c.ErrOffline
+			return nil, c.ErrOffline
 		}
-		if !h.ProjectEdge(output.Peer, r.Peer, r.Pin, r.Key) {
-			return ProjectTicket{}, c.ErrDenied
+		if !h.ProjectEdge(issuer, r.Peer, r.Pin, r.Key) {
+			return nil, c.ErrDenied
 		}
 		readerKey = r.Key
 	} else if pin != r.Pin {
-		return ProjectTicket{}, c.ErrDenied
+		return nil, c.ErrDenied
+	}
+	return readerKey, nil
+}
+
+func (h *Host) delegateProject(output *live, r ProjectReader) (ProjectTicket, error) {
+	readerKey, err := h.checkReader(output.Peer, r)
+	if err != nil {
+		return ProjectTicket{}, err
 	}
 	var files workspace.ProjectFiles
 	if json.Unmarshal(output.data, &files) != nil || files.Validate() != nil {

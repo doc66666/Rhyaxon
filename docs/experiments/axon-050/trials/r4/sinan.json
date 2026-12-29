@@ -1,0 +1,99 @@
+{
+  "creator": "u-b36cd01691d9cedf2aee84e0ccd80880/d-92ddf4ad9dc195375467cee687ae92e3",
+  "coordinator": "u-b36cd01691d9cedf2aee84e0ccd80880/d-92ddf4ad9dc195375467cee687ae92e3",
+  "coordinatorPin": "899c8f8094a9dd7f",
+  "generation": 1,
+  "issuer": "u-b36cd01691d9cedf2aee84e0ccd80880/d-92ddf4ad9dc195375467cee687ae92e3",
+  "deadline": 1798525115482,
+  "assignments": {
+    "东区审核": {
+      "version": 1,
+      "name": "4060笔记本",
+      "role": ""
+    },
+    "合计复核": {
+      "version": 1,
+      "name": "云服务器",
+      "role": ""
+    },
+    "西区审核": {
+      "version": 1,
+      "name": "云电脑",
+      "role": ""
+    }
+  },
+  "editable": true,
+  "round": 1,
+  "revision": 1,
+  "required": {
+    "东区审核": 1,
+    "合计复核": 1,
+    "西区审核": 1
+  },
+  "applied": {
+    "东区审核": 1,
+    "合计复核": 1,
+    "西区审核": 1
+  },
+  "updated": 1798524422703,
+  "id": "S-bd2174cf3060bd406e80801d",
+  "goal": "笔记本审核东区，云电脑审核西区，云服务器核算合计并复核。上报格式为区域、天数、每日故障分钟、每日计划停机分钟。东区 3 15 30，西区 2 9 15。每天均按 1440 分钟，计划停机从分母剔除，故障发生在其余时段。按两区合并分钟算可用率，不要平均百分比，给出是否达到 99.10%。只交付 JSON，键为 eligibleMinutes、failureMinutes、availabilityPct（数值，保留三位小数）、meets。",
+  "phase": "completed",
+  "steps": [
+    {
+      "pinned": true,
+      "requires": {},
+      "id": "东区审核",
+      "node": "u-b36cd01691d9cedf2aee84e0ccd80880/d-92ddf4ad9dc195375467cee687ae92e3",
+      "capability": "plan.text",
+      "check": "笔记本审核东区。核对东区数据：3 天、每日故障 15 分钟、每日计划停机 30 分钟。按每天 1440 分钟核验故障分钟不超过扣除计划停机后的分钟数。按区域、天数、每日故障分钟、每日计划停机分钟的顺序上报，仅提交东区记录。",
+      "depends": []
+    },
+    {
+      "pinned": true,
+      "requires": {},
+      "id": "西区审核",
+      "node": "u-b36cd01691d9cedf2aee84e0ccd80880/d-33cecdc210f5b5bf332f981e90b57521",
+      "capability": "plan.text",
+      "check": "云电脑审核西区。核对西区数据：2 天、每日故障 9 分钟、每日计划停机 15 分钟。按每天 1440 分钟核验故障分钟不超过扣除计划停机后的分钟数。按区域、天数、每日故障分钟、每日计划停机分钟的顺序上报，仅提交西区记录。",
+      "depends": []
+    },
+    {
+      "pinned": true,
+      "requires": {},
+      "id": "合计复核",
+      "node": "u-b36cd01691d9cedf2aee84e0ccd80880/d-67d140a4df3014384c9c3d8c753eea76",
+      "capability": "plan.text",
+      "check": "云服务器核算合计并复核。根据东区和西区审核记录，分别以天数乘以（1440 − 每日计划停机分钟）计算分母分钟数，以天数乘以每日故障分钟计算故障分钟数，再分别求和。复核两项合计及可用率公式：(合计分母分钟数 − 合计故障分钟数) ÷ 合计分母分钟数 × 100，不得平均两区百分比。用未舍入的可用率判断是否达到 99.10%。仅回传包含 eligibleMinutes、failureMinutes、availabilityPct（数值，保留三位小数）、meets（布尔值）的 JSON。",
+      "depends": [
+        "东区审核",
+        "西区审核"
+      ]
+    }
+  ],
+  "state": {
+    "东区审核": "completed",
+    "合计复核": "completed",
+    "西区审核": "completed"
+  },
+  "events": [
+    "已找到 3 台可用设备",
+    "按依赖关系执行",
+    "东区审核 u-b36cd01691d9cedf2aee84e0ccd80880/d-92ddf4ad9dc195375467cee687ae92e3 准备派发",
+    "西区审核 u-b36cd01691d9cedf2aee84e0ccd80880/d-33cecdc210f5b5bf332f981e90b57521 准备派发",
+    "东区审核 u-b36cd01691d9cedf2aee84e0ccd80880/d-92ddf4ad9dc195375467cee687ae92e3 接手",
+    "西区审核 u-b36cd01691d9cedf2aee84e0ccd80880/d-33cecdc210f5b5bf332f981e90b57521 接手",
+    "西区审核 u-b36cd01691d9cedf2aee84e0ccd80880/d-33cecdc210f5b5bf332f981e90b57521 已交付",
+    "东区审核 u-b36cd01691d9cedf2aee84e0ccd80880/d-92ddf4ad9dc195375467cee687ae92e3 已交付",
+    "合计复核 u-b36cd01691d9cedf2aee84e0ccd80880/d-67d140a4df3014384c9c3d8c753eea76 准备派发",
+    "合计复核 u-b36cd01691d9cedf2aee84e0ccd80880/d-67d140a4df3014384c9c3d8c753eea76 接手",
+    "合计复核 u-b36cd01691d9cedf2aee84e0ccd80880/d-67d140a4df3014384c9c3d8c753eea76 已交付",
+    "核对结果"
+  ],
+  "partial": {
+    "东区审核": "东区 3 15 30",
+    "合计复核": "{\n  \"eligibleMinutes\": 7080,\n  \"failureMinutes\": 63,\n  \"availabilityPct\": 99.110,\n  \"meets\": true\n}",
+    "西区审核": "西区 2 9 15"
+  },
+  "answer": "{\"eligibleMinutes\":7080,\"failureMinutes\":63,\"availabilityPct\":99.110,\"meets\":true}"
+}

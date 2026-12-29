@@ -177,7 +177,7 @@ export function createDesk(
       ((view.timers ?? [])
         .map((t) => `<p>${esc(taskTitle(t.Goal))}<br><small>${when(t.Next)} · ${esc(t.When)}</small></p>`)
         .join("") || '<p class="subtle">暂无定时任务</p>') +
-      `<div class="railLabel">${icon("pc")}设备资源</div><p>${esc(r.displayName || label(current))} · ${esc(r.os)} / ${esc(architecture(r.arch))}<br>${r.cpu} 核 · 空闲 ${r.slots}<br>${esc((r.tags ?? []).join(" · "))}</p>
+      `<div class="railLabel">${icon("pc")}设备资源</div><p>${esc(r.displayName || label(current))} · ${esc(r.os)} / ${esc(architecture(r.arch))}<br>${r.cpu} 核 · ${r.unlimited ? "Axon 并行不限" : r.queueable ? "忙碌，可排队" : "空闲 "+r.slots}<br>${esc((r.tags ?? []).join(" · "))}</p>
       <details><summary>工作区和偏好</summary><p>${esc(view.workspace || "未指定工作目录")}</p><p>${esc(prefs.join(" · ") || "暂无偏好")}</p><p>${esc((r.tools ?? []).join(" · "))}</p></details>
       <div class="railLabel">${icon("folder")}最近交付</div>${files(current, view.deliveries) || '<p class="subtle">暂无文件</p>'}`
     )

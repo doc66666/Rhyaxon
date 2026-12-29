@@ -302,16 +302,29 @@ func (e *Engine) FreeSlots() int {
 	return e.freeLocked()
 }
 
+// Capacity distinguishes a busy worker that can accept queued work from a
+// directory-only node. Zero in the saved settings means no admission limit.
+func (e *Engine) Capacity() (free int, queueable, unlimited bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	free = e.freeLocked()
+	return free, free == 0 && e.acceptsLocked(), free > 0 && e.state.AxonLimit == 0
+}
+func (e *Engine) acceptsLocked() bool {
+	m, ok := e.currentModel().(interface{ NetworkOnly() bool })
+	return !e.stopped && (!ok || !m.NetworkOnly())
+}
+func (e *Engine) saturated(n int) bool {
+	return e.state.AxonLimit > 0 && n >= e.state.AxonLimit
+}
 func (e *Engine) freeLocked() int {
-	if e.stopped {
+	if !e.acceptsLocked() {
 		return 0
 	}
-	// A gateway can serve the directory and relay requests, but has no
-	// model for a local assignment, even when the machine is idle.
-	if m, ok := e.currentModel().(interface{ NetworkOnly() bool }); ok && m.NetworkOnly() {
-		return 0
+	if e.state.AxonLimit == 0 {
+		return int(^uint(0) >> 1)
 	}
-	free := backgroundSlots - e.planSlots
+	free := e.state.AxonLimit - e.planSlots
 	for _, j := range e.running {
 		if j.message == "" && j.verify == nil && j.dispute == "" && !j.preflight && !j.review && j.gate == nil && !j.parked {
 			free--
@@ -460,7 +473,7 @@ func (e *Engine) schedule() error {
 		}
 	}
 	for _, j := range e.running {
-		if j.gate == nil || bg >= backgroundSlots {
+		if j.gate == nil || e.saturated(bg) {
 			continue
 		}
 		a := e.state.session(j.session).axon(j.key)
@@ -473,7 +486,7 @@ func (e *Engine) schedule() error {
 	// Resume suspended attempts before admitting new background work. They
 	// own their Git turns but consume no worker slot while awaiting a ruling.
 	for _, j := range e.running {
-		if !j.parked || bg >= backgroundSlots {
+		if !j.parked || e.saturated(bg) {
 			continue
 		}
 		a := e.state.session(j.session).axon(j.key)
@@ -609,7 +622,7 @@ func (e *Engine) schedule() error {
 			}
 		}
 		for _, a := range x.Axons {
-			if bg >= backgroundSlots {
+			if e.saturated(bg) {
 				break
 			}
 			if a.Status != "queued" || e.running[a.ID] != nil || e.waitingForImports(x, a) {

@@ -22,6 +22,15 @@ import (
 
 // The user ID is the signed mesh subject. Human labels are editable hints,
 // never keys for membership, permission checks or routing.
+func validManagedNode(node, owner string) bool {
+	user, id, ok := strings.Cut(node, "/")
+	if !ok || user != owner || len(id) != 34 || !strings.HasPrefix(id, "d-") {
+		return false
+	}
+	_, err := hex.DecodeString(id[2:])
+	return err == nil && id == strings.ToLower(id)
+}
+
 func managedOwner(id string) bool {
 	if len(id) != 34 || !strings.HasPrefix(id, "u-") {
 		return false

@@ -42,7 +42,7 @@ func TestAutoPlanMissingEvidence(t *testing.T) {
 	b := planNode(t, "files", offline{})
 	g := grantPlan(t, a, b, "文件归档", "温度补测")
 	mustPlan(t, a.link.refresh(t.Context(), b.host.Node))
-	for _, input := range []planInput{{Goal: "x", Discover: true, Peers: []string{b.host.Node}}, {Goal: "x", Discover: true, Swarm: true}, {Goal: "x"}} {
+	for _, input := range []planInput{{Goal: "x", Discover: true, Peers: []string{b.host.Node}}, {Goal: "x", Discover: true, Swarm: true, Entry: b.host.Node}, {Goal: "x"}} {
 		if _, err := a.startPlan(input); !errors.Is(err, c.ErrInvalid) {
 			t.Fatal("mixed mode accepted")
 		}

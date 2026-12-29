@@ -2882,9 +2882,9 @@ select { color-scheme:dark }
   select:not([multiple]) option:disabled {color:#969ca6;cursor:default}
   #local #execScope {max-width:105px;padding-inline:6px}
 }
-#workform {display:flex;align-items:center;gap:8px}
-#workform input {min-width:0;flex:1}
-#workform button {white-space:nowrap}
+#axonform, #workform {display:flex;align-items:center;gap:8px}
+#axonform input, #workform input {min-width:0;flex:1}
+#axonform button, #workform button {white-space:nowrap}
 #shell .projectGrid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,258px),1fr));gap:14px;margin-block:20px 30px}
 #shell .projectGrid button.projectCard {display:flex;align-items:stretch;justify-content:flex-start;flex-direction:column;text-align:left;min-width:0;min-height:177px;padding:19px;gap:14px;border:1px solid #ffffff12;border-radius:16px;background:#161719;color:#ecedef;transition:background .15s,border-color .15s}
 #shell .projectGrid button.projectCard:hover {background:#1d1f22;border-color:#ffffff2a}

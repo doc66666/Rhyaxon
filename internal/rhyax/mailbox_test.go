@@ -199,6 +199,8 @@ func TestStreamedRouteUsesOnlyOriginalMessage(t *testing.T) {
 func TestQueuedCorrectionsPersistAndCoalesce(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "mail.json")
 	e, p := start(t, file)
+	limit := 2
+	issue(t, e, Command{Op: "axonLimit", AxonLimit: &limit})
 	for _, tag := range []string{"one", "two"} {
 		send(t, e, "chat", "后台处理 #"+tag, "")
 		p.next(t, "execute")

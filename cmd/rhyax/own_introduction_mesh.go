@@ -75,3 +75,48 @@ func (l *meshLink) serveIntroduction(ctx context.Context, actor string, q deskRe
 	}
 	return acc, nil
 }
+
+// Resolve a single named two-hop hint. Only the authenticated common neighbour
+// may introduce us. The topology is never used as a grant or a dial address.
+func (l *meshLink) resolvePlanPeer(ctx context.Context, net localNetwork, key string) (string, error) {
+	if !validMapKey(key) {
+		return "", c.ErrInvalid
+	}
+	epochs := l.ownerEpochs()
+	for _, via := range net.Peers {
+		if epochs[via.Node] == "" || !via.Online {
+			continue
+		}
+		linked := false
+		for _, row := range net.Topology {
+			if row.ID != mapKey(via.Node) || row.Hops != 1 {
+				continue
+			}
+			for _, edge := range row.Links {
+				if edge.To == key {
+					linked = true
+					break
+				}
+			}
+		}
+		if !linked {
+			continue
+		}
+		var target string
+		probe, cancel := context.WithTimeout(ctx, l.controlBudget(via.Node, "directory.resolve", 2500*time.Millisecond))
+		err := l.control(probe, via.Node, "directory.resolve", key, &target)
+		cancel()
+		if err != nil || mapKey(target) != key || l.ownerEpochs()[via.Node] != epochs[via.Node] {
+			continue
+		}
+		if l.Pin(target) == "" {
+			if err = l.introduceOwn(ctx, via.Node, target); err != nil {
+				continue
+			}
+		}
+		if l.ownerEpochs()[target] != "" {
+			return target, nil
+		}
+	}
+	return "", c.ErrNotFound
+}

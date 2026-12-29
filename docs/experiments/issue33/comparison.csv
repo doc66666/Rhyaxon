@@ -1,0 +1,15 @@
+﻿metric,baseline,accepted,delta
+verified_files,237,237,0
+verified_bytes,200933376,200933376,0
+task_exec,9,9,0
+final_full,174,174,0
+paired_edges,290,290,0
+direct_pairs_ever,178,179,1
+down_events,56,7,-49
+dials,195,197,2
+checks,10120,9696,-424
+gateway_rx_tx,320456896,317700072,-2756824
+forwarded,13631217,13631214,-3
+moves,2,2,0
+ice_attempts,488,469,-19
+ice_verified,12,18,6

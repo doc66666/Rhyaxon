@@ -51,6 +51,7 @@ type consoleStatus struct {
 	Platform  string `json:"platform"`
 	CPU       int    `json:"cpu"`
 	Free      int    `json:"free"`
+	Unlimited bool   `json:"unlimited,omitempty"`
 	Mesh      bool   `json:"mesh"`
 	Paired    int    `json:"paired"`
 	Connected int    `json:"connected"`
@@ -68,8 +69,9 @@ type consoleItem struct {
 func (s *station) consoleView(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("view") {
 	case "status":
-		status := consoleStatus{Node: s.host.Node, Platform: runtime.GOOS + "/" + runtime.GOARCH, CPU: runtime.NumCPU(), Free: s.engine.FreeSlots(), Mesh: s.link != nil}
-		status.Name = s.localResources().DisplayName
+		resources := s.localResources()
+		status := consoleStatus{Unlimited: resources.Unlimited, Node: s.host.Node, Platform: runtime.GOOS + "/" + runtime.GOARCH, CPU: runtime.NumCPU(), Free: resources.Slots, Mesh: s.link != nil}
+		status.Name = resources.DisplayName
 		if s.link != nil {
 			peers := s.link.localPeers().Peers
 			status.Paired = len(peers)

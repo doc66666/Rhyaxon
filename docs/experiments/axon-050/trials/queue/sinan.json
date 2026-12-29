@@ -1,0 +1,100 @@
+{
+  "creator": "u-4441750ca30c14b271cb6c7719125b89/d-de70e457e090b32ef42baf64f926950f",
+  "coordinator": "u-4441750ca30c14b271cb6c7719125b89/d-de70e457e090b32ef42baf64f926950f",
+  "coordinatorPin": "e3c1127a009cbec3",
+  "generation": 1,
+  "issuer": "u-4441750ca30c14b271cb6c7719125b89/d-de70e457e090b32ef42baf64f926950f",
+  "deadline": 1798524498258,
+  "assignments": {
+    "交付": {
+      "version": 1,
+      "name": "云服务器",
+      "role": ""
+    },
+    "复核": {
+      "version": 1,
+      "name": "云电脑",
+      "role": ""
+    },
+    "整理": {
+      "version": 1,
+      "name": "4060笔记本",
+      "role": ""
+    }
+  },
+  "editable": true,
+  "round": 1,
+  "revision": 1,
+  "required": {
+    "交付": 1,
+    "复核": 1,
+    "整理": 1
+  },
+  "applied": {
+    "交付": 1,
+    "复核": 1,
+    "整理": 1
+  },
+  "updated": 1798523812764,
+  "id": "S-6d8f09ed20789504d8bcd9ca",
+  "goal": "笔记本负责整理销售流水，云电脑独立复核，云服务器汇总交付，按此顺序协作。输入每行为订单、版本、状态、数量、单价、整单优惠。仅保留各订单最高版本且已支付的记录。X 1 已支付 5 12 3；Y 1 已支付 6 9 4；X 2 已支付 3 12 1；Z 1 已支付 2 17 2；Y 2 撤销 6 9 4；W 1 已支付 4 7 0。金额为数量乘单价再扣一次优惠。按订单号排序给出每单金额和合计。最终只交付 JSON 对象，含 amounts 和 total。",
+  "phase": "completed",
+  "steps": [
+    {
+      "pinned": true,
+      "requires": {},
+      "id": "整理",
+      "node": "u-4441750ca30c14b271cb6c7719125b89/d-de70e457e090b32ef42baf64f926950f",
+      "capability": "plan.text",
+      "check": "笔记本负责整理销售流水。每行字段依次为订单、版本、状态、数量、单价、整单优惠。原始流水：X 1 已支付 5 12 3；Y 1 已支付 6 9 4；X 2 已支付 3 12 1；Z 1 已支付 2 17 2；Y 2 撤销 6 9 4；W 1 已支付 4 7 0。先选各订单的最高版本，再仅保留已支付记录；最高版本撤销时不得回退到旧版本。每单金额为数量乘单价再扣一次整单优惠。按订单号升序整理保留记录，输出所选版本、每单金额和合计，供云电脑复核。",
+      "depends": []
+    },
+    {
+      "pinned": true,
+      "requires": {},
+      "id": "复核",
+      "node": "u-4441750ca30c14b271cb6c7719125b89/d-c0e97e1755ce8ac0aed21f7d3ec7ec34",
+      "capability": "plan.text",
+      "check": "云电脑独立复核。每行字段依次为订单、版本、状态、数量、单价、整单优惠。原始流水：X 1 已支付 5 12 3；Y 1 已支付 6 9 4；X 2 已支付 3 12 1；Z 1 已支付 2 17 2；Y 2 撤销 6 9 4；W 1 已支付 4 7 0。先依据原始流水独立选取每单最高版本，再筛选已支付记录，不得回退到旧版本。按数量乘单价减一次整单优惠重算每单金额和合计，再与整理结果逐项比对。如有差异，以原始流水查明并纠正。仅向云服务器传递复核确认的每单金额和合计。",
+      "depends": [
+        "整理"
+      ]
+    },
+    {
+      "pinned": true,
+      "requires": {},
+      "id": "交付",
+      "node": "u-4441750ca30c14b271cb6c7719125b89/d-23c0f493622eb5225fc0c0677857cfee",
+      "capability": "plan.text",
+      "check": "云服务器汇总交付。仅使用云电脑复核确认的结果，核对每单金额之和等于合计。输出一个 JSON 对象交司南最终交付：仅含 amounts 和 total；amounts 为按订单号升序排列的订单号到数值金额的映射，total 为数值合计。不附说明或 Markdown。",
+      "depends": [
+        "复核"
+      ]
+    }
+  ],
+  "state": {
+    "交付": "completed",
+    "复核": "completed",
+    "整理": "completed"
+  },
+  "events": [
+    "已找到 3 台可用设备",
+    "按依赖关系执行",
+    "整理 u-4441750ca30c14b271cb6c7719125b89/d-de70e457e090b32ef42baf64f926950f 准备派发",
+    "整理 u-4441750ca30c14b271cb6c7719125b89/d-de70e457e090b32ef42baf64f926950f 接手",
+    "整理 u-4441750ca30c14b271cb6c7719125b89/d-de70e457e090b32ef42baf64f926950f 已交付",
+    "复核 u-4441750ca30c14b271cb6c7719125b89/d-c0e97e1755ce8ac0aed21f7d3ec7ec34 准备派发",
+    "复核 u-4441750ca30c14b271cb6c7719125b89/d-c0e97e1755ce8ac0aed21f7d3ec7ec34 接手",
+    "复核 u-4441750ca30c14b271cb6c7719125b89/d-c0e97e1755ce8ac0aed21f7d3ec7ec34 已交付",
+    "交付 u-4441750ca30c14b271cb6c7719125b89/d-23c0f493622eb5225fc0c0677857cfee 准备派发",
+    "交付 u-4441750ca30c14b271cb6c7719125b89/d-23c0f493622eb5225fc0c0677857cfee 接手",
+    "交付 u-4441750ca30c14b271cb6c7719125b89/d-23c0f493622eb5225fc0c0677857cfee 已交付",
+    "核对结果"
+  ],
+  "partial": {
+    "交付": "{\"amounts\":{\"W\":28,\"X\":35,\"Z\":32},\"total\":95}",
+    "复核": "{\n  \"amounts\": [\n    {\"order\": \"W\", \"amount\": 28},\n    {\"order\": \"X\", \"amount\": 35},\n    {\"order\": \"Z\", \"amount\": 32}\n  ],\n  \"total\": 95\n}",
+    "整理": "{\n  \"amounts\": [\n    {\"order\": \"W\", \"version\": 1, \"amount\": 28},\n    {\"order\": \"X\", \"version\": 2, \"amount\": 35},\n    {\"order\": \"Z\", \"version\": 1, \"amount\": 32}\n  ],\n  \"total\": 95\n}"
+  },
+  "answer": "{\"amounts\":{\"W\":28,\"X\":35,\"Z\":32},\"total\":95}"
+}

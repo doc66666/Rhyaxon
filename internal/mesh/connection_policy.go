@@ -41,12 +41,13 @@ type pathChoice struct {
 // One volatile entry per paired peer. A successful outbound QUIC handshake
 // can outlive the idle connection. An inbound NAT port is never a dial hint.
 type routeMemory struct {
-	peer      TrustedPeer
-	verified  netip.AddrPort
-	until     time.Time
-	preferred transportKind
-	retry     time.Time
-	delay     time.Duration
+	outboundTCP time.Time // observation only, never an authorization or dial preference
+	peer        TrustedPeer
+	verified    netip.AddrPort
+	until       time.Time
+	preferred   transportKind
+	retry       time.Time
+	delay       time.Duration
 }
 
 func (r routeMemory) matches(p TrustedPeer) bool {
@@ -106,9 +107,7 @@ func (w *publicNet) rememberFallback(p TrustedPeer, used transportKind, failedDi
 			delete(l.routes, p.Node)
 		}
 	}
-	if used == directUDP || !failedDirect || w.existingLocked(p) != nil {
-		return
-	}
+
 	current, ok := w.node.trust.get(p.Node)
 	if !ok || !samePair(current, p) || current.AddressSeq != p.AddressSeq {
 		return
@@ -117,6 +116,19 @@ func (w *publicNet) rememberFallback(p TrustedPeer, used transportKind, failedDi
 	r := w.routes[p.Node]
 	if !r.matches(p) {
 		r = routeMemory{peer: p.clone()}
+	}
+	// Incoming relay traffic may continue even when this direction
+	// has a working TCP path. Track the last authenticated outbound winner
+	// separately; only a new outbound path supersedes that observation.
+	if used == directTCP {
+		r.outboundTCP = now
+		w.routes[p.Node] = r
+	} else if !r.outboundTCP.IsZero() {
+		r.outboundTCP = time.Time{}
+		w.routes[p.Node] = r
+	}
+	if used == directUDP || !failedDirect || w.existingLocked(p) != nil {
+		return
 	}
 	if r.preferred == used && now.Before(r.retry) {
 		return

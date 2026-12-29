@@ -41,6 +41,9 @@ func (s *station) findSwarmPeers(ctx context.Context, v *voyage, j swarmJob, nee
 			pins[id] = pin
 		}
 	}
+	if j.node != s.host.Node && !s.ownWorkPaused() {
+		pins[s.host.Node] = s.fingerprint
+	}
 	for _, key := range bridge.SearchLabels(needs) {
 		res, err := s.link.lookup(ctx, searchSpec{Kind: "swarm", Tags: []string{key}, Limit: 2, automatic: true})
 		if err != nil {
@@ -56,7 +59,7 @@ func (s *station) findSwarmPeers(ctx context.Context, v *voyage, j swarmJob, nee
 	covered := map[string]bool{}
 	verify := func(targets map[string]string) {
 		for _, p := range s.availableKind(ctx, v.view.ID, targets, "swarm") {
-			if !p.PeerReads || p.project || p.Subject != s.host.Owner || p.Slots <= 0 || s.link.Pin(p.Node) != p.Fingerprint {
+			if !p.PeerReads || p.project || p.Subject != s.host.Owner || p.Slots <= 0 && !p.Queueable || s.planPin(p.Node) != p.Fingerprint {
 				continue
 			}
 			var matches []string

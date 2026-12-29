@@ -35,6 +35,28 @@ func evidenceGone(st c.PlanStep, peers []candidate) bool {
 
 func evidenceStep(st c.PlanStep) bool { return st.Requires != nil && st.Requires.Evidence() }
 
+// Do not consume the "missing peer" timeout while a compatible executor
+// remains reachable and is explicitly advertising a queue.
+func waitingOnAxon(st c.PlanStep, peers []candidate, profile planningProfile, rejected map[string]bool) bool {
+	if !slices.ContainsFunc(peers, func(p candidate) bool { return p.Queueable }) {
+		return false
+	}
+	fixed := st.Pinned || profile.Version > 0 || evidenceStep(st)
+	wait := false
+	for _, p := range planChoices(peers, st, time.Now()) {
+		if rejected[p.Node] || fixed && st.Node != p.Node {
+			continue
+		}
+		if !p.Queueable {
+			return false
+		}
+		wait = true
+	}
+	return wait
+}
+
+const availabilityInterval = 750 * time.Millisecond
+
 // Match the whole ready set. A general task can move to a second choice
 // when the first device is the only one able to run another ready task.
 func assignReady(steps []c.PlanStep, ready []int, peers []candidate, occupied map[string]bool, rejected map[string]map[string]bool, busy map[string]time.Time, profiles map[string]planningProfile) map[int]candidate {
@@ -77,6 +99,28 @@ func assignReady(steps []c.PlanStep, ready []int, peers []candidate, occupied ma
 	for _, i := range ready {
 		place(i, map[string]bool{})
 	}
+	// Preserve the spread from the matching pass. Unmatched independent
+	// text steps may share a worker when it advertises spare capacity.
+	// Projects and hardware reads still require exclusive resources.
+	used := map[string]int{}
+	exclusive := map[string]bool{}
+	for i, p := range choice {
+		used[p.Node]++
+		exclusive[p.Node] = p.project || evidenceStep(steps[i])
+	}
+	for _, i := range ready {
+		if _, ok := choice[i]; ok || evidenceStep(steps[i]) {
+			continue
+		}
+		for _, p := range options[i] {
+			if p.project || exclusive[p.Node] || used[p.Node] >= p.Slots {
+				continue
+			}
+			choice[i] = p
+			used[p.Node]++
+			break
+		}
+	}
 	return choice
 }
 
@@ -104,6 +148,8 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 	var workers sync.WaitGroup
 	defer func() { stop(); workers.Wait() }()
 	done := make(chan finishedStep, len(steps))
+	inflight := map[string]int{}
+	exclusiveOwner := map[string]bool{}
 	running, occupied, held := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	rejected := map[string]map[string]bool{}
 	busy := map[string]time.Time{}
@@ -126,6 +172,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 	// failed suggestion or no free specialist keeps the original order.
 	considered, splitting := map[string]bool{}, map[string]bool{}
 	planned := maps.Clone(v.recovery.PlannedSlots)
+	waitingForCapacity := map[string]bool{}
 	var admissionErr error
 	pending := maps.Clone(v.recovery.Pending)
 	launch := func(i int, p candidate, req c.Request) {
@@ -139,7 +186,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				v.mu.Unlock()
 				return
 			}
-			note := "接手"
+			note := "准备派发"
 			if p.Node != st.Node {
 				note = "替代 " + st.Node
 			}
@@ -167,7 +214,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			}
 			delete(planned, st.ID)
 			delete(v.recovery.PlannedSlots, st.ID)
-			v.markLocked(st.ID, p.Node, "running", note)
+			v.markLocked(st.ID, p.Node, "queued", note)
 			if replacing {
 				if err := v.saveLocked(); err != nil {
 					v.mu.Unlock()
@@ -187,9 +234,19 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				}
 			}
 		}
+		// The planner owns the assignment, not a paraphrase of the user's
+		// data. Keep isolated lookups and cross-user scopes unchanged.
+		var original string
+		if !v.view.Project && !v.view.Swarm && v.view.Parent == "" && !evidenceStep(st) && p.Subject == s.host.Owner && (p.Node == s.host.Node || managedOwner(s.host.Owner) && validManagedNode(p.Node, s.host.Owner)) {
+			original = v.view.Goal
+		}
 		v.mu.Unlock()
+		inflight[p.Node]++
+		if v.view.Project || evidenceStep(st) {
+			exclusiveOwner[p.Node] = true
+		}
 		occupied[p.Node], running[st.ID] = true, true
-		work := bridge.TextWork{Revision: revision, Project: v.view.Project, Instruction: st.Check, Feedback: v.recovery.Fixes[st.ID], Changes: changes, Inputs: map[string]string{}}
+		work := bridge.TextWork{UserRequest: original, Revision: revision, Project: v.view.Project, Instruction: st.Check, Feedback: v.recovery.Fixes[st.ID], Changes: changes, Inputs: map[string]string{}}
 		if work.Project {
 			work.Consumers = parallelConsumers(steps, st.ID)
 		} else if !evidenceStep(st) {
@@ -356,6 +413,19 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				if _, lost := missing[st.ID]; lost {
 					continue
 				}
+				if !v.view.Project && waitingOnAxon(st, peers, v.recovery.Profiles[st.Node], rejected[st.ID]) {
+					if !waitingForCapacity[st.ID] {
+						waitingForCapacity[st.ID] = true
+						v.mark(st.ID, st.Node, "queued", "等待空闲 Axon")
+					}
+					idle = time.Now()
+					continue
+				}
+				delete(waitingForCapacity, st.ID)
+				if st.Pinned && !occupied[st.Node] && len(eligible(peers, st, time.Now())) == 0 {
+					blocked = waitReason(assignedName(v, st.Node) + " 当前无法接单，保留原步骤，未改派")
+					continue
+				}
 				if evidenceStep(st) && !occupied[st.Node] && evidenceGone(st, peers) {
 					missing[st.ID] = c.Request{To: st.Node, StepID: st.ID, TaskID: v.view.ID, Capability: bridge.PlanCapability}
 					causes[st.ID] = "原设备已离线、失去授权或不再提供所需资源"
@@ -364,7 +434,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				}
 				// A drop can matter even when the original peer still has a free
 				// slot. Only ask Sinan when a matching, less loaded peer exists.
-				if before := planned[st.ID]; before > 0 && !occupied[st.Node] {
+				if before := planned[st.ID]; !st.Pinned && before > 0 && !occupied[st.Node] {
 					current := slices.IndexFunc(peers, func(p candidate) bool { return p.Node == st.Node })
 					if current >= 0 && peers[current].Slots < before {
 						slots := peers[current].Slots
@@ -399,7 +469,11 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				}
 				ordinary = append(ordinary, i)
 			}
-			assigned := assignReady(steps, ordinary, peers, occupied, rejected, busy, v.recovery.Profiles)
+			locks := occupied
+			if !v.view.Project && !slices.ContainsFunc(ordinary, func(i int) bool { return evidenceStep(steps[i]) }) {
+				locks = exclusiveOwner
+			}
+			assigned := assignReady(steps, ordinary, peers, locks, rejected, busy, v.recovery.Profiles)
 			for _, i := range ordinary {
 				if p, ok := assigned[i]; ok {
 					launch(i, p, c.Request{})
@@ -428,6 +502,10 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			for _, i := range ready {
 				st := steps[i]
 				if _, lost := missing[st.ID]; !lost || deciding {
+					continue
+				}
+				if st.Pinned {
+					blocked = waitReason(assignedName(v, st.Node) + " 正在等待原设备恢复接单，未改派")
 					continue
 				}
 				match := st
@@ -490,7 +568,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			}
 		}
 		if len(ready) > 0 {
-			wake = time.After(750 * time.Millisecond)
+			wake = time.After(availabilityInterval)
 		}
 		select {
 		case <-ctx.Done():
@@ -526,7 +604,11 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 		case d := <-done:
 			id := steps[d.index].ID
 			delete(running, id)
-			delete(occupied, d.node)
+			inflight[d.node]--
+			if inflight[d.node] == 0 {
+				delete(occupied, d.node)
+				delete(exclusiveOwner, d.node)
+			}
 			if !errors.Is(d.err, c.ErrConflict) {
 				idle = time.Now()
 			}
@@ -569,6 +651,14 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				continue
 			}
 			var collision *pathConflict
+			if errors.Is(d.err, errAwaitPeer) {
+				held[id] = true
+				v.mark(id, d.node, "blocked", d.err.Error())
+				if isolated == nil {
+					isolated = d.err
+				}
+				continue
+			}
 			if errors.Is(d.err, errUncertain) || errors.Is(d.err, errSource) || errors.Is(d.err, errRevision) || errors.As(d.err, &collision) {
 				held[id] = true
 				state := "failed"

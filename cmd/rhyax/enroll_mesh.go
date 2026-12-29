@@ -5,7 +5,6 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"strings"
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
@@ -17,14 +16,6 @@ func freshID(prefix string) string {
 	var id [16]byte
 	rand.Read(id[:])
 	return prefix + hex.EncodeToString(id[:])
-}
-func validManagedNode(node, owner string) bool {
-	user, id, ok := strings.Cut(node, "/")
-	if !ok || user != owner || len(id) != 34 || !strings.HasPrefix(id, "d-") {
-		return false
-	}
-	_, err := hex.DecodeString(id[2:])
-	return err == nil && id == strings.ToLower(id)
 }
 func enrollIdentity(dir, mode string, raw []byte) (string, error) {
 	saved, err := savedStation(dir)

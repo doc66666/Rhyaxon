@@ -236,6 +236,11 @@ func (s *station) lookupPlan(ctx context.Context, v *voyage, search *pendingSear
 	}
 	v.mark("", "", "planning", "正在查找 "+strings.Join(summary, "、"))
 	var roster []candidate
+	if s.engine != nil && slices.ContainsFunc(ids, func(id string) bool { return supportsNeed(s.localResources(), id) }) {
+		if local, ok := s.localWorker(ctx, v.view.ID); ok {
+			roster = append(roster, local)
+		}
+	}
 	covered := func(id string) bool {
 		return slices.ContainsFunc(roster, func(p candidate) bool { return supportsNeed(p.Resources, id) })
 	}
@@ -274,7 +279,7 @@ func (s *station) lookupPlan(ctx context.Context, v *voyage, search *pendingSear
 				break
 			}
 			for _, p := range s.link.localPeers().Peers {
-				if checked[p.Node] || p.Subject != s.host.Owner || p.Tier == "cooldown" || p.Online && len(p.Shares) > 0 {
+				if checked[p.Node] || p.Subject != s.host.Owner || !p.Online && p.Tier == "cooldown" || p.Online && len(p.Shares) > 0 {
 					continue
 				}
 				if pin := s.link.Pin(p.Node); pin != "" {
@@ -318,7 +323,7 @@ func (s *station) lookupPlan(ctx context.Context, v *voyage, search *pendingSear
 			checked[node] = true
 		}
 		for _, p := range s.available(ctx, v.view.ID, pins) {
-			if p.project || p.Subject != s.host.Owner || p.Slots <= 0 || s.link.Pin(p.Node) != p.Fingerprint {
+			if p.project || p.Subject != s.host.Owner || p.Slots <= 0 && !p.Queueable || s.link.Pin(p.Node) != p.Fingerprint {
 				continue
 			}
 			if slices.ContainsFunc(queries[p.Node], func(id string) bool { return supportsNeed(p.Resources, id) }) {
@@ -337,6 +342,9 @@ func (s *station) lookupPlan(ctx context.Context, v *voyage, search *pendingSear
 		if len(search.Targets) > 0 && len(v.recovery.Pins) == 0 {
 			return nil, s.waitForAccess(v, search)
 		}
+		if len(v.recovery.Pins) > 0 {
+			return []candidate{}, nil
+		}
 		return nil, fmt.Errorf("没有空闲设备可以处理「%s」，请检查设备状态与资源。", strings.Join(summary, "、"))
 	}
 	if len(v.unmatched) > 0 {
@@ -348,9 +356,12 @@ func (s *station) lookupPlan(ctx context.Context, v *voyage, search *pendingSear
 // Only consider a bounded set of recently online, same-owner neighbours
 // with a fresh plan grant. Revalidate those grants before exposing profiles.
 func (s *station) knownPlan(ctx context.Context, v *voyage) []candidate {
-	pins := map[string]string{}
+	pins := map[string]string{s.host.Node: s.fingerprint}
+	for id := range v.targets {
+		pins[id] = s.planPin(id)
+	}
 	for _, p := range s.link.localPeers().Peers {
-		if !p.Online || p.Subject != s.host.Owner || p.Tier == "cooldown" {
+		if !p.Online || p.Subject != s.host.Owner {
 			continue
 		}
 		for _, g := range p.Shares {
@@ -359,12 +370,13 @@ func (s *station) knownPlan(ctx context.Context, v *voyage) []candidate {
 				break
 			}
 		}
-		if len(pins) >= maxHints {
+		if len(pins) >= max(maxHints, v.minNodes) {
 			break
 		}
 	}
-	return slices.DeleteFunc(s.available(ctx, v.view.ID, pins), func(p candidate) bool {
-		return p.project || p.Subject != s.host.Owner || p.Slots <= 0 || p.Fingerprint != s.link.Pin(p.Node)
+	v.unavailable = map[string]string{}
+	return slices.DeleteFunc(s.inspectCandidates(ctx, v.view.ID, pins, "plan", v.unavailable), func(p candidate) bool {
+		return p.project || p.Subject != s.host.Owner || p.Slots <= 0 && !p.Queueable || p.Fingerprint != s.planPin(p.Node)
 	})
 }
 

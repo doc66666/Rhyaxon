@@ -484,7 +484,7 @@ func (l *meshLink) maintainMap(ctx context.Context) {
 		v.mu.Unlock()
 		go func() {
 			defer func() { v.mu.Lock(); delete(v.flying, id); v.active--; v.mu.Unlock() }()
-			cctx, cancel := context.WithTimeout(ctx, 4200*time.Millisecond)
+			cctx, cancel := context.WithTimeout(ctx, l.controlBudget(id, "directory.topology.v5", 4200*time.Millisecond))
 			defer cancel()
 			if l.coopPin(id) != epoch {
 				return

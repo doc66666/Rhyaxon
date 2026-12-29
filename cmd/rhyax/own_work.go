@@ -8,6 +8,25 @@ import (
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
+type workStatus struct {
+	Paused       bool
+	ProfileReady bool
+	Slots        int
+}
+
+func (a workStatus) reason() string {
+	switch {
+	case a.Paused:
+		return "设备已暂停接单"
+	case !a.ProfileReady:
+		return "设备尚未完成档案配置"
+	case a.Slots < 1:
+		return "设备没有可用执行槽位或模型"
+	default:
+		return "设备在线，当前没有可用的任务授权"
+	}
+}
+
 type ownWorkGate struct {
 	mu       sync.Mutex
 	checking bool

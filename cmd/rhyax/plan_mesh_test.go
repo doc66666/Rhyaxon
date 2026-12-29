@@ -92,6 +92,9 @@ func runPlan(t *testing.T, a *station, ids ...string) planProgress {
 func blockSlots(t *testing.T, a *station) {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
+	limit := 2
+	_, err := a.engine.Send(rhyax.Command{Op: "axonLimit", AxonLimit: &limit})
+	mustPlan(t, err)
 	for a.engine.FreeSlots() > 0 {
 		_, err := a.engine.NewPlanLane().Start(ctx, "delegate", "test", "hold")
 		mustPlan(t, err)

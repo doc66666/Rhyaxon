@@ -73,7 +73,7 @@ func (h *Host) EnsureOwnWork(ctx context.Context, p c.Principal, project bool) {
 		}
 	}
 	h.mu.Unlock()
-	if r.Slots <= 0 || (!needText && !needProject && !needSwarm) {
+	if r.Slots <= 0 && !r.Queueable || (!needText && !needProject && !needSwarm) {
 		return
 	}
 	tags := slices.DeleteFunc(slices.Clone(r.Tags), func(tag string) bool {
@@ -126,7 +126,7 @@ func (h *Host) full() bool {
 	}
 	n := 0
 	for _, v := range h.live {
-		if !v.Automatic || v.bound != "" {
+		if v.Peer != h.Node && (!v.Automatic || v.bound != "") {
 			n++
 		}
 	}

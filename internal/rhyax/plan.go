@@ -93,7 +93,7 @@ func (e *Engine) PlanNotice(text string) {
 	if e.stopped {
 		return
 	}
-	e.notice("司南 · "+text, nil)
+	e.notice(text, nil)
 	_ = e.commit()
 }
 

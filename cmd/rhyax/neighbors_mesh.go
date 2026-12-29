@@ -30,6 +30,8 @@ func defaultPolicy() linkPolicy {
 }
 
 type peerRecord struct {
+	estimates                        map[controlKey]rpcEstimate
+	suspectSince                     time.Time
 	lending                          bool
 	relayFailure                     time.Time
 	recovered                        chan struct{}
@@ -90,6 +92,7 @@ func (p *peerPool) observeLocked(id, pin string, err error, latency time.Duratio
 	r := p.recordFor(id, pin)
 	now := time.Now()
 	if err != nil {
+		r.suspectSince = time.Time{}
 		r.verifyAfter, r.seen, r.connected = time.Time{}, now, false
 		r.failures = min(7, r.failures+1)
 		p.coolDownLocked(id, r, now)
@@ -109,6 +112,7 @@ func (p *peerPool) observeLocked(id, pin string, err error, latency time.Duratio
 
 // Replaying a local snapshot must never refresh an old observation.
 func (r *peerRecord) confirmLocked(at time.Time) {
+	r.suspectSince = time.Time{}
 	r.seen, r.connected = at, true
 	r.verifyAfter, r.retry, r.failures = time.Time{}, time.Time{}, 0
 	if r.recovered != nil {
@@ -203,20 +207,10 @@ func (p *peerPool) rankLocked(ids []string, now time.Time) []rankedPeer {
 	order := make([]rankedPeer, 0, len(ids))
 	epoch := now.Unix() / 300
 	for _, id := range ids {
-		r := p.history[id]
-		var score float64
-		if r != nil {
-			if now.Before(r.retry) {
-				continue
-			}
-			score = 4*r.value(now) - float64(r.failures) - min(2, r.latency.Seconds())
-			if now.Sub(r.lastWork) < time.Minute {
-				score += 2
-			}
+		if r := p.history[id]; r != nil && now.Before(r.retry) {
+			continue
 		}
-		if v := p.peers[id]; v != nil && v.session != nil {
-			score++
-		}
+		score := p.benefitLocked(id, now)
 		order = append(order, rankedPeer{id, score, maphash.String(p.policy.seed, id) ^ uint64(epoch)*0x9e3779b97f4a7c15})
 	}
 	slices.SortFunc(order, func(a, b rankedPeer) int {
@@ -371,4 +365,26 @@ func (p *peerPool) idleCandidatesLocked(now time.Time) []idleCandidate {
 		n--
 	}
 	return victims
+}
+
+// Use the same decaying demand, latency and warm-session signal as the pool.
+// A cooling transport can still serve a plan after fresh grant verification.
+func (l *meshLink) planBenefit(id string) float64 {
+	p := l.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.benefitLocked(id, time.Now())
+}
+func (p *peerPool) benefitLocked(id string, now time.Time) float64 {
+	var score float64
+	if r := p.history[id]; r != nil {
+		score = 4*r.value(now) - float64(r.failures) - min(2, r.latency.Seconds())
+		if now.Sub(r.lastWork) < time.Minute {
+			score += 2
+		}
+	}
+	if v := p.peers[id]; v != nil && v.session != nil {
+		score++
+	}
+	return score
 }
