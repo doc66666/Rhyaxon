@@ -386,8 +386,12 @@ func (n *Node) startPublic() error {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	var packets net.PacketConn = sock
+	if n.cfg.PacketAdapter != nil {
+		packets = n.cfg.PacketAdapter(sock)
+	}
 	w := &publicNet{node: n, socket: sock, candidate: endpoint, ctx: ctx, cancel: cancel,
-		transport: &quic.Transport{Conn: sock}, paths: make(map[*quic.Conn]*udpPath),
+		transport: &quic.Transport{Conn: packets}, paths: make(map[*quic.Conn]*udpPath),
 		flights: make(map[dialKey]*dialFlight), routes: make(map[string]routeMemory)}
 	w.stats.OutboundOnly = !endpoint.IsValid()
 	w.stats.Mapped = n.cfg.STUNServer != "" && endpoint.IsValid() && endpoint != sock.LocalAddr().(*net.UDPAddr).AddrPort()
@@ -805,10 +809,10 @@ func (w *publicNet) serve(p *udpPath) {
 				return
 			}
 			switch kind[0] {
-			case streamPeerRequest:
-				w.forwardFile(link, current)
-			case streamPeerDelivery:
-				w.receiveFile(link, current)
+			case streamPeerRequest, streamOwnRequest:
+				w.forwardFile(link, current, kind[0] == streamOwnRequest)
+			case streamPeerDelivery, streamOwnDelivery:
+				w.receiveFile(link, current, kind[0] == streamOwnDelivery)
 			case streamMux:
 				_ = link.SetDeadline(time.Time{})
 				w.node.acceptMux(link, current)

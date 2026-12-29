@@ -79,7 +79,7 @@ func (s *station) acceptDelta(peer string, m *deskDelta) error {
 			if j, ok := st.Projects[p.ID]; ok && (j.Owner.Node != peer || j.Term != p.Term) {
 				continue
 			}
-			st.remember(p)
+			st.remember(portablePlan(p))
 		}
 	})
 }
@@ -87,6 +87,14 @@ func (st *deskState) remember(p planProgress) {
 	old := st.Remote[p.ID]
 	if old.Term > p.Term || old.Term == p.Term && (old.Updated > p.Updated || old.Revision > p.Revision) {
 		return
+	}
+	if old.Coordinator == p.Coordinator && old.Term == p.Term {
+		for id, d := range p.Deliveries {
+			if prev := old.Deliveries[id]; prev.Digest != "" && prev.Digest == d.Digest {
+				d.Folder = prev.Folder
+				p.Deliveries[id] = d
+			}
+		}
 	}
 	delete(st.Interrupted, p.ID)
 	st.Remote[p.ID] = p
@@ -107,6 +115,13 @@ func stampDesk(v any) string {
 	return hex.EncodeToString(id[:12])
 }
 func compactPlan(p planProgress) planProgress {
+	// Keep ordinary plans intact. Large snapshots travel on the verified
+	// artifact channel so desk control messages stay small.
+	if raw, err := json.Marshal(p); err == nil && len(raw) <= 24<<10 {
+		return portablePlan(p)
+	}
+	p.Detail = stampDesk(p)
+	p.Deliveries = nil
 	p.Partial = nil
 	p.Events = nil
 	p.Checks = nil
@@ -168,6 +183,7 @@ func (s *station) wakeDesk(ctx context.Context) {
 		if d.sending[peer] || time.Now().Before(d.retry[peer]) || epochs[peer] != epoch {
 			continue
 		}
+		s.fetchPending(ctx, peer, epoch)
 		m, cursor, dirty := s.deltaLocked(peer, runs, plans)
 		if !dirty {
 			continue

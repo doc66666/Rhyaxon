@@ -1,0 +1,316 @@
+package rhyax
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/doc66666/Rhyaxon/internal/workspace"
+)
+
+// Each own-device step has a private working directory, independent of remote
+// IDs and of the chat session. Only declared outputs become portable.
+type StepRun struct {
+	Space             *workspace.Workspace
+	Node, DisplayName string
+	Kind              string
+	Checks            []string
+	Inputs            map[string]string
+	failed            bool
+	lastProblem       string
+	lastCount         int
+}
+type StepReport struct {
+	Status string   `json:"status"`
+	Result string   `json:"result"`
+	Files  []string `json:"files"`
+}
+
+func (e *Engine) SupportsStepTools() bool {
+	_, ok := e.currentModel().(*ChatModel)
+	return ok && e.CanRunSteps()
+}
+func (e *Engine) CanRunSteps() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.localFiles && e.space != nil && !e.stopped
+}
+func (e *Engine) NewStepRun(kind string) (*StepRun, error) {
+	e.mu.Lock()
+	if e.space == nil || !e.localFiles || e.stopped {
+		e.mu.Unlock()
+		return nil, errors.New("当前设备没有工作目录")
+	}
+	base := e.space.Path()
+	e.mu.Unlock()
+	dir, err := os.MkdirTemp(base, "axon-")
+	if err != nil {
+		return nil, err
+	}
+	w, err := workspace.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &StepRun{Space: w, Kind: kind, Inputs: map[string]string{}}, nil
+}
+func (s *StepRun) Environment() string {
+	env, _ := json.Marshal(map[string]any{"executingDevice": map[string]string{"node": s.Node, "displayName": s.DisplayName}, "os": runtime.GOOS, "cwd": s.Space.Path(), "inputs": s.Inputs, "delivery": s.Kind})
+	if s.Kind == "swarm" {
+		return "\n执行环境 " + string(env) + "。交接文件时在本轮决策 JSON 中附 files 相对路径数组。"
+	}
+	return "\n执行环境 " + string(env) + "。实际操作后以 JSON 交接 " + `{"status":"done 或 blocked","result":"结果、验证依据或具体障碍","files":["需要交接的相对文件或目录"]}` + "。验收未通过用 blocked。"
+}
+func (s *StepRun) invoke(ctx context.Context, f functionCall) (string, error) {
+	var args workspace.Args
+	if err := json.Unmarshal([]byte(f.Arguments), &args); err != nil {
+		return "", err
+	}
+	space := s.Space
+	if f.Name != "run_command" && filepath.IsAbs(args.Path) {
+		target, rel, err := space.LocalTarget(args.Path)
+		if err != nil {
+			return "", err
+		}
+		if target != space {
+			defer target.Close()
+		}
+		space, args.Path = target, rel
+	}
+	a, err := space.Prepare(f.Name, args)
+	if err != nil {
+		return "", err
+	}
+	out, err := space.Execute(ctx, a, true)
+	if f.Name == "run_command" {
+		s.failed = err != nil || strings.HasPrefix(out, "exit ") && !strings.HasPrefix(out, "exit 0\n")
+		if !s.failed && strings.HasPrefix(out, "exit 0\n") {
+			s.Checks = append(s.Checks, fmt.Sprintf("%x · %s", sha256.Sum256([]byte(args.Command)), clip(workspace.Redact(out), 360)))
+		}
+	}
+	return out, err
+}
+func (s *StepRun) Report(text string) (StepReport, error) {
+	text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(text), "```json"), "```"))
+	var d StepReport
+	if s.Kind == "swarm" {
+		var decision struct {
+			Action string
+			Text   string
+			Files  []string
+		}
+		if json.Unmarshal([]byte(text), &decision) != nil || decision.Action == "" || strings.TrimSpace(decision.Text) == "" {
+			return d, errors.New("缺少本轮蜂群决策")
+		}
+		if decision.Action == "complete" && s.failed {
+			return d, errors.New("末次操作失败，请核对结果")
+		}
+		return StepReport{Status: "done", Result: text, Files: decision.Files}, nil
+	}
+	if json.Unmarshal([]byte(text), &d) != nil || strings.TrimSpace(d.Result) == "" || (d.Status != "done" && d.Status != "blocked") {
+		return d, errors.New("尚未提交本步结果，请继续执行或说明阻碍")
+	}
+	if d.Status == "blocked" {
+		return d, nil
+	}
+	if s.Kind == "files" && len(d.Files) == 0 {
+		return d, errors.New("缺少交付文件")
+	}
+	if (s.Kind == "action" || s.Kind == "verify") && (len(s.Checks) == 0 || s.failed) {
+		return d, errors.New("缺少成功执行记录")
+	}
+	if s.failed {
+		return d, errors.New("上一次命令未成功，请核实")
+	}
+	return d, nil
+}
+
+func (e *Engine) ReadStepFiles(dir string, names []string, want string) ([]byte, error) {
+	e.mu.Lock()
+	ok := e.space != nil && filepath.Dir(dir) == e.space.Path() && strings.HasPrefix(filepath.Base(dir), "axon-")
+	e.mu.Unlock()
+	if !ok {
+		return nil, errors.New("交付目录无效")
+	}
+	w, err := workspace.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer w.Close()
+	step := StepRun{Space: w}
+	files, err := step.Collect(names)
+	if err != nil {
+		return nil, err
+	}
+	data, digest, err := files.Pack()
+	if err != nil {
+		return nil, err
+	}
+	if digest != want {
+		return nil, errors.New("上游文件在交接后已改变")
+	}
+	return data, nil
+}
+
+type StepFiles map[string][]byte
+
+func (f StepFiles) nonempty() bool {
+	for _, b := range f {
+		if len(b) > 0 {
+			return true
+		}
+	}
+	return false
+}
+func (f StepFiles) Pack() ([]byte, string, error) {
+	if len(f) == 0 {
+		return nil, "", errors.New("交付目录没有文件")
+	}
+	if !f.nonempty() {
+		return nil, "", errors.New("交付内容全部为空")
+	}
+	data, err := json.Marshal(f)
+	if err != nil || len(data) > workspace.MaxBundle {
+		return nil, "", errors.New("交付包超出当前传输容量")
+	}
+	return data, fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+func (s *StepRun) Collect(paths []string) (StepFiles, error) {
+	root, err := os.OpenRoot(s.Space.Path())
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	files := StepFiles{}
+	left := int64(workspace.MaxBundle)
+	for _, name := range paths {
+		name = filepath.ToSlash(filepath.Clean(name))
+		if !fs.ValidPath(name) || !filepath.IsLocal(name) {
+			return nil, errors.New("交付路径应在当前任务目录内")
+		}
+		err = fs.WalkDir(root.FS(), name, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if strings.EqualFold(d.Name(), ".git") || strings.EqualFold(d.Name(), ".rhyax-history") {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if _, ok := files[p]; ok {
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return errors.New("只交接普通文件")
+			}
+			h, err := root.Open(p)
+			if err != nil {
+				return err
+			}
+			defer h.Close()
+			b, err := io.ReadAll(io.LimitReader(h, left+1))
+			if err != nil {
+				return err
+			}
+			left -= int64(len(b))
+			if left < 0 {
+				return errors.New("交付包超过传输容量")
+			}
+			files[p] = b
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+func (s *StepRun) Import(id string, data []byte, digest string) error {
+	if len(data) > workspace.MaxBundle || fmt.Sprintf("%x", sha256.Sum256(data)) != digest {
+		return errors.New("文件交接摘要不一致")
+	}
+	var files StepFiles
+	if json.Unmarshal(data, &files) != nil || len(files) == 0 {
+		return errors.New("文件交接内容无效")
+	}
+	if !files.nonempty() {
+		return errors.New("交付内容全部为空")
+	}
+	dir := "input-" + rand.Text()
+	if id == "" {
+		dir = "."
+	}
+	r, err := os.OpenRoot(s.Space.Path())
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	for _, p := range files.Names() {
+		if !fs.ValidPath(p) || !filepath.IsLocal(p) || strings.Contains(p, "\\") {
+			return errors.New("交付路径无效")
+		}
+		name := filepath.Join(dir, p)
+		if err := r.MkdirAll(filepath.Dir(name), 0755); err != nil {
+			return err
+		}
+		h, err := r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if err != nil {
+			return err
+		}
+		_, err = h.Write(files[p])
+		ce := h.Close()
+		if err != nil {
+			return err
+		}
+		if ce != nil {
+			return ce
+		}
+	}
+	if id != "" {
+		s.Inputs[id] = dir
+	}
+	return nil
+}
+func (f StepFiles) Names() []string {
+	var paths []string
+	for p := range f {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// RecordStepFiles publishes the very bytes verified by the planner. Never
+// convert binary files to text or regenerate them from the final answer.
+func (e *Engine) RecordStepFiles(task, dir string, names []string, digest string) error {
+	data, err := e.ReadStepFiles(dir, names, digest)
+	if err != nil {
+		return err
+	}
+	var files StepFiles
+	if err = json.Unmarshal(data, &files); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopped || e.space == nil || e.space.Path() != filepath.Dir(dir) {
+		return errors.New("交付时工作目录已更换")
+	}
+	for _, name := range files.Names() {
+		e.recordVerified(&Axon{Request: task}, filepath.ToSlash(filepath.Join(filepath.Base(dir), name)), fmt.Sprintf("%x", sha256.Sum256(files[name])))
+	}
+	if err = e.commit(); err != nil {
+		e.rollback()
+	}
+	return err
+}

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"io"
 	"net"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 const (
 	streamPeerRequest  byte = 4
 	streamPeerDelivery byte = 5
+	streamOwnRequest   byte = 6
+	streamOwnDelivery  byte = 7
+	peerRPCProtocol         = "rhyaxon-peer-call/v1"
 	peerFileProtocol        = "rhyaxon-peer-file/v1"
 	maxForwardedFiles       = 2
 )
@@ -60,7 +64,7 @@ func (w *publicNet) filePeer(src *udpStream, via TrustedPeer) (TrustedPeer, bool
 	return peer, ok && peer.Node != via.Node && w.node.sibling(peer)
 }
 
-func (w *publicNet) forwardFile(src *udpStream, from TrustedPeer) {
+func (w *publicNet) forwardFile(src *udpStream, from TrustedPeer, rpc bool) {
 	to, ok := w.filePeer(src, from)
 	if !ok || w.node.cfg.FileRelayAvailable == nil {
 		return
@@ -78,7 +82,11 @@ func (w *publicNet) forwardFile(src *udpStream, from TrustedPeer) {
 	defer func() { w.mu.Lock(); w.forwarding--; w.mu.Unlock() }()
 	ctx, cancel := context.WithTimeout(w.ctx, time.Second)
 	defer cancel()
-	dst, err := w.fileLeg(ctx, to, streamPeerDelivery, from.PublicKey)
+	kind := streamPeerDelivery
+	if rpc {
+		kind = streamOwnDelivery
+	}
+	dst, err := w.fileLeg(ctx, to, kind, from.PublicKey)
 	if err != nil {
 		return
 	}
@@ -144,13 +152,14 @@ func (f countForward) Write(buf []byte) (int, error) { return f(buf) }
 type peerFile struct {
 	*tls.Conn
 	leg *udpStream
+	rpc bool
 }
 
 func (p *peerFile) Close() error          { return p.leg.Close() }
 func (s *udpStream) LocalAddr() net.Addr  { return net.UDPAddrFromAddrPort(s.path.bound) }
 func (s *udpStream) RemoteAddr() net.Addr { return net.UDPAddrFromAddrPort(s.path.endpoint()) }
 
-func (n *Node) fileTLS(ctx context.Context, link *udpStream, peer TrustedPeer, server bool) (*peerFile, error) {
+func (n *Node) fileTLS(ctx context.Context, link *udpStream, peer TrustedPeer, server, rpc bool) (*peerFile, error) {
 	cert, err := n.currentCertificate()
 	if err != nil {
 		return nil, err
@@ -159,10 +168,14 @@ func (n *Node) fileTLS(ctx context.Context, link *udpStream, peer TrustedPeer, s
 	if server {
 		cfg, wrap = serverTLSConfig(cert), tls.Server
 	}
-	cfg.NextProtos = []string{peerFileProtocol}
+	proto := peerFileProtocol
+	if rpc {
+		proto = peerRPCProtocol
+	}
+	cfg.NextProtos = []string{proto}
 	cfg.VerifyConnection = func(state tls.ConnectionState) error {
 		actual, err := n.quicPeer(state)
-		if err != nil || !samePair(actual, peer) || !n.sibling(actual) || state.NegotiatedProtocol != peerFileProtocol {
+		if err != nil || !samePair(actual, peer) || !n.sibling(actual) || state.NegotiatedProtocol != proto {
 			return c.ErrDenied
 		}
 		return nil
@@ -172,17 +185,17 @@ func (n *Node) fileTLS(ctx context.Context, link *udpStream, peer TrustedPeer, s
 		return nil, err
 	}
 	_ = secure.SetDeadline(time.Time{})
-	return &peerFile{secure, link}, nil
+	return &peerFile{secure, link, rpc}, nil
 }
 
-func (w *publicNet) receiveFile(link *udpStream, via TrustedPeer) {
+func (w *publicNet) receiveFile(link *udpStream, via TrustedPeer, rpc bool) {
 	peer, ok := w.filePeer(link, via)
 	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, 2*time.Second)
 	defer cancel()
-	conn, err := w.node.fileTLS(ctx, link, peer, true)
+	conn, err := w.node.fileTLS(ctx, link, peer, true, rpc)
 	if err != nil {
 		return
 	}
@@ -192,6 +205,12 @@ func (w *publicNet) receiveFile(link *udpStream, via TrustedPeer) {
 // DialPeerFile borrows two already-open legs for one pull. Pin epochs for
 // both the file owner and helper are rechecked after the TLS handshake.
 func (n *Node) DialPeerFile(ctx context.Context, target, helper string) (*Session, error) {
+	return n.dialSibling(ctx, target, helper, false)
+}
+func (n *Node) DialPeerCall(ctx context.Context, target, helper string) (*Session, error) {
+	return n.dialSibling(ctx, target, helper, true)
+}
+func (n *Node) dialSibling(ctx context.Context, target, helper string, rpc bool) (*Session, error) {
 	w := n.publicNet()
 	if w == nil {
 		return nil, c.ErrOffline
@@ -201,13 +220,21 @@ func (n *Node) DialPeerFile(ctx context.Context, target, helper string) (*Sessio
 	if !ok || !known || target == helper || !n.sibling(to) || !n.sibling(via) {
 		return nil, c.ErrDenied
 	}
-	call, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	call, cancel := context.WithCancel(ctx)
+	if _, ok := ctx.Deadline(); !ok {
+		cancel()
+		call, cancel = context.WithTimeout(ctx, 2*time.Second)
+	}
 	defer cancel()
-	link, err := w.fileLeg(call, via, streamPeerRequest, to.PublicKey)
+	kind := streamPeerRequest
+	if rpc {
+		kind = streamOwnRequest
+	}
+	link, err := w.fileLeg(call, via, kind, to.PublicKey)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := n.fileTLS(call, link, to, false)
+	conn, err := n.fileTLS(call, link, to, false, rpc)
 	if err != nil {
 		link.Close()
 		return nil, err
@@ -228,6 +255,19 @@ func (n *Node) DialPeerFile(ctx context.Context, target, helper string) (*Sessio
 func (s *Session) fileAllowed(o c.StreamOpen, incoming bool) bool {
 	if _, ok := s.conn.(*peerFile); !ok {
 		return true
+	}
+	if p := s.conn.(*peerFile); p.rpc {
+		if o.Kind != c.StreamControl && o.Kind != c.StreamEvents {
+			return false
+		}
+		if incoming != s.server {
+			return false
+		}
+		from, to := s.localNode, s.peer.Node
+		if s.server {
+			from, to = to, from
+		}
+		return strings.HasPrefix(o.StreamID, "rpc/") && o.From == from && o.To == to || strings.HasPrefix(o.StreamID, "reply/") && o.From == to && o.To == from
 	}
 	return s.server == incoming && o.Kind == c.StreamArtifact && (s.server && o.From == s.localNode && o.To == s.peer.Node ||
 		!s.server && o.From == s.peer.Node && o.To == s.localNode)

@@ -10,6 +10,66 @@ import (
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
+func TestPeerCallExistingLegsOnly(t *testing.T) {
+	newPeer := func(id string) *Node {
+		return newTestNode(t, t.TempDir(), id, "A", echoMuxExecutor{}, func(cfg *Config) {
+			cfg.UDPAddr = "127.0.0.1:0"
+			cfg.FileRelayAvailable = func() bool { return true }
+			cfg.MuxHandler = func(s *Session) { s.ServeHost(t.Context(), nil) }
+		})
+	}
+	a, h, b := newPeer("A/one"), newPeer("A/helper"), newPeer("A/two")
+	pair := func(x, y *Node) {
+		inv, err := x.CreateInvitation(time.Minute, "own-device")
+		if err != nil {
+			t.Fatal(err)
+		}
+		acc, err := y.AcceptInvitation(inv, AcceptOptions{InviterAudience: "own-device"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = x.CompleteInvitation(acc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pair(a, h)
+	pair(h, b)
+	pair(a, b)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for _, v := range [][2]*Node{{a, h}, {h, b}} {
+		to, _ := v[0].trust.get(v[1].cfg.Node)
+		if !v[0].probe(ctx, to) {
+			t.Fatal("direct leg")
+		}
+	}
+	s, err := a.DialPeerCall(ctx, b.cfg.Node, h.cfg.Node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	p := c.Principal{Node: a.cfg.Node, Subject: "A", Audience: "owner", TaskID: "T"}
+	r := peersRequest(p, time.Now().Add(time.Minute))
+	r.To = b.cfg.Node
+	r.Arguments = []byte(`{"value":42}`)
+	got, err := s.Send(ctx, p, r)
+	if err != nil || got.Result == nil || string(got.Result.Data) != string(r.Arguments) || a.HasDirectPath(b.cfg.Node) || s.DeliveryPath() != "peer" {
+		t.Fatal("peer RPC", err)
+	}
+	o := muxArtifactOpen("pull", b.cfg.Node, a.cfg.Node, "task", "in", []byte("abc"), time.Now().Add(time.Minute))
+	if _, err := s.OpenStream(ctx, o); !errors.Is(err, c.ErrDenied) {
+		t.Fatal("file on RPC circuit", err)
+	}
+	if err = h.RevokePeer(a.cfg.Node); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.Done():
+	case <-ctx.Done():
+		t.Fatal("survived revoke")
+	}
+}
+
 func TestPeerFileExistingLegsOnly(t *testing.T) {
 	var available atomic.Bool
 	makeNode := func(id string) *Node {

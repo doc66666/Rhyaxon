@@ -414,17 +414,22 @@ func (s *Session) OpenStream(ctx context.Context, open c.StreamOpen) (*Stream, e
 		stats := watch.link.path.conn.ConnectionStats()
 		delay := max(100*time.Millisecond, 2*stats.SmoothedRTT+4*stats.MeanDeviation)
 		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > delay+300*time.Millisecond {
-			timer := time.NewTimer(delay)
-			defer timer.Stop()
-			sample = timer.C
+			ticker := time.NewTicker(delay)
+			defer ticker.Stop()
+			sample = ticker.C
 		}
 	}
 	for {
 		select {
 		case <-sample:
-			sample = nil
-			tail = watchPath(s.conn)
-			sent = tail.link.path.conn.ConnectionStats().PacketsSent
+			// A late ACK may cross the first sample. Start a new
+			// silence window only on fresh receive progress, keeping
+			// the original send baseline throughout a silent interval.
+			stats := watch.link.path.conn.ConnectionStats()
+			if tail.link == nil || tail.received != stats.PacketsReceived {
+				tail = pathWatch{watch.link, time.Now(), stats.PacketsReceived}
+				sent = stats.PacketsSent
+			}
 			continue
 		case err := <-st.openResult:
 			if err != nil {

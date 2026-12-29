@@ -27,7 +27,24 @@ type PlanGuide struct {
 	Text      string `json:"text"`
 }
 
+type Delivery struct {
+	Kind   string   `json:"kind"`
+	Folder string   `json:"folder,omitempty"`
+	Digest string   `json:"digest,omitempty"`
+	Files  []string `json:"files,omitempty"`
+	Checks []string `json:"checks,omitempty"`
+}
+type Handoff struct {
+	Local  string   `json:"local,omitempty"`
+	Names  []string `json:"names,omitempty"`
+	Digest string   `json:"digest"`
+	Ticket *Share   `json:"ticket,omitempty"`
+}
 type TextWork struct {
+	Delivery string             `json:"delivery,omitempty"`
+	Handoffs map[string]Handoff `json:"handoffs,omitempty"`
+	Proof    *Delivery          `json:"-"`
+
 	Durable     bool     `json:"durable,omitempty"`
 	UserRequest string   `json:"userRequest,omitempty"`
 	Downstream  []string `json:"downstreamSteps,omitempty"`
@@ -53,11 +70,12 @@ type TextWork struct {
 	Feedback       string                   `json:"feedback,omitempty"`
 }
 type WorkResult struct {
-	Retained bool   `json:"retained,omitempty"`
-	Bytes    int    `json:"bytes,omitempty"`
-	Digest   string `json:"digest,omitempty"`
-	Revision uint64 `json:"revision"`
-	Output   *Share `json:"output,omitempty"`
+	Proof    *Delivery `json:"proof,omitempty"`
+	Retained bool      `json:"retained,omitempty"`
+	Bytes    int       `json:"bytes,omitempty"`
+	Digest   string    `json:"digest,omitempty"`
+	Revision uint64    `json:"revision"`
+	Output   *Share    `json:"output,omitempty"`
 }
 type turn struct {
 	retained, grantDigest string
@@ -207,6 +225,13 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		if old.step == r.StepID && (old.receipt.Status == c.Accepted || old.revision > r.PlanVersion) {
 			return c.Receipt{}, c.ErrConflict
 		}
+	}
+	// A remote request can never opt itself into an owner workstation.
+	if !work.Project && (p.Node == h.Node || (v.Automatic && epoch != "" && p.Subject == h.Owner && v.ownEpoch == epoch)) {
+		work.Proof = &Delivery{}
+	}
+	if (work.Delivery != "" || len(work.Handoffs) > 0) && work.Proof == nil {
+		return c.Receipt{}, c.ErrDenied
 	}
 	profile = h.admissionProfile(v, profile)
 	work.GrantedTags = append([]string(nil), profile.Tags...)
@@ -373,6 +398,9 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 			}
 		}
 		info := WorkResult{Revision: t.revision, Output: file}
+		if work.Proof != nil && work.Proof.Kind != "" {
+			info.Proof = work.Proof
+		}
 		durable := work.Durable && !work.Project && file == nil && (v.Automatic || v.Peer == h.Node)
 		info.Retained = durable && h.receiptDir != ""
 		data, _ := json.Marshal(info)

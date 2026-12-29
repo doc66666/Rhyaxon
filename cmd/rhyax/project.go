@@ -265,10 +265,13 @@ func (s *station) openWithSkills(snapshot skillSet, handles []mc.Handle) bridge.
 		if work.Swarm != nil || len(methods) > 0 {
 			nodeDate = time.Now().UTC().Format(time.DateOnly)
 		}
+		// The execution context retains tickets. The model sees only materialized paths.
+		prompt := work
+		prompt.Handoffs = nil
 		raw, _ := json.Marshal(struct {
 			bridge.TextWork
 			NodeDateUTC string `json:"nodeDateUTC,omitempty"`
-		}{work, nodeDate})
+		}{prompt, nodeDate})
 		var project *rhyax.ProjectTurn
 		var ch <-chan rhyax.PlanReply
 		var err error
@@ -320,6 +323,10 @@ func (s *station) openWithSkills(snapshot skillSet, handles []mc.Handle) bridge.
 					catalog, _ := json.Marshal(bridge.CapabilityCatalog())
 					policy += "\n查找协作者用 " + `{"action":"find","text":"工作摘要","needs":["标准标识"],"question":"要咨询的问题"}` + "。question 可省略，填写时仅查一项能力，唯一匹配时直接咨询。swarm.findHints 是近期线索。查询词表" + string(catalog)
 				}
+			}
+			if work.Delivery != "" {
+				go s.startNativeStep(ctx, lane, peer, work, tools, policy, bind(raw), finish)
+				return nil
 			}
 			ch, err = lane.StartDelegated(ctx, policy, bind(raw), nil, tools)
 		}

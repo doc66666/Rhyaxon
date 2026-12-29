@@ -871,6 +871,24 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		return "", err
 	}
 	j.turn = t
+	if scope := in.delegatedTools; j.plan != nil && scope != nil && scope.Run != nil && in.Role == "delegate" && in.projectTurn == nil {
+		step := scope.Run
+		in.planPrompt += step.Environment()
+		in.lastTool = &j.lastTool
+		in.Tool = func(ctx context.Context, f functionCall) (string, error) {
+			result, problem := step.invoke(ctx, f)
+			note := result
+			if problem != nil {
+				note = problem.Error()
+			}
+			id, err := t.RecordToolID(f.Name, workspace.Redact(note))
+			if err != nil {
+				return "", err
+			}
+			j.lastTool = toolObservation{id: id}
+			return result, problem
+		}
+	}
 	if p := in.projectTurn; p != nil {
 		p.upstream, err = p.Load(j.ctx)
 		if err == nil {

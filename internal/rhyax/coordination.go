@@ -21,6 +21,12 @@ func workerTools(in Input, compact bool) []any {
 	} else if in.Tool != nil {
 		specs = scopedTools(compact, in.MultiProject, !in.Unsandboxed && (in.Space != "" || in.Home != ""), in.Inspect, in.Unsandboxed)
 	}
+	if in.delegatedTools != nil && in.delegatedTools.Run != nil {
+		specs = slices.DeleteFunc(specs, func(raw any) bool {
+			f := raw.(map[string]any)["function"].(map[string]any)
+			return f["name"] == "suggest_preference"
+		})
+	}
 	if in.Tool != nil && in.assetAccess() {
 		specs = assetSpecs(specs)
 	}

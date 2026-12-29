@@ -30,6 +30,9 @@ func defaultPolicy() linkPolicy {
 }
 
 type peerRecord struct {
+	lastHelper                       string
+	viaAt                            time.Time
+	viaRPC                           rpcEstimate
 	lastTrial                        time.Time
 	forward                          rpcEstimate
 	samples                          int

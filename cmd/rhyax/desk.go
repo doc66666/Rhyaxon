@@ -435,6 +435,8 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 			return nil, c.ErrInvalid
 		}
 		return s.engine.SubmitDevice(actor, input)
+	case "plan.detail", "plan.output":
+		return s.planOutput(ctx, actor, q)
 	case "plan":
 		v := s.plans.get(q.ID)
 		if v == nil {

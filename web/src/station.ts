@@ -58,7 +58,7 @@ type Profile = {
   files?: unknown[]
 }
 export type MapRow = {id:string; name?:string; links?:{to:string;route:string}[]; hops?:number; age?:number}
-type Peer = { sample?:{directMs:number;relayMs:number;preferRelay:boolean;at:number}; directFamily?:string; punchAttempts?:number; punchTimeouts?:number; displayName?:string; legacy?:boolean; mapId?:string; chatEpoch?: string; chatVersion?: number; nodeVersion?: number; incoming?: number; readCount?:number; subject?: string; node: string; online: boolean; route: string; observedAt?: number; connected?: boolean; tier?: string; shares?: Share[] }
+type Peer = { lastHelper?:string;viaAt?:number; sample?:{directMs:number;relayMs:number;preferRelay:boolean;at:number}; directFamily?:string; punchAttempts?:number; punchTimeouts?:number; displayName?:string; legacy?:boolean; mapId?:string; chatEpoch?: string; chatVersion?: number; nodeVersion?: number; incoming?: number; readCount?:number; subject?: string; node: string; online: boolean; route: string; observedAt?: number; connected?: boolean; tier?: string; shares?: Share[] }
 type Share = {
   fileName?: string
   project?: boolean
@@ -78,6 +78,8 @@ type GPUDevice = { uuid:string; index:number; name:string; total:number; free:nu
 type VectorStatus = { enabled:boolean; gpu:boolean; sharing:boolean; supported:boolean; selected?:string; installing?:boolean; free?:number; batch?:number; device?:string; providers:number; indexed:number; pending:number; total:number; info?:string }
 export type DeskIndex = { methods?: import("./work-methods").Method[]; knowledge?: Omit<import("./partners").Knowledge,"adoptedBy">[]; experience?:string[]; vectors?:VectorStatus; node: string; peers: { node: string; name?: string; window?:string; online: boolean; allowed: boolean; labReview?: boolean; chat?:boolean; routes?:boolean; hints?:string[]; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
 type Plan = {
+  detailDigest?: string
+  deliveries?: Record<string,{kind:string;folder?:string;files?:string[];digest?:string;checks?:string[]}>
   paused?: boolean
   parent?: string
   home?: string
@@ -388,7 +390,7 @@ function draw() {
   const plan = v.plan
   const canEdit = !!plan?.editable && (!v.peer || !!v.share?.guide)
   const live = !!s.attemptId && s.state === "running"
-  const canRedo = !plan?.swarm && (s.state === "queued" || s.state === "completed")
+  const canRedo = !plan?.swarm && (plan?.phase === "blocked" ? s.state === "failed" && plan.resumable : s.state === "queued" || s.state === "completed")
   el("handoff").hidden = !plan
   el("pin").hidden = el("saveNote").hidden = !!plan
   const canExtend =
@@ -401,13 +403,14 @@ function draw() {
   el("extendStep").hidden = !canExtend
   el("guide").hidden = plan ? !(canEdit && (live || canRedo)) : !v.peer && !localStatus(f.taskId)
   box("note").hidden = !!plan && el("guide").hidden && !canExtend
-  el("guide").textContent = !plan ? "发送引导" : live ? "补充给当前步骤" : s.state === "queued" ? "修改待执行要求" : "从这里重做"
+  el("guide").textContent = !plan ? "发送引导" : live ? "补充给当前步骤" : s.state === "failed" ? "补充并继续" : s.state === "queued" ? "修改待执行要求" : "从这里重做"
   box("note").placeholder = plan?.swarm ? "补充给正在工作的设备" : plan ? "写下本环节的新要求，司南会同步相关下游" : "记录判断，或把补充要求交给当前任务"
   if (plan) {
     const step = plan.steps?.find((x) => x.id === selected)
     const deps = step?.depends || []
     const downstream = (plan.steps || []).filter((x) => x.depends?.includes(selected))
     const result = plan.partial?.[selected]
+    const proof=plan.deliveries?.[selected]
     const info = (label: string, text: string) => `<p><small>${esc(label)}　</small>${esc(summary(text))}</p>`
     el("flowTitle").textContent = `${flowMode(v)} · ${plan.goal} · ${deviceLabel(v.peer || plan.coordinator || device.node)} · 第 ${f.round} 轮 · v${f.planVersion} · ${title(flowPhase(v))}`
     el("handoff").innerHTML = [
@@ -422,6 +425,11 @@ function draw() {
       info("需求版本", `目标 v${plan.required?.[selected] ?? 1} · ${plan.applied?.[selected] ? "已交付 v" + plan.applied[selected] : title(s.state)}`),
       info("初始分工", step?.check || ""),
       ...deps.map((id) => info("来自 " + taskTitle(id,"前序步骤"), plan.partial?.[id] || title(plan.state[id]))),
+      plan.detailDigest ? info("交接","正在同步完整记录") : "",
+      proof?.files?.length ? info("文件",proof.files.join(" · ")) : "",
+      proof?.folder ? info("本机目录",proof.folder) : "",
+      proof?.digest ? info("文件包 SHA-256",proof.digest) : "",
+      ...(proof?.checks??[]).map(log=>info("执行记录",log)),
       result ? info(s.state === "completed" ? "本步交付" : "上轮交付", result) : "",
       downstream.length ? info("交给", downstream.map((x) => taskTitle(x.id,"后续步骤") + " · " + deviceLabel(x.node) + "（" + title(plan.state[x.id]) + "）").join("、")) : "",
       ...(plan.changes || []).filter((c) => c.affected?.includes(selected)).map((c) => info(`v${c.revision} · ${c.author ? deviceLabel(c.author) : "补充"}`, c.text)),
@@ -461,7 +469,7 @@ async function annotate(kind: string) {
   try {
     if (v.plan) {
       if (!v.plan.editable || (v.peer && !v.share?.guide)) throw new Error("当前没有修改权限")
-      const action = kind === "continue" ? "continue" : s.attemptId ? "guide" : "redo"
+      const action = kind === "continue" ? "continue" : s.state === "running" && s.attemptId ? "guide" : "redo"
       if (action === "redo" && s.state === "completed" && !await ask("重新执行「" + selected + "」和依赖它的步骤？其他分支的交付会保留。")) return
       await call("editPlan", {
         id: v.plan.id,
@@ -1317,7 +1325,7 @@ function devices() {
     )
 }
 export const peerState = (p: Peer) =>
-  p.online && p.route === "relay" ? "经中继连接" :
+  p.online && p.route === "relay" ? (p.connected ? "灯塔中继" : "可经灯塔连接") :
   p.online && p.route === "direct" ? (p.connected ? "已直连" : "可直连") :
   p.route === "unknown" ? "正在确认连接" : p.route === "stale" ? "等待设备回应" : p.online ? "可连接" : "暂不可达"
 

@@ -18,6 +18,7 @@ import (
 
 type meshLink struct {
 	*mesh.Node
+	leaf       leafTrial
 	membership memberChanges
 	view       subnetMap
 	station    *station
@@ -120,6 +121,7 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 		},
 		UDP6Addr:       s.udp6Addr,
 		ICEDiagnostics: os.Getenv("RHYAXON_ICE_DIAGNOSTICS"),
+		PacketAdapter:  s.packetAdapter,
 		UDPAddr:        s.udpAddr, STUNServer: s.stunServer, UDPAdvertise: s.publicUDP,
 		LighthouseFile: s.lighthouseFile, LighthouseBackups: s.lighthouseBackups,
 		AdvertiseAddresses: advertise, DiscoveryAddr: s.discoveryAddr, DiscoveryInterface: s.discoveryInterface,

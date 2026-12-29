@@ -135,6 +135,38 @@ export async function checkTopology(browser, node, root) {
   assert.equal(await page.inputValue("#input"), "保留这份草稿")
   assert.deepEqual(errors, [])
   console.log("OK 11 stations, 5 subnets, responsive map, P3 probe and grant withdrawal", root)
+  if(process.env.RHY_OBSERVERS_FILE){
+    const {readFile}=await import("node:fs/promises")
+    const views=JSON.parse(await readFile(process.env.RHY_OBSERVERS_FILE,"utf8"))
+    assert.equal(views.length,4)
+    for(const [i,view] of views.entries()){
+      const capture=async route=>route.request().postDataJSON()?.op==="network"?route.fulfill({json:view}):route.continue()
+      await page.route("**/api/station",capture)
+      await page.setViewportSize({width:1366,height:850})
+      await page.click('#dockTabs [data-value="network"]')
+      const plane=page.locator(".netPlane")
+      await plane.locator('[data-peer="'+view.peers[0].node+'"]').first().waitFor({state:"attached",timeout:15000}).catch(async()=>{
+       await plane.locator('[data-key="'+view.peers[0].node+'"]').waitFor({state:"attached",timeout:3000})
+      })
+      await page.waitForFunction(expected=>{
+        const displayed=[...document.querySelectorAll(".netVertex")].map(e=>e.dataset.key).filter(k=>k&&!k.startsWith("via-")).sort()
+        return JSON.stringify(displayed)===JSON.stringify(expected)&&document.querySelectorAll(".netVertex").length===4
+      },view.peers.map(p=>p.node).sort())
+      const wires=plane.locator('.netWires path')
+      assert.equal(await plane.locator('.netVertex').count(),4)
+      assert.equal(await plane.locator('.netVertex[data-key^="via-"]').count(),3-view.peers.length)
+      assert.equal(await plane.locator('.netWires path[data-peer].connected:not(.lighthouse),.netWires path.reported[data-route="direct"]').count(),3)
+      assert.equal(await plane.locator('.netWires path[data-peer^="via-"]').count(),0)
+      for(const peer of view.peers){
+        assert.equal(await wires.and(plane.locator('[data-peer="'+peer.node+'"]')).count(),peer.online?1:0)
+        assert.equal(await plane.locator('path.lighthouse[data-peer="'+peer.node+'"]').count(),peer.online&&peer.route==="relay"?1:0)
+      }
+      await page.screenshot({path:resolve(root,"observer-"+i+".png")})
+      await page.click('#dockTabs [data-value="network"]')
+      await page.unroute("**/api/station",capture)
+    }
+    console.log("OK four captured observer projections, local/remote edges and relay labels")
+  }
   await checkLargeMap(page, root)
   assert.deepEqual(errors, [])
 }

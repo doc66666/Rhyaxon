@@ -29,6 +29,7 @@ import (
 // Only datagrams from the exact original destination may come back through
 // that mapping. No production discovery, dialing, RPC or file code is mocked.
 type strictHub struct {
+	public   netip.AddrPort
 	file     string
 	stop     func()
 	silent   atomic.Bool
@@ -69,7 +70,10 @@ func (h *strictHub) forwardUDP(ctx context.Context, front *net.UDPConn, target n
 					if e != nil {
 						return
 					}
-					if addr != target {
+					h.mu.Lock()
+					public := h.public == client
+					h.mu.Unlock()
+					if addr != target && !public {
 						h.mu.Lock()
 						h.dropped[client]++
 						h.mu.Unlock()

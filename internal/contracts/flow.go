@@ -35,6 +35,7 @@ const (
 )
 
 type PlanStep struct {
+	Delivery   string   `json:"delivery,omitempty"`
 	Pinned     bool     `json:"pinned,omitempty"`
 	Requires   *Needs   `json:"requires,omitempty"`
 	ID         string   `json:"id"`

@@ -6,13 +6,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"github.com/doc66666/Rhyaxon/internal/mesh"
 )
 
-// Only after a matching search. The common device checks both pinned keys.
+// Explicit discovery or an alternate path trial. The common device checks both pinned keys.
 // No task text, execution permissions or user credentials travel this path.
 func (l *meshLink) introduceOwn(ctx context.Context, via, target string) error {
 	owner := l.station.host.Owner
@@ -121,4 +122,104 @@ func (l *meshLink) resolvePlanPeer(ctx context.Context, net localNetwork, key st
 		}
 	}
 	return "", c.ErrNotFound
+}
+
+// A leaf dependent on a single lighthouse path can afford one alternate.
+// Only the authenticated first-hop row contributes candidates. A forwarded
+// label is not a peer identity. Prefer a well-connected direct neighbour,
+// spreading equal candidates between leaves by rendezvous hashing.
+func alternativeLeaf(n localNetwork, owner string, epochs map[string]string) (string, string) {
+	if len(epochs) != 1 || len(n.Topology) == 0 {
+		return "", ""
+	}
+	var via string
+	for _, p := range n.Peers {
+		if epochs[p.Node] != "" && p.Subject == owner && p.Online && p.Route == "relay" {
+			via = p.Node
+		}
+	}
+	if via == "" {
+		return "", ""
+	}
+	rows := map[string]mapRow{}
+	for _, r := range n.Topology {
+		rows[r.ID] = r
+	}
+	parent := rows[mapKey(via)]
+	if parent.Hops != 1 || parent.Age >= mapExpiry.Milliseconds() {
+		return "", ""
+	}
+	self := n.Topology[0].ID
+	best, score, tie := "", -1, ""
+	for _, e := range parent.Links {
+		if e.To == self || e.Route != "direct" || !validMapKey(e.To) {
+			continue
+		}
+		r := rows[e.To]
+		rank := 0
+		for _, back := range r.Links {
+			if back.To == parent.ID {
+				if back.Route == "direct" {
+					rank = 1
+				} else if r.Age <= parent.Age {
+					rank = -1
+				}
+			}
+		}
+		if rank < 0 {
+			continue
+		}
+		t := mapKey(self + "/" + e.To)
+		if rank > score || rank == score && t > tie {
+			best, score, tie = e.To, rank, t
+		}
+	}
+	return via, best
+}
+
+type leafTrial struct {
+	mu     sync.Mutex
+	active bool
+	after  time.Time
+}
+
+func (l *meshLink) tryAlternate(ctx context.Context) {
+	if !managedOwner(l.station.host.Owner) || l.station.leaving.Load() {
+		return
+	}
+	epochs := l.ownerEpochs()
+	if len(epochs) != 1 {
+		return
+	}
+	t := &l.leaf
+	t.mu.Lock()
+	if t.active || time.Now().Before(t.after) {
+		t.mu.Unlock()
+		return
+	}
+	t.active = true
+	t.mu.Unlock()
+	n := l.localPeers()
+	l.projectMap(&n)
+	via, key := alternativeLeaf(n, l.station.host.Owner, epochs)
+	if key == "" {
+		t.mu.Lock()
+		t.active = false
+		t.mu.Unlock()
+		return
+	}
+	go func() {
+		defer func() { t.mu.Lock(); t.active = false; t.after = time.Now().Add(mapExpiry); t.mu.Unlock() }()
+		probe, stop := context.WithTimeout(ctx, 4*l.controlBudget(via, "directory.desk", 2500*time.Millisecond))
+		defer stop()
+		target, err := l.resolvePlanPeer(probe, n, key)
+		if err != nil || target == "" {
+			return
+		}
+		// Exercise the actual transport including ICE. Only established, measured
+		// sessions enter the normal neighbour ranking and eviction policy.
+		if _, release, err := l.acquire(probe, target); err == nil {
+			release()
+		}
+	}()
 }

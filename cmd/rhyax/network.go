@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -36,6 +37,7 @@ type link interface {
 	Close() error
 }
 type station struct {
+	packetAdapter      func(net.PacketConn) net.PacketConn
 	leaving            atomic.Bool
 	networkSetup       bool
 	receipt            enrollmentReceipt

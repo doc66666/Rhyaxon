@@ -41,6 +41,8 @@ func (s *station) planGraph(id string) (json.RawMessage, error) {
 	p.Folder, p.Answer, p.Resumable = "", "", false
 	p.Assignments = nil
 	p.Checks, p.Events = nil, nil
+	p.Deliveries, p.Detail = nil, ""
+	p.Steps = slices.Clone(p.Steps)
 	for i := range p.Steps {
 		p.Steps[i].Requires = nil
 		p.Steps[i].Check = clipReport(workspace.Redact(p.Steps[i].Check))
@@ -121,7 +123,8 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 		return s.steer(ctx, id, e.Step, route.request.To, e.Attempt, e.Text, actor, e, authorized)
 	}
 	defer unlock()
-	completed := v.view.Phase == "completed"
+	amend := v.view.canAmendBlock() && len(v.recovery.Pending) == 0 && e.Kind == "redo" && v.view.State[e.Step] == "failed"
+	completed := v.view.Phase == "completed" || amend
 	if !completed && v.view.Phase != "running" {
 		return c.ErrConflict
 	}
@@ -148,7 +151,7 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 		return c.ErrInvalid
 	}
 	state := v.view.State[e.Step]
-	if state != "completed" && state != "queued" && !(e.Kind == "continue" && (state == "running" || state == "recovering")) {
+	if !amend && state != "completed" && state != "queued" && !(e.Kind == "continue" && (state == "running" || state == "recovering")) {
 		return c.ErrConflict
 	}
 	if completed {
@@ -168,6 +171,7 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 	v.view.Updated = time.Now().UnixMilli()
 	if completed {
 		v.view.Phase = "running"
+		v.view.Resumable = false
 		v.view.Answer = ""
 		v.view.Folder = ""
 	}
@@ -224,6 +228,7 @@ func (s *station) applyEdit(ctx context.Context, v *voyage, change *recordedEdit
 		for _, id := range v.view.Changes[len(v.view.Changes)-1].Affected {
 			delete(results, id)
 			delete(v.files, id)
+			delete(v.view.Deliveries, id)
 			delete(v.view.Applied, id)
 			v.view.State[id] = "queued"
 		}

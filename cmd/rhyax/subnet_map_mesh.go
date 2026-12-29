@@ -234,7 +234,7 @@ func (l *meshLink) localRow(net *localNetwork, epochs map[string]string, full bo
 			continue
 		}
 		route := p.Route
-		if route != "relay" && route != "direct" {
+		if !p.Connected || route != "relay" && route != "direct" {
 			route = "available"
 		}
 		if !p.Online {

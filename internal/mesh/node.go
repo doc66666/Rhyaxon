@@ -44,6 +44,8 @@ func (f OfferPolicyFunc) Decide(ctx context.Context, p c.Principal, offer c.Offe
 // Executor is required only for receiving Send/Query and is always injected by
 // the host; this package ships no default executor and never opens local files.
 type Config struct {
+	// Optional packet transport adapter. When nil QUIC uses the native socket directly.
+	PacketAdapter func(net.PacketConn) net.PacketConn
 	// AcceptOwnReply is set by the interactive same-owner enrollment flow only.
 	AcceptContactReply func(Acceptance) error
 	AcceptOwnReply     func(Acceptance) error

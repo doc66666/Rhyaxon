@@ -93,6 +93,7 @@ func (in Input) readCapability(ctx context.Context, name string, args json.RawMe
 // DelegatedTools describes only the receiver's grant for this turn. The
 // receiver also enforces authorization at every call, independently of schemas.
 type DelegatedTools struct {
+	Run             *StepRun
 	External        []ExternalTool
 	Call            CapabilityPort
 	Skills, Devices bool

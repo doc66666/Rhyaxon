@@ -267,6 +267,14 @@ func (l *meshLink) Send(ctx context.Context, who c.Principal, r c.Request) (out 
 	if route, _ := ctx.Value(dependencyKey{}).(*dependencyRoute); route != nil && r.Capability != "project.chunk" {
 		return out, c.ErrDenied
 	}
+	if r.TaskID != "directory" || r.Capability == "directory.chat" || r.Capability == "directory.desk" {
+		if borrowed, end := l.borrowCall(ctx, r.To); borrowed != nil {
+			out, err = borrowed.Send(ctx, who, r)
+			end(err != nil)
+			l.pool.record(ctx, r.To, r.TaskID == "directory", len(r.Arguments), out, err)
+			return out, err
+		}
+	}
 	// Checking candidate load must not allocate a long-lived session to
 	// every standby. Reuse an existing one if this is an active participant.
 	if r.TaskID == "directory" && (r.Capability == "share.list" || r.Capability == "directory.desk") || r.Capability == "embedding.describe" {
@@ -306,6 +314,12 @@ func (l *meshLink) Query(ctx context.Context, who c.Principal, op c.Operation) (
 			l.station.observeResult(op.To, false, out)
 		}
 	}()
+	if borrowed, end := l.borrowCall(ctx, op.To); borrowed != nil {
+		out, err = borrowed.Query(ctx, who, op)
+		end(err != nil)
+		l.pool.record(ctx, op.To, false, 0, out, err)
+		return out, err
+	}
 	sess, release, err := l.acquire(ctx, op.To)
 	if errors.Is(err, c.ErrUnsupported) {
 		return l.Node.Query(ctx, who, op)
@@ -320,6 +334,70 @@ func (l *meshLink) Query(ctx context.Context, who c.Principal, op c.Operation) (
 	}
 	l.pool.record(ctx, op.To, false, 0, out, err)
 	return out, err
+}
+
+// Borrow a circuit only for work traffic. Connection maintenance always measures
+// the underlying transport independently. A failed handshake has sent no work;
+// after Send starts only the normal receipt protocol may resolve ambiguity.
+func (l *meshLink) borrowCall(ctx context.Context, target string) (*mesh.Session, func(bool)) {
+	if ctx.Value(dependencyKey{}) != nil || l.HasDirectPath(target) || time.Since(l.RelayActivity(target)) > directoryTTL {
+		return nil, nil
+	}
+	p := l.pool
+	p.mu.Lock()
+	v := p.peers[target]
+	r := p.history[target]
+	skip := r == nil || !r.connected || v != nil && v.session != nil && !v.session.Relayed()
+	if !skip && time.Since(r.viaRPC.last) < directoryTTL && r.forwardCost(time.Now()) > 0 && r.viaRPC.mean-r.viaRPC.variation > r.forwardCost(time.Now()) {
+		skip = true
+	}
+	p.mu.Unlock()
+	if skip {
+		return nil, nil
+	}
+	helper, end := l.fileHelper(target)
+	if helper == "" {
+		return nil, nil
+	}
+	budget := l.controlBudget(target, "dial", time.Second)
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/2)
+	}
+	probe, stop := context.WithTimeout(ctx, budget)
+	defer stop()
+	start := time.Now()
+	session, err := l.DialPeerCall(probe, target, helper)
+	if err != nil {
+		end(ctx.Err() == nil)
+		return nil, nil
+	}
+	return session, func(failed bool) {
+		_ = session.Close()
+		end(failed && ctx.Err() == nil)
+		if !failed {
+			l.recordVia(target, helper, r, time.Since(start))
+		}
+	}
+}
+
+func (l *meshLink) recordVia(target, helper string, previous *peerRecord, elapsed time.Duration) {
+	p := l.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r := p.history[target]
+	if r == nil || previous != nil && r != previous {
+		return
+	}
+	now := time.Now()
+	r.lastHelper, r.viaAt = mapKey(helper), now
+	if elapsed > 0 {
+		r.viaRPC.sample(elapsed, now)
+	}
+	// Release only idle relay sockets. Existing transfers and active plan
+	// receipts keep their leases. Never evict a fresh direct connection.
+	if v := p.peers[target]; v != nil && v.session != nil && v.session.Relayed() && v.reaping == nil && !v.active() {
+		p.retireLocked(target, v)
+	}
 }
 
 func serveArtifact(ctx context.Context, h *bridge.Host, peer string, st *mesh.Stream) {
@@ -418,32 +496,31 @@ func minTimeForArtifact(expiry time.Time) time.Time {
 }
 
 func (l *meshLink) openArtifactOnce(open, ctx context.Context, o c.StreamOpen, offset int64) (bridge.ArtifactReader, error) {
-	sess, release, err := l.acquire(open, o.From)
-	if err != nil {
-		return nil, err
-	}
-	if sess.Relayed() && o.Artifact != nil && o.Artifact.Bytes-offset >= 256<<10 && ctx.Value(dependencyKey{}) == nil && !l.HasDirectPath(o.From) {
+	if time.Since(l.RelayActivity(o.From)) < directoryTTL && o.Artifact != nil && o.Artifact.Bytes > offset && ctx.Value(dependencyKey{}) == nil && !l.HasDirectPath(o.From) {
 		if helper, finish := l.fileHelper(o.From); helper != "" {
-			attempt, cancel := context.WithTimeout(open, 1500*time.Millisecond)
+			attempt, cancel := context.WithTimeout(open, l.controlBudget(o.From, "dial", 1500*time.Millisecond))
 			defer cancel()
 			borrowed, problem := l.DialPeerFile(attempt, o.From, helper)
 			if problem == nil {
 				done := sync.OnceFunc(func() { _ = borrowed.Close(); finish(false) })
 				r, e := l.startReader(attempt, ctx, o, offset, borrowed, done, func() { finish(true) })
 				if e == nil {
-					release()
+					l.recordVia(o.From, helper, nil, 0)
 					return r, nil
 				}
 				finish(true)
 				done()
 				if !errors.Is(e, c.ErrOffline) && !errors.Is(e, io.EOF) && !errors.Is(e, context.DeadlineExceeded) {
-					release()
 					return nil, e
 				}
 			} else {
 				finish(true)
 			}
 		}
+	}
+	sess, release, err := l.acquire(open, o.From)
+	if err != nil {
+		return nil, err
 	}
 	r, err := l.startReader(open, ctx, o, offset, sess, release, nil)
 	if err != nil {

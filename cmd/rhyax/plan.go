@@ -40,8 +40,10 @@ type planInput struct {
 	Peers    []string `json:"peers"`
 }
 type planProgress struct {
-	Paused bool   `json:"paused,omitempty"`
-	Parent string `json:"parent,omitempty"`
+	Detail     string                     `json:"detailDigest,omitempty"`
+	Deliveries map[string]bridge.Delivery `json:"deliveries,omitempty"`
+	Paused     bool                       `json:"paused,omitempty"`
+	Parent     string                     `json:"parent,omitempty"`
 	planBinding
 	Assignments    map[string]assignmentLabel `json:"assignments,omitempty"`
 	Swarm          bool                       `json:"swarm,omitempty"`
@@ -114,12 +116,18 @@ type voyage struct {
 	done         chan struct{}
 }
 
+func (p planProgress) canAmendBlock() bool {
+	return p.Phase == "blocked" && p.Resumable && !p.Project && !p.Swarm && slices.ContainsFunc(p.Steps, func(step c.PlanStep) bool {
+		return step.Delivery != "" && p.State[step.ID] == "failed"
+	})
+}
+
 func (v *voyage) snapshot() planProgress {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	p := v.view
 	p.Assignments = v.labelsLocked()
-	p.Editable = p.Parent == "" && (p.Phase == "running" || !p.Swarm && p.Phase == "completed") && v.recovery.active(time.Now()) && v.recovery.Edit == nil
+	p.Editable = p.Parent == "" && (p.Phase == "running" || !p.Swarm && p.Phase == "completed" || p.canAmendBlock()) && v.recovery.active(time.Now()) && v.recovery.Edit == nil
 	p.Resumable = p.Resumable && v.recovery.active(time.Now())
 	p.Applied = maps.Clone(p.Applied)
 	p.Required = maps.Clone(p.Required)
@@ -133,6 +141,7 @@ func (v *voyage) snapshot() planProgress {
 	p.Events = slices.Clone(p.Events)
 	p.State = maps.Clone(p.State)
 	p.Partial = maps.Clone(p.Partial)
+	p.Deliveries = maps.Clone(p.Deliveries)
 	if p.Swarm {
 		for id, raw := range p.Partial {
 			var d swarmDecision
@@ -389,7 +398,12 @@ func (s *station) launch(v *voyage) {
 		}
 		v.pause = nil
 		v.recovery.Planning = v.autoText && len(v.view.Steps) == 0 && errors.Is(err, errAwaitPeer)
-		v.view.Resumable = v.view.Parent == "" && (v.departed != "" || ctx.Err() == nil && (v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAttemptEnded) || errors.Is(err, errAwaitPeer))) && v.recovery.active(time.Now())
+		// A settled refusal can be amended without replaying completed siblings.
+		// Unknown operations still need the original receipt protocol.
+		needsInput := err != nil && len(v.recovery.Pending) == 0 && !v.view.Project && !v.view.Swarm && slices.ContainsFunc(v.view.Steps, func(st c.PlanStep) bool {
+			return st.Delivery != "" && v.view.State[st.ID] == "failed"
+		})
+		v.view.Resumable = v.view.Parent == "" && (v.departed != "" || ctx.Err() == nil && (needsInput || v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAttemptEnded) || errors.Is(err, errAwaitPeer))) && v.recovery.active(time.Now())
 		if v.view.Folder != "" {
 			answer += "\n已保存到工作区的 " + v.view.Folder + " 目录。"
 		}
@@ -555,6 +569,10 @@ func (v *voyage) think(ctx context.Context, role string, data map[string]any, ou
 	return v.decide(ctx, role, data, output, nil)
 }
 
+func (v *voyage) nativeSteps() bool {
+	return v.station != nil && !v.view.Project && (v.autoText || managedOwner(v.station.host.Owner)) && v.station.engine.SupportsStepTools()
+}
+
 // Keep the identity stable. Send only the protocol for this decision in
 // the current turn, allowing the same leader lane to retain its history.
 func (v *voyage) decide(ctx context.Context, role string, data map[string]any, output any, search *rhyax.ExternalTool) error {
@@ -568,6 +586,9 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 	switch role {
 	case "navigator":
 		format = plannerShape
+		if v.nativeSteps() {
+			format += " 每步另填 delivery 字段，交接实际文件或目录用 files，操作本机或服务用 action，执行验收用 verify，纯问答分析用 answer。"
+		}
 		if data["assignments"] != nil {
 			format += " assignments 是用户指定的 node 到原文分工的映射。每台都要接单，在对应步骤 check 中保留该分工原文，再补充验收要求。"
 		}
@@ -682,8 +703,7 @@ func (s *station) inspectCandidates(ctx context.Context, task string, pins map[s
 				}
 				return
 			}
-			ctx, cancel := context.WithTimeout(ctx, s.directoryWait(id))
-			defer cancel()
+			wait := s.directoryWait(id)
 			p, ok := s.link.Identity(id)
 			if !ok || pin == "" || pin != s.link.Pin(id) || p.Node != id {
 				report(id, "身份或配对已变化")
@@ -698,7 +718,22 @@ func (s *station) inspectCandidates(ctx context.Context, task string, pins map[s
 			if want == "plan" {
 				filter.ProjectTask = task
 			}
-			if err := s.host.Call(ctx, s.link, id, bridge.Share{Task: "directory"}, "share.list", filter, &shares); err != nil {
+			probe := func(limit time.Duration) error {
+				call, cancel := context.WithTimeout(ctx, limit)
+				defer cancel()
+				shares = nil
+				return s.host.Call(call, s.link, id, bridge.Share{Task: "directory"}, "share.list", filter, &shares)
+			}
+			err := probe(wait)
+			// An introduction may be racing transport establishment. Retry only the
+			// read-only lookup, within the caller's lifetime and the same pairing.
+			if (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, c.ErrOffline)) && ctx.Err() == nil && s.link.Pin(id) == pin {
+				err = probe(max(2*wait, s.directoryWait(id)))
+			}
+			if err == nil && s.link.Pin(id) != pin {
+				err = c.ErrDenied
+			}
+			if err != nil {
 				report(id, directoryReason(err))
 				return
 			}
@@ -1003,6 +1038,16 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 		}
 		for i := range out.Steps {
 			step := &out.Steps[i]
+			if v.nativeSteps() {
+				switch step.Delivery {
+				case "files", "verify", "action", "answer":
+				default:
+					ok = false
+					continue
+				}
+			} else {
+				step.Delivery = ""
+			}
 			step.Pinned = v.targets[step.Node] != "" || v.minNodes > 1
 			idx := slices.IndexFunc(roster, func(p c.Resources) bool { return p.Node == step.Node })
 			if idx < 0 || strings.TrimSpace(step.ID) == "" || len(step.ID) > 128 {
@@ -1101,6 +1146,9 @@ func (v *voyage) reviewBlock(ctx context.Context, b *projectBlock, results map[s
 	// A draft answer to a blocker is not a receipt. Ask the original
 	// text worker to hand off only its own facts. Do not copy unrelated
 	// branches or the coordinator's draft to that worker.
+	if verdict.Redo == "" && slices.ContainsFunc(p.Steps, func(st c.PlanStep) bool { return st.ID == b.Step && st.Delivery != "" }) {
+		return verdict, b
+	}
 	if !p.Project && verdict.Redo == "" && strings.TrimSpace(verdict.Answer) != "" && slices.ContainsFunc(p.Steps, func(st c.PlanStep) bool { return st.ID == b.Step && !evidenceStep(st) }) {
 		return planVerdict{Redo: b.Step, Feedback: "请交接本步骤已核实的结果，其他环节由司南汇总。"}, nil
 	}
@@ -1151,6 +1199,11 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 			work.LeaseUntil = issued.Add(bridge.ProjectLease - leaseLag).UnixMilli()
 			if len(src) > 0 {
 				v.mark(step.ID, p.Node, "queued", fmt.Sprintf("提供 %d 个依赖文件的目录 · 需求 v%d", len(src), work.Revision))
+			}
+		}
+		if step.Delivery != "" && !work.Project && !work.Requires.Evidence() {
+			if err := s.sendDependencies(ctx, v, p.Node, step, &work); err != nil {
+				return "", err
 			}
 		}
 		if !work.Project && p.PeerReads && len(work.Inputs) > 0 {
@@ -1314,6 +1367,28 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				body, readErr := s.readTurn(ctx, request, info, receipt.Result.Summary)
 				if readErr != nil || strings.TrimSpace(body) == "" || workspace.Redact(body) != body {
 					return "", errUncertain
+				}
+				if step.Delivery != "" && !work.Project && !work.Requires.Evidence() {
+					proof, err := s.acceptStepDelivery(ctx, p.Node, step.Delivery, info)
+					if err != nil {
+						if errors.Is(err, c.ErrOffline) || errors.Is(err, context.DeadlineExceeded) {
+							return "", fmt.Errorf("交接等待续传: %w", errUncertain)
+						}
+						return "", err
+					}
+					v.mu.Lock()
+					if !v.ownsAttemptLocked(request) || v.view.Required[step.ID] != info.Revision {
+						v.mu.Unlock()
+						return "", errRevision
+					}
+					if v.view.Deliveries == nil {
+						v.view.Deliveries = map[string]bridge.Delivery{}
+					}
+					v.view.Deliveries[step.ID] = proof
+					v.mu.Unlock()
+					if proof.Digest != "" {
+						v.mark(step.ID, p.Node, "running", fmt.Sprintf("已校验 %d 个文件 · %s", len(proof.Files), proof.Digest[:12]))
+					}
 				}
 				if work.Project {
 					src, err := s.receiveSource(ctx, p.Node, info.Output)
@@ -1531,6 +1606,9 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 		// The task graph and the coordinator's own checks are execution
 		// details. A normal delivery needs one ordered copy of the user's edits.
 		data := map[string]any{"goal": v.view.Goal, "results": results, "changes": v.view.Changes, "revision": v.view.Revision, "revised": round > 0}
+		if len(v.view.Deliveries) > 0 {
+			data["deliveries"] = v.snapshot().Deliveries
+		}
 		if v.view.Project && collision == nil && issue == nil {
 			prev, err = v.integrate(ctx, prev)
 			if err != nil && !errors.As(err, &collision) {
@@ -1595,6 +1673,14 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 			repairs = []projectRepair{{Step: verdict.Redo, Feedback: verdict.Feedback}}
 		}
 		if verdict.Redo == "" && strings.TrimSpace(verdict.Answer) != "" {
+			for _, step := range steps {
+				if step.Delivery != "" && !evidenceStep(step) && v.view.Deliveries[step.ID].Kind != step.Delivery {
+					return "", errors.New("缺少 " + step.ID + " 的执行凭据")
+				}
+			}
+			if err := s.publishSteps(v.snapshot()); err != nil {
+				return "", err
+			}
 			if v.view.Project {
 				if !prev.check.Passed {
 					return "", errNotIntegrated

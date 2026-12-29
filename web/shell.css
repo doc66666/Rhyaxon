@@ -1774,7 +1774,10 @@ body:has(#shell.mapOpen) #roomHead { display: none; }
 .netWires > path.connected { stroke: #69839a; stroke-width: 1.26; }
 .netWires .available { stroke: #57616e; stroke-dasharray: 3 6; }
 .netWires .reported { stroke: #899798; stroke-width: 1.3; stroke-dasharray: 9 5; }
+.netWires .reported { pointer-events: stroke; }
 .netWires .reported.relay { stroke-dasharray: 7 4 1.5 4; }
+.netWires path.lighthouse, .netWires path.reported.relay { stroke: #d7ad79; }
+.netLegend > .relayKey:before { border-color: #d7ad79; }
 .netLegend .reportedKey { color: #abbebc; }
 .netLegend .reportedKey::before { border-top: 1px dashed #899798; }
 .netVertex {

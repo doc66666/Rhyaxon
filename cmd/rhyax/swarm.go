@@ -135,6 +135,9 @@ func (s *station) runSwarm(ctx context.Context, v *voyage) (string, error) {
 	if !v.aligned() {
 		return "", errRevision
 	}
+	if err := s.publishSteps(v.snapshot()); err != nil {
+		return "", err
+	}
 	return result.text, nil
 }
 
@@ -306,6 +309,9 @@ func (s *station) swarmTurn(ctx context.Context, v *voyage, j swarmJob) (string,
 		}
 	}
 	step := c.PlanStep{ID: j.id, Node: j.node, Capability: bridge.PlanCapability, Check: j.task, Depends: j.deps, Requires: &j.needs}
+	if j.kind == "worker" && v.nativeSteps() {
+		step.Delivery = "swarm"
+	}
 	v.mu.Lock()
 	if ctx.Err() != nil {
 		v.mu.Unlock()

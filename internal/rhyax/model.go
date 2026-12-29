@@ -819,6 +819,22 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 			return "", err
 		}
 		if len(msg.Calls) == 0 {
+			if scope := in.delegatedTools; scope != nil && scope.Run != nil {
+				if _, problem := scope.Run.Report(msg.Content); problem != nil {
+					key := "delivery: " + problem.Error()
+					if scope.Run.lastProblem == key && scope.Run.lastCount == calls {
+						return "BLOCKED: " + problem.Error(), nil
+					}
+					scope.Run.lastProblem, scope.Run.lastCount = key, calls
+					msg.Role = "assistant"
+					hint := "。完成请提交 status、result、files，受阻请提交 blocked。"
+					if scope.Run.Kind == "swarm" {
+						hint = "。请按本轮蜂群决策格式返回 action、text 和需要交接的 files。"
+					}
+					messages = append(messages, msg, wireMessage{Role: "user", Content: key + hint})
+					continue
+				}
+			}
 			if hint := in.projectTurn.repair(); hint != "" {
 				msg.Role = "assistant"
 				messages = append(messages, msg, wireMessage{Role: "user", Content: hint})

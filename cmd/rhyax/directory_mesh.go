@@ -84,7 +84,7 @@ func (l *meshLink) localPeers() localNetwork {
 	// session. Prefer the pooled sender, then an authenticated live mux.
 	live := make(map[string]mesh.SessionSnapshot)
 	for _, sess := range snap.Sessions {
-		if !sess.Closed && !sess.ReadOnly {
+		if !sess.Closed && !sess.ReadOnly && !sess.PeerForwarded {
 			connected[sess.Peer] = true
 			if old, ok := live[sess.Peer]; !ok || old.Inbound && !sess.Inbound || old.Inbound == sess.Inbound && sess.StartedAt.After(old.StartedAt) {
 				live[sess.Peer] = sess
@@ -160,6 +160,10 @@ func (l *meshLink) localPeers() localNetwork {
 		}
 		if r := p.history[id]; r != nil {
 			peer.measuredCost = r.forwardCost(now)
+			if r.lastHelper != "" && now.Sub(r.viaAt) < directoryTTL {
+				peer.LastHelper = r.lastHelper
+				peer.ViaAt = r.viaAt.UnixMilli()
+			}
 			if !r.seen.IsZero() {
 				peer.ObservedAt = r.seen.UnixMilli()
 				switch {
@@ -170,11 +174,15 @@ func (l *meshLink) localPeers() localNetwork {
 					peer.Route = "direct"
 					session, open := live[id]
 					switch {
+					case !wan.LastAuthenticated(current[id]).IsZero():
+						// The pool promotes new work immediately. A leased lighthouse
+						// transfer may be draining in parallel, and remains individually labelled.
+						peer.Route = "direct"
 					case open && !session.Inbound:
 						if session.Relayed {
 							peer.Route = "relay"
 						}
-					case !wan.LastAuthenticated(current[id]).IsZero() || now.Sub(wan.LastOutboundTCP(current[id])) < directoryTTL:
+					case now.Sub(wan.LastOutboundTCP(current[id])) < directoryTTL:
 						// Reverse control traffic cannot overwrite our outbound path.
 						peer.Route = "direct"
 					case wan.Relayed(current[id]) && now.Sub(wan.LastRelay(current[id])) < directoryTTL:
@@ -568,6 +576,7 @@ func (l *meshLink) maintain(ctx context.Context) {
 	l.maintainMap(ctx)
 	l.RetryContactReply(ctx)
 	l.syncDepartures(ctx)
+	l.tryAlternate(ctx)
 	p, h := l.pool, l.station.host
 	local := map[string][]string{}
 	for _, g := range userShares(h.List("")) {

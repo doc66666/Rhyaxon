@@ -261,12 +261,12 @@ func TestLighthousePolicyBlockedDirectAndRelayLoss(t *testing.T) {
 
 // Drop both directions, or only replies after a remote write was delivered.
 func policyProxy(t *testing.T, a, b *Node, repliesOnly bool) *atomic.Bool {
-	return policyProxyWithTail(t, a, b, repliesOnly, false)
+	return policyProxyWithTail(t, a, b, repliesOnly, 0)
 }
 
 // A single reply at the start of a stream open can advance the transport
 // counter even though all subsequent packets are lost.
-func policyProxyWithTail(t *testing.T, a, b *Node, repliesOnly, tail bool) *atomic.Bool {
+func policyProxyWithTail(t *testing.T, a, b *Node, repliesOnly bool, tail time.Duration) *atomic.Bool {
 	t.Helper()
 	proxy := policySocket(t)
 	var drop atomic.Bool
@@ -275,7 +275,7 @@ func policyProxyWithTail(t *testing.T, a, b *Node, repliesOnly, tail bool) *atom
 	go func() {
 		defer close(done)
 		buf := make([]byte, 2048)
-		allowOne := tail
+		allowOne := tail > 0
 		for {
 			n, src, err := proxy.ReadFromUDPAddrPort(buf)
 			if err != nil {
@@ -287,7 +287,7 @@ func policyProxyWithTail(t *testing.T, a, b *Node, repliesOnly, tail bool) *atom
 						_, _ = proxy.WriteToUDPAddrPort(buf[:n], to)
 					}
 					if src == to {
-						time.Sleep(30 * time.Millisecond)
+						time.Sleep(tail)
 						_, _ = proxy.WriteToUDPAddrPort(buf[:n], from)
 						allowOne = false
 					}
@@ -346,7 +346,7 @@ func TestLighthouseSilentLossAndRecovery(t *testing.T) {
 }
 
 func TestLighthouseSilentRPCRecovery(t *testing.T) {
-	for _, mode := range []string{"control", "mux", "mux-late-packet"} {
+	for _, mode := range []string{"control", "mux", "mux-late-packet", "mux-after-first-sample"} {
 		t.Run(mode, func(t *testing.T) {
 			_, file, _ := startLight(t, false)
 			tune := func(cfg *Config) {
@@ -359,7 +359,8 @@ func TestLighthouseSilentRPCRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			lightAwait(t, func() bool { return a.WANStatus().Reserved && b.WANStatus().Reserved })
-			drop := policyProxyWithTail(t, a, b, mode == "control", mode == "mux-late-packet")
+			lag := map[string]time.Duration{"mux-late-packet": 30 * time.Millisecond, "mux-after-first-sample": 150 * time.Millisecond}
+			drop := policyProxyWithTail(t, a, b, mode == "control", lag[mode])
 			p := a.TrustedPeers()[0]
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
