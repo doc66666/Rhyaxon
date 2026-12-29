@@ -8,6 +8,7 @@ import (
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
 const PlanPrefix = "plan/"
@@ -27,6 +28,7 @@ type PlanGuide struct {
 }
 
 type TextWork struct {
+	Durable     bool     `json:"durable,omitempty"`
 	UserRequest string   `json:"userRequest,omitempty"`
 	Downstream  []string `json:"downstreamSteps,omitempty"`
 	// Supplied only by the receiver, never from the wire.
@@ -51,24 +53,30 @@ type TextWork struct {
 	Feedback       string                   `json:"feedback,omitempty"`
 }
 type WorkResult struct {
+	Retained bool   `json:"retained,omitempty"`
+	Bytes    int    `json:"bytes,omitempty"`
+	Digest   string `json:"digest,omitempty"`
 	Revision uint64 `json:"revision"`
 	Output   *Share `json:"output,omitempty"`
 }
 type turn struct {
-	usedDevices map[string]bool
-	swarmWorker bool
-	device      string
-	evidence    bool
-	attempt     string
-	lease       time.Time
-	timer       *time.Timer
-	revision    uint64
-	file        string
-	step        string
-	author      c.Principal
-	digest      string
-	cancel      context.CancelFunc
-	receipt     c.Receipt
+	retained, grantDigest string
+	projection            *c.Receipt
+	operationAttempt      string
+	usedDevices           map[string]bool
+	swarmWorker           bool
+	device                string
+	evidence              bool
+	attempt               string
+	lease                 time.Time
+	timer                 *time.Timer
+	revision              uint64
+	file                  string
+	step                  string
+	author                c.Principal
+	digest                string
+	cancel                context.CancelFunc
+	receipt               c.Receipt
 }
 
 // Called under the same lock as acceptance and completion.
@@ -102,6 +110,7 @@ func (h *Host) lookupTurn(ctx context.Context, p c.Principal, op c.Operation) (c
 	if op.To != h.Node || p.Node == "" || p.TaskID == "" {
 		return c.Receipt{}, c.ErrDenied
 	}
+	epoch := h.receiptEpoch(p)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.prune()
@@ -109,9 +118,15 @@ func (h *Host) lookupTurn(ctx context.Context, p c.Principal, op c.Operation) (c
 		if (v.Kind == "plan" || v.Kind == "swarm") && v.bound == p.TaskID && v.Peer == p.Node {
 			if t := v.turns[op.OperationID]; t != nil && t.author == p {
 				t.checkLease()
-				return t.receipt, nil
+				if v.Automatic || v.Peer == h.Node {
+					v.refreshWork()
+				}
+				return t.wireReceipt(), nil
 			}
 		}
+	}
+	if t := h.retainedTurn(p, epoch, op.OperationID); t != nil && t.receipt.Operation == op {
+		return t.wireReceipt(), nil
 	}
 	return c.Receipt{}, c.ErrNotFound
 }
@@ -127,11 +142,11 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		work.Revision = 1
 	}
 	if len(work.Reads) > 0 {
-		if work.Project || work.Requires.Material != "" || len(work.Reads) > 16 || work.Requires.Sample != "" || len(work.Requires.Devices) > 0 {
+		if work.Project || work.Requires.Material != "" || work.Requires.Sample != "" || len(work.Requires.Devices) > 0 {
 			return c.Receipt{}, c.ErrDenied
 		}
 		for id, read := range work.Reads {
-			if id == "" || len(id) > 128 || work.Inputs[id] != "" || read.Node == h.Node || read.Node == p.Node && (work.Swarm == nil || p.Subject != h.Owner || !sameSwarmOwner(h.Owner, p.Node)) || read.Task != r.TaskID || read.Attempt != r.AttemptID || read.Token == "" || read.Pin == "" || read.Bytes <= 0 || read.Bytes > 32<<10 || len(read.Digest) != 64 {
+			if id == "" || len(id) > 128 || work.Inputs[id] != "" || read.Node == h.Node || read.Node == p.Node && (work.Swarm == nil || p.Subject != h.Owner || !sameSwarmOwner(h.Owner, p.Node)) || read.Task != r.TaskID || read.Attempt != r.AttemptID || read.Token == "" || read.Pin == "" || read.Bytes <= 0 || read.Bytes > workspace.AssetLimit || len(read.Digest) != 64 {
 				return c.Receipt{}, c.ErrDenied
 			}
 		}
@@ -158,9 +173,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	if v == nil || v.Automatic && v.ownEpoch != epoch || !h.validSwarmTurn(v, r, work) || v.Peer != p.Node || v.Project != work.Project || v.Profile == nil || v.bound != "" && v.bound != p.TaskID {
 		return c.Receipt{}, c.ErrDenied
 	}
-	if v.Automatic && v.bound == "" && h.full() {
-		return c.Receipt{}, c.ErrConflict
-	}
+
 	if len(work.Reads) > 0 && !v.Profile.PeerReads {
 		return c.Receipt{}, c.ErrDenied
 	}
@@ -170,7 +183,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 				return c.Receipt{}, c.ErrConflict
 			}
 			old.checkLease()
-			return old.receipt, nil
+			return old.wireReceipt(), nil
 		}
 	}
 	if len(work.Local) > 0 && !v.resolveLocal(p, r.StepID, &work) {
@@ -188,9 +201,6 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		work.Swarm.Ticket = ""
 		work.Swarm.Self = h.Node
 		work.Swarm.Roles = v.Profile.Tags
-	}
-	if len(v.turns) >= 16 {
-		return c.Receipt{}, c.ErrDenied
 	}
 	for _, old := range v.turns {
 		old.checkLease()
@@ -227,12 +237,21 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	// Start its task window on the first accepted turn. Never renew an explicit
 	// invitation, change the frozen profile, or extend the execution lease.
 	expires := v.Expires
-	if v.Automatic && v.bound == "" {
+	if v.Automatic || v.Peer == h.Node {
 		expires = time.Now().Add(ownTaskWindow)
 	}
-	run, cancel := context.WithDeadline(context.Background(), minTime(expires, r.ExpiresAt))
+	var run context.Context
+	var cancel context.CancelFunc
+	switch {
+	case !work.Durable: // v0.5.0 request, including its execution deadline
+		run, cancel = context.WithDeadline(context.Background(), minTime(expires, r.ExpiresAt))
+	case v.Peer == h.Node || v.Automatic:
+		run, cancel = context.WithCancel(context.Background())
+	default: // Explicit one-off grants cannot be extended by the caller.
+		run, cancel = context.WithDeadline(context.Background(), expires)
+	}
 	initial := c.Receipt{Operation: r.Operation(), TaskID: p.TaskID, Status: c.Accepted}
-	t := &turn{swarmWorker: work.Swarm != nil && work.Swarm.Kind == "worker", device: DeviceRef(profile.Devices, work.Requires, time.Now()), evidence: v.Profile.PeerReads, author: p, digest: digest, cancel: cancel, receipt: initial, step: r.StepID, revision: r.PlanVersion}
+	t := &turn{operationAttempt: r.AttemptID, swarmWorker: work.Swarm != nil && work.Swarm.Kind == "worker", device: DeviceRef(profile.Devices, work.Requires, time.Now()), evidence: v.Profile.PeerReads, author: p, digest: digest, cancel: cancel, receipt: initial, step: r.StepID, revision: r.PlanVersion}
 	if work.LeaseUntil != 0 {
 		t.attempt = r.AttemptID
 		if !h.armLease(t, time.UnixMilli(work.LeaseUntil)) {
@@ -307,12 +326,15 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		if h.live[v.ID] != v || v.turns[r.OperationID] != t {
 			return
 		}
+		if work.Durable && (v.Automatic || v.Peer == h.Node) {
+			v.refreshWork()
+		}
 		t.checkLease()
 		t.stopLease()
 		if t.receipt.Status != c.Accepted {
 			return
 		}
-		if err != nil || run.Err() != nil || strings.TrimSpace(out) == "" || len(out) > 32<<10 {
+		if err != nil || run.Err() != nil || strings.TrimSpace(out) == "" {
 			t.receipt.Status = c.Cancelled
 			t.receipt.Code = "worker_failed"
 			switch {
@@ -350,8 +372,24 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 				}
 			}
 		}
-		data, _ := json.Marshal(WorkResult{Revision: t.revision, Output: file})
+		info := WorkResult{Revision: t.revision, Output: file}
+		durable := work.Durable && !work.Project && file == nil && (v.Automatic || v.Peer == h.Node)
+		info.Retained = durable && h.receiptDir != ""
+		data, _ := json.Marshal(info)
 		t.receipt.Result = &c.Result{Summary: out, Data: data}
+		if work.Durable {
+			if info.Retained {
+				scope := epoch
+				if v.Peer == h.Node {
+					scope = "local"
+				}
+				if !h.retain(t, v.ID, scope) {
+					info.Retained = false
+					t.receipt.Result.Data, _ = json.Marshal(info)
+				}
+			}
+			t.projectText(info)
+		}
 	})
 	if err != nil {
 		t.stopLease()
@@ -367,8 +405,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	}
 	v.workers[lane] = worker
 	if expires.After(v.Expires) {
-		v.Expires = expires
-		v.Profile.Expires = expires
+		v.refreshWork()
 	}
 	v.bound = p.TaskID
 	v.turns[r.OperationID] = t
@@ -379,7 +416,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 // or interrupt a later attempt that happened to reuse the same step name.
 func (h *Host) guideTurn(p c.Principal, r c.Request) (c.Receipt, error) {
 	var g PlanGuide
-	if !strings.HasPrefix(r.OperationID, PlanPrefix) || len(r.OperationID) > 128 || len(r.Arguments) > 16384 || r.Artifact != nil || json.Unmarshal(r.Arguments, &g) != nil || strings.TrimSpace(g.Text) == "" {
+	if !strings.HasPrefix(r.OperationID, PlanPrefix) || len(r.OperationID) > 128 || r.Artifact != nil || json.Unmarshal(r.Arguments, &g) != nil || strings.TrimSpace(g.Text) == "" {
 		return c.Receipt{}, c.ErrInvalid
 	}
 	h.mu.Lock()
@@ -398,10 +435,10 @@ func (h *Host) guideTurn(p c.Principal, r c.Request) (c.Receipt, error) {
 		if old.author != p || old.digest != digest {
 			return c.Receipt{}, c.ErrConflict
 		}
-		return old.receipt, nil
+		return old.wireReceipt(), nil
 	}
 	target.checkLease()
-	if target.receipt.Status != c.Accepted || len(v.turns) >= 16 || g.Revision <= target.revision {
+	if target.receipt.Status != c.Accepted || g.Revision <= target.revision {
 		return c.Receipt{}, c.ErrConflict
 	}
 	if err := v.workers[v.laneKey(target.step)].Guide(g.Text); err != nil {

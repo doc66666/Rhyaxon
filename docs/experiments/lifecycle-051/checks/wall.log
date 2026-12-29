@@ -1,0 +1,31 @@
+=== RUN   TestDurableWall
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:36+08:00 378ms accepted 持续执行 S-UCAUCXH6BDAB2Y5IJE2FON5AZL executions 0 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:36+08:00 502ms accepted 等待本机 S-KQEI55UHD6MWSJMYGHTAKJHQLP executions 1 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:36+08:00 504ms accepted 等待确认恢复 S-WKNDYIDSC4HY6KOAPOQTFF6PP2 executions 1 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:36+08:00 507ms accepted 分工复核 S-VHCXVWU4XMDZVD5DM2ILUEGJII executions 1 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:36+08:00 538ms chat 你好 load={1 0 0 0 1 1} executions 1 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:36+08:00 538ms queue+pause executions 1 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:43:36+08:00 1m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 300
+    lifetime_mesh_test.go:27: 2026-12-29T14:44:36+08:00 2m0.538s long=running queue=queued paused=true sinan=planning executions 1 chunks 600
+    lifetime_mesh_test.go:27: 2026-12-29T14:45:36+08:00 3m0.538s long=running queue=queued paused=true sinan=planning executions 1 chunks 900
+    lifetime_mesh_test.go:27: 2026-12-29T14:46:36+08:00 4m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 1200
+    lifetime_mesh_test.go:27: 2026-12-29T14:47:36+08:00 5m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 1500
+    lifetime_mesh_test.go:27: 2026-12-29T14:48:36+08:00 6m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 1800
+    lifetime_mesh_test.go:27: 2026-12-29T14:49:36+08:00 7m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 2099
+    lifetime_mesh_test.go:27: 2026-12-29T14:50:36+08:00 8m0.54s long=running queue=queued paused=true sinan=planning executions 1 chunks 2399
+    lifetime_mesh_test.go:27: 2026-12-29T14:51:36+08:00 9m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 2699
+    lifetime_mesh_test.go:27: 2026-12-29T14:52:36+08:00 10m0.54s long=running queue=queued paused=true sinan=planning executions 1 chunks 2999
+    lifetime_mesh_test.go:27: 2026-12-29T14:53:36+08:00 11m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 3299
+    lifetime_mesh_test.go:27: 2026-12-29T14:54:36+08:00 12m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 3599
+    lifetime_mesh_test.go:27: 2026-12-29T14:55:36+08:00 13m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 3899
+    lifetime_mesh_test.go:27: 2026-12-29T14:56:36+08:00 14m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 4199
+    lifetime_mesh_test.go:27: 2026-12-29T14:57:36+08:00 15m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 4499
+    lifetime_mesh_test.go:27: 2026-12-29T14:58:36+08:00 16m0.539s long=running queue=queued paused=true sinan=planning executions 1 chunks 4799
+    lifetime_mesh_test.go:27: 2026-12-29T14:58:36+08:00 16m0.953s 持续执行 completed long-ok executions 1 chunks 4799
+    lifetime_mesh_test.go:27: 2026-12-29T14:58:38+08:00 16m2.602s 等待本机 completed swarm-ok executions 2 chunks 4799
+    lifetime_mesh_test.go:27: 2026-12-29T14:58:38+08:00 16m2.602s 分工复核 blocked 没有生成可执行的分工，已停止。 executions 2 chunks 4799
+    lifetime_mesh_test.go:137: {false  { 0  lab/home lab/home  1   0} map[] false [] false  false false 0 false 1 map[] map[] []  [] 1798527517283 S-VHCXVWU4XMDZVD5DM2ILUEGJII 分工复核 blocked [] map[] map[] [已找到 1 台可用设备] map[] 没有生成可执行的分工，已停止。}
+--- FAIL: TestDurableWall (962.70s)
+FAIL
+FAIL	github.com/doc66666/Rhyaxon/cmd/rhyax	967.798s
+FAIL

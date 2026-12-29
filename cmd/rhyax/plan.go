@@ -20,8 +20,6 @@ import (
 
 // A continuation can extend a full first plan without replacing old steps.
 // Keep one inference bounded even when a project spans several deliveries.
-const planBatchLimit = 8
-const planStepLimit = 16
 
 const workerInstruction = "按 instruction 和最新补充交付本步结果。inputs 是资料，feedback 是反馈，downstream 由下游负责。"
 const plannerShape = `
@@ -81,6 +79,7 @@ type guideRoute struct {
 	request c.Request
 }
 type voyage struct {
+	collected    map[string]c.Request
 	targets      map[string]string
 	targetNames  map[string]string
 	unavailable  map[string]string
@@ -91,6 +90,7 @@ type voyage struct {
 	probeNext    time.Time
 	probeDelay   time.Duration
 	recovered    string
+	restartReady bool
 	restored     bool
 	userStopped  bool
 	station      *station
@@ -118,8 +118,8 @@ func (v *voyage) snapshot() planProgress {
 	defer v.mu.Unlock()
 	p := v.view
 	p.Assignments = v.labelsLocked()
-	p.Editable = p.Parent == "" && (p.Phase == "running" || !p.Swarm && p.Phase == "completed") && time.Now().Before(v.recovery.Until) && v.recovery.Edit == nil
-	p.Resumable = p.Resumable && time.Now().Before(v.recovery.Until)
+	p.Editable = p.Parent == "" && (p.Phase == "running" || !p.Swarm && p.Phase == "completed") && v.recovery.active(time.Now()) && v.recovery.Edit == nil
+	p.Resumable = p.Resumable && v.recovery.active(time.Now())
 	p.Applied = maps.Clone(p.Applied)
 	p.Required = maps.Clone(p.Required)
 	p.Changes = slices.Clone(p.Changes)
@@ -159,6 +159,18 @@ func (b *planBook) stop(id string) error {
 		if v.view.ID == id {
 			v.mu.Lock()
 			v.userStopped = true
+			for _, req := range v.recovery.Pending {
+				if req.To != v.station.host.Node {
+					go func() { _, _ = v.station.controlTurn(context.Background(), req, bridge.StopCapability, 0) }()
+				}
+			}
+			if v.view.Phase == "blocked" && v.view.Resumable {
+				v.view.Phase, v.view.Answer = "cancelled", "已取消计划"
+				v.view.Resumable, v.view.Paused = false, false
+				err := v.forget()
+				v.mu.Unlock()
+				return err
+			}
 			v.cancel()
 			v.mu.Unlock()
 			return nil
@@ -215,6 +227,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 	if autoText && (s.link == nil || len(in.Peers) != 0) {
 		return "", c.ErrInvalid
 	}
+	explicit := len(in.Peers) > 0
 	if in.Discover && in.Project {
 		if in.Swarm || s.link == nil {
 			return "", c.ErrInvalid
@@ -225,7 +238,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 			return "", err
 		}
 	}
-	if in.Goal == "" || len(in.Goal) > 16000 || !autoText && len(in.Peers) == 0 || len(in.Peers) > 16 || workspace.Redact(in.Goal) != in.Goal {
+	if in.Goal == "" || !autoText && len(in.Peers) == 0 || workspace.Redact(in.Goal) != in.Goal {
 		return "", c.ErrInvalid
 	}
 	if in.Swarm && (in.Project || !slices.Contains(in.Peers, in.Entry)) || !in.Swarm && in.Entry != "" {
@@ -292,9 +305,10 @@ func (s *station) startPlan(in planInput) (string, error) {
 		view: planProgress{planBinding: in.binding, Swarm: in.Swarm, ID: id, Goal: in.Goal, Phase: "planning", Project: in.Project, Revision: 1,
 			Required: map[string]uint64{}, Applied: map[string]uint64{}, State: map[string]string{}, Partial: map[string]string{}},
 	}
-	v.recovery = continuation{Until: time.Now().Add(12 * time.Minute), Local: s.fingerprint, Pins: pins, Grants: map[string]string{}, Pending: map[string]c.Request{}, Fixes: map[string]string{}}
-	v.view.Deadline = v.recovery.Until.UnixMilli()
+	v.recovery = continuation{Queued: true, AutoText: autoText, Local: s.fingerprint, Pins: pins, Grants: map[string]string{}, Pending: map[string]c.Request{}, Fixes: map[string]string{}}
+	v.view.Deadline = v.recovery.deadline()
 	if in.Discover && in.Project {
+		v.recovery.Explicit = explicit
 		v.recovery.Discover = true
 		v.recovery.Grants = grants
 	}
@@ -309,6 +323,13 @@ func (s *station) startPlan(in planInput) (string, error) {
 		}
 	}
 	v.station = s
+	// Durably accept before publishing an ID or waiting for an Axon.
+	v.view.Updated = time.Now().UnixMilli()
+	if v.view.Parent == "" {
+		if err := v.saveLocalLocked(); err != nil {
+			return "", err
+		}
+	}
 	b.items = append(b.items, v)
 	s.launch(v)
 	return id, nil
@@ -316,7 +337,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 
 // Caller holds the plan book lock. Only one runner owns a plan at a time.
 func (s *station) launch(v *voyage) {
-	ctx, cancel := context.WithDeadline(context.Background(), v.recovery.Until)
+	ctx, cancel := v.recovery.runContext()
 	ctx = context.WithValue(ctx, planLifetime{}, ctx.Done())
 	v.cancel, v.done = cancel, make(chan struct{})
 	v.leader = s.engine.NewPlanLane()
@@ -324,9 +345,13 @@ func (s *station) launch(v *voyage) {
 	go func() {
 		defer v.leader.Close()
 		defer cancel()
-		answer, err := s.navigate(ctx, v, v.recovery.Pins)
+		var answer string
+		err := v.awaitResume(ctx)
 		if err == nil {
-			err = v.awaitResume(ctx)
+			answer, err = s.navigate(ctx, v, v.recovery.Pins)
+		}
+		if waitErr := v.awaitResume(ctx); waitErr != nil {
+			err = waitErr
 		}
 		v.mu.Lock()
 		switch {
@@ -344,9 +369,19 @@ func (s *station) launch(v *voyage) {
 		}
 		v.view.AwaitingAccess = ctx.Err() == nil && errors.Is(err, errAwaitAccess)
 		v.view.Paused = false
+		var wait admissionWait
+		if ctx.Err() == nil && errors.As(err, &wait) && len(v.recovery.Pending) == 0 {
+			pin := v.recovery.Pins[wait.node]
+			if pin == "" && v.autoText {
+				pin = s.planPin(wait.node)
+			}
+			if pin != "" {
+				v.recovery.WaitNode, v.recovery.WaitPin = wait.node, pin
+			}
+		}
 		v.pause = nil
 		v.recovery.Planning = v.autoText && len(v.view.Steps) == 0 && errors.Is(err, errAwaitPeer)
-		v.view.Resumable = v.view.Parent == "" && ctx.Err() == nil && (v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAwaitPeer)) && time.Now().Before(v.recovery.Until)
+		v.view.Resumable = v.view.Parent == "" && ctx.Err() == nil && (v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAttemptEnded) || errors.Is(err, errAwaitPeer)) && v.recovery.active(time.Now())
 		if v.view.Folder != "" {
 			answer += "\n已保存到工作区的 " + v.view.Folder + " 目录。"
 		}
@@ -412,7 +447,7 @@ func (s *station) guidePlan(ctx context.Context, id, step, peer, attempt, text s
 }
 func (s *station) steer(ctx context.Context, id, step, peer, attempt, text, author string, edit bridge.PlanEdit, authorized func() bool) error {
 	text = strings.TrimSpace(text)
-	if len(text) == 0 || len(text) > 4096 || workspace.Redact(text) != text {
+	if len(text) == 0 || workspace.Redact(text) != text {
 		return c.ErrInvalid
 	}
 	s.plans.mu.Lock()
@@ -457,6 +492,7 @@ func (s *station) steer(ctx context.Context, id, step, peer, attempt, text, auth
 	plan.mu.Unlock()
 	raw, _ := json.Marshal(bridge.PlanGuide{Revision: revision, Operation: req.OperationID, Text: text})
 	req.CapabilityVersion = 1
+	req.ExpiresAt = time.Now().Add(s.admissionWindow(req.To))
 	req.OperationID, req.MessageID, req.Capability, req.Arguments = bridge.PlanPrefix+rand.Text(), rand.Text(), bridge.GuideCapability, raw
 	who := s.host.OwnerFor(id)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -538,7 +574,7 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 		if delivery {
 			policy = "你是司南，按用户目标和最新补充直接交付。分项结果是资料。按 replyFormat 返回 JSON。"
 		}
-		if data["revised"] != true {
+		{
 			format += `若必须由某步补齐关键信息，可返回 {"redo":"责任步骤名","feedback":"缺少什么"}。`
 		}
 	case "reschedule":
@@ -741,7 +777,7 @@ func (s *station) inspectCandidates(ctx context.Context, task string, pins map[s
 func planChoices(peers []candidate, step c.PlanStep, now time.Time) []candidate {
 	candidates := slices.Clone(peers)
 	for i, p := range candidates {
-		if !p.project && p.Queueable && p.Slots == 0 {
+		if p.Queueable && p.Slots == 0 {
 			candidates[i].Slots = 1
 		}
 	}
@@ -809,7 +845,7 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 			continue
 		}
 		_, named := v.targets[p.Node]
-		if p.Slots <= 0 && (!p.Queueable || v.view.Project || !named && v.minNodes <= 1 && slices.ContainsFunc(peers, func(other candidate) bool { return other.Slots > 0 })) {
+		if p.Slots <= 0 && (!p.Queueable || !named && v.minNodes <= 1 && slices.ContainsFunc(peers, func(other candidate) bool { return other.Slots > 0 })) {
 			if extension == nil {
 				v.mark("", "", "planning", p.Node+" 忙碌，跳过")
 			}
@@ -824,7 +860,12 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 		if v.view.Project {
 			return nil, noProjectWorker{projectLanguage(v.view.Goal)}
 		}
-		return nil, errors.New("没有可用的空闲设备，请检查设备连接和模型状态。")
+		if len(v.recovery.Pins) == 1 {
+			for node := range v.recovery.Pins {
+				return nil, admissionWait{node, "等待所选设备恢复接单"}
+			}
+		}
+		return nil, errAwaitPeer
 	}
 	data := map[string]any{"goal": v.view.Goal, "devices": planningDevices(roster)}
 	if extension == nil {
@@ -879,7 +920,7 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 			}
 			first, old := len(roster), len(peers)
 			for _, p := range found {
-				if len(peers) >= 16 || slices.ContainsFunc(peers, func(prev candidate) bool { return prev.Node == p.Node }) {
+				if slices.ContainsFunc(peers, func(prev candidate) bool { return prev.Node == p.Node }) {
 					continue
 				}
 				peers = append(peers, p)
@@ -896,7 +937,7 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 	var base []c.PlanStep
 	if extension != nil {
 		base = slices.Clone(v.view.Steps)
-		data["remainingSteps"] = min(planBatchLimit, planStepLimit-len(base))
+
 		data["continueFrom"] = extension.Edit.Step
 		data["request"] = extension.Edit.Text
 		data["existing"] = base
@@ -907,7 +948,11 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 			visible = append(visible, c.VisiblePeer{Node: st.Node, Online: true, Capabilities: []c.Capability{{Name: capability(v), Online: true}}})
 		}
 	}
-	for attempt := 0; attempt < 2; attempt++ {
+	// Validate the plan against the roster that the model actually saw.
+	// Dispatch rechecks current identity, grant, resources and availability.
+	observedAt := time.Now()
+	invalid := map[string]bool{}
+	for {
 		var out struct {
 			Steps      []c.PlanStep       `json:"steps"`
 			Effort     json.RawMessage    `json:"effort"`
@@ -916,6 +961,14 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 			Blocked    string             `json:"blocked"`
 		}
 		err := v.decide(ctx, "navigator", data, &out, lookup)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		key := stampDesk([]any{out, fmt.Sprint(err)})
+		if invalid[key] {
+			break
+		}
+		invalid[key] = true
 		if err == nil && searchErr != nil && len(roster) == 0 && out.Blocked == "" {
 			return nil, searchErr
 		}
@@ -936,7 +989,7 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 		if err == nil && extension != nil && len(out.Steps) == 0 && out.Redo == extension.Edit.Step {
 			return nil, nil
 		}
-		ok := err == nil && out.Redo == "" && len(out.Steps) > 0 && len(out.Steps) <= planBatchLimit && len(out.Steps)+len(base) <= planStepLimit
+		ok := err == nil && out.Redo == "" && len(out.Steps) > 0
 		if ok && v.view.Project {
 			ok = attachAgreements(out.Steps, out.Agreements)
 		}
@@ -965,7 +1018,7 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 				// A role fallback must not silently select all installed Skills.
 				step.Requires.Tags = planningTags(roster[idx].Tags)
 			}
-			choices := planChoices(peers, *step, time.Now())
+			choices := planChoices(peers, *step, observedAt)
 			if len(choices) == 0 || (v.view.Project || step.Requires.Evidence()) && choices[0].Node != step.Node {
 				ok = false
 				break
@@ -983,7 +1036,7 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 			continue
 		}
 		plan := c.AssignmentPlan{TaskID: v.view.ID, Version: 1, Boss: s.host.Node, Mode: c.Plan, Steps: append(base, out.Steps...)}
-		if ok && bridge.ValidatePlan(plan, c.Flow{Snapshot: c.Snapshot{TaskID: plan.TaskID}}, plan.Boss, visible, time.Now()) == nil {
+		if ok && bridge.ValidatePlan(plan, c.Flow{Snapshot: c.Snapshot{TaskID: plan.TaskID}}, plan.Boss, visible, observedAt) == nil {
 			if extension == nil || !slices.ContainsFunc(out.Steps, func(st c.PlanStep) bool { return !ancestors(plan.Steps, st.ID)[extension.Edit.Step] }) {
 				if v.view.Project {
 					v.mu.Lock()
@@ -1008,7 +1061,7 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 				return out.Steps, nil
 			}
 		}
-		data["correction"] = "上次分工无法执行。请从可用设备中选择，使用完整 node，给出 1 到 8 个名称唯一且无循环依赖的步骤，check 不可为空。"
+		data["correction"] = "上次分工无法执行。请从可用设备中选择，使用完整 node，给出名称唯一且无循环依赖的步骤，check 不可为空。"
 	}
 	if v.autoText && (len(v.targets) > 0 || v.minNodes > 1) {
 		return nil, waitReason("分工未满足指定的设备或工作要求，尚未派发")
@@ -1097,19 +1150,14 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				return "", err
 			}
 		}
+		// ExpiresAt protects delivery of the initial envelope only. The receiver
+		// owns execution once accepted. Lost replies are reconciled by ID.
+		work.Durable = true
 		raw, _ := json.Marshal(work)
 		id := bridge.PlanPrefix + rand.Text()
-		request = c.Request{ProtocolVersion: c.Version, MessageID: rand.Text(), TaskID: v.view.ID, OperationID: id, From: s.host.Node, To: p.Node, PlanVersion: work.Revision, AttemptID: attempt, StepID: step.ID, Capability: capability(v), Provider: "host", CapabilityVersion: 1, GrantRef: p.grant, Arguments: raw, ExpiresAt: time.Now().Add(150 * time.Second)}
+		request = c.Request{ProtocolVersion: c.Version, MessageID: rand.Text(), TaskID: v.view.ID, OperationID: id, From: s.host.Node, To: p.Node, PlanVersion: work.Revision, AttemptID: attempt, StepID: step.ID, Capability: capability(v), Provider: "host", CapabilityVersion: 1, GrantRef: p.grant, Arguments: raw, ExpiresAt: p.Expires}
 		if work.Project {
 			request.CapabilityVersion = bridge.LeasedProject
-			request.ExpiresAt = time.Now().Add(6 * time.Minute)
-		} else if work.Swarm != nil && work.Swarm.Kind == "worker" {
-			// A holder can need several model/tool exchanges. Keep the grant
-			// and the parent voyage as hard limits, including on old workers.
-			request.ExpiresAt = time.Now().Add(6 * time.Minute)
-			if deadline, ok := ctx.Deadline(); ok && deadline.Before(request.ExpiresAt) {
-				request.ExpiresAt = deadline
-			}
 		}
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -1129,14 +1177,6 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 		}
 	}
 	who := s.host.OwnerFor(request.TaskID)
-	// A committed result may still be available after its execution deadline.
-	if !resuming || time.Now().Before(request.ExpiresAt) {
-		var stop context.CancelFunc
-		// Leave a short read-only interval to collect the terminal receipt.
-		// The worker stops at ExpiresAt; only Query can run after that.
-		ctx, stop = context.WithDeadline(ctx, request.ExpiresAt.Add(5*time.Second))
-		defer stop()
-	}
 	route := &guideRoute{request: request}
 	defer func() {
 		route.mu.Lock()
@@ -1159,7 +1199,7 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 		v.mark(step.ID, p.Node, "recovering", "仅查询原操作，未重复派发")
 		receipt, err = s.queryPlan(ctx, who, request.Operation())
 	} else {
-		sendCtx, cancel := context.WithDeadline(ctx, request.ExpiresAt)
+		sendCtx, cancel := context.WithTimeout(ctx, s.admissionWindow(request.To))
 		receipt, err = s.sendPlan(sendCtx, who, request)
 		cancel()
 		if errors.Is(err, c.ErrConflict) || errors.Is(err, c.ErrDenied) || errors.Is(err, c.ErrUnsupported) || errors.Is(err, c.ErrInvalid) {
@@ -1246,7 +1286,7 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				if work.Project && v.recovery.Discover {
 					defer s.releaseAttempt(ctx, v, request)
 				}
-				if receipt.Result == nil || strings.TrimSpace(receipt.Result.Summary) == "" || len(receipt.Result.Summary) > 32<<10 || workspace.Redact(receipt.Result.Summary) != receipt.Result.Summary {
+				if receipt.Result == nil {
 					return "", errUncertain
 				}
 				var info bridge.WorkResult
@@ -1262,6 +1302,10 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				route.mu.Unlock()
 				if !current || info.Revision != expected {
 					return "", errRevision
+				}
+				body, readErr := s.readTurn(ctx, request, info, receipt.Result.Summary)
+				if readErr != nil || strings.TrimSpace(body) == "" || workspace.Redact(body) != body {
+					return "", errUncertain
 				}
 				if work.Project {
 					src, err := s.receiveSource(ctx, p.Node, info.Output)
@@ -1291,9 +1335,17 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 					v.mu.Unlock()
 					return "", errRevision
 				}
+				if info.Retained {
+					if v.collected == nil {
+						v.collected = make(map[string]c.Request)
+					}
+					ticket := request
+					ticket.Arguments = nil
+					v.collected[step.ID] = ticket
+				}
 				v.view.Applied[step.ID] = info.Revision
 				v.mu.Unlock()
-				return receipt.Result.Summary, nil
+				return body, nil
 			case c.Cancelled:
 				if work.Project && v.recovery.Discover && receipt.Code != bridge.LeaseExpired {
 					defer s.releaseAttempt(ctx, v, request)
@@ -1303,11 +1355,13 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				}
 				if receipt.Code == "worker_blocked" && receipt.Result != nil {
 					reason := strings.Join(strings.Fields(receipt.Result.Summary), " ")
-					if reason != "" && len(reason) <= 32<<10 && workspace.Redact(reason) == reason {
+					if reason != "" && workspace.Redact(reason) == reason {
 						return "", workerBlock{fmt.Sprintf("%.600s", reason)}
 					}
 				}
 				switch receipt.Code {
+				case "resource_busy":
+					return "", c.ErrConflict
 				case "resource_denied":
 					return "", c.ErrDenied
 				case "resource_offline":
@@ -1315,10 +1369,7 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				case "invalid_output":
 					return "", workerBlock{"执行结果为空、超长或未通过输出校验"}
 				case "operation_cancelled":
-					if !time.Now().Before(request.ExpiresAt) {
-						return "", errors.New("执行节点已确认本轮超时，未返回结果")
-					}
-					return "", errors.New("本轮执行已取消或到期")
+					return "", fmt.Errorf("%s 的步骤 %s 已取消、超时或失去执行租约，未收到结果: %w", p.Node, step.ID, errAttemptEnded)
 				}
 				if work.Requires.Evidence() {
 					return "", workerBlock{"本机查询处理失败，未获得可信结果"}
@@ -1327,12 +1378,6 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 			case c.Denied, c.Expired:
 				return "", c.ErrDenied
 			case c.Accepted, c.Received:
-				if !time.Now().Before(request.ExpiresAt) {
-					if time.Since(request.ExpiresAt) >= 5*time.Second {
-						return "", errUncertain
-					}
-					break // The terminal receipt may still be in flight. Do not renew.
-				}
 				v.mu.Lock()
 				if v.view.Swarm && !v.ownsAttemptLocked(request) {
 					v.mu.Unlock()
@@ -1425,10 +1470,7 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 		}
 	}
 	results := maps.Clone(v.view.Partial)
-	limit := 1
-	if v.view.Project {
-		limit = 3
-	}
+	repairsSeen := map[string]bool{}
 	// A retired peer can return during a continuation or final review.
 	// Observe its receipt through the entire run, without holding up dispatch.
 	watchCtx, stopWatch := context.WithCancel(ctx)
@@ -1488,17 +1530,13 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 			}
 		}
 		if issue != nil {
-			if round >= limit {
-				return "", issue
-			}
+
 			verdict, err = v.reviewBlock(ctx, issue, results)
 			if err != nil {
 				return "", err
 			}
 		} else if collision != nil {
-			if round >= limit {
-				return "", collision
-			}
+
 			v.mark("", "", "review", collision.Error()+"，等待司南裁定归属")
 			data["pathConflict"] = collision
 			data["steps"] = steps
@@ -1518,7 +1556,7 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 			}
 			if !prev.check.Passed {
 				v.mark("", "", "review", "集成失败 · "+prev.check.Kind)
-				if owner := v.childOwner(prev); owner != "" && round < limit {
+				if owner := v.childOwner(prev); owner != "" {
 					verdict.Redo = owner
 					verdict.Feedback = prev.summary()
 				}
@@ -1576,12 +1614,16 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 			}
 			return verdict.Answer, nil
 		}
-		if round >= limit || (results[verdict.Redo] == "" && (issue == nil || issue.Step != verdict.Redo)) || strings.TrimSpace(verdict.Feedback) == "" {
+		// A repeated repair against unchanged inputs cannot make progress.
+		// A changed result or artifact permits further review without a round quota.
+		repairKey := stampDesk([]any{repairs, results, v.files, v.view.Revision})
+		if repairsSeen[repairKey] || (results[verdict.Redo] == "" && (issue == nil || issue.Step != verdict.Redo)) || strings.TrimSpace(verdict.Feedback) == "" {
 			if v.view.Project && !prev.check.Passed {
 				return "", fmt.Errorf("%w。%s", errNotIntegrated, clipReport(prev.check.Brief))
 			}
 			return "", errors.New("分项结果仍有冲突，请核对。")
 		}
+		repairsSeen[repairKey] = true
 		// Save only in memory. If a repair is interrupted the checkpoint
 		// conservatively restarts the invalidated steps.
 		v.mu.Lock()

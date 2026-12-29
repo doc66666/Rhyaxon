@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/sandbox"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
@@ -78,11 +77,6 @@ func (e *Engine) taskShell(ctx context.Context, j *job, call functionCall) (stri
 		}
 	}
 	runCtx := ctx
-	if req.Purpose == "probe" {
-		var cancel context.CancelFunc
-		runCtx, cancel = context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-	}
 	if (!j.input.assetAccess() || j.review || j.goDir != "") && (len(req.Outputs)+len(req.Images) > 0) {
 		return "", errors.New("本任务不支持附件输出")
 	}

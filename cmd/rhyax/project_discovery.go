@@ -15,9 +15,6 @@ import (
 // Freeze the owner's consent at submission. An introduction, a fresh grant
 // replacing the original, or a device paired later cannot expand this task.
 func (s *station) projectScope(selected []string, tool string) ([]string, map[string]string, error) {
-	if len(selected) > 16 {
-		return nil, nil, c.ErrInvalid
-	}
 	peers := s.link.localPeers().Peers
 	// A long selection or pairing session may outlive the local directory.
 	// Renew only previously observed, explicitly selected peers. Never fan
@@ -80,14 +77,9 @@ func (s *station) projectScope(selected []string, tool string) ([]string, map[st
 	if len(workers) == 0 {
 		return nil, nil, noProjectWorker{tool}
 	}
-	// Apply the plan limit after matching the language. Keep free workers
-	// first in a large subnet, with a stable order across directory updates.
-	if len(workers) > 16 {
-		slices.SortFunc(workers, func(a, b worker) int {
-			return cmp.Or(cmp.Compare(b.slots, a.slots), strings.Compare(a.id, b.id))
-		})
-		workers = workers[:16]
-	}
+	slices.SortFunc(workers, func(a, b worker) int {
+		return cmp.Or(cmp.Compare(b.slots, a.slots), strings.Compare(a.id, b.id))
+	})
 	ids := make([]string, 0, len(workers))
 	grants := map[string]string{}
 	for _, w := range workers {
@@ -123,7 +115,7 @@ nextPeer:
 			if !slices.Contains(r.Tools, projectLanguage(v.view.Goal)) {
 				continue
 			}
-			if initial && r.Slots <= 0 {
+			if initial && r.Slots <= 0 && !r.Queueable {
 				continue nextPeer
 			}
 			score = min(r.Slots, 4)
@@ -158,9 +150,10 @@ nextPeer:
 	}
 	slices.SortStableFunc(options, func(a, b option) int { return b.score - a.score })
 	out := map[string]string{}
+	// Bound a discovery pass, never the size of a job or an explicit selection.
 	limit := maxHints
-	if initial {
-		limit = planBatchLimit
+	if initial && v.recovery.Explicit {
+		limit = len(options)
 	}
 	for _, p := range options[:min(limit, len(options))] {
 		out[p.id] = pins[p.id]

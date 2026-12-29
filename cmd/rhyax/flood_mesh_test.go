@@ -163,7 +163,14 @@ func runFlood(t *testing.T, root string, active func(string) bool, factory func(
 	a.event("submitted %s in %v", id, time.Since(start))
 	clock := time.NewTicker(80 * time.Millisecond)
 	defer clock.Stop()
-	deadline := time.After(time.Until(v.recovery.Until) + 10*time.Second)
+	// The process running this fault injection owns its test budget.
+	// A production plan has no implicit deadline.
+	deadline := t.Context().Done()
+	if end, ok := t.Deadline(); ok {
+		guard, stop := context.WithDeadline(t.Context(), end.Add(-5*time.Second))
+		defer stop()
+		deadline = guard.Done()
+	}
 	saveRun := func(p planProgress) {
 		if p.Phase != "completed" {
 			v.mu.Lock()

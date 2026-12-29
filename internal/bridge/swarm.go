@@ -64,18 +64,13 @@ func (h *Host) offerSwarm(v *live, q SwarmOffer) (string, error) {
 	if h.live[v.ID] != v || v.Profile == nil || !v.Profile.PeerReads || v.bound != "" && v.bound != q.Task {
 		return "", c.ErrDenied
 	}
-	if v.Automatic && v.bound == "" && h.full() {
-		return "", c.ErrConflict
-	}
+
 	key := fingerprint(q)
 	if accepted, ok := v.offers[q.Step]; ok {
 		if accepted.digest != key {
 			return "", c.ErrConflict
 		}
 		return accepted.token, nil
-	}
-	if len(v.offers) >= 16 {
-		return "", c.ErrConflict
 	}
 	profile = h.admissionProfile(v, profile)
 	if !matchAdmission(profile, q.Requires, false) {
@@ -143,7 +138,7 @@ func (h *Host) validSwarmTurn(v *live, r c.Request, w TextWork) bool {
 	if w.Swarm == nil {
 		return v.Kind == "plan"
 	}
-	if v.Kind != "swarm" || w.Project || w.Swarm.Ticket == "" || len(w.Swarm.Peers) > 16 || len(w.Inputs) > 0 && (r.From != h.Node || v.Peer != h.Node || w.Swarm.Kind != "worker") || len(w.Swarm.Local)+len(w.Reads) > 16 || w.Swarm.Kind == "consult" && (len(w.Swarm.Local)+len(w.Reads) > 0 || len(w.Swarm.Peers) > 0) {
+	if v.Kind != "swarm" || w.Project || w.Swarm.Ticket == "" || len(w.Inputs) > 0 && (r.From != h.Node || v.Peer != h.Node || w.Swarm.Kind != "worker") || w.Swarm.Kind == "consult" && (len(w.Swarm.Local)+len(w.Reads) > 0 || len(w.Swarm.Peers) > 0) {
 		return false
 	}
 	for _, read := range w.Reads {

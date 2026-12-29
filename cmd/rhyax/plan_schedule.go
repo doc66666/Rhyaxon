@@ -153,9 +153,8 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 	running, occupied, held := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	rejected := map[string]map[string]bool{}
 	busy := map[string]time.Time{}
-	var isolated, blocked error
+	var isolated, blocked, failure error
 	var issue *projectBlock
-	idle := time.Now()
 	// Recovery starts with read-only lookups, even when the worker is busy.
 	// A failed probe may nominate a sandbox attempt for replacement. Keep
 	// its original ticket until an eligible peer is actually selected.
@@ -334,7 +333,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 					}
 				}
 				for _, p := range s.availableFor(ctx, v.view.ID, pending, v.view.Project) {
-					if v.recovery.Grants[p.Node] == p.grant && p.project == v.view.Project {
+					if v.currentOffer(p) {
 						observed = append(observed, v.assignedProfile(p))
 					} else if v.view.Project && p.project && p.grant != "" && v.recovery.Grants[p.Node] != "" {
 						// An online worker has a new admission window but the
@@ -413,17 +412,17 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				if _, lost := missing[st.ID]; lost {
 					continue
 				}
-				if !v.view.Project && waitingOnAxon(st, peers, v.recovery.Profiles[st.Node], rejected[st.ID]) {
+				if waitingOnAxon(st, peers, v.recovery.Profiles[st.Node], rejected[st.ID]) {
 					if !waitingForCapacity[st.ID] {
 						waitingForCapacity[st.ID] = true
 						v.mark(st.ID, st.Node, "queued", "等待空闲 Axon")
 					}
-					idle = time.Now()
+
 					continue
 				}
 				delete(waitingForCapacity, st.ID)
 				if st.Pinned && !occupied[st.Node] && len(eligible(peers, st, time.Now())) == 0 {
-					blocked = waitReason(assignedName(v, st.Node) + " 当前无法接单，保留原步骤，未改派")
+					blocked = admissionWait{st.Node, assignedName(v, st.Node) + " 当前无法接单，保留原步骤，未改派"}
 					continue
 				}
 				if evidenceStep(st) && !occupied[st.Node] && evidenceGone(st, peers) {
@@ -548,7 +547,21 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 		}
 		var wake <-chan time.Time
 		if len(running) == 0 && !deciding {
-			if len(ready) == 0 || time.Since(idle) > 5*time.Second {
+			// Keep waiting while a compatible executor has a queue, or
+			// a recent admission conflict is still backing off. Missing
+			// authority and failed jobs have their own explicit outcomes.
+			retry := false
+			for _, i := range ready {
+				if waitingForCapacity[steps[i].ID] {
+					retry = true
+				}
+			}
+			for _, until := range busy {
+				if time.Now().Before(until) {
+					retry = true
+				}
+			}
+			if len(ready) == 0 || !retry {
 				if len(missing) > 0 {
 					if blocked != nil {
 						return blocked
@@ -560,6 +573,9 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				}
 				if issue != nil {
 					return issue
+				}
+				if failure != nil {
+					return failure
 				}
 				if blocked != nil {
 					return blocked
@@ -578,7 +594,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 		case decision := <-decisions:
 			deciding = false
 			id := steps[decision.index].ID
-			idle = time.Now()
+
 			if splitting[id] && (decision.err != nil || decision.Wait || decision.Node == "") {
 				delete(splitting, id)
 				delete(loadReview, id)
@@ -609,9 +625,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				delete(occupied, d.node)
 				delete(exclusiveOwner, d.node)
 			}
-			if !errors.Is(d.err, c.ErrConflict) {
-				idle = time.Now()
-			}
+
 			if errors.Is(d.err, errCheckpoint) {
 				return d.err
 			}
@@ -631,6 +645,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			if d.err == nil {
 				steps[d.index].Node = d.node
 				results[id] = d.result
+				failure = nil
 				v.mark(id, d.node, "completed", "已交付")
 			}
 			v.mu.Lock()
@@ -651,7 +666,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				continue
 			}
 			var collision *pathConflict
-			if errors.Is(d.err, errAwaitPeer) {
+			if errors.Is(d.err, errAwaitPeer) || errors.Is(d.err, errAttemptEnded) {
 				held[id] = true
 				v.mark(id, d.node, "blocked", d.err.Error())
 				if isolated == nil {
@@ -709,14 +724,14 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			if errors.Is(d.err, c.ErrConflict) {
 				busy[d.node] = time.Now().Add(time.Second)
 				why = "设备繁忙或资源不匹配，重新匹配"
-				if time.Since(idle) > 5*time.Second {
-					held[id] = true
-				}
+				v.mark(id, d.node, "queued", why)
+				continue
 			} else {
 				rejected[id][d.node] = true
 				if errors.Is(d.err, c.ErrDenied) {
 					why = "授权已变化，重新匹配"
 				}
+				failure = fmt.Errorf("%s 的步骤 %s 无法执行（%v）：%w", d.node, id, d.err, errAttemptEnded)
 			}
 			v.mark(id, d.node, "failed", why)
 		}

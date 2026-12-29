@@ -1,0 +1,1 @@
+    sparse_scale_mesh_test.go:229: scale nodes=48 hot=2574 reset2=0 reset3=0 reset4=0 bursts=36 cuts=18 recovered=18 first=27 repeat=570 redials=270 refills=1 dials=350 peak=13 avg=6.591 drained=600

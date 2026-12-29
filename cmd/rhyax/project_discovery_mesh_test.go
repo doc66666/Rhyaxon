@@ -25,7 +25,7 @@ type projectDirectoryFixture struct {
 
 func (d projectDirectoryFixture) localPeers() localNetwork { return localNetwork{Peers: d.peers} }
 
-func TestProjectScopeMatchesLanguageBeforeLimit(t *testing.T) {
+func TestProjectScopeIncludesAllCompatibleCandidates(t *testing.T) {
 	d := projectDirectoryFixture{}
 	for i := 0; i < 20; i++ {
 		id := fmt.Sprintf("lab/node%02d", i)
@@ -44,7 +44,7 @@ func TestProjectScopeMatchesLanguageBeforeLimit(t *testing.T) {
 		t.Fatal(ids, grants, err)
 	}
 	ids, grants, err = s.projectScope(nil, "node")
-	if err != nil || len(ids) != 16 || ids[0] != "lab/node19" || len(grants) != 16 {
+	if err != nil || len(ids) != 20 || ids[0] != "lab/node19" || len(grants) != 20 {
 		t.Fatal(ids, grants, err)
 	}
 	if _, _, err = s.projectScope([]string{"lab/node00"}, "python"); !errors.Is(err, c.ErrDenied) || !strings.Contains(projectDiagnostic(err), "Python") {
@@ -71,8 +71,12 @@ func TestProjectDiscoverySpecialistBeyondBatch(t *testing.T) {
 	s := station{link: d}
 	v := &voyage{recovery: continuation{Grants: grants}, view: planProgress{Goal: "做一个寻路模块"}}
 	got := s.projectShortlist(v, pins, nil, true)
-	if len(got) != planBatchLimit || got["lab/node11"] == "" {
+	if len(got) != maxHints || got["lab/node11"] == "" {
 		t.Fatal(got)
+	}
+	v.recovery.Explicit = true
+	if n := len(s.projectShortlist(v, pins, nil, true)); n != len(pins) {
+		t.Fatal("lost explicit selections", n)
 	}
 }
 

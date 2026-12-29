@@ -73,7 +73,7 @@ func (s *station) findSwarmPeers(ctx context.Context, v *voyage, j swarmJob, nee
 			}
 			v.mu.Lock()
 			old := v.recovery.Grants[p.Node]
-			ok := (old == "" && len(v.recovery.Pins) < 16) || (old == p.grant && v.recovery.Pins[p.Node] == p.Fingerprint)
+			ok := old == "" || (old == p.grant && v.recovery.Pins[p.Node] == p.Fingerprint)
 			if ok {
 				v.recovery.Pins[p.Node] = p.Fingerprint
 				v.recovery.Grants[p.Node] = p.grant

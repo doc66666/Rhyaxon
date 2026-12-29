@@ -139,7 +139,7 @@ func (v *voyage) projectDevices(roster []deviceStatus, step string) ([]projectDe
 		if len(d.MCP) > 0 {
 			p.CapabilityIDs = bridge.CapabilityIDs(d.Resources)
 		}
-		if r := d.reuse; r != nil && len(r.Files) <= 96 && len(r.Steps) <= planStepLimit {
+		if r := d.reuse; r != nil && len(r.Files) <= 96 {
 			for _, st := range v.view.Steps {
 				if (step == "" || step == st.ID) && slices.Contains(r.Steps, st.ID) {
 					p.Warm = append(p.Warm, st.ID)

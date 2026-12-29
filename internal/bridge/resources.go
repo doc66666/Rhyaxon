@@ -199,7 +199,7 @@ func (h *Host) publishFor(ctx context.Context, peer string, tags []string, kind 
 			h.drop(id)
 		}
 	}
-	if h.full() {
+	if !s.Automatic && h.full() {
 		return Share{}, c.ErrConflict
 	}
 	if !s.Automatic {

@@ -74,6 +74,7 @@ type PlanEdit struct {
 }
 
 type Host struct {
+	receiptDir    string
 	OwnExtensions func() []string
 	stoppedWork   map[workKey]bool
 	OwnOffers     func(context.Context, c.Principal)
@@ -104,6 +105,16 @@ func (h *Host) OwnerFor(task string) c.Principal {
 }
 func (h *Host) prune() {
 	for id, v := range h.live {
+		// Only an owned live worker can carry its cache window past expiry.
+		// Explicit invitations still expire and revocation always wins.
+		if (v.Automatic || v.Peer == h.Node) && v.Profile != nil && time.Until(v.Expires) < ownTaskWindow/2 {
+			for _, t := range v.turns {
+				if t.receipt.Status == c.Accepted {
+					v.refreshWork()
+					break
+				}
+			}
+		}
 		if !v.Expires.After(time.Now()) {
 			h.drop(id)
 		}
@@ -209,6 +220,11 @@ func (h *Host) Revoke(id string) {
 			if g.Automatic && g.bound == "" && g.Peer == key.peer && g.Kind == key.kind && g.Project == key.project {
 				h.drop(other)
 			}
+		}
+	}
+	if v := h.live[id]; v != nil {
+		for _, t := range v.turns {
+			t.collected()
 		}
 	}
 	h.drop(id)
@@ -393,6 +409,9 @@ func (h *Host) Accept(ctx context.Context, p c.Principal, r c.Request) (c.Receip
 	}
 	if r.Capability == LeaseCapability {
 		return h.renewTurn(p, r)
+	}
+	if r.Capability == ResultCapability || r.Capability == StopCapability || r.Capability == CollectedCapability {
+		return h.controlTurn(p, r)
 	}
 	if r.Capability == GuideCapability {
 		return h.guideTurn(p, r)

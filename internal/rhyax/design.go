@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
@@ -285,17 +284,6 @@ func (p *Blueprint) validateTests(source string) (string, error) {
 
 // Publish stage transitions only. A superseded job cannot publish a late
 // draft or wait on a foreground conversation.
-// A new design, successful compile, or review starts a fresh inactivity
-// window. An old stage never consumes the following stage's response time.
-const designIdle = 12 * time.Minute
-
-func (j *job) startIdleWatch(parent context.Context, idle time.Duration) {
-	ctx, cancel := context.WithCancelCause(parent)
-	watch := time.AfterFunc(idle, func() { cancel(context.DeadlineExceeded) })
-	j.ctx, j.idleWatch = ctx, watch
-	j.cancel = func() { watch.Stop(); cancel(context.Canceled) }
-}
-
 func (e *Engine) designProgress(j *job, attempt int, stage, issue string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -303,11 +291,10 @@ func (e *Engine) designProgress(j *job, attempt int, stage, issue string) error 
 	if e.stopped || t == nil || t.Relay.Paused || t.Relay.Epoch != j.epoch {
 		return context.Canceled
 	}
-	if j.idleWatch != nil {
+	if j.ctx != nil {
 		if err := context.Cause(j.ctx); err != nil {
 			return err
 		}
-		j.idleWatch.Reset(designIdle)
 	}
 	a := t.Relay.Acceptance
 	a.Progress = fmt.Sprintf("第 %d 次 · %s", attempt, stage)

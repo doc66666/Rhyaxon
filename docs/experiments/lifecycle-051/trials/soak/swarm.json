@@ -1,0 +1,51 @@
+{
+  "creator": "u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786",
+  "coordinator": "u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786",
+  "coordinatorPin": "b95fb0f802e19503",
+  "generation": 1,
+  "issuer": "u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786",
+  "assignments": {
+    "1": {
+      "version": 1,
+      "name": "4060笔记本",
+      "role": ""
+    }
+  },
+  "swarm": true,
+  "round": 1,
+  "revision": 1,
+  "required": {
+    "1": 1
+  },
+  "applied": {
+    "1": 1
+  },
+  "updated": 1798527599618,
+  "id": "S-818ffda613f5c96f5cfbba09",
+  "goal": "清理重定向表，规则 /old→/tmp、/tmp→/blog、/v1→/old、/x→/y、/y→/x、/z→/y、/ok→/home、/loop→/loop。将有效多级跳转合并为一步，拒绝自循环、环和进入环的全部来源。只返回 JSON，redirects 为对象，rejected 为排序数组。",
+  "phase": "completed",
+  "steps": [
+    {
+      "requires": {},
+      "id": "1",
+      "node": "u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786",
+      "capability": "plan.text",
+      "check": "清理重定向表，规则 /old→/tmp、/tmp→/blog、/v1→/old、/x→/y、/y→/x、/z→/y、/ok→/home、/loop→/loop。将有效多级跳转合并为一步，拒绝自循环、环和进入环的全部来源。只返回 JSON，redirects 为对象，rejected 为排序数组。",
+      "depends": null
+    }
+  ],
+  "state": {
+    "1": "completed"
+  },
+  "events": [
+    "蜂群已启动，由当前持有者决定下一步",
+    "1 u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786 等待空闲 Axon",
+    "1 u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786 接单",
+    "1 u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786 接手",
+    "1 u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786 已交付"
+  ],
+  "partial": {
+    "1": "{\"redirects\":{\"/ok\":\"/home\",\"/old\":\"/blog\",\"/tmp\":\"/blog\",\"/v1\":\"/blog\"},\"rejected\":[\"/loop\",\"/x\",\"/y\",\"/z\"]}"
+  },
+  "answer": "{\"redirects\":{\"/ok\":\"/home\",\"/old\":\"/blog\",\"/tmp\":\"/blog\",\"/v1\":\"/blog\"},\"rejected\":[\"/loop\",\"/x\",\"/y\",\"/z\"]}"
+}

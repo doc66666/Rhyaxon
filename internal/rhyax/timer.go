@@ -203,12 +203,12 @@ func parseSchedule(raw string, now time.Time) (*Timer, error) {
 	var span string
 	if m, idx := intervalAt(q); m != nil {
 		offset = idx
-		n, _ := strconv.Atoi(m[2])
-		if n < 1 || n > 10000 {
+		n, parseErr := strconv.Atoi(m[2])
+		if parseErr != nil || n < 1 {
 			return nil, errors.New("请填写有效时间")
 		}
 		unit := map[string]time.Duration{"秒": time.Second, "秒钟": time.Second, "分钟": time.Minute, "小时": time.Hour, "天": 24 * time.Hour}[m[3]]
-		if n > 365 && m[3] == "天" {
+		if unit <= 0 || int64(n) > int64((1<<63-1)/unit) {
 			return nil, errors.New("日期超出支持范围")
 		}
 		period := time.Duration(n) * unit
@@ -217,9 +217,6 @@ func parseSchedule(raw string, now time.Time) (*Timer, error) {
 		t.Delay = period.Milliseconds()
 		t.Next = now.Add(period).UnixMilli()
 		if strings.HasPrefix(m[1], "每") {
-			if period < time.Minute {
-				return nil, errors.New("循环任务的最短间隔为一分钟")
-			}
 			t.Every = period.Milliseconds()
 		}
 	} else if m := calendarPattern.FindStringSubmatch(q); m != nil {
@@ -385,6 +382,10 @@ func (e *Engine) proposeTimer(q, source string, now time.Time) {
 		if work.enabled() {
 			verification += "\n\n开启强约束或并行可能显著增加 Token 消耗并降低缓存命中率。"
 		}
+		budget := ""
+		if r.Limit > 0 {
+			budget = fmt.Sprintf("，最多 %d 轮", r.Limit)
+		}
 		if r.Urgent {
 			if r.Simple {
 				verification = "\n\n尽量减少并行处理，只有互不依赖的耗时工作才会同时进行。" + verification
@@ -392,10 +393,10 @@ func (e *Engine) proposeTimer(q, source string, now time.Time) {
 			if !timerIntent(q) {
 				t.When = "每轮完成后检查"
 			}
-			e.notice(fmt.Sprintf("**允许并行处理这项工作？**\n\n%s\n\n%s，最多 %d 轮，完成后自动停止。%s", t.Goal, start, r.Limit, verification), &Card{Kind: "timer", Draft: t, Source: source})
+			e.notice(fmt.Sprintf("**允许并行处理这项工作？**\n\n%s\n\n%s%s，完成后自动停止。%s", t.Goal, start, budget, verification), &Card{Kind: "timer", Draft: t, Source: source})
 			return
 		}
-		e.notice(fmt.Sprintf("**持续推进这项工作？**\n\n%s\n\n%s，%s检查一次，最多 %d 轮。每轮结束后检查进度，完成即停止。重要操作仍需你确认。%s", t.Goal, start, t.When, r.Limit, verification), &Card{Kind: "timer", Draft: t, Source: source})
+		e.notice(fmt.Sprintf("**持续推进这项工作？**\n\n%s\n\n%s，%s检查一次%s。每轮结束后检查进度，完成即停止。%s", t.Goal, start, t.When, budget, verification), &Card{Kind: "timer", Draft: t, Source: source})
 		return
 	}
 	e.previewSchedule(t, source)

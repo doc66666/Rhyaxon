@@ -178,6 +178,11 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 		s.link = nil
 		return err
 	}
+	if err = h.OpenReceipts(dir, s.fingerprint); err != nil {
+		s.link.Close()
+		s.link = nil
+		return err
+	}
 	if err = s.restorePlans(filepath.Join(dir, "plans")); err != nil {
 		s.link.Close()
 		s.link = nil

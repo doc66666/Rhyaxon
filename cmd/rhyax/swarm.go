@@ -106,7 +106,7 @@ func (s *station) runSwarm(ctx context.Context, v *voyage) (string, error) {
 	if len(v.recovery.Grants) == 0 {
 		peers := s.availableKind(ctx, v.view.ID, v.recovery.Pins, "swarm")
 		if !slices.ContainsFunc(peers, func(p candidate) bool { return p.Node == ledger.Entry && p.PeerReads }) {
-			return "", errors.New("首位设备暂不可用，请检查设备是否在线并已启用模型")
+			return "", admissionWait{ledger.Entry, "首位设备暂不可用，等待恢复接单"}
 		}
 		v.swarmOptions = peers
 		v.mu.Lock()
@@ -186,7 +186,7 @@ func (s *station) swarmRoster(ctx context.Context, v *voyage, job swarmJob) (can
 	var target candidate
 	var peers []bridge.SwarmPeer
 	for _, p := range s.availableKind(ctx, v.view.ID, pins, "swarm") {
-		if p.grant != v.swarmGrant(p.Node) || !p.PeerReads || p.project {
+		if !p.PeerReads || p.project || !v.currentOffer(p) {
 			continue
 		}
 		p = v.assignedProfile(p)
@@ -260,10 +260,6 @@ func (s *station) swarmTurn(ctx context.Context, v *voyage, j swarmJob) (string,
 		v.mu.Unlock()
 		return done, nil
 	}
-	if rev == 0 && len(v.view.Steps) >= planStepLimit {
-		v.mu.Unlock()
-		return "", errors.New("本次蜂群已达到任务图容量，停止新派发")
-	}
 	v.mu.Unlock()
 
 	var peers []bridge.SwarmPeer
@@ -278,7 +274,7 @@ func (s *station) swarmTurn(ctx context.Context, v *voyage, j swarmJob) (string,
 		for waiting := false; ; {
 			p, peers, err = s.swarmRoster(ctx, v, j)
 			if err != nil {
-				return "", fmt.Errorf("%s %w", j.node, err)
+				return "", admissionWait{j.node, j.node + " " + err.Error()}
 			}
 			if p.Slots > 0 {
 				break
@@ -296,8 +292,9 @@ func (s *station) swarmTurn(ctx context.Context, v *voyage, j swarmJob) (string,
 				return "", err
 			}
 		}
+		grant = p.grant
 		offer := bridge.SwarmOffer{Task: v.view.ID, Step: j.id, Kind: j.kind, Requires: j.needs}
-		call, cancel := context.WithTimeout(ctx, 3*time.Second)
+		call, cancel := context.WithTimeout(ctx, s.directoryWait(j.node))
 		if j.node == s.host.Node {
 			ticket, err = s.host.LocalOffer(offer)
 		} else {
@@ -315,18 +312,16 @@ func (s *station) swarmTurn(ctx context.Context, v *voyage, j swarmJob) (string,
 		return "", ctx.Err()
 	}
 	if rev == 0 {
-		if len(v.view.Steps) >= planStepLimit || v.view.Required[j.id] != 0 {
+		if v.view.Required[j.id] != 0 {
 			v.mu.Unlock()
 			return "", c.ErrConflict
 		}
 		event := "接单"
 		switch {
 		case strings.HasSuffix(j.id, ".h"):
-			// Sum across the whole root. Forks, joins, retries and restarts never
-			// establish a new allowance. Cycle detection uses just this branch.
 			ledger := v.recovery.Swarm
 			prior := j.history[:len(j.history)-1]
-			if len(ledger.Moves) >= 8 || bridge.CheckHandoff(prior, true) != nil {
+			if bridge.CheckHandoff(prior, true) != nil {
 				v.mu.Unlock()
 				return "", errors.New("蜂群已停止继续交接，请核对任务进展")
 			}
@@ -400,12 +395,12 @@ func decodeSwarmDecision(raw string) (swarmDecision, error) {
 	if d.Text == "" || workspace.Redact(d.Text) != d.Text {
 		return d, c.ErrInvalid
 	}
-	if d.Question != "" && (d.Action != "find" || len(d.Needs) != 1 || strings.TrimSpace(d.Question) == "" || len(d.Question) > 4096 || workspace.Redact(d.Question) != d.Question) {
+	if d.Question != "" && (d.Action != "find" || len(d.Needs) != 1 || strings.TrimSpace(d.Question) == "" || workspace.Redact(d.Question) != d.Question) {
 		return d, c.ErrInvalid
 	}
 	switch d.Action {
 	case "find":
-		if len(d.Needs) == 0 || len(d.Needs) > 8 || d.Node != "" || len(d.Requests) > 0 {
+		if len(d.Needs) == 0 || d.Node != "" || len(d.Requests) > 0 {
 			return d, c.ErrInvalid
 		}
 		for _, key := range d.Needs {
@@ -422,7 +417,7 @@ func decodeSwarmDecision(raw string) (swarmDecision, error) {
 			return d, c.ErrInvalid
 		}
 	case "gather":
-		if d.Node != "" || len(d.Requests) == 0 || len(d.Requests) >= planStepLimit {
+		if d.Node != "" || len(d.Requests) == 0 {
 			return d, c.ErrInvalid
 		}
 	default:
@@ -436,7 +431,7 @@ func decodeSwarmDecision(raw string) (swarmDecision, error) {
 type swarmLookup struct{ node, sample, material, query string }
 
 func (a swarmRequest) valid(holder string, grants map[string]string) bool {
-	if grants[a.Node] == "" || strings.TrimSpace(a.Question) == "" || len(a.Question) > 4096 || workspace.Redact(a.Question) != a.Question {
+	if grants[a.Node] == "" || strings.TrimSpace(a.Question) == "" || workspace.Redact(a.Question) != a.Question {
 		return false
 	}
 	switch a.Kind {

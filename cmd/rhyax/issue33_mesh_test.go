@@ -158,8 +158,11 @@ func TestIssue33Timing(t *testing.T) {
 	if r.budget(k, time.Second, now) < 4*time.Second {
 		t.Fatal("sample ignored")
 	}
-	p.observeControlLocked("B", "pin", k, now, context.DeadlineExceeded)
-	p.observeControlLocked("B", "pin", k, now, context.DeadlineExceeded)
+	// Launch both probes after the successful observation. A failure
+	// started before r.seen is deliberately ignored, even on a slow host.
+	parallel := time.Now()
+	p.observeControlLocked("B", "pin", k, parallel, context.DeadlineExceeded)
+	p.observeControlLocked("B", "pin", k, parallel, context.DeadlineExceeded)
 	if !r.connected || r.suspectSince.IsZero() {
 		t.Fatal("parallel misses counted twice")
 	}

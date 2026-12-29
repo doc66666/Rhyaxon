@@ -1,0 +1,29 @@
+[
+  {
+    "id": "M04",
+    "role": "user",
+    "text": "将 0x5B 换成十进制。只输出数字。",
+    "at": 1798528040476
+  },
+  {
+    "id": "M07",
+    "role": "assistant",
+    "text": "91",
+    "at": 1798528044925,
+    "replyTo": "M04"
+  },
+  {
+    "notice": true,
+    "id": "M08",
+    "role": "assistant",
+    "text": "蜂群 · 排出最早完成的工程计划。并行资源充足，时间从第 0 天开…\n{\"days\":20,\"critical\":[\"A\",\"C\",\"E\",\"G\"],\"start\":{\"A\":0,\"B\":0,\"C\":4,\"D\":6,\"E\":9,\"F\":9,\"G\":16}}",
+    "at": 1798528045422
+  },
+  {
+    "notice": true,
+    "id": "M11",
+    "role": "assistant",
+    "text": "司南 · 笔记本核算甲仓，云电脑核算乙仓，云服务器负责汇总并交叉核…\n{\"eastCents\":2902,\"westCents\":3500,\"totalCents\":6402,\"validOrders\":4,\"meets\":false}",
+    "at": 1798528494767
+  }
+]

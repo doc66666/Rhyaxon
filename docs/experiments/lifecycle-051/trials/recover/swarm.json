@@ -1,0 +1,50 @@
+{
+  "creator": "u-f63321c533cf287fbdef1cac0f72a79b/d-8476039208338817f6bdea2fa4cbdea7",
+  "coordinator": "u-f63321c533cf287fbdef1cac0f72a79b/d-8476039208338817f6bdea2fa4cbdea7",
+  "coordinatorPin": "0358d0645cfc9639",
+  "generation": 1,
+  "issuer": "u-f63321c533cf287fbdef1cac0f72a79b/d-8476039208338817f6bdea2fa4cbdea7",
+  "assignments": {
+    "1": {
+      "version": 1,
+      "name": "4060笔记本",
+      "role": ""
+    }
+  },
+  "swarm": true,
+  "round": 1,
+  "revision": 1,
+  "required": {
+    "1": 1
+  },
+  "applied": {
+    "1": 1
+  },
+  "updated": 1798528045420,
+  "id": "S-31d8d678074bac3c880f3127",
+  "goal": "排出最早完成的工程计划。并行资源充足，时间从第 0 天开始，任务时长为 A 4、B 6、C 5、D 3、E 7、F 2、G 4。C 等待 A，D 等待 A 和 B，E 等待 C，F 等待 D，G 等待 E 和 F。求最短总时长、关键路径和各任务最早开始时间，只交付 JSON，键为 days、critical（顺序数组）、start（对象）。",
+  "phase": "completed",
+  "steps": [
+    {
+      "requires": {},
+      "id": "1",
+      "node": "u-f63321c533cf287fbdef1cac0f72a79b/d-8476039208338817f6bdea2fa4cbdea7",
+      "capability": "plan.text",
+      "check": "排出最早完成的工程计划。并行资源充足，时间从第 0 天开始，任务时长为 A 4、B 6、C 5、D 3、E 7、F 2、G 4。C 等待 A，D 等待 A 和 B，E 等待 C，F 等待 D，G 等待 E 和 F。求最短总时长、关键路径和各任务最早开始时间，只交付 JSON，键为 days、critical（顺序数组）、start（对象）。",
+      "depends": null
+    }
+  ],
+  "state": {
+    "1": "completed"
+  },
+  "events": [
+    "蜂群已启动，由当前持有者决定下一步",
+    "1 u-f63321c533cf287fbdef1cac0f72a79b/d-8476039208338817f6bdea2fa4cbdea7 接单",
+    "1 u-f63321c533cf287fbdef1cac0f72a79b/d-8476039208338817f6bdea2fa4cbdea7 接手",
+    "1 u-f63321c533cf287fbdef1cac0f72a79b/d-8476039208338817f6bdea2fa4cbdea7 已交付"
+  ],
+  "partial": {
+    "1": "{\"days\":20,\"critical\":[\"A\",\"C\",\"E\",\"G\"],\"start\":{\"A\":0,\"B\":0,\"C\":4,\"D\":6,\"E\":9,\"F\":9,\"G\":16}}"
+  },
+  "answer": "{\"days\":20,\"critical\":[\"A\",\"C\",\"E\",\"G\"],\"start\":{\"A\":0,\"B\":0,\"C\":4,\"D\":6,\"E\":9,\"F\":9,\"G\":16}}"
+}

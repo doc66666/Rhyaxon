@@ -97,12 +97,12 @@ func TestDraftRepairPreservesOtherTestsAndRejectsUnsafeScopes(t *testing.T) {
 	}
 }
 
-func TestDesignWatchFollowsProgressAndStillCancelsStalls(t *testing.T) {
+func TestDesignSurvivesIdleUntilCancelled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := &Engine{changed: make(chan struct{})}
 		e.state.Timers = []*Timer{{ID: "T1", Relay: &Relay{Acceptance: &Acceptance{}}}}
 		j := &job{key: "T1"}
-		j.startIdleWatch(t.Context(), designIdle)
+		j.ctx, j.cancel = context.WithCancel(t.Context())
 		defer j.cancel()
 		for i := 1; i <= 3; i++ {
 			time.Sleep(8 * time.Minute)
@@ -110,12 +110,16 @@ func TestDesignWatchFollowsProgressAndStillCancelsStalls(t *testing.T) {
 				t.Fatal("progress incorrectly timed out", err)
 			}
 		}
-		time.Sleep(designIdle + time.Second)
-		synctest.Wait()
-		if !errors.Is(context.Cause(j.ctx), context.DeadlineExceeded) {
-			t.Fatal("stalled design not detected")
+		time.Sleep(48 * time.Hour)
+		if err := e.designProgress(j, 4, "after idle", ""); err != nil {
+			t.Fatal(err)
 		}
-		if err := e.designProgress(j, 4, "late", ""); !errors.Is(err, context.DeadlineExceeded) {
+		j.cancel()
+		synctest.Wait()
+		if !errors.Is(context.Cause(j.ctx), context.Canceled) {
+			t.Fatal("cancellation ignored")
+		}
+		if err := e.designProgress(j, 5, "late", ""); !errors.Is(err, context.Canceled) {
 			t.Fatal("late progress revived cancelled job", err)
 		}
 	})

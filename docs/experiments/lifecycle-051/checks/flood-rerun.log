@@ -1,0 +1,53 @@
+edge 10478 intro before approval {[{lab/spring needs_pairing 1798527780517}] found}
+edge 54004 nodes=16 edges=29 possible=120
+edge 54010 submitted S-fa24b598ca5011c3952c1f78 in 5.3208ms
+edge 54090 progress planningmap[]
+edge 54898 progress runningmap[a:queued b:queued test:queued]
+edge 54917 assigned b lab/lake v1 offered=0 metadata=323
+edge 54920 assigned a lab/route v1 offered=0 metadata=338
+edge 54970 progress runningmap[a:running b:running test:queued]
+edge 54999 remote change step=a at=995.1059ms
+edge 55291 long outage lab/route step=a parallel=2 active=2
+edge 55291 short outage lab/lake step=b
+edge 55690 progress runningmap[a:recovering b:recovering test:queued]
+edge 56650 short reconnect lab/lake after 1.3590284s
+edge 57451 progress runningmap[a:recovering b:running test:queued]
+edge 58111 output lab/lake b.cjs 16B copy=1
+edge 58251 progress runningmap[a:recovering b:completed test:queued]
+edge 63368 assigned a lab/spring v2 offered=0 metadata=656
+edge 63370 progress runningmap[a:running b:completed test:queued]
+edge 63370 long reconnect lab/route after 8.0793184s stale=false
+edge 64798 output lab/spring a.cjs 17B copy=1
+edge 64890 progress runningmap[a:completed b:completed test:queued]
+edge 64924 assigned test lab/tally v2 offered=33 metadata=1231
+edge 64970 progress runningmap[a:completed b:completed test:running]
+edge 65127 file lab/spring -> lab/tally a.cjs 17B copy=1 temporary=true
+edge 65132 file lab/lake -> lab/tally b.cjs 16B copy=1 temporary=true
+edge 66005 output lab/tally end.test.cjs 104B copy=1
+edge 66092 progress reviewmap[a:completed b:completed test:completed]
+edge 66882 result elapsed=12.8780405s phase=completed revision=2 rounds=1 peak=2 folder=sinan-zi3b3etat227ru answer=integrated
+edge 66882 step a lab/spring <- [] effort=0 path=2
+edge 66882 step b lab/lake <- [] effort=0 path=2
+edge 66882 step test lab/tally <- [a b] effort=0 path=1
+edge 66882 move {Step:a From:lab/route To:lab/spring Revision:2 Slots:3 At:1798527803380 Reason:available Returned:1798527803754 Rebalanced:false}
+edge 66882 audit assigned=4 direct=33 viaLeader=0 repeatedChunks=0 cacheHits=0 briefs=0 offered=33 outputs=185 repeatedOutput=0 eager=0 probes=map[lab/brook:1 lab/busy:1 lab/hub:1 lab/lake:4 lab/maple:1 lab/quartz:1 lab/route:2 lab/spring:4 lab/tally:4]
+edge 66882 temporary dependency bytes=33
+edge 66883 node lab/tally incomingTCP=5 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:2 Reused:0 Evictions:0 ConnectedPeak:2 DirectChecks:2 DirectoryBytes:8 WorkBytes:184 FileBytes:0}
+edge 66883 node lab/brook incomingTCP=3 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:2 DirectoryBytes:8 WorkBytes:0 FileBytes:0}
+edge 66883 node lab/archive2 incomingTCP=0 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:0 DirectoryBytes:0 WorkBytes:0 FileBytes:0}
+edge 66883 node lab/relay incomingTCP=3 dropped=0 stats={Introductions:0 FindQueries:1 RelayedQueries:1 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:2 DirectoryBytes:453 WorkBytes:0 FileBytes:0}
+edge 66883 node lab/bare incomingTCP=0 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:0 DirectoryBytes:0 WorkBytes:0 FileBytes:0}
+edge 66883 node lab/archive3 incomingTCP=0 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:0 DirectoryBytes:0 WorkBytes:0 FileBytes:0}
+edge 66883 node lab/hub incomingTCP=2 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:1 DirectoryBytes:4 WorkBytes:0 FileBytes:0}
+edge 66883 node lab/route incomingTCP=6 dropped=9 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:2 DirectoryBytes:8 WorkBytes:0 FileBytes:0}
+edge 66883 node lab/quartz incomingTCP=2 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:1 DirectoryBytes:4 WorkBytes:0 FileBytes:0}
+edge 66883 node lab/spring incomingTCP=9 dropped=0 stats={Introductions:1 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:4 DirectoryBytes:16 WorkBytes:0 FileBytes:0}
+edge 66883 node lab/lake incomingTCP=7 dropped=3 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:2 DirectoryBytes:8 WorkBytes:0 FileBytes:0}
+edge 66884 node lab/maple incomingTCP=2 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:1 DirectoryBytes:4 WorkBytes:0 FileBytes:0}
+edge 66884 node lab/archive1 incomingTCP=0 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:0 DirectoryBytes:0 WorkBytes:0 FileBytes:0}
+edge 66884 node lab/busy incomingTCP=2 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:0 Reused:0 Evictions:0 ConnectedPeak:0 DirectChecks:1 DirectoryBytes:4 WorkBytes:0 FileBytes:0}
+edge 66884 node lab/sinan incomingTCP=17 dropped=0 stats={Introductions:0 FindQueries:1 RelayedQueries:0 JoinedQueries:0 Dials:14 Reused:26 Evictions:0 ConnectedPeak:4 DirectChecks:32 DirectoryBytes:25580 WorkBytes:4683 FileBytes:185}
+edge 66884 node lab/console incomingTCP=1 dropped=0 stats={Introductions:0 FindQueries:0 RelayedQueries:0 JoinedQueries:0 Dials:1 Reused:1 Evictions:0 ConnectedPeak:1 DirectChecks:1 DirectoryBytes:3317 WorkBytes:416 FileBytes:0}
+--- PASS: TestFloodRecoveryTransport (69.48s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	73.743s

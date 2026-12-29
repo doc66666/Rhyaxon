@@ -236,32 +236,22 @@ func (s *GoSnapshot) run(ctx context.Context, diagnose bool) (*Verification, err
 		return nil, errors.New("未生成测试程序")
 	}
 	// WASI gets no host directories, network, stdin, environment or external
-	// processes. Bound guest memory, captured output, execution and compilation.
+	// processes. Bound guest memory and captured output. Cancellation interrupts the guest.
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(3072).WithCloseOnContextDone(true))
 	defer rt.Close(context.Background())
-	// Compiling a large Go WASI binary is CPU intensive under load. Keep
-	// that work out of the test execution deadline, with its own limit.
-	compile, stopCompile := context.WithTimeout(ctx, 45*time.Second)
-	defer stopCompile()
-	if _, err = wasi_snapshot_preview1.Instantiate(compile, rt); err != nil {
+	if _, err = wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
 		return nil, err
 	}
-	module, err := rt.CompileModule(compile, wasm)
+	module, err := rt.CompileModule(ctx, wasm)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
-	}
-	if compile.Err() != nil {
-		v.Output = "WASI 测试模块编译超时"
-		return v, nil
 	}
 	if err != nil {
 		v.Output = "WASI 测试模块编译失败 " + bounded(Redact(err.Error()), 300)
 		return v, nil
 	}
-	stopCompile()
 	defer module.Close(context.Background())
-	run, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
+	run := ctx
 	runSuite(run, rt, module, v, "")
 	// Reuse the compiled program and original deadline. A fresh instance
 	// resets package globals. Its results never enter Tests or change Test.
@@ -298,7 +288,7 @@ func (s *GoSnapshot) run(ctx context.Context, diagnose bool) (*Verification, err
 
 func runSuite(run context.Context, rt wazero.Runtime, module wazero.CompiledModule, v *Verification, filter string) {
 	out := &output{}
-	args := []string{"suite", "-test.v", "-test.count=1", "-test.timeout=10s"}
+	args := []string{"suite", "-test.v", "-test.count=1", "-test.timeout=0"}
 	if filter != "" {
 		args = append(args, "-test.run="+filter)
 	}

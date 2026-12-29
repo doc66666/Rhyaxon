@@ -27,7 +27,7 @@ type LocalEvidence struct {
 // Resolve only within the currently checked task, author and grant. Never
 // take a same-named step from a different revision or another local task.
 func (v *live) resolveLocal(p c.Principal, step string, w *TextWork) bool {
-	if !v.LocalReceipts || v.bound != p.TaskID || w.Project || w.Swarm != nil || w.Requires.Evidence() || len(w.Local)+len(w.Reads) > 16 {
+	if !v.LocalReceipts || v.bound != p.TaskID || w.Project || w.Swarm != nil || w.Requires.Evidence() {
 		return false
 	}
 	if w.Inputs == nil {

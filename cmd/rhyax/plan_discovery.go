@@ -14,7 +14,7 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
 
-const discoveryPrompt = `你是司南，按用户目标选择要查找的工作能力。你尚未看到设备。catalog 是本机支持的标准能力，不代表网络中存在对应资源。只查找仍需取得的资料和需要执行的工作，具体项已覆盖的工作不用重复选择通用项。只输出 JSON {"needs":["标准标识"]}，至多 8 项，无法对应时返回空数组。`
+const discoveryPrompt = `你是司南，按用户目标选择要查找的工作能力。你尚未看到设备。catalog 是本机支持的标准能力，不代表网络中存在对应资源。只查找仍需取得的资料和需要执行的工作，具体项已覆盖的工作不用重复选择通用项。只输出 JSON {"needs":["标准标识"]}，无法对应时返回空数组。`
 
 var errAwaitAccess = errors.New("暂时没有可用的执行设备")
 
@@ -26,7 +26,7 @@ type pendingSearch struct {
 }
 
 func (q *pendingSearch) valid(local string) bool {
-	if q == nil || len(q.Needs) == 0 || len(q.Needs) > 8 || len(q.Targets) == 0 || len(q.Targets) > 16 {
+	if q == nil || len(q.Needs) == 0 || len(q.Targets) == 0 {
 		return false
 	}
 	catalog := bridge.CapabilityCatalog()
@@ -99,7 +99,7 @@ func (s *station) planNeeds(ctx context.Context, goal string) ([]string, error) 
 		if response.Err != nil {
 			return nil, response.Err
 		}
-		if decodeLocal([]byte(response.Text), &result) != nil || len(result.Needs) > 8 {
+		if decodeLocal([]byte(response.Text), &result) != nil {
 			return nil, c.ErrInvalid
 		}
 	}
@@ -107,9 +107,7 @@ func (s *station) planNeeds(ctx context.Context, goal string) ([]string, error) 
 }
 
 func planSearchIDs(needs []string) ([]string, error) {
-	if len(needs) > 8 {
-		return nil, c.ErrInvalid
-	}
+
 	catalog := bridge.CapabilityCatalog()
 	ids := bridge.SearchLabels(needs)
 	if len(ids) == 0 {
@@ -154,7 +152,7 @@ func (s *station) planLookup(v *voyage, discover bool, granted map[string]candid
 	if discover {
 		catalog, _ := json.Marshal(bridge.CapabilityCatalog())
 		desc += "缺设备时改填 needs，按能力查找。" + string(catalog)
-		params = json.RawMessage(`{"type":"object","properties":{"node":{"type":"string"},"needs":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8}},"additionalProperties":false}`)
+		params = json.RawMessage(`{"type":"object","properties":{"node":{"type":"string"},"needs":{"type":"array","items":{"type":"string"},"minItems":1}},"additionalProperties":false}`)
 	}
 	seen := map[string]bool{}
 	return &rhyax.ExternalTool{Name: "find_nodes", Description: desc, Parameters: params,
@@ -180,9 +178,7 @@ func (s *station) planLookup(v *voyage, discover bool, granted map[string]candid
 			if len(ids) == 0 {
 				return "已查询，沿用已有结果。", nil
 			}
-			if len(seen)+len(ids) > 8 {
-				return "", c.ErrInvalid
-			}
+
 			for _, id := range ids {
 				seen[id] = true
 			}
@@ -275,7 +271,7 @@ func (s *station) lookupPlan(ctx context.Context, v *voyage, search *pendingSear
 					missing = append(missing, id)
 				}
 			}
-			if len(missing) == 0 || len(roster) >= 16 {
+			if len(missing) == 0 {
 				break
 			}
 			for _, p := range s.link.localPeers().Peers {
@@ -285,7 +281,7 @@ func (s *station) lookupPlan(ctx context.Context, v *voyage, search *pendingSear
 				if pin := s.link.Pin(p.Node); pin != "" {
 					pins[p.Node], queries[p.Node] = pin, missing
 				}
-				if len(pins) >= min(maxHints, 16-len(roster)) {
+				if len(pins) >= maxHints {
 					break
 				}
 			}

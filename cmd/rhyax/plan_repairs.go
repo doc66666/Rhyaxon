@@ -29,7 +29,7 @@ func (v *voyage) repairGraph(boss string, steps []c.PlanStep, repairs []projectR
 	seen := map[string]bool{}
 	for _, r := range repairs {
 		i := slices.IndexFunc(next, func(st c.PlanStep) bool { return st.ID == r.Step })
-		if i < 0 || seen[r.Step] || results[r.Step] == "" || strings.TrimSpace(r.Feedback) == "" || len(r.Feedback) > 4096 || workspace.Redact(r.Feedback) != r.Feedback {
+		if i < 0 || seen[r.Step] || results[r.Step] == "" || strings.TrimSpace(r.Feedback) == "" || workspace.Redact(r.Feedback) != r.Feedback {
 			return nil, c.ErrInvalid
 		}
 		seen[r.Step] = true

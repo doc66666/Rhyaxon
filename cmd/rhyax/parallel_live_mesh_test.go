@@ -16,9 +16,13 @@ import (
 )
 
 // Reuse the sparse four-station fixture and its real Responses adapter.
-// No answers, dispatch decisions or artificial delays are inserted in the model.
+// Optional hold adds queue pressure after a real response. No answers are injected.
 func runParallelTrial(t *testing.T, ctx context.Context, out string, record func(string, ...any), nodes map[string]*station, labels map[string]string, spent *atomic.Int32, delay *atomic.Int64) {
 	a, b := nodes["A"], nodes["B"]
+	hold, _ := time.ParseDuration(os.Getenv("RHYAX_TRIAL_HOLD"))
+	if hold < 0 {
+		t.Fatal("invalid hold")
+	}
 	var trial struct {
 		Limit                              int
 		Plan, Swarm, Entry, Chat, Expected string
@@ -72,6 +76,16 @@ func runParallelTrial(t *testing.T, ctx context.Context, out string, record func
 		in.Peers = []string{in.Entry}
 	}
 	swarm := submit("swarm", in)
+	if hold > 0 && os.Getenv("RHYAX_TRIAL_NODE") != "B" {
+		for until := time.Now().Add(10 * time.Second); swarm.snapshot().State["1"] != "queued"; {
+			if time.Now().After(until) {
+				t.Fatal("swarm did not queue")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		mustPlan(t, a.setPaused(swarm.view.ID, true))
+		record("paused", "job", swarm.view.ID, "since", time.Since(started).Milliseconds())
+	}
 	delay.Store(135)
 	record("latency", "B_rtt_ms", 270)
 	jobs := map[string]*voyage{"sinan": plan, "swarm": swarm}
@@ -86,8 +100,12 @@ func runParallelTrial(t *testing.T, ctx context.Context, out string, record func
 		var console struct{ Messages []rhyax.Message }
 		mustPlan(t, json.Unmarshal(a.engine.Console(), &console))
 		p, s := plan.snapshot(), swarm.snapshot()
+		if hold > 0 && s.Paused && time.Since(started) > hold+time.Second {
+			mustPlan(t, a.resumePlan(s.ID))
+			record("resumed", "job", s.ID, "after_ms", time.Since(started).Milliseconds())
+		}
 		terminal := func(v planProgress) bool {
-			return v.Phase == "blocked" || v.Phase == "completed" || v.Phase == "cancelled"
+			return (v.Phase == "blocked" && (!v.Resumable || time.Since(started) > hold+2*time.Minute)) || v.Phase == "completed" || v.Phase == "cancelled"
 		}
 		load := a.engine.Delegations()
 		if load.Waiting > 0 || s.State["1"] == "queued" {
@@ -120,7 +138,7 @@ func runParallelTrial(t *testing.T, ctx context.Context, out string, record func
 			}
 			return
 		}
-		if time.Since(started) > 5*time.Minute || spent.Load() > 14 {
+		if time.Since(started) > hold+5*time.Minute || spent.Load() > 14 {
 			save("chat", console.Messages)
 			plan.cancel()
 			swarm.cancel()

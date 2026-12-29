@@ -1,0 +1,51 @@
+{
+  "creator": "u-476dabf12c65c4c143b0b50a0d7f9ccb/d-4c9c6e556d8f5d966eb45b2986ea76bf",
+  "coordinator": "u-476dabf12c65c4c143b0b50a0d7f9ccb/d-4c9c6e556d8f5d966eb45b2986ea76bf",
+  "coordinatorPin": "d2f0039adb2cd0e0",
+  "generation": 1,
+  "issuer": "u-476dabf12c65c4c143b0b50a0d7f9ccb/d-4c9c6e556d8f5d966eb45b2986ea76bf",
+  "assignments": {
+    "1": {
+      "version": 1,
+      "name": "4060笔记本",
+      "role": ""
+    }
+  },
+  "swarm": true,
+  "round": 1,
+  "revision": 1,
+  "required": {
+    "1": 1
+  },
+  "applied": {
+    "1": 1
+  },
+  "updated": 1798527970895,
+  "id": "S-8378bf520224ca1028a50259",
+  "goal": "整理工程依赖关系，找出所有环上模块、全部仅被环阻塞的模块及可执行分层。依赖为 C 依赖 A 和 B，D 依赖 B，E 依赖 C 和 D，F 依赖 G，G 依赖 H，H 依赖 F，I 依赖 E 和 F，J 依赖 I，K 依赖 K，L 依赖 K 和 J，M 依赖 D，A、B 无依赖。同层按字典序升序，尽早执行。只交付 JSON，cycle 为排序后的一维环上模块数组，blocked 为排序后的一维仅被阻塞数组，levels 为可执行二维数组。",
+  "phase": "completed",
+  "steps": [
+    {
+      "requires": {},
+      "id": "1",
+      "node": "u-476dabf12c65c4c143b0b50a0d7f9ccb/d-4c9c6e556d8f5d966eb45b2986ea76bf",
+      "capability": "plan.text",
+      "check": "整理工程依赖关系，找出所有环上模块、全部仅被环阻塞的模块及可执行分层。依赖为 C 依赖 A 和 B，D 依赖 B，E 依赖 C 和 D，F 依赖 G，G 依赖 H，H 依赖 F，I 依赖 E 和 F，J 依赖 I，K 依赖 K，L 依赖 K 和 J，M 依赖 D，A、B 无依赖。同层按字典序升序，尽早执行。只交付 JSON，cycle 为排序后的一维环上模块数组，blocked 为排序后的一维仅被阻塞数组，levels 为可执行二维数组。",
+      "depends": null
+    }
+  ],
+  "state": {
+    "1": "completed"
+  },
+  "events": [
+    "蜂群已启动，由当前持有者决定下一步",
+    "1 u-476dabf12c65c4c143b0b50a0d7f9ccb/d-4c9c6e556d8f5d966eb45b2986ea76bf 等待空闲 Axon",
+    "1 u-476dabf12c65c4c143b0b50a0d7f9ccb/d-4c9c6e556d8f5d966eb45b2986ea76bf 接单",
+    "1 u-476dabf12c65c4c143b0b50a0d7f9ccb/d-4c9c6e556d8f5d966eb45b2986ea76bf 接手",
+    "1 u-476dabf12c65c4c143b0b50a0d7f9ccb/d-4c9c6e556d8f5d966eb45b2986ea76bf 已交付"
+  ],
+  "partial": {
+    "1": "{\"cycle\":[\"F\",\"G\",\"H\",\"K\"],\"blocked\":[\"I\",\"J\",\"L\"],\"levels\":[[\"A\",\"B\"],[\"C\",\"D\"],[\"E\",\"M\"]]}"
+  },
+  "answer": "{\"cycle\":[\"F\",\"G\",\"H\",\"K\"],\"blocked\":[\"I\",\"J\",\"L\"],\"levels\":[[\"A\",\"B\"],[\"C\",\"D\"],[\"E\",\"M\"]]}"
+}

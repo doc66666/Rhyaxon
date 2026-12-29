@@ -89,7 +89,6 @@ type job struct {
 	debugFailed           bool
 	debugReceipt          string
 	reworkMerge           bool
-	idleWatch             *time.Timer
 	preflight             bool
 	reviewFailure         string
 	repeatedCases         []TestSpec
@@ -755,31 +754,9 @@ func (e *Engine) schedule() error {
 			j.input.attachmentPaths = e.owner().recentInputs(j.input.Home)
 		}
 		e.takeTranscript(j)
-		timeout := 90 * time.Second
-		if j.verify != nil {
-			timeout = 150 * time.Second
-			if j.verify.challenge {
-				timeout = 6 * time.Minute
-			}
-		}
-		if j.review || j.dispute != "" {
-			timeout = 3 * time.Minute
-		}
-		if j.input.Role == "execute" || j.input.Role == "member" {
-			timeout = 10 * time.Minute
-		}
-		if j.verify != nil && j.verify.design {
-			j.startIdleWatch(context.Background(), designIdle)
-		} else if j.input.Simple && !j.review && (j.input.Role == "execute" || j.input.Role == "member") {
-			j.startIdleWatch(context.Background(), timeout)
-			j.input.onProgress = func() {
-				if j.ctx.Err() == nil {
-					j.idleWatch.Reset(timeout)
-				}
-			}
-		} else {
-			j.ctx, j.cancel = context.WithTimeout(context.Background(), timeout)
-		}
+		// Jobs are owned by the Axon. Individual transports, probes and
+		// renewable execution leases have their own lifetimes.
+		j.ctx, j.cancel = context.WithCancel(context.Background())
 		e.running[j.key] = j
 		e.wg.Add(1)
 		go e.run(j)
@@ -1043,12 +1020,12 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		err = j.ctx.Err()
 	}
 	result = strings.TrimSpace(result)
-	if j.plan != nil && err == nil && (len(result) > 32<<10 || workspace.Redact(result) != result) {
+	if j.plan != nil && err == nil && workspace.Redact(result) != result {
 		err = c.ErrInvalid
 	}
-	if len(result) > 1<<20 && err == nil {
+	if (j.plan == nil && len(result) > 1<<20 || j.plan != nil && len(result) > workspace.AssetLimit) && err == nil {
 		result = ""
-		err = errors.New("回复超过 1 MiB，未将截断的内容标为完成，请分段生成")
+		err = errors.New("回复超过传输容量，未将截断的内容标为完成，请分段生成")
 	}
 	if result == "" && err == nil {
 		err = errors.New("模型没有返回内容")
@@ -1101,20 +1078,13 @@ func (e *Engine) run(j *job) {
 		in.receipt = &turnReceipt{}
 	}
 	result, err := e.infer(j, in)
-	if j.idleWatch != nil && errors.Is(context.Cause(j.ctx), context.DeadlineExceeded) {
-		if in.Simple {
-			err = errors.New("连续 10 分钟未取得新的操作进展，执行已停止，已有文件已保留")
-		} else {
-			err = errors.New("当前验收设计步骤已连续 12 分钟未完成，保留现场")
-		}
-	}
 	if err == nil {
 		err = j.ctx.Err()
 	}
 	result = strings.TrimSpace(result)
-	if len(result) > 1<<20 && err == nil {
+	if (j.plan == nil && len(result) > 1<<20 || j.plan != nil && len(result) > workspace.AssetLimit) && err == nil {
 		result = ""
-		err = errors.New("回复超过 1 MiB，未将截断的内容标为完成，请分段生成")
+		err = errors.New("回复超过传输容量，未将截断的内容标为完成，请分段生成")
 	}
 	if result == "" && err == nil {
 		err = errors.New("模型没有返回内容")

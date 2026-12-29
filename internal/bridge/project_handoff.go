@@ -31,7 +31,7 @@ type HandoffResult struct {
 // renewal, file binding and transfer of authority all serialize on h.mu.
 func (h *Host) handoffProject(ctx context.Context, p c.Principal, r c.Request) (c.Receipt, error) {
 	var a ProjectHandoff
-	if p.Subject != h.Owner || p.Audience != "own-device" || len(r.Arguments) > 16384 || json.Unmarshal(r.Arguments, &a) != nil || a.Task == "" || a.Task != r.TaskID || a.From == p.Node || a.Grant == "" || a.Grant == r.GrantRef || len(a.Pending) > 16 {
+	if p.Subject != h.Owner || p.Audience != "own-device" || len(r.Arguments) > 16384 || json.Unmarshal(r.Arguments, &a) != nil || a.Task == "" || a.Task != r.TaskID || a.From == p.Node || a.Grant == "" || a.Grant == r.GrantRef {
 		return c.Receipt{}, c.ErrDenied
 	}
 	h.mu.Lock()

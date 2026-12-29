@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
-	"time"
 )
 
 // Only bootstrap failures are eligible for a mode change. Program exits,
@@ -136,11 +135,6 @@ func (v View) Run(ctx context.Context, command string) (string, int, error) {
 	}
 	if err := os.MkdirAll(v.temp(), 0700); err != nil {
 		return "", -1, unavailable(&startFailure{"创建临时工作目录", err})
-	}
-	if !v.Local {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 90*time.Second)
-		defer cancel()
 	}
 	if err := ctx.Err(); err != nil {
 		return "", -1, err

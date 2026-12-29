@@ -1,0 +1,32 @@
+=== RUN   TestIssue33Timing
+    issue33_mesh_test.go:182: two simultaneous timeouts -> suspect; success -> online; repeated independent failures -> offline
+--- PASS: TestIssue33Timing (0.00s)
+=== RUN   TestDurableWall
+    lifetime_mesh_test.go:25: opt in with RHYAX_WALL_TEST
+--- SKIP: TestDurableWall (0.00s)
+=== RUN   TestDurableCrashQueue
+    lifetime_mesh_test.go:215: restore planner blocked false map[]
+    lifetime_mesh_test.go:215: restore paused blocked true map[]
+    lifetime_mesh_test.go:215: restore ready blocked false map[]
+    lifetime_mesh_test.go:232: phase=completed steps=[{false 0xc000504568 1 lab/home plan.text paused []}] results=map[1:done] answer=done
+--- PASS: TestDurableCrashQueue (3.19s)
+=== RUN   TestDurableRemote
+=== RUN   TestDurableRemote/stop=false
+    lifetime_mesh_test.go:280: completed ok 135009 [已找到 1 台可用设备 按依赖关系执行 a lab/peer 准备派发 a lab/peer 接手 a lab/peer 已交付 核对结果]
+=== RUN   TestDurableRemote/stop=true
+    lifetime_mesh_test.go:280: cancelled 已停止计划。已接单的设备可能仍在完成当前步骤。 0 [已找到 1 台可用设备 按依赖关系执行 a lab/peer 准备派发 a lab/peer 接手]
+--- PASS: TestDurableRemote (6.10s)
+    --- PASS: TestDurableRemote/stop=false (3.23s)
+    --- PASS: TestDurableRemote/stop=true (2.87s)
+=== RUN   TestDurableWidePlan
+    lifetime_mesh_test.go:309: phase=completed steps=[{false 0xc0000e8160 p0 lab/home plan.text test0 []} {false 0xc0000e8210 p1 lab/home plan.text test1 []} {false 0xc0000e82c0 p2 lab/home plan.text test2 []} {false 0xc0000e8370 p3 lab/home plan.text test3 []} {false 0xc0000e8420 p4 lab/home plan.text test4 []} {false 0xc0000e84d0 p5 lab/home plan.text test5 []} {false 0xc0000e8580 p6 lab/home plan.text test6 []} {false 0xc0000e8630 p7 lab/home plan.text test7 []} {false 0xc0000e86e0 p8 lab/home plan.text test8 []} {false 0xc0000e8790 p9 lab/home plan.text test9 []} {false 0xc0000e8840 p10 lab/home plan.text test10 []} {false 0xc0000e88f0 p11 lab/home plan.text test11 []} {false 0xc0000e89a0 p12 lab/home plan.text test12 []} {false 0xc0000e8a50 p13 lab/home plan.text test13 []} {false 0xc0000e8b00 p14 lab/home plan.text test14 []} {false 0xc0000e8bb0 p15 lab/home plan.text test15 []} {false 0xc0000e8c60 p16 lab/home plan.text test16 []} {false 0xc0000e8d10 p17 lab/home plan.text test17 []} {false 0xc0000e8dc0 p18 lab/home plan.text test18 []}] results=map[p0:done p1:done p10:done p11:done p12:done p13:done p14:done p15:done p16:done p17:done p18:done p2:done p3:done p4:done p5:done p6:done p7:done p8:done p9:done] answer=ok
+--- PASS: TestDurableWidePlan (13.86s)
+=== RUN   TestDurableGuideAndLegacyDeadline
+--- PASS: TestDurableGuideAndLegacyDeadline (2.41s)
+=== RUN   TestDurableAdmissionWake
+    lifetime_mesh_test.go:365: phase=blocked steps=[] results=map[] answer=等待所选设备恢复接单
+--- PASS: TestDurableAdmissionWake (6.67s)
+=== RUN   TestReceiptAutoRestart
+--- PASS: TestReceiptAutoRestart (24.91s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	61.382s

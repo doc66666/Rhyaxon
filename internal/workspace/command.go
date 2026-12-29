@@ -33,8 +33,6 @@ func (o *output) Write(b []byte) (int, error) {
 }
 
 func run(ctx context.Context, dir, command string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		bin, err := exec.LookPath("pwsh.exe")

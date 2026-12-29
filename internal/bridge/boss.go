@@ -28,7 +28,7 @@ func ValidatePlan(p c.AssignmentPlan, f c.Flow, boss string, peers []c.VisiblePe
 	if _, err := BossPrompt(p.Mode); err != nil {
 		return err
 	}
-	if len(p.Steps) == 0 || len(p.Steps) > 256 {
+	if len(p.Steps) == 0 {
 		return c.ErrInvalid
 	}
 	allowed := map[[2]string]bool{}
@@ -160,7 +160,7 @@ func CheckHandoff(history []Hop, bossOnline bool) error {
 	if len(seen) == 0 {
 		return c.ErrInvalid
 	}
-	if len(seen)-1 >= 8 || frozenWindow(recent) {
+	if frozenWindow(recent) {
 		return c.ErrConflict
 	}
 	return nil

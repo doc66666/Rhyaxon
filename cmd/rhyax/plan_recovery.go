@@ -15,12 +15,41 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
 
+var errAttemptEnded = errors.New("请核对执行记录后继续")
 var errAwaitPeer = errors.New("暂无满足条件的空闲设备，设备就绪后可继续")
 var errCheckpoint = errors.New("无法保存恢复记录，已停止新派发")
 
 // A saved operation is a query ticket, never an outbox. Do not store the
 // original arguments, temporary transfer grant or the model transcript.
+// Zero Until means there is no user deadline. Existing finite records
+// retain their original authority, including imported handoff records.
+func (r *continuation) active(now time.Time) bool { return r.Until.IsZero() || now.Before(r.Until) }
+func (r continuation) deadline() int64 {
+	if r.Until.IsZero() {
+		return 0
+	}
+	return r.Until.UnixMilli()
+}
+func (r continuation) runContext() (context.Context, context.CancelFunc) {
+	if r.Until.IsZero() {
+		return context.WithCancel(context.Background())
+	}
+	return context.WithDeadline(context.Background(), r.Until)
+}
+
+// A failed pre-admission lookup names the one device to probe. Never
+// replay a model decision or a pending operation to test connectivity.
+type admissionWait struct{ node, why string }
+
+func (w admissionWait) Error() string { return w.why }
+func (w admissionWait) Unwrap() error { return errAwaitPeer }
+
 type continuation struct {
+	Explicit            bool                       `json:"explicit,omitempty"`
+	WaitNode            string                     `json:"waitNode,omitempty"`
+	WaitPin             string                     `json:"waitPin,omitempty"`
+	Queued              bool                       `json:"queued,omitempty"`
+	AutoText            bool                       `json:"autoText,omitempty"`
 	Planning            bool                       `json:"planning,omitempty"`
 	Serial              uint64                     `json:"serial,omitempty"`
 	Search              *pendingSearch             `json:"search,omitempty"`
@@ -56,10 +85,28 @@ func (b *planBook) checkpointPath(id string) string {
 // Serialize with receipt completion and guide acceptance. Persist before
 // Send so that a crash at either side of Send can only lead to Query.
 func (v *voyage) saveLocked() error {
+	if len(v.view.Steps) > 0 || v.view.AwaitingAccess || v.recovery.Planning {
+		v.recovery.Queued = false
+	}
 	if err := v.syncProjectLocked(false); err != nil {
 		return err
 	}
-	return v.saveLocalLocked()
+	if err := v.saveLocalLocked(); err != nil {
+		return err
+	}
+	// Never acknowledge a reply until the coordinator checkpoint includes it.
+	for id, r := range v.collected {
+		if v.view.Partial[id] == "" || v.recovery.Pending[id].OperationID != "" {
+			continue
+		}
+		delete(v.collected, id)
+		if r.To == v.station.host.Node {
+			_, _ = v.station.controlTurn(context.Background(), r, bridge.CollectedCapability, 0)
+		} else {
+			go func() { _, _ = v.station.controlTurn(context.Background(), r, bridge.CollectedCapability, 0) }()
+		}
+	}
+	return nil
 }
 func (v *voyage) saveLocalLocked() error {
 	if v.path == "" {
@@ -84,6 +131,9 @@ func (v *voyage) saveLocalLocked() error {
 }
 
 func (v *voyage) forget() error {
+	if v.path != "" {
+		_ = os.Remove(v.path + ".paused")
+	}
 	if v.path != "" {
 		if err := os.Remove(v.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return errCheckpoint
@@ -117,7 +167,7 @@ func (s *station) restorePlans(dir string) error {
 		}
 		// Cross-user plans recover through a fresh consent round. Replaying
 		// a detached child would bypass the parent graph and its approvals.
-		if d.View.Parent != "" || !time.Now().Before(d.Resume.Until) {
+		if d.View.Parent != "" || !d.Resume.active(time.Now()) {
 			_ = os.Remove(name)
 			continue
 		}
@@ -141,9 +191,13 @@ func (s *station) restorePlans(dir string) error {
 			s.plans.items = append(s.plans.items, v)
 			continue
 		}
+		wasRunning := v.view.Phase != "blocked"
 		v.view.Phase = "blocked"
-		v.view.Paused = false
+		_, paused := os.Stat(name + ".paused")
+		v.view.Paused = paused == nil
+		v.autoText = d.Resume.AutoText
 		v.restored = true
+		v.restartReady = wasRunning
 		v.view.Resumable = true
 		if v.view.AwaitingAccess || v.recovery.Planning {
 			v.autoText = true
@@ -165,6 +219,11 @@ func (s *station) restorePlans(dir string) error {
 
 func (v *voyage) validRecord(node string) bool {
 	p, r := v.view, v.recovery
+	if r.Queued {
+		return p.Revision == 1 && len(p.Steps)+len(r.Pending)+len(p.Partial) == 0 && p.Required != nil && p.Applied != nil && p.State != nil &&
+			r.Pending != nil && r.Pins != nil && r.Grants != nil && r.Fixes != nil && v.files != nil &&
+			(!p.Swarm && r.Swarm == nil || p.Swarm && !p.Project && r.Swarm != nil && r.Pins[r.Swarm.Entry] != "" && r.Swarm.Moves != nil)
+	}
 	if r.Planning {
 		return !p.AwaitingAccess && r.Search == nil && !p.Project && !p.Swarm && p.Resumable && p.Phase == "blocked" && p.Revision == 1 && len(p.Steps)+len(p.Partial)+len(r.Pending)+len(v.files) == 0 && p.State != nil && p.Applied != nil && p.Required != nil && r.Pending != nil && r.Fixes != nil && v.files != nil
 	}
@@ -175,10 +234,10 @@ func (v *voyage) validRecord(node string) bool {
 			r.Pins != nil && r.Grants != nil && r.Pending != nil && r.Fixes != nil && v.files != nil &&
 			p.State != nil && p.Required != nil && p.Applied != nil && r.Search.valid(node)
 	}
-	if p.Swarm != (r.Swarm != nil) || (p.Swarm && (p.Project || r.Pins[r.Swarm.Entry] == "" || len(r.Swarm.Moves) > 8 || r.Swarm.Moves == nil || r.Edit != nil)) {
+	if p.Swarm != (r.Swarm != nil) || (p.Swarm && (p.Project || r.Pins[r.Swarm.Entry] == "" || r.Swarm.Moves == nil || r.Edit != nil)) {
 		return false
 	}
-	if len(p.Steps) == 0 || len(p.Steps) > planStepLimit || p.Round < 1 || p.Round > 4 || p.Revision == 0 || p.State == nil || p.Applied == nil || p.Partial == nil || r.Pending == nil || r.Fixes == nil || v.files == nil {
+	if len(p.Steps) == 0 || p.Round < 1 || p.Revision == 0 || p.State == nil || p.Applied == nil || p.Partial == nil || r.Pending == nil || r.Fixes == nil || v.files == nil {
 		return false
 	}
 	finished := p.Phase == "completed"
@@ -242,7 +301,7 @@ func (v *voyage) validRecord(node string) bool {
 }
 
 func (s *station) resumePlan(id string) error {
-	if v := s.plans.get(id); v != nil && v.snapshot().Paused {
+	if v := s.plans.get(id); v != nil && v.snapshot().Paused && !v.snapshot().Resumable {
 		return s.setPaused(id, false)
 	}
 	return s.resumeIf(id, nil, "")
@@ -284,10 +343,10 @@ func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
 	if !v.view.Resumable || v.view.Phase != "blocked" {
 		return c.ErrConflict
 	}
-	if expected != nil && (v != expected || !s.canProbeLocked(v, time.Now()) || pendingKey(v) != tickets || v.recovered == tickets) {
+	if expected != nil && (v != expected || pendingKey(v) != tickets || !(tickets == "" && s.queuedRecovery(v) || tickets != "" && s.canProbeLocked(v, time.Now()) && v.recovered != tickets)) {
 		return c.ErrConflict
 	}
-	if !time.Now().Before(v.recovery.Until) || s.fingerprint != v.recovery.Local ||
+	if !v.recovery.active(time.Now()) || s.fingerprint != v.recovery.Local ||
 		(v.view.Project && s.engine.PlanRoot() != v.root) {
 		return c.ErrDenied
 	}
@@ -296,7 +355,7 @@ func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
 		v.recovery.Grants = map[string]string{}
 		v.recovery.Profiles = nil
 	}
-	for peer := range v.recovery.Grants {
+	for peer := range v.recovery.Pins {
 		if s.planPin(peer) != v.recovery.Pins[peer] {
 			return c.ErrDenied
 		}
@@ -306,7 +365,17 @@ func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
 			v.view.Events = append(v.view.Events, p.Node+" 已重新确认本机工程执行能力")
 		}
 	}
+	if v.view.Paused {
+		if expected != nil {
+			return c.ErrConflict
+		}
+		if err := v.persistPause(false); err != nil {
+			return err
+		}
+		v.view.Paused = false
+	}
 	v.view.Resumable = false
+	v.recovery.WaitNode, v.recovery.WaitPin = "", ""
 	v.restored = false
 	if expected != nil {
 		v.recovered = tickets
@@ -320,7 +389,7 @@ func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
 			v.view.State[st.ID] = "queued"
 		}
 	}
-	if v.view.AwaitingAccess || v.recovery.Planning {
+	if v.view.AwaitingAccess || v.recovery.Planning || v.recovery.Queued {
 		v.view.AwaitingAccess = false
 		v.recovery.Planning = false
 		v.view.Phase = "planning"
@@ -344,4 +413,21 @@ func (v *voyage) refreshOwnAdmission(owner string, p candidate) bool {
 	}
 	v.recovery.Grants[p.Node] = p.grant
 	return true
+}
+
+// Pause can race a long planning pass. A separate durable bit avoids
+// serializing the planner's in-progress maps or overwriting a newer ticket.
+func (v *voyage) persistPause(on bool) error {
+	if v.path == "" {
+		return nil
+	}
+	marker := v.path + ".paused"
+	if on {
+		return os.WriteFile(marker, nil, 0600)
+	}
+	err := os.Remove(marker)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
 }

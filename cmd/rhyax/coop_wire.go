@@ -444,7 +444,7 @@ func (s *station) coopSend(ctx context.Context, j *coopJob, i int, m coopWire) (
 		}
 		return j.Reports[i], nil
 	}
-	if p := r.Progress; p != nil && (r.State != "running" || j.Spec.Project || p.Steps < 1 || p.Steps > planStepLimit ||
+	if p := r.Progress; p != nil && (r.State != "running" || j.Spec.Project || p.Steps < 1 ||
 		p.Active < 0 || p.Active > p.Steps || p.Done < 0 || p.Done > p.Steps-p.Active) {
 		// Cosmetic metadata must never change dispatch or block delivery.
 		r.Progress = nil

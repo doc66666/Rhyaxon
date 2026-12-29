@@ -43,7 +43,7 @@ func (s *station) importProject(ctx context.Context, j projectJournal, check boo
 	d.issue.Lock()
 	defer d.issue.Unlock()
 	p, r := j.Record.View, j.Record.Resume
-	if !p.Project || p.Term == 0 || p.Coordinator == s.host.Node || p.CoordinatorPin != r.Local || !time.Now().Before(r.Until) || p.Revision <= j.Published || len(p.Steps) == 0 || len(p.Steps) > planStepLimit || len(j.Digests) != len(p.Partial) || r.Until.UnixMilli() != p.Deadline || s.engine == nil || s.engine.PlanRoot() == "" {
+	if !p.Project || p.Term == 0 || p.Coordinator == s.host.Node || p.CoordinatorPin != r.Local || !r.active(time.Now()) || p.Revision <= j.Published || len(p.Steps) == 0 || len(j.Digests) != len(p.Partial) || r.deadline() != p.Deadline || s.engine == nil || s.engine.PlanRoot() == "" {
 		return nil, c.ErrDenied
 	}
 	if old := s.plans.get(p.ID); old != nil {

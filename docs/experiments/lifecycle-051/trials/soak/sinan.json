@@ -1,0 +1,22 @@
+{
+  "creator": "u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786",
+  "coordinator": "u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786",
+  "coordinatorPin": "b95fb0f802e19503",
+  "generation": 1,
+  "issuer": "u-2376bc3791f74270f1fbd8884ae4ec98/d-3199346de34c883b67c705828af8e786",
+  "resumable": true,
+  "round": 0,
+  "revision": 1,
+  "required": {},
+  "applied": {},
+  "updated": 1798527595513,
+  "id": "S-ffb0231e4e86f41bea152080",
+  "goal": "笔记本审核东区，云电脑审核西区，云服务器核算合计并复核。上报格式为区域、天数、每日故障分钟、每日计划停机分钟。东区 3 15 30，西区 2 9 15。每天均按 1440 分钟，计划停机从分母剔除，故障发生在其余时段。按两区合并分钟算可用率，不要平均百分比，给出是否达到 99.10%。只交付 JSON，键为 eligibleMinutes、failureMinutes、availabilityPct（数值，保留三位小数）、meets。",
+  "phase": "blocked",
+  "steps": null,
+  "state": {},
+  "events": [
+    "已找到 3 台可用设备"
+  ],
+  "answer": "分工未满足指定的设备或工作要求，尚未派发"
+}

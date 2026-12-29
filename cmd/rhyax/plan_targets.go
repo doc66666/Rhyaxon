@@ -136,9 +136,6 @@ type planResolver interface {
 func (s *station) resolveTargets(ctx context.Context, v *voyage) error {
 	v.targets = nil
 	v.minNodes = deviceCount(v.view.Goal)
-	if v.minNodes > 16 {
-		return waitReason("所需设备数超过单次计划的候选容量，尚未派发")
-	}
 	net := s.deviceNetwork()
 	names := map[string]string{s.host.Node: s.localResources().DisplayName}
 	creator := v.view.Creator
@@ -164,9 +161,6 @@ func (s *station) resolveTargets(ctx context.Context, v *voyage) error {
 	targets, err := namedRoles(v.view.Goal, creator, names)
 	if err != nil {
 		return err
-	}
-	if len(targets) > 16 {
-		return waitReason("点名设备超过单次计划的候选容量，尚未派发")
 	}
 	v.targets = map[string]string{}
 	v.targetNames = map[string]string{}
@@ -197,7 +191,7 @@ func (s *station) checkTargets(v *voyage, roster []candidate) error {
 			why = "设备未返回可用的接单信息"
 		}
 		v.mark("", id, "planning", why)
-		return waitReason("「" + clipReport(work) + "」暂不可派发，" + why + "。恢复后可继续原计划。")
+		return admissionWait{id, "「" + clipReport(work) + "」暂不可派发，" + why + "。恢复后可继续原计划。"}
 	}
 	if v.minNodes > len(roster) {
 		return waitReason("用户要求至少 " + strconv.Itoa(v.minNodes) + " 台设备，当前仅 " + strconv.Itoa(len(roster)) + " 台可接单")

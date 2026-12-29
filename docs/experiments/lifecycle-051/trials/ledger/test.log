@@ -1,0 +1,9 @@
+=== RUN   TestIssue33LocalGPT
+2026/12/29 14:50:28 connection doesn't allow setting of receive buffer size. Not a *net.UDPConn?. See https://github.com/quic-go/quic-go/wiki/UDP-Buffer-Sizes for details.
+    issue33_live_mesh_test.go:391: A map[B:relay C:direct D:relay]
+    issue33_live_mesh_test.go:391: B map[A:relay]
+    issue33_live_mesh_test.go:391: C map[A:direct]
+    issue33_live_mesh_test.go:391: D map[A:relay]
+    parallel_live_mesh_test.go:135: sinan=completed swarm=completed chat=true overlap=true queued=true requests=7
+--- PASS: TestIssue33LocalGPT (959.59s)
+PASS

@@ -25,11 +25,11 @@ func TestSwarmCountsConfirmedEdges(t *testing.T) {
 		t.Fatal("offline boss")
 	}
 	var history []Hop
-	for i := 0; i <= 8; i++ {
+	for i := 0; i <= 32; i++ {
 		id := strconv.Itoa(i)
 		history = append(history, Hop{id, id, id})
-		if (CheckHandoff(history, true) == nil) != (i < 8) {
-			t.Fatalf("root limit after %d", i)
+		if CheckHandoff(history, true) != nil {
+			t.Fatalf("progressing handoff denied after %d", i)
 		}
 	}
 	if SwarmFrozen(history) {

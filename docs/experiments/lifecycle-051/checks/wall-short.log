@@ -1,0 +1,16 @@
+=== RUN   TestDurableWall
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:07+08:00 372ms accepted 持续执行 S-QXOBBZWH3KLR3F2O7DXLRUZUIB executions 0 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:07+08:00 496ms accepted 等待本机 S-VHB2OA2GYKGE7AGMP2LGR7BPBA executions 1 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:07+08:00 498ms accepted 等待确认恢复 S-4O2577MM25Q5YG4MN52Y76HVWX executions 1 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:08+08:00 533ms accepted 分工复核 S-Y37DSWBCXBH4MIGV74Q3GSNWRT executions 1 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:08+08:00 564ms chat 你好 load={1 0 0 0 1 1} executions 1 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:08+08:00 564ms queue+pause executions 1 chunks 0
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:11+08:00 3.564s long=running queue=queued paused=true sinan=planning executions 1 chunks 15
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:14+08:00 6.564s long=running queue=queued paused=true sinan=planning executions 1 chunks 30
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:14+08:00 6.688s 持续执行 completed long-ok executions 1 chunks 30
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:15+08:00 8.382s 等待本机 completed swarm-ok executions 3 chunks 30
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:15+08:00 8.382s 分工复核 completed plan-ok executions 3 chunks 30
+    lifetime_mesh_test.go:27: 2026-12-29T14:42:16+08:00 9.108s all complete executions 4 chunks 30
+--- PASS: TestDurableWall (9.23s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	17.641s

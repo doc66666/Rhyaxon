@@ -25,7 +25,9 @@ func (s *station) queryPlan(ctx context.Context, p c.Principal, o c.Operation) (
 	if o.To == s.host.Node {
 		return s.host.Lookup(ctx, p, o)
 	}
-	return s.link.Query(ctx, p, o)
+	call, stop := context.WithTimeout(ctx, s.directoryWait(o.To))
+	defer stop()
+	return s.link.Query(call, p, o)
 }
 func (s *station) localWorker(ctx context.Context, task string) (candidate, bool) {
 	return s.localCandidate(ctx, task, "plan")
@@ -77,4 +79,10 @@ func comparePlanBenefit(a, b candidate, st c.PlanStep) int {
 		return value
 	}
 	return cmp.Or(cmp.Compare(b.Slots, a.Slots), cmp.Compare(b.CPU, a.CPU), cmp.Compare(score(b), score(a)))
+}
+
+// Initial delivery includes connection establishment. Individual control
+// calls are bounded separately from the durable job and its receipt.
+func (s *station) admissionWindow(node string) time.Duration {
+	return max(30*time.Second, 2*s.directoryWait(node))
 }

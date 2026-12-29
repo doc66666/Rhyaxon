@@ -1,0 +1,80 @@
+=== RUN   TestStoredReplyReconnect
+--- PASS: TestStoredReplyReconnect (0.02s)
+=== RUN   TestAdmissionIsNotExecutionLifetime
+--- PASS: TestAdmissionIsNotExecutionLifetime (0.50s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/internal/bridge	1.683s
+=== RUN   TestAxonSwarmQueueAndChat
+    axon_mesh_test.go:67: phase=completed steps=[{false 0x2b5255cac088 1 lab/root plan.text 整理汇总 []}] results=map[1:done] answer=done
+    axon_mesh_test.go:67: phase=completed steps=[{false 0x2b5255cac708 1 lab/root plan.text 整理汇总 []}] results=map[1:done] answer=done
+--- PASS: TestAxonSwarmQueueAndChat (2.20s)
+=== RUN   TestAxonSwarmLocalHandoff
+    axon_mesh_test.go:100: phase=completed steps=[{false 0x2b5255bc4be8 1 lab/root plan.text 协作 []} {false 0x2b5255a7ebe8 1.h lab/other plan.text 协作 [1]} {false 0x2b5255ae0088 1.h.h lab/root plan.text 协作 [1.h]}] results=map[1:receipt-A 1.h:receipt-B 1.h.h:joined] answer=joined
+--- PASS: TestAxonSwarmLocalHandoff (2.69s)
+=== RUN   TestIssue33Routing
+=== RUN   TestIssue33Routing/three
+    issue33_mesh_test.go:126: phase=completed steps=[{true 0x2b5256010370 write lab/a plan.text 本机完成 []} {true 0x2b5256010420 check lab/b plan.text 云电脑验收 [write]} {true 0x2b52560104d0 publish lab/c plan.text 云服务器完成代码部署 [check]}] results=map[check:remote publish:published write:local] answer=done
+=== RUN   TestIssue33Routing/two
+    issue33_mesh_test.go:126: phase=completed steps=[{true 0x2b5255b064d0 write lab/b plan.text 云电脑完成博客代码 []} {true 0x2b5255b06580 publish lab/c plan.text 云服务器部署 [write]}] results=map[publish:published write:remote] answer=done
+=== RUN   TestIssue33Routing/busy
+    issue33_mesh_test.go:126: phase=completed steps=[{true 0x2b5255abe0b0 write lab/b plan.text 云电脑完成博客代码 []} {true 0x2b5255abe160 publish lab/c plan.text 云服务器部署 [write]}] results=map[publish:published write:remote] answer=done
+=== RUN   TestIssue33Routing/invalid
+    issue33_mesh_test.go:126: phase=blocked steps=[] results=map[] answer=分工未满足指定的设备或工作要求，尚未派发
+--- PASS: TestIssue33Routing (42.09s)
+    --- PASS: TestIssue33Routing/three (5.52s)
+    --- PASS: TestIssue33Routing/two (10.76s)
+    --- PASS: TestIssue33Routing/busy (17.74s)
+    --- PASS: TestIssue33Routing/invalid (8.07s)
+=== RUN   TestIssue33Timing
+    issue33_mesh_test.go:182: two simultaneous timeouts -> suspect; success -> online; repeated independent failures -> offline
+--- PASS: TestIssue33Timing (0.00s)
+=== RUN   TestDurableWall
+    lifetime_mesh_test.go:25: opt in with RHYAX_WALL_TEST
+--- SKIP: TestDurableWall (0.00s)
+=== RUN   TestDurableCrashQueue
+    lifetime_mesh_test.go:215: restore planner blocked false map[]
+    lifetime_mesh_test.go:215: restore ready blocked false map[]
+    lifetime_mesh_test.go:215: restore paused blocked true map[]
+    lifetime_mesh_test.go:232: phase=completed steps=[{false 0x2b5255bc4708 1 lab/home plan.text paused []}] results=map[1:done] answer=done
+--- PASS: TestDurableCrashQueue (6.60s)
+=== RUN   TestDurableRemote
+=== RUN   TestDurableRemote/stop=false
+    lifetime_mesh_test.go:280: completed ok 135009 [已找到 1 台可用设备 按依赖关系执行 a lab/peer 准备派发 a lab/peer 接手 a lab/peer 已交付 核对结果]
+=== RUN   TestDurableRemote/stop=true
+    lifetime_mesh_test.go:280: cancelled 已停止计划。已接单的设备可能仍在完成当前步骤。 0 [已找到 1 台可用设备 按依赖关系执行 a lab/peer 准备派发 a lab/peer 接手]
+--- PASS: TestDurableRemote (12.27s)
+    --- PASS: TestDurableRemote/stop=false (6.22s)
+    --- PASS: TestDurableRemote/stop=true (6.05s)
+=== RUN   TestDurableWidePlan
+    lifetime_mesh_test.go:309: phase=completed steps=[{false 0x2b5255b062c0 p0 lab/home plan.text test0 []} {false 0x2b5255b06370 p1 lab/home plan.text test1 []} {false 0x2b5255b06420 p2 lab/home plan.text test2 []} {false 0x2b5255b064d0 p3 lab/home plan.text test3 []} {false 0x2b5255b06580 p4 lab/home plan.text test4 []} {false 0x2b5255b06630 p5 lab/home plan.text test5 []} {false 0x2b5255b066e0 p6 lab/home plan.text test6 []} {false 0x2b5255b06790 p7 lab/home plan.text test7 []} {false 0x2b5255b06840 p8 lab/home plan.text test8 []} {false 0x2b5255b068f0 p9 lab/home plan.text test9 []} {false 0x2b5255b069a0 p10 lab/home plan.text test10 []} {false 0x2b5255b06a50 p11 lab/home plan.text test11 []} {false 0x2b5255b06b00 p12 lab/home plan.text test12 []} {false 0x2b5255b06bb0 p13 lab/home plan.text test13 []} {false 0x2b5255b06c60 p14 lab/home plan.text test14 []} {false 0x2b5255b06d10 p15 lab/home plan.text test15 []} {false 0x2b5255b06dc0 p16 lab/home plan.text test16 []} {false 0x2b5255b06e70 p17 lab/home plan.text test17 []} {false 0x2b5255b06f20 p18 lab/home plan.text test18 []}] results=map[p0:done p1:done p10:done p11:done p12:done p13:done p14:done p15:done p16:done p17:done p18:done p2:done p3:done p4:done p5:done p6:done p7:done p8:done p9:done] answer=ok
+--- PASS: TestDurableWidePlan (13.40s)
+=== RUN   TestDurableGuideAndLegacyDeadline
+--- PASS: TestDurableGuideAndLegacyDeadline (2.77s)
+=== RUN   TestDurableAdmissionWake
+    lifetime_mesh_test.go:365: phase=blocked steps=[] results=map[] answer=等待所选设备恢复接单
+--- PASS: TestDurableAdmissionWake (6.54s)
+=== RUN   TestRemotePlanSameTitleQueuedEdit
+--- PASS: TestRemotePlanSameTitleQueuedEdit (14.91s)
+=== RUN   TestPlanRestartAfterLostReceipt
+--- PASS: TestPlanRestartAfterLostReceipt (21.73s)
+=== RUN   TestReceiptAutoRestart
+--- PASS: TestReceiptAutoRestart (15.54s)
+=== RUN   TestProjectDiscoverySpecialistBeyondBatch
+--- PASS: TestProjectDiscoverySpecialistBeyondBatch (0.00s)
+=== RUN   TestProjectDiscoveryLoadChange
+--- PASS: TestProjectDiscoveryLoadChange (3.91s)
+=== RUN   TestProjectDiscoveryExpiredSnapshot
+--- PASS: TestProjectDiscoveryExpiredSnapshot (1.83s)
+=== RUN   TestProjectDiscoveryGrantBoundary
+--- PASS: TestProjectDiscoveryGrantBoundary (1.68s)
+=== RUN   TestSwarmRetryUnaccepted
+swarm completed steps=4 events=[蜂群已启动，由当前持有者决定下一步 1 lab/reader 接单 1 lab/reader 接手 1 lab/reader 已交付 lab/north 未接单，设备忙碌、离线或授权失效 1.r lab/reader 汇合后继续 1.r lab/reader 接手 1.r lab/reader 已交付 1.r.1 lab/north 接受咨询 1.r.1 lab/north 接手 1.r.1 lab/north 已交付 1.r.r lab/reader 汇合后继续 1.r.r lab/reader 接手 1.r.r lab/reader 已交付] answer=模拟 29.9
+--- PASS: TestSwarmRetryUnaccepted (5.94s)
+=== RUN   TestSwarmScope
+--- PASS: TestSwarmScope (1.12s)
+=== RUN   TestSwarmResumeHandoff
+swarm blocked steps=2 events=[蜂群已启动，由当前持有者决定下一步 1 lab/start 接单 1 lab/start 接手 1 lab/start 已交付 1.h lab/primary 确认接手 lab/start 的工作 1.h lab/primary 接手 1.h lab/primary 通信中断，查询原回执] answer=回执未知，已暂停，未重复派发
+swarm completed steps=2 events=[蜂群已启动，由当前持有者决定下一步 1 lab/start 接单 1 lab/start 接手 1 lab/start 已交付 1.h lab/primary 确认接手 lab/start 的工作 1.h lab/primary 接手 1.h lab/primary 通信中断，查询原回执 接续原计划，核对未确认的回执 蜂群已启动，由当前持有者决定下一步 1.h lab/primary 仅查询原操作，未重复派发 1.h lab/primary 已找回原回执 1.h lab/primary 已交付] answer=已签发
+--- PASS: TestSwarmResumeHandoff (10.22s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	170.197s

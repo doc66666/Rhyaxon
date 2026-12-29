@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/doc66666/Rhyaxon/internal/sandbox"
@@ -186,25 +185,17 @@ func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, err
 	// timeout is specified. Keep one runtime per isolated command and return
 	// an immediate permission error for subprocesses. The OS sandbox remains
 	// mandatory for every invocation, including the coordinator's final test.
-	timeout := 30 * time.Second
+
 	if args[0] == "node" {
 		args = append([]string{"node", "--permission", "--allow-fs-read=."}, args[1:]...)
 	}
 	if args[0] == "go" {
-		prep, stop := context.WithTimeout(ctx, 3*time.Minute)
-		err := view.PrepareProjectGo(prep)
-		stop()
+		err := view.PrepareProjectGo(ctx)
 		if err != nil {
 			return "", -1, fmt.Errorf("准备 Go 工程环境失败：%w", err)
 		}
-		timeout = 85 * time.Second
 	}
-	run, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	out, code, err := view.Run(run, strings.Join(args, " "))
-	if run.Err() != nil && ctx.Err() == nil {
-		return "", -1, ErrProjectTimeout
-	}
+	out, code, err := view.Run(ctx, strings.Join(args, " "))
 	if err != nil {
 		return "", -1, err
 	}

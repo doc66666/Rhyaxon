@@ -74,7 +74,7 @@ func (v *voyage) rememberEdit(actor string, e bridge.PlanEdit) {
 // supply a plan, extend a grant or address a different project.
 func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.PlanEdit, authorized func() bool) error {
 	e.Text = strings.TrimSpace(e.Text)
-	if e.ID == "" || len(e.ID) > 128 || (e.Step == "") != (e.Kind == "delivery") || len(e.Step) > 128 || e.Text == "" || len(e.Text) > 4096 || workspace.Redact(e.Text) != e.Text || e.Revision == 0 {
+	if e.ID == "" || len(e.ID) > 128 || (e.Step == "") != (e.Kind == "delivery") || len(e.Step) > 128 || e.Text == "" || workspace.Redact(e.Text) != e.Text || e.Revision == 0 {
 		return c.ErrInvalid
 	}
 	v := s.plans.get(id)
@@ -104,7 +104,7 @@ func (s *station) changePlan(ctx context.Context, id, actor string, e bridge.Pla
 		}
 		return nil
 	}
-	if v.view.Revision != e.Revision || v.recovery.Edit != nil || !time.Now().Before(v.recovery.Until) {
+	if v.view.Revision != e.Revision || v.recovery.Edit != nil || !v.recovery.active(time.Now()) {
 		unlock()
 		return c.ErrConflict
 	}

@@ -26,7 +26,7 @@ func (s *station) reservePlan(id string, in planInput, choice deskChoice) (deskC
 	defer d.mu.Unlock()
 	digest := stampDesk(in)
 	if old, ok := d.state.Submitted[id]; ok {
-		if old.Digest != digest || old.Until < time.Now().UnixMilli() || s.leaderPin(old.Choice.Node) != old.Choice.Pin {
+		if old.Digest != digest || old.Until != 0 && old.Until < time.Now().UnixMilli() || s.leaderPin(old.Choice.Node) != old.Choice.Pin {
 			return deskChoice{}, c.ErrConflict
 		}
 		return old.Choice, nil
@@ -37,11 +37,11 @@ func (s *station) reservePlan(id string, in planInput, choice deskChoice) (deskC
 		}
 		now := time.Now()
 		for key, r := range st.Submitted {
-			if r.Until < now.Add(-24*time.Hour).UnixMilli() {
+			if r.Until != 0 && r.Until < now.Add(-24*time.Hour).UnixMilli() {
 				delete(st.Submitted, key)
 			}
 		}
-		st.Submitted[id] = deskSubmission{choice, digest, now.Add(12 * time.Minute).UnixMilli()}
+		st.Submitted[id] = deskSubmission{choice, digest, 0}
 	})
 	return choice, err
 }
@@ -70,7 +70,7 @@ func (s *station) allPlans() []planProgress {
 	epochs := s.ownerEpochs()
 	for _, p := range d.state.Remote {
 		if epoch := epochs[p.Coordinator]; epoch != "" && epoch == d.state.Allow[p.Coordinator] && strings.HasPrefix(epoch, p.CoordinatorPin+"@") {
-			if time.Now().UnixMilli() >= p.Deadline {
+			if p.Deadline != 0 && time.Now().UnixMilli() >= p.Deadline {
 				p.Resumable = false
 				p.Editable = false
 			}
@@ -223,11 +223,11 @@ func (s *station) issueDeskPlan(in planInput) (string, error) {
 		}
 		now := time.Now()
 		for key, r := range st.Issued {
-			if r.Until < now.UnixMilli() {
+			if r.Until != 0 && r.Until < now.UnixMilli() {
 				delete(st.Issued, key)
 			}
 		}
-		st.Issued[in.id] = deskSubmission{Digest: digest, Until: now.Add(24 * time.Hour).UnixMilli()}
+		st.Issued[in.id] = deskSubmission{Digest: digest, Until: 0}
 	})
 	d.mu.Unlock()
 	if err != nil {

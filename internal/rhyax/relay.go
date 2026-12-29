@@ -86,7 +86,7 @@ func planRelay(t *Timer) error {
 	if t.Every == 0 && t.Days == 0 {
 		return errors.New("持续推进需要循环时间，例如「每隔 10 分钟持续推进开发，最多 8 轮」")
 	}
-	r := &Relay{Limit: 8, Phase: "waiting"}
+	r := &Relay{Phase: "waiting"}
 	if match := roundLimit.FindStringSubmatch(t.Goal); match != nil {
 		r.Limit, _ = strconv.Atoi(strings.TrimSuffix(normalizeTime(match[1]+"分钟"), "分钟"))
 		if r.Limit < 1 {

@@ -1,0 +1,29 @@
+[
+  {
+    "id": "M04",
+    "role": "user",
+    "text": "把春、夏、秋、冬倒序连起来，只写四个字。",
+    "at": 1798526639939
+  },
+  {
+    "id": "M05",
+    "role": "assistant",
+    "text": "冬秋夏春",
+    "at": 1798526643341,
+    "replyTo": "M04"
+  },
+  {
+    "notice": true,
+    "id": "M07",
+    "role": "assistant",
+    "text": "司南 · 笔记本审核东区，云电脑审核西区，云服务器核算合计并复核。…\n分工未满足指定的设备或工作要求，尚未派发",
+    "at": 1798527595519
+  },
+  {
+    "notice": true,
+    "id": "M09",
+    "role": "assistant",
+    "text": "蜂群 · 清理重定向表，规则 /old→/tmp、/tmp→/bl…\n{\"redirects\":{\"/ok\":\"/home\",\"/old\":\"/blog\",\"/tmp\":\"/blog\",\"/v1\":\"/blog\"},\"rejected\":[\"/loop\",\"/x\",\"/y\",\"/z\"]}",
+    "at": 1798527599619
+  }
+]

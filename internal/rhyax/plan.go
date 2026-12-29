@@ -110,11 +110,8 @@ func (l *PlanLane) Guide(text string) error {
 	}
 	if q != nil && !l.closed && !e.stopped && q.operation == nil && q.ctx.Err() == nil {
 		text = strings.TrimSpace(text)
-		if text == "" || len(text) > 4096 || workspace.Redact(text) != text {
+		if text == "" || workspace.Redact(text) != text {
 			return c.ErrInvalid
-		}
-		if len(q.updates) >= 16 {
-			return c.ErrConflict
 		}
 		q.updates = append(q.updates, text)
 		return nil
@@ -126,12 +123,12 @@ func (l *PlanLane) Guide(text string) error {
 		return c.ErrConflict
 	}
 	text = strings.TrimSpace(text)
-	if text == "" || len(text) > 4096 || workspace.Redact(text) != text {
+	if text == "" || workspace.Redact(text) != text {
 		return c.ErrInvalid
 	}
 	x := &l.session
 	a := x.axon(j.key)
-	if a == nil || len(a.Inbox) >= 16 {
+	if a == nil {
 		return c.ErrConflict
 	}
 	m := e.state.message(x, "user", text)

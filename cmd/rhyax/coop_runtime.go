@@ -27,6 +27,9 @@ func (s *station) setPaused(id string, on bool) error {
 	if v.view.Paused == on {
 		return nil
 	}
+	if err := v.persistPause(on); err != nil {
+		return err
+	}
 	if on {
 		v.pause = make(chan struct{})
 	} else {

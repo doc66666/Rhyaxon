@@ -103,6 +103,15 @@ func TestIssue33LocalGPT(t *testing.T) {
 	go mesh.ServeLighthouse(ctx, dir, backend, false)
 	t.Cleanup(func() { cancel(); gateway.Close(); udp.Close() })
 	var tcp atomic.Int32
+	var outage atomic.Int64
+	var affected atomic.Bool
+	var relayMu sync.Mutex
+	var second net.Conn
+	var held atomic.Bool
+	holdNode := os.Getenv("RHYAX_TRIAL_NODE")
+	if holdNode == "" {
+		holdNode = "A"
+	}
 	var bDelay atomic.Int64
 	bDelay.Store(25)
 	proxy := func(to, from net.Conn, seq int32) {
@@ -149,12 +158,22 @@ func TestIssue33LocalGPT(t *testing.T) {
 			if err != nil {
 				return
 			}
+			if time.Now().UnixMilli() < outage.Load() {
+				record("outage-retry")
+				local.Close()
+				continue
+			}
 			remote, err := net.DialTimeout("tcp4", backend, time.Second)
 			if err != nil {
 				local.Close()
 				continue
 			}
 			id := tcp.Add(1)
+			if id == 2 {
+				relayMu.Lock()
+				second = local
+				relayMu.Unlock()
+			}
 			record("tcp", "index", id)
 			go proxy(remote, local, id)
 			go proxy(local, remote, id)
@@ -238,9 +257,28 @@ func TestIssue33LocalGPT(t *testing.T) {
 				mustPlan(t, m.Configure("", "high", false))
 				m.ObservePlanTrial(func(raw []byte) func(rhyax.PlanTrialReceipt) {
 					num := spent.Add(1)
+					if label == "B" && os.Getenv("RHYAX_TRIAL_DROP") == "1" && affected.CompareAndSwap(false, true) {
+						// Cut B's actual relay after the worker has been invoked.
+						// Reject new reservations briefly; established peers remain up.
+						outage.Store(time.Now().Add(35 * time.Second).UnixMilli())
+						relayMu.Lock()
+						record("disconnect", "connection", 2, "worker", label, "duration_ms", 35000)
+						if second != nil {
+							second.Close()
+						}
+						relayMu.Unlock()
+					}
 					record("request", "n", num, "node", label, "bytes", len(raw), "original", trialUserRequest(raw))
 					return func(r rhyax.PlanTrialReceipt) {
 						record("response", "n", num, "node", label, "status", r.HTTP, "model", r.Model, "elapsed", r.Elapsed, "input", r.Usage.Input, "cached", r.Usage.InputDetails.Cached, "output", r.Usage.Output, "finish", r.Finish)
+						if span, err := time.ParseDuration(os.Getenv("RHYAX_TRIAL_HOLD")); err == nil && mode == "parallel" && label == holdNode && span > 0 && r.HTTP == 200 && (label != "A" || num == 1) && held.CompareAndSwap(false, true) {
+							record("hold-response", "duration", span.String())
+							select {
+							case <-ctx.Done():
+							case <-time.After(span):
+							}
+							record("release-response")
+						}
 					}
 				}, nil)
 				model = m

@@ -51,6 +51,9 @@ func (h *Host) EnsureOwnWork(ctx context.Context, p c.Principal, project bool) {
 			continue
 		}
 		if v.bound != "" {
+			if v.Automatic && v.bound == p.TaskID {
+				v.refreshWork()
+			}
 			continue
 		}
 		if v.Automatic && (v.Profile.ProfileVersion != r.ProfileVersion || v.Project && !project) {
@@ -59,9 +62,8 @@ func (h *Host) EnsureOwnWork(ctx context.Context, p c.Principal, project bool) {
 		}
 		// A refresh from this same authenticated owner must still leave time
 		// to plan. Keep the existing ID, so a concurrent planner can use it.
-		if v.Automatic && time.Until(v.Expires) < ownTaskWindow/2 {
-			v.Expires = time.Now().Add(ownTaskWindow)
-			v.Profile.Expires = v.Expires
+		if v.Automatic {
+			v.refreshWork()
 		}
 		switch {
 		case v.Kind == "swarm":
@@ -118,17 +120,27 @@ func (h *Host) StopOwnWork() {
 	}
 }
 
-// An idle offer has no worker or task state. It must not consume one of the
-// 64 live transfer/work entries just because another device synced its directory.
+// Local and automatic work use the Axon queue. The transfer and explicit
+// invitation budget must not double as an implicit job limit.
 func (h *Host) full() bool {
 	if len(h.live) < 64 {
 		return false
 	}
 	n := 0
 	for _, v := range h.live {
-		if v.Peer != h.Node && (!v.Automatic || v.bound != "") {
+		if v.Peer != h.Node && !v.Automatic {
 			n++
 		}
 	}
 	return n >= 64
+}
+
+func (v *live) refreshWork() {
+	if v.Profile == nil || time.Until(v.Expires) >= ownTaskWindow/2 {
+		return
+	}
+	v.Expires = time.Now().Add(ownTaskWindow)
+	profile := *v.Profile
+	profile.Expires = v.Expires
+	v.Profile = &profile
 }

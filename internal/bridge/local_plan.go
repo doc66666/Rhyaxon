@@ -33,6 +33,7 @@ func (h *Host) localWork(ctx context.Context, task, kind string) (Share, error) 
 	h.prune()
 	if v := h.live[key]; v != nil {
 		defer h.mu.Unlock()
+		v.refreshWork()
 		out := v.Share
 		current := h.admissionProfile(v, r)
 		if v.Kind != kind {
@@ -115,6 +116,8 @@ func (h *Host) RunLocal(ctx context.Context, p c.Principal, r c.Request) (c.Rece
 	switch r.Capability {
 	case PlanCapability:
 		return h.acceptTurn(ctx, p, r)
+	case ResultCapability, StopCapability, CollectedCapability:
+		return h.controlTurn(p, r)
 	case GuideCapability:
 		return h.guideTurn(p, r)
 	}

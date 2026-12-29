@@ -513,18 +513,14 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 		if in.Inspect && in.Tool != nil {
 			payload["tools"] = workerTools(in, false)
 		}
-		for n := 0; n <= 6; n++ {
-			if n == 6 {
-				delete(payload, "tools")
+		seenChecks := map[string]bool{}
+		for {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
 			}
 			payload["messages"] = messages
-			requestCtx, cancel := ctx, func() {}
-			if n > 0 {
-				requestCtx, cancel = context.WithTimeout(ctx, 50*time.Second)
-			}
-			msg, err := m.request(requestCtx, payload, nil, in.Usage)
-			timedOut := requestCtx.Err() == context.DeadlineExceeded
-			cancel()
+			msg, err := m.request(ctx, payload, nil, in.Usage)
+			timedOut := errors.Is(err, context.DeadlineExceeded)
 			empty := err == nil && len(msg.Calls) == 0 && strings.TrimSpace(msg.Content) == ""
 			malformed := false
 			if in.Acceptance && err == nil && len(msg.Calls) == 0 && !empty {
@@ -552,11 +548,12 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 			if err != nil || len(msg.Calls) == 0 {
 				return msg.Content, err
 			}
-			if !in.Inspect || in.Tool == nil || n == 6 || len(msg.Calls) > 4 {
+			if !in.Inspect || in.Tool == nil || payload["tools"] == nil {
 				return "", errors.New("超出本轮检查范围")
 			}
 			msg.Role = "assistant"
 			messages = append(messages, msg)
+			first := len(messages)
 			for _, call := range msg.Calls {
 				text, err := in.Tool(ctx, call.Function)
 				if err != nil {
@@ -564,9 +561,16 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 				}
 				messages = append(messages, wireMessage{Role: "tool", ToolID: call.ID, Content: clip(text, 4200)})
 			}
-			messages = append(messages, wireMessage{Role: "user", Content: "沿用本轮已获得的证据。若仍缺必要检查，仅补查缺项，否则立刻按指定格式返回 JSON 结论，不必重复测试或检查工具环境。"})
+			// Stop only a repeated identical inspection without new evidence.
+			var evidence strings.Builder
+			for i, call := range msg.Calls {
+				fmt.Fprintf(&evidence, "%q%q%q", call.Function.Name, call.Function.Arguments, messages[first+i].Content)
+			}
+			if seenChecks[evidence.String()] {
+				delete(payload, "tools")
+			}
+			seenChecks[evidence.String()] = true
 		}
-		return "", errors.New("验收未取得结论")
 	}
 	if front && !m.bundled {
 		var tools []any

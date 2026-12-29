@@ -90,10 +90,10 @@ func (s *station) stageProject(actor, id string, data json.RawMessage, publish b
 	p, r := j.Record.View, j.Record.Resume
 	if !validDeskPlanID(id) || p.ID != id || p.Home != s.host.Node || p.Coordinator != actor || p.Term == 0 || p.Swarm || !p.Project || p.Creator == "" ||
 		p.Revision == 0 || r.Serial == 0 || j.Record.Version != 1 || j.Record.Root != "" || len(j.Record.Files) > 0 || len(j.Digests) != len(p.Partial) ||
-		len(p.Steps) == 0 || len(p.Steps) > planStepLimit || r.Local != p.CoordinatorPin || r.Until.UnixMilli() != p.Deadline || r.Until.After(time.Now().Add(13*time.Minute)) {
+		len(p.Steps) == 0 || r.Local != p.CoordinatorPin || r.deadline() != p.Deadline {
 		return c.ErrInvalid
 	}
-	if publish && (p.Phase != "review" || len(p.Partial) != len(p.Steps) || len(r.Pending) > 0 || r.Edit != nil || !time.Now().Before(r.Until)) {
+	if publish && (p.Phase != "review" || len(p.Partial) != len(p.Steps) || len(r.Pending) > 0 || r.Edit != nil || !r.active(time.Now())) {
 		return c.ErrConflict
 	}
 	d := &s.desk
@@ -137,7 +137,7 @@ func (s *station) stageProject(actor, id string, data json.RawMessage, publish b
 			st.Projects = map[string]projectJournal{}
 		}
 		for k, h := range st.Projects {
-			if k != id && time.Since(h.Record.Resume.Until) > time.Hour {
+			if k != id && !h.Record.Resume.Until.IsZero() && time.Since(h.Record.Resume.Until) > time.Hour {
 				delete(st.Projects, k)
 			}
 		}
@@ -187,7 +187,7 @@ func (s *station) takeProject(ctx context.Context, id string) (string, error) {
 	trusted := s.leaderPin(choice.Node) == choice.Pin && choice.Pin != ""
 	d.mu.Unlock()
 	p := j.Record.View
-	if !ok || !trusted || p.Home != s.host.Node || !time.Now().Before(j.Record.Resume.Until) {
+	if !ok || !trusted || p.Home != s.host.Node || !j.Record.Resume.active(time.Now()) {
 		return "", c.ErrConflict
 	}
 	if j.Owner.Node == choice.Node && !j.Moving {
