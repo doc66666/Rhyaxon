@@ -70,6 +70,86 @@ function fill(d){
  $('scan').textContent='重新生成'
  $('privacy').hidden=true
 }
+function renderMembers(){
+ const list=$('members')
+ list.replaceChildren()
+ const row=(name,detail,peer)=>{
+  const line=document.createElement('div'),info=document.createElement('div')
+  const label=document.createElement('b'),caption=document.createElement('small')
+  label.textContent=name
+  caption.textContent=detail
+  info.append(label,caption);line.append(info);line.className='member'
+  if(peer){
+   const btn=document.createElement('button')
+   btn.textContent='移除'
+   btn.setAttribute('aria-label','移除 '+name)
+   btn.onclick=()=>askChange('remove',peer)
+   line.append(btn)
+  }
+  list.append(line)
+ }
+ row(state.device||'当前设备','本机'+(state.leader?' · 默认司南':''))
+ for(const peer of state.members||[]){
+  row(peer.Name||'未命名设备',(peer.Online?'在线':'离线')+' · '+peer.Node.slice(-6)+(peer.Leader?' · 默认司南':''),peer)
+ }
+}
+let change
+const sheet=$('changeSheet')
+function askChange(op,peer){
+ if(busy)return
+ clearTimeout(waiting)
+ change={op,device:state.node||state.profile,peer:peer?.Node,pin:peer?.Pin}
+ const light=op==='replaceLight',swap=op==='switch'
+ const action={leave:'退出子网',remove:'移除设备',switch:'切换子网',replaceLight:'更换灯塔'}[op]
+ $('changeTitle').textContent=action
+ $('changeError').textContent=''
+ $('changeForm').reset()
+ $('hostRow').hidden=!light
+ $('ticketRow').hidden=!light&&!swap
+ $('newHost').required=light
+ $('newCode').required=light||swap
+ $('kindLabel').textContent=light?'灯塔邀请码':'新子网邀请码'
+ $('newCode').placeholder=light?'LH1-…':'NET1-…'
+ const pending=[state.active?state.active+' 项进行中的任务':'',state.shares?state.shares+' 项共享':''].filter(Boolean).join('、')
+ const who=peer?.Name||'设备 '+(peer?.Node||'').slice(-6)
+ $('impact').textContent=light?'先验证新灯塔，再切换连接。子网身份与任务保留，旧邀请失效。其他设备需接入同一灯塔，才能继续通过它中继。':
+  peer?'将「'+who+'」移出此子网并撤销共享。离线设备重新联网后同步。已保存的副本会保留。'+(peer.Leader?'系统会重新选择默认司南。':''):
+  (swap?'先验证邀请码，再退出「'+state.network+'」并沿用本机档案。':'退出「'+state.network+'」后可重新选择子网。')+
+  (pending?'\n本机有 '+pending+'。':'')+'\n未派发的文本计划会尝试交回发起端。执行中的任务保留进度供核对。停止共享，保留本机文件、聊天和模型设置。群体记忆不会转入新子网。'
+ $('confirmChange').textContent=action
+ $('confirmChange').classList.toggle('danger',!light&&!swap)
+ sheet.showModal()
+ ;(light?$('newHost'):swap?$('newCode'):$('stay')).focus()
+}
+$('swapRegistered').onclick=$('switchEntry').onclick=$('switchLight').onclick=()=>askChange('replaceLight')
+$('leaveNetwork').onclick=$('abandon').onclick=()=>state.node?askChange('leave'):run(async()=>{choose('join');render(await api('back'))},'')
+$('switchNetwork').onclick=()=>askChange('switch')
+$('stay').onclick=()=>sheet.close()
+sheet.oncancel=e=>{if(busy)e.preventDefault()}
+sheet.onclose=()=>{if(state.pending&&!busy)waitForPair()}
+$('changeForm').onsubmit=e=>{
+ e.preventDefault()
+ run(async()=>{
+  const {op,...fields}=change
+  $('changeError').textContent=''
+  $('confirmChange').textContent='正在处理…'
+  try{
+   const data=await api(op,{...fields,address:$('newHost').value.trim(),code:$('newCode').value.trim()})
+   $('changeForm').reset()
+   sheet.close()
+   if(op==='switch'&&data.done){location.replace('/');return}
+   if(!data.done){$('create').hidden=false;mode='create';$('deviceForm').reset();$('draft').hidden=true;$('scan').textContent='扫描并生成档案';$('finish').textContent='加入子网并进入工作台'}
+   render(data)
+   if(op==='replaceLight')note('已连接新灯塔。')
+   if(op==='remove')note('已撤销该设备的配对与共享。')
+  }catch(err){
+   $('confirmChange').textContent='重试'
+   $('changeError').textContent=err.message
+   const now=await api('status')
+   if(now.node!==state.node||now.profile!==state.profile){sheet.close();render(now);note(err.message,true)}
+  }
+ },'')
+}
 function render(data){
  state=data
  note()
@@ -79,6 +159,7 @@ function render(data){
   $('lighthouseForm').hidden=!!state.address
   $('registered').hidden=$('provider').hidden=!state.address
   $('registeredIP').textContent=state.address||''
+  $('swapRegistered').hidden=!!state.done&&!state.node
   $('dismiss').hidden=!editing
   $('remember').hidden=!provider.canSave
   return
@@ -88,7 +169,7 @@ function render(data){
   $('myNetwork').textContent=state.network
   $('myDevice').textContent=state.device
   $('current').textContent=state.address
-  drawOffer('existingInvite')
+  drawOffer('existingInvite');renderMembers()
   return
  }
  if(!state.network){
@@ -96,6 +177,7 @@ function render(data){
   $('light').textContent='已登记 · '+state.address
   $('modes').hidden=state.mode==='upgrade'
   choose(state.mode==='upgrade'?'create':mode)
+  if(state.lastChange)note(state.lastChange)
   if(state.mode==='upgrade'){
    $('networkHelp').textContent='为原有子网命名，保留已有设备身份与连接。'
    $('choose').textContent='沿用原有子网'
@@ -106,6 +188,7 @@ function render(data){
  $('joining').textContent='即将加入「'+state.network+'」'
  if(state.mode==='create')drawOffer('newInvite')
  $('change').hidden=state.mode!=='join'
+ $('abandon').hidden=!state.node&&!state.pending
  if(state.draft?.name){
   $('deviceName').value=state.draft.name
   fill(state.draft)
@@ -191,3 +274,21 @@ run(async()=>{
  $('save').checked=!!provider.canSave
  render(await api('status'))
 },'正在读取本机配置…')
+
+// Refresh changed membership only, never reset a form in use.
+let polling=false
+async function updateDevices(){
+ if(polling||busy||sheet.open||document.hidden||!state?.done)return
+ polling=true
+ const current=state
+ try{
+  const now=await api('status')
+  if(current!==state||busy||sheet.open)return
+  if(!now.done||now.node!==state.node||now.address!==state.address){render(now);return}
+  const changed=JSON.stringify([state.members,state.leader,state.device])!==JSON.stringify([now.members,now.leader,now.device])
+  state=now
+  if(changed)renderMembers()
+ }catch{}finally{polling=false}
+}
+window.addEventListener('focus',updateDevices)
+setInterval(updateDevices,4000)

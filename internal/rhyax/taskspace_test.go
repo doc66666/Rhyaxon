@@ -109,6 +109,9 @@ func TestSharedReadsPrivateWritesBarrierAndTargetedCorrection(t *testing.T) {
 
 func TestQueuedMembersDoNotTriggerEarlyReview(t *testing.T) {
 	e, p := start(t, "")
+	// Exercise a queue deliberately. With unlimited slots two members may start first.
+	limit := 2
+	issue(t, e, Command{Op: "axonLimit", AxonLimit: &limit})
 	confirmRelay(t, e, "紧急拆分，开发三端")
 	p.next(t, "review").output <- `{"action":"dispatch","step":"管理端","assignments":[{"step":"桌面端"},{"step":"移动端"}]}`
 	lead, w := pair(t, p)

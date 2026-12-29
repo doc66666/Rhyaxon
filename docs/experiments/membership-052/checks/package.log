@@ -1,0 +1,19 @@
+> rhyaxon@0.1.0 build
+> tsc -p web --noEmit && esbuild web/src/app.ts web/src/mobile.ts web/enroll.js web/setup.js --bundle --loader:.svg=text --platform=browser --target=es2022 --minify --entry-names=[name] --outdir=web/dist
+
+
+  web\dist\app.js     673.4kb
+  web\dist\enroll.js  163.7kb
+  web\dist\mobile.js   29.6kb
+  web\dist\setup.js    26.4kb
+
+Done in 43ms
+  正在确定要还原的项目…
+  已还原 <checkout>\desktop\windows\Rhyaxon.csproj (用时 38.21 秒)。
+  Rhyaxon -> <checkout>\.local\desktop-build\obj-publish\bin\Rhyaxon\release_win-x64\Rhyaxon.dll
+  Rhyaxon -> <checkout>\.local\desktop-build\publish\
+  正在确定要还原的项目…
+  已还原 <checkout>\desktop\windows\Rhyaxon.csproj (用时 218 毫秒)。
+  Rhyaxon -> <checkout>\.local\desktop-build\obj-installer-client\bin\Rhyaxon\release_win-x64\Rhyaxon-Setup.dll
+  Rhyaxon -> <checkout>\.local\desktop-build\installer-client\
+Rhyaxon-Setup-x64.exe 335837874 e2332f206e1ef7f7d24704dcdeb801dcaeb08ba0b08bd7f4b4c473e3c77589a1

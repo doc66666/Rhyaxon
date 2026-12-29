@@ -26,6 +26,13 @@ func (s *station) syncOwnDevices() error {
 		for id, old := range st.Allow {
 			if old != epochs[id] {
 				delete(st.DeviceNames, id)
+				delete(d.hints, id)
+				delete(d.methods, id)
+				s.closeWindowLocked(id)
+				for k, r := range st.Methods.Records {
+					delete(r.Grants, id)
+					st.Methods.Records[k] = r
+				}
 				delete(st.Ack, id)
 				delete(st.Inbox, id)
 				delete(d.retry, id)

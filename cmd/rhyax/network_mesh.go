@@ -18,11 +18,12 @@ import (
 
 type meshLink struct {
 	*mesh.Node
-	view    subnetMap
-	station *station
-	unmount func()
-	pool    *peerPool
-	known   map[string]mesh.TrustedPeer // last local snapshot, protected by pool.mu
+	membership memberChanges
+	view       subnetMap
+	station    *station
+	unmount    func()
+	pool       *peerPool
+	known      map[string]mesh.TrustedPeer // last local snapshot, protected by pool.mu
 }
 
 func (l *meshLink) Close() error {
@@ -93,7 +94,7 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	n, err := mesh.NewNode(mesh.Config{Dir: dir, Node: h.Node, Subject: h.Owner, ListenAddr: addr, OwnerAudience: "owner", Executor: chatExecutor{h, s},
 		ProjectReader: h.ResolveProjectReader,
 		AcceptOwnReply: func(acc mesh.Acceptance) error {
-			if (s.networkSetup && s.card.version() == 0) || !managedOwner(h.Owner) || acc.Accepter.Subject != h.Owner || !validManagedNode(acc.Accepter.Node, h.Owner) {
+			if s.leaving.Load() || l.retired(acc.Accepter.Node) || (s.networkSetup && s.card.version() == 0) || !managedOwner(h.Owner) || acc.Accepter.Subject != h.Owner || !validManagedNode(acc.Accepter.Node, h.Owner) {
 				return c.ErrDenied
 			}
 			_, err := l.CompletePair(&acc, func(aud, node, owner string) bool {
@@ -126,6 +127,11 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	l.Node = n
 	s.fingerprint = n.LocalFingerprint()
 	if err = s.openDesk(dir); err != nil {
+		pool.close()
+		_ = n.Close()
+		return err
+	}
+	if err = l.restoreDepartures(); err != nil {
 		pool.close()
 		_ = n.Close()
 		return err
@@ -250,7 +256,7 @@ func (l *meshLink) Identity(id string) (c.Principal, bool) {
 func (l *meshLink) Pair(op string, b json.RawMessage) (any, error) {
 	owner := l.station.host.Owner
 	allowed := func(audience, node, subject string) bool {
-		if !strings.HasPrefix(node, subject+"/") || strings.Contains(subject, "/") {
+		if l.station.leaving.Load() || l.retired(node) || !strings.HasPrefix(node, subject+"/") || strings.Contains(subject, "/") {
 			return false
 		}
 		if audience == "own-device" {

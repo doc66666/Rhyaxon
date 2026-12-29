@@ -1,5 +1,7 @@
 # 其他客户端从 0.4.12 跟进到 0.5.1
 
+> 跟进 0.5.2 时，请接着阅读[退网、切网、更换灯塔和移除设备](client-migration-0.5.1-to-0.5.2.md)。特别注意活动身份目录、离线通知、旧版回退风险和任务交接。
+
 本文面向沿用 0.4.12 工作台、传输层或独立执行端的开发者。此次交付覆盖 Windows x64 和共享 Go 运行时。其他客户端与灯塔没有单独构建或升级。
 
 [0.4.12 → 0.5.0](https://github.com/doc66666/Rhyaxon/compare/v0.4.12...v0.5.0) · [0.5.0 → 0.5.1](https://github.com/doc66666/Rhyaxon/compare/v0.5.0...v0.5.1) · [实验与复算](experiments/lifecycle-051/README.md)

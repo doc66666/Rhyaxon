@@ -54,6 +54,9 @@ func (b *transferBook) start(key, peer, name, direction string, total int64) *tr
 func (p *transferProgress) advance(n int64) {
 	p.book.Lock()
 	defer p.book.Unlock()
+	if p.view.Status == "共享已撤销" {
+		return
+	}
 	if p.start.IsZero() {
 		p.start = time.Now()
 		p.initial = n
@@ -67,6 +70,9 @@ func (p *transferProgress) advance(n int64) {
 func (p *transferProgress) finish(err error) {
 	p.book.Lock()
 	defer p.book.Unlock()
+	if p.view.Status == "共享已撤销" {
+		return
+	}
 	p.view.Rate = 0
 	if err != nil {
 		p.view.Status = "未完成"
@@ -74,6 +80,16 @@ func (p *transferProgress) finish(err error) {
 	}
 	p.view.Bytes = p.view.Total
 	p.view.Status = "已完成"
+}
+func (b *transferBook) retire(peer string) {
+	b.Lock()
+	defer b.Unlock()
+	for _, p := range b.rows {
+		if p.view.Peer == peer && p.view.Status == "传输中" {
+			p.view.Status = "共享已撤销"
+			p.view.Rate = 0
+		}
+	}
 }
 func (b *transferBook) list() []transferView {
 	b.Lock()

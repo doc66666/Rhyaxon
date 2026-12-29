@@ -1,0 +1,21 @@
+ok  	github.com/doc66666/Rhyaxon/internal/bridge	5.101s
+ok  	github.com/doc66666/Rhyaxon/internal/bridge/synapse	2.696s
+?   	github.com/doc66666/Rhyaxon/internal/checkpoint	[no test files]
+ok  	github.com/doc66666/Rhyaxon/internal/contracts	2.221s
+ok  	github.com/doc66666/Rhyaxon/internal/contracts/contracttest	3.497s
+ok  	github.com/doc66666/Rhyaxon/internal/embedding	4.643s
+ok  	github.com/doc66666/Rhyaxon/internal/extensions/devices	5.744s
+ok  	github.com/doc66666/Rhyaxon/internal/extensions/devices/gpu	3.790s
+ok  	github.com/doc66666/Rhyaxon/internal/extensions/mcp	7.056s
+ok  	github.com/doc66666/Rhyaxon/internal/learning	4.845s
+ok  	github.com/doc66666/Rhyaxon/internal/mesh	31.666s
+ok  	github.com/doc66666/Rhyaxon/internal/mesh/memorysync	3.644s
+ok  	github.com/doc66666/Rhyaxon/internal/pool	13.587s
+ok  	github.com/doc66666/Rhyaxon/internal/redact	3.877s
+--- FAIL: TestQueuedMembersDoNotTriggerEarlyReview (0.77s)
+    taskspace_test.go:114: urgent roles not separated
+FAIL
+FAIL	github.com/doc66666/Rhyaxon/internal/rhyax	125.148s
+ok  	github.com/doc66666/Rhyaxon/internal/sandbox	42.664s
+ok  	github.com/doc66666/Rhyaxon/internal/workspace	65.621s
+FAIL

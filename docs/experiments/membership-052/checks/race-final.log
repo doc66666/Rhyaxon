@@ -1,0 +1,102 @@
+=== RUN   TestMembershipSwitch
+    membership_mesh_test.go:90: invalid + same subnet preserved old session; valid switch changed identity, kept device profile, no old trust
+    membership_mesh_test.go:102: wrong lighthouse key rejected, alternate reservation validated, station and pairing preserved
+    membership_mesh_test.go:114: restart after withdrawal stayed at subnet selector
+--- PASS: TestMembershipSwitch (2.13s)
+=== RUN   TestMembershipOffline
+    membership_mesh_test.go:145: disconnected both peers and stopped relay; old identity inactive, notice retained
+    membership_mesh_test.go:185: relay + peer restart, notification verified, action tamper and replay rejected, signed receipt collected
+--- PASS: TestMembershipOffline (1.46s)
+=== RUN   TestMembershipRemove
+    membership_mesh_test.go:239: running + queued snapshots preserved, late success ignored, received copy retained, method grant revoked only for removed device
+    membership_mesh_test.go:252: three nodes: selected old leader removed, member tombstone converged, file grant dropped; replay, stale pin and indirect self-eviction rejected
+--- PASS: TestMembershipRemove (1.92s)
+=== RUN   TestMembershipOfflineRemoval
+    membership_mesh_test.go:278: offline target restarted, both automatic mailbox workers delivered eviction and returned target to network chooser
+--- PASS: TestMembershipOfflineRemoval (4.05s)
+=== RUN   TestMembershipBridge
+    membership_mesh_test.go:323: star with 4 leaves -> 3 paired edges after bridge exit, 1 connected component
+--- PASS: TestMembershipBridge (14.27s)
+=== RUN   TestMembershipHandoff
+    membership_mesh_test.go:366: before-dispatch plan returned over mesh exactly once, modified goal rejected, duplicate deduplicated
+--- PASS: TestMembershipHandoff (4.90s)
+=== RUN   TestMembershipAbandon
+    membership_mesh_test.go:383: abandoned join A before profile, joined C without reconfiguration or A pairing
+--- PASS: TestMembershipAbandon (5.90s)
+=== RUN   TestMembershipSwitch
+    membership_mesh_test.go:90: invalid + same subnet preserved old session; valid switch changed identity, kept device profile, no old trust
+    membership_mesh_test.go:102: wrong lighthouse key rejected, alternate reservation validated, station and pairing preserved
+    membership_mesh_test.go:114: restart after withdrawal stayed at subnet selector
+--- PASS: TestMembershipSwitch (8.35s)
+=== RUN   TestMembershipOffline
+    membership_mesh_test.go:145: disconnected both peers and stopped relay; old identity inactive, notice retained
+    membership_mesh_test.go:185: relay + peer restart, notification verified, action tamper and replay rejected, signed receipt collected
+--- PASS: TestMembershipOffline (5.54s)
+=== RUN   TestMembershipRemove
+    membership_mesh_test.go:239: running + queued snapshots preserved, late success ignored, received copy retained, method grant revoked only for removed device
+    membership_mesh_test.go:252: three nodes: selected old leader removed, member tombstone converged, file grant dropped; replay, stale pin and indirect self-eviction rejected
+--- PASS: TestMembershipRemove (7.35s)
+=== RUN   TestMembershipOfflineRemoval
+    membership_mesh_test.go:278: offline target restarted, both automatic mailbox workers delivered eviction and returned target to network chooser
+--- PASS: TestMembershipOfflineRemoval (7.42s)
+=== RUN   TestMembershipBridge
+    membership_mesh_test.go:323: star with 4 leaves -> 3 paired edges after bridge exit, 1 connected component
+--- PASS: TestMembershipBridge (12.40s)
+=== RUN   TestMembershipHandoff
+    membership_mesh_test.go:366: before-dispatch plan returned over mesh exactly once, modified goal rejected, duplicate deduplicated
+--- PASS: TestMembershipHandoff (4.52s)
+=== RUN   TestMembershipAbandon
+    membership_mesh_test.go:383: abandoned join A before profile, joined C without reconfiguration or A pairing
+--- PASS: TestMembershipAbandon (5.83s)
+=== RUN   TestMembershipSwitch
+    membership_mesh_test.go:90: invalid + same subnet preserved old session; valid switch changed identity, kept device profile, no old trust
+    membership_mesh_test.go:102: wrong lighthouse key rejected, alternate reservation validated, station and pairing preserved
+    membership_mesh_test.go:114: restart after withdrawal stayed at subnet selector
+--- PASS: TestMembershipSwitch (8.15s)
+=== RUN   TestMembershipOffline
+    membership_mesh_test.go:145: disconnected both peers and stopped relay; old identity inactive, notice retained
+    membership_mesh_test.go:185: relay + peer restart, notification verified, action tamper and replay rejected, signed receipt collected
+--- PASS: TestMembershipOffline (5.84s)
+=== RUN   TestMembershipRemove
+    membership_mesh_test.go:239: running + queued snapshots preserved, late success ignored, received copy retained, method grant revoked only for removed device
+    membership_mesh_test.go:252: three nodes: selected old leader removed, member tombstone converged, file grant dropped; replay, stale pin and indirect self-eviction rejected
+--- PASS: TestMembershipRemove (7.18s)
+=== RUN   TestMembershipOfflineRemoval
+    membership_mesh_test.go:278: offline target restarted, both automatic mailbox workers delivered eviction and returned target to network chooser
+--- PASS: TestMembershipOfflineRemoval (7.36s)
+=== RUN   TestMembershipBridge
+    membership_mesh_test.go:323: star with 4 leaves -> 3 paired edges after bridge exit, 1 connected component
+--- PASS: TestMembershipBridge (12.01s)
+=== RUN   TestMembershipHandoff
+    membership_mesh_test.go:366: before-dispatch plan returned over mesh exactly once, modified goal rejected, duplicate deduplicated
+--- PASS: TestMembershipHandoff (4.36s)
+=== RUN   TestMembershipAbandon
+    membership_mesh_test.go:383: abandoned join A before profile, joined C without reconfiguration or A pairing
+--- PASS: TestMembershipAbandon (6.11s)
+=== RUN   TestMembershipSwitch
+    membership_mesh_test.go:90: invalid + same subnet preserved old session; valid switch changed identity, kept device profile, no old trust
+    membership_mesh_test.go:102: wrong lighthouse key rejected, alternate reservation validated, station and pairing preserved
+    membership_mesh_test.go:114: restart after withdrawal stayed at subnet selector
+--- PASS: TestMembershipSwitch (15.51s)
+=== RUN   TestMembershipOffline
+    membership_mesh_test.go:145: disconnected both peers and stopped relay; old identity inactive, notice retained
+    membership_mesh_test.go:185: relay + peer restart, notification verified, action tamper and replay rejected, signed receipt collected
+--- PASS: TestMembershipOffline (7.99s)
+=== RUN   TestMembershipRemove
+    membership_mesh_test.go:239: running + queued snapshots preserved, late success ignored, received copy retained, method grant revoked only for removed device
+    membership_mesh_test.go:252: three nodes: selected old leader removed, member tombstone converged, file grant dropped; replay, stale pin and indirect self-eviction rejected
+--- PASS: TestMembershipRemove (7.94s)
+=== RUN   TestMembershipOfflineRemoval
+    membership_mesh_test.go:278: offline target restarted, both automatic mailbox workers delivered eviction and returned target to network chooser
+--- PASS: TestMembershipOfflineRemoval (8.17s)
+=== RUN   TestMembershipBridge
+    membership_mesh_test.go:323: star with 4 leaves -> 3 paired edges after bridge exit, 1 connected component
+--- PASS: TestMembershipBridge (14.04s)
+=== RUN   TestMembershipHandoff
+    membership_mesh_test.go:366: before-dispatch plan returned over mesh exactly once, modified goal rejected, duplicate deduplicated
+--- PASS: TestMembershipHandoff (4.54s)
+=== RUN   TestMembershipAbandon
+    membership_mesh_test.go:383: abandoned join A before profile, joined C without reconfiguration or A pairing
+--- PASS: TestMembershipAbandon (6.24s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	208.241s

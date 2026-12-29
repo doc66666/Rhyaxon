@@ -249,6 +249,12 @@ func (l *meshLink) localRow(net *localNetwork, epochs map[string]string, full bo
 func (l *meshLink) mapRows(net *localNetwork, epochs map[string]string, except string, now time.Time, full bool) []mapRow {
 	self := l.localRow(net, epochs, full)
 	rows := l.view.snapshot(self, epochs, except, now)
+	if dead := l.membership.hidden.Load(); dead != nil {
+		rows = slices.DeleteFunc(rows, func(r mapRow) bool { return (*dead)[r.ID] })
+		for i, r := range rows {
+			rows[i].Links = slices.DeleteFunc(slices.Clone(r.Links), func(e mapEdge) bool { return (*dead)[e.To] })
+		}
+	}
 	if except != "" {
 		total := 0
 		for i, r := range rows {

@@ -1,0 +1,10 @@
+=== RUN   TestMembershipExecuting
+=== RUN   TestMembershipExecuting/replaceLight
+    membership_mesh_test.go:449: op=replaceLight worker_calls=1 phase=completed resumable=false
+=== RUN   TestMembershipExecuting/remove
+    membership_mesh_test.go:449: op=remove worker_calls=1 phase=blocked resumable=true
+--- PASS: TestMembershipExecuting (4.17s)
+    --- PASS: TestMembershipExecuting/replaceLight (2.59s)
+    --- PASS: TestMembershipExecuting/remove (1.58s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	9.707s

@@ -16,12 +16,13 @@ import (
 // Serve just the local enrollment form until a stable identity has been
 // selected. Publish the fully initialized station in one step.
 type stationBoot struct {
-	mu      sync.Mutex
-	dir     string
-	open    func(string, json.RawMessage) (http.Handler, any, func(), error)
-	running http.Handler
-	stop    func()
-	closed  bool
+	mu       sync.Mutex
+	dir      string
+	open     func(string, json.RawMessage) (http.Handler, any, func(), error)
+	running  http.Handler
+	stop     func()
+	closed   bool
+	shutdown func()
 }
 
 func (b *stationBoot) start(id string) error {
@@ -40,6 +41,9 @@ func (b *stationBoot) close() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.closed = true
+	if b.shutdown != nil {
+		b.shutdown()
+	}
 	if b.stop != nil {
 		b.stop()
 	}

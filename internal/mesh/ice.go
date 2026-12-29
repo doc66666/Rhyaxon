@@ -82,7 +82,7 @@ func (w *publicNet) iceLocal() (list []netip.AddrPort, tag string) {
 	bound := w.socket.LocalAddr().(*net.UDPAddr).AddrPort()
 	ip4 := bound.Addr().Unmap()
 	if ip4.IsUnspecified() {
-		host := netip.MustParseAddrPort(w.lights[0].config.Address)
+		host := netip.MustParseAddrPort(w.lights[0].access().Address)
 		if conn, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(host)); err == nil {
 			ip4 = conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
 			conn.Close()

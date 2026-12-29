@@ -11,6 +11,8 @@ import (
 	jitter "math/rand/v2"
 	"net"
 	"net/netip"
+	"os"
+	"sync/atomic"
 	"time"
 
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
@@ -20,8 +22,9 @@ import (
 // The control channel is outbound TCP so that two UDP-blocked devices
 // still meet. QUIC to the same service is only for endpoint observation.
 type lightClient struct {
-	w      *publicNet
-	config lightAccess
+	w           *publicNet
+	config      lightAccess
+	replacement atomic.Pointer[lightAccess]
 	// Mutable fields below share the path lock (w.mu).
 	streams         uint64
 	projectActivity time.Time // health evidence only; never a discovery candidate
@@ -123,7 +126,52 @@ func (l *lightClient) currentLocked() *yamux.Session {
 	return nil
 }
 
-func (l *lightClient) tlsConfig() (*tls.Config, error) {
+func (l *lightClient) access() *lightAccess {
+	if a := l.replacement.Load(); a != nil {
+		return a
+	}
+	return &l.config
+}
+
+// Switch the desktop reservation without touching paired sessions, workers
+// or the task journal. Reject a late handshake against a previous endpoint.
+func (n *Node) ReplaceLighthouse(ctx context.Context, file, staged string) error {
+	w := n.publicNet()
+	if w == nil || len(w.lights) != 1 || file != n.cfg.LighthouseFile {
+		return c.ErrDisabled
+	}
+	a, err := readLight(staged)
+	if err != nil {
+		return err
+	}
+	l := w.lights[0]
+	probe, cancel := context.WithTimeout(ctx, lightHandshake)
+	defer cancel()
+	test, err := l.reserveWith(probe, &a)
+	if err != nil {
+		return err
+	}
+	_ = test.Close()
+	if err = os.Rename(staged, file); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	l.replacement.Store(&a)
+	old := l.link
+	l.link = nil
+	clear(l.routes)
+	clear(l.hints)
+	clear(l.retry)
+	clear(l.inbound)
+	l.observed = false
+	w.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	return nil
+}
+
+func (l *lightClient) tlsConfig(access *lightAccess) (*tls.Config, error) {
 	cert, err := l.w.node.currentCertificate()
 	if err != nil {
 		return nil, err
@@ -132,7 +180,7 @@ func (l *lightClient) tlsConfig() (*tls.Config, error) {
 	conf.NextProtos = []string{lightProto}
 	conf.VerifyConnection = func(s tls.ConnectionState) error {
 		key, err := peerPublicKey(s, time.Now())
-		if err != nil || s.NegotiatedProtocol != lightProto || !bytes.Equal(key, l.config.PublicKey) {
+		if err != nil || s.NegotiatedProtocol != lightProto || !bytes.Equal(key, access.PublicKey) {
 			return c.ErrDenied
 		}
 		return nil
@@ -141,18 +189,21 @@ func (l *lightClient) tlsConfig() (*tls.Config, error) {
 }
 
 func (l *lightClient) reserve(ctx context.Context) (*yamux.Session, error) {
-	conf, err := l.tlsConfig()
+	return l.reserveWith(ctx, l.access())
+}
+func (l *lightClient) reserveWith(ctx context.Context, access *lightAccess) (*yamux.Session, error) {
+	conf, err := l.tlsConfig(access)
 	if err != nil {
 		return nil, err
 	}
 	d := tls.Dialer{Config: conf}
-	raw, err := d.DialContext(ctx, "tcp4", l.config.Address)
+	raw, err := d.DialContext(ctx, "tcp4", access.Address)
 	if err != nil {
 		return nil, err
 	}
 	deadline, _ := ctx.Deadline()
 	_ = raw.SetDeadline(deadline)
-	if _, err = raw.Write(l.config.Access); err != nil || !readOK(raw) {
+	if _, err = raw.Write(access.Access); err != nil || !readOK(raw) {
 		_ = raw.Close()
 		return nil, c.ErrDenied
 	}
@@ -170,7 +221,8 @@ func (l *lightClient) run() {
 	wait := 300 * time.Millisecond
 	for w.ctx.Err() == nil {
 		ctx, cancel := context.WithTimeout(w.ctx, lightHandshake)
-		session, err := l.reserve(ctx)
+		access := l.access()
+		session, err := l.reserveWith(ctx, access)
 		cancel()
 		if err != nil {
 			if sleepContext(w.ctx, wait) != nil {
@@ -181,6 +233,11 @@ func (l *lightClient) run() {
 		}
 		wait = 300 * time.Millisecond
 		w.mu.Lock()
+		if access != l.access() {
+			w.mu.Unlock()
+			_ = session.Close()
+			continue
+		}
 		l.link = session
 		l.registered = time.Now()
 		close(w.ready)
@@ -190,7 +247,7 @@ func (l *lightClient) run() {
 		ctx, stop := context.WithCancel(w.ctx)
 		closeLink := context.AfterFunc(ctx, func() { _ = session.Close() })
 		w.node.wg.Go(func() { l.renew(ctx, session) })
-		w.node.wg.Go(func() { l.observe(ctx, session) })
+		w.node.wg.Go(func() { l.observe(ctx, session, access) })
 		for _, p := range recent {
 			w.node.wg.Go(func() { l.resume(ctx, p) })
 		}
@@ -349,14 +406,14 @@ func (l *lightClient) renew(ctx context.Context, s *yamux.Session) {
 		}
 	}
 }
-func (l *lightClient) observe(ctx context.Context, s *yamux.Session) {
-	addr, err := net.ResolveUDPAddr("udp4", l.config.Address)
+func (l *lightClient) observe(ctx context.Context, s *yamux.Session, access *lightAccess) {
+	addr, err := net.ResolveUDPAddr("udp4", access.Address)
 	if err != nil {
 		return
 	}
 	wait := time.Second
 	for ctx.Err() == nil {
-		conf, err := l.tlsConfig()
+		conf, err := l.tlsConfig(access)
 		if err != nil {
 			return
 		}
@@ -401,7 +458,7 @@ func (l *lightClient) candidate(st io.Reader) (netip.AddrPort, error) {
 	if err := a.UnmarshalBinary(b[:]); err != nil {
 		return a, err
 	}
-	host := netip.MustParseAddrPort(l.config.Address).Addr()
+	host := netip.MustParseAddrPort(l.access().Address).Addr()
 	ip := a.Addr()
 	if ip.IsLoopback() && !host.IsLoopback() || ip.IsPrivate() && !host.IsPrivate() || !ip.IsGlobalUnicast() && !ip.IsLoopback() {
 		return netip.AddrPort{}, c.ErrDenied
@@ -448,7 +505,7 @@ func (w *publicNet) observedSelf(parent context.Context) (netip.AddrPort, netip.
 				continue
 			}
 			if ap := l.observedSelf(ctx); ap.IsValid() {
-				return ap, netip.MustParseAddrPort(l.config.Address)
+				return ap, netip.MustParseAddrPort(l.access().Address)
 			}
 			starting = starting || recent
 		}

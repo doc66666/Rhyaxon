@@ -1,0 +1,4 @@
+# github.com/doc66666/Rhyaxon/cmd/rhyax
+# [github.com/doc66666/Rhyaxon/cmd/rhyax]
+vet.exe: cmd\rhyax\setup_mesh.go:319:13: undefined: dir
+vet 1

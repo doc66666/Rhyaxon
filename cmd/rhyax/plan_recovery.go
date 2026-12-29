@@ -307,6 +307,9 @@ func (s *station) resumePlan(id string) error {
 	return s.resumeIf(id, nil, "")
 }
 func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
+	if s.leaving.Load() {
+		return c.ErrDenied
+	}
 	var refresh []candidate
 	var ownerDevices map[string]string
 	if v := s.plans.get(id); v != nil {

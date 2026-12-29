@@ -1,0 +1,4 @@
+# github.com/doc66666/Rhyaxon/cmd/rhyax [github.com/doc66666/Rhyaxon/cmd/rhyax.test]
+cmd\rhyax\setup_mesh.go:319:13: undefined: dir
+FAIL	github.com/doc66666/Rhyaxon/cmd/rhyax [build failed]
+FAIL

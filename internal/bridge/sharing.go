@@ -207,6 +207,18 @@ func (h *Host) share(ctx context.Context, peer, kind, task string, guide bool, d
 	h.live[s.ID] = &live{Share: s, data: slices.Clone(data)}
 	return s, nil
 }
+
+// Drop all grants from a retired relationship, including task-only readers.
+// Already saved files are local copies and are never removed here.
+func (h *Host) RetirePeer(peer string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, g := range h.live {
+		if peer == "" || g.Peer == peer {
+			h.drop(id)
+		}
+	}
+}
 func (h *Host) Revoke(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

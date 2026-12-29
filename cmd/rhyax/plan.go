@@ -79,6 +79,7 @@ type guideRoute struct {
 	request c.Request
 }
 type voyage struct {
+	departed     string
 	collected    map[string]c.Request
 	targets      map[string]string
 	targetNames  map[string]string
@@ -262,6 +263,9 @@ func (s *station) startPlan(in planInput) (string, error) {
 	b := &s.plans
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if s.leaving.Load() {
+		return "", c.ErrDisabled
+	}
 	if in.id != "" {
 		for _, old := range b.items {
 			p := old.snapshot()
@@ -337,6 +341,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 
 // Caller holds the plan book lock. Only one runner owns a plan at a time.
 func (s *station) launch(v *voyage) {
+	v.departed = ""
 	ctx, cancel := v.recovery.runContext()
 	ctx = context.WithValue(ctx, planLifetime{}, ctx.Done())
 	v.cancel, v.done = cancel, make(chan struct{})
@@ -355,6 +360,9 @@ func (s *station) launch(v *voyage) {
 		}
 		v.mu.Lock()
 		switch {
+		case v.departed != "":
+			v.view.Phase = "blocked"
+			answer = "执行设备已退网。已保存进度，请核对未确认的操作后再继续。"
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			v.view.Phase = "blocked"
 			answer = "计划超时，已停止派发。已接单的设备可能仍在完成当前步骤。"
@@ -381,7 +389,7 @@ func (s *station) launch(v *voyage) {
 		}
 		v.pause = nil
 		v.recovery.Planning = v.autoText && len(v.view.Steps) == 0 && errors.Is(err, errAwaitPeer)
-		v.view.Resumable = v.view.Parent == "" && ctx.Err() == nil && (v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAttemptEnded) || errors.Is(err, errAwaitPeer)) && v.recovery.active(time.Now())
+		v.view.Resumable = v.view.Parent == "" && (v.departed != "" || ctx.Err() == nil && (v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAttemptEnded) || errors.Is(err, errAwaitPeer))) && v.recovery.active(time.Now())
 		if v.view.Folder != "" {
 			answer += "\n已保存到工作区的 " + v.view.Folder + " 目录。"
 		}

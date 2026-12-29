@@ -182,6 +182,7 @@ const note = (s: string) => {
 }
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init)
+  if(res.status===409 && res.headers.get("X-Rhyaxon-Setup")==="required") location.replace("/setup")
   if (!res.ok) throw new Error(await res.text())
   return res.json()
 }

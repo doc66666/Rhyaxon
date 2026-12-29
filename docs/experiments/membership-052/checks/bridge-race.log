@@ -1,0 +1,11 @@
+=== RUN   TestMembershipRemoveBridgeAndRestart
+    membership_mesh_test.go:487: same display names, sole bridge evicted, survivor fingerprints match after restart, old coordinator remains revoked
+--- PASS: TestMembershipRemoveBridgeAndRestart (3.32s)
+=== RUN   TestMembershipRemoveBridgeAndRestart
+    membership_mesh_test.go:487: same display names, sole bridge evicted, survivor fingerprints match after restart, old coordinator remains revoked
+--- PASS: TestMembershipRemoveBridgeAndRestart (3.31s)
+=== RUN   TestMembershipRemoveBridgeAndRestart
+    membership_mesh_test.go:487: same display names, sole bridge evicted, survivor fingerprints match after restart, old coordinator remains revoked
+--- PASS: TestMembershipRemoveBridgeAndRestart (6.15s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	19.036s

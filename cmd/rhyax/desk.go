@@ -32,8 +32,11 @@ type deskNotice struct {
 	Source string `json:"source"`
 }
 type deskState struct {
-	DeviceNames  map[string]string `json:",omitempty"` // local labels scoped to Allow's pairing epochs
-	PauseOwnWork bool              `json:",omitempty"`
+	Departed     map[string]string       `json:",omitempty"`
+	Interrupted  map[string]planProgress `json:",omitempty"`
+	RemovedBy    string                  `json:",omitempty"`
+	DeviceNames  map[string]string       `json:",omitempty"` // local labels scoped to Allow's pairing epochs
+	PauseOwnWork bool                    `json:",omitempty"`
 	Methods      methodState
 	Chat         map[string]string `json:",omitempty"`
 	Routes       routeState

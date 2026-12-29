@@ -22,12 +22,17 @@ import (
 // The invitation and the station are separate. A failed connection or a
 // restart must never turn a partially paired identity into a ready desktop.
 type networkState struct {
+	Profile    string   `json:",omitempty"`
+	LastChange string   `json:",omitempty"`
+	Outboxes   []string `json:",omitempty"`
+
 	Network, Mode, JoinCode, Offer, OfferID string
 	Expires                                 time.Time
 	Done                                    bool
 	Draft                                   profileDraft
 }
 type networkWizard struct {
+	root             string
 	state            networkState
 	b                *stationBoot
 	engine           *rhyax.Engine
@@ -37,11 +42,12 @@ type networkWizard struct {
 }
 type setupRequest struct {
 	Op, Address, Code, Name, Hint string
+	Device, Peer, Pin             string
 	Draft                         profileDraft
 }
 
 func setupNetwork(b *stationBoot, e *rhyax.Engine, p *localProvider, m *mobileHub, addr, file string) (func(http.Handler) http.Handler, error) {
-	a := &networkWizard{b: b, engine: e, provider: p, hub: m, addr: addr, file: file, path: filepath.Join(b.dir, "setup.json")}
+	a := &networkWizard{root: b.dir, b: b, engine: e, provider: p, hub: m, addr: addr, file: file, path: filepath.Join(b.dir, "setup.json")}
 	data, err := os.ReadFile(a.path)
 	if err == nil {
 		if err = decodeLocal(data, &a.state); err != nil {
@@ -49,6 +55,12 @@ func setupNetwork(b *stationBoot, e *rhyax.Engine, p *localProvider, m *mobileHu
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
+	}
+	if a.state.Profile != "" {
+		if !validProfileDir(a.state.Profile) {
+			return nil, errors.New("本机网络档案无效")
+		}
+		b.dir = filepath.Join(a.root, "profiles", a.state.Profile)
 	}
 	id, err := savedStation(b.dir)
 	if err != nil {
@@ -65,6 +77,9 @@ func setupNetwork(b *stationBoot, e *rhyax.Engine, p *localProvider, m *mobileHu
 			return nil, err
 		}
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	b.shutdown = cancel
+	go a.membershipLoop(ctx)
 	return a.wrap, nil
 }
 func (a *networkWizard) configured() bool {
@@ -73,7 +88,7 @@ func (a *networkWizard) configured() bool {
 	return a.provider.active.Name != "" && mesh.LighthouseAddress(a.file) != ""
 }
 func (a *networkWizard) save(st networkState) error {
-	f, err := os.CreateTemp(a.b.dir, ".setup-*")
+	f, err := os.CreateTemp(a.root, ".setup-*")
 	if err != nil {
 		return err
 	}
@@ -129,6 +144,11 @@ func (a *networkWizard) wrap(next http.Handler) http.Handler {
 		a.b.mu.Unlock()
 		if ready && path != "/setup" && path != "/setup.js" && path != "/setup.css" && path != "/beacons.svg" && path != "/noto-sans-sc.woff2" && a.configured() {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if path == "/api/flows" || path == "/api/station" && r.Method == "POST" {
+			w.Header().Set("X-Rhyaxon-Setup", "required")
+			http.Error(w, "网络成员状态已变化", 409)
 			return
 		}
 		if r.Method == "GET" {
@@ -194,6 +214,13 @@ func (a *networkWizard) do(ctx context.Context, q setupRequest) (any, error) {
 	invalid := errors.New("这一步已变化，请刷新后继续")
 	q.Name = strings.TrimSpace(q.Name)
 	q.Code = strings.TrimSpace(q.Code)
+	if q.Op == "leave" || q.Op == "switch" || q.Op == "remove" || q.Op == "replaceLight" {
+		if err := a.changeNetwork(ctx, q); err != nil {
+			return nil, err
+		}
+		st = a.state
+		q.Op = "status"
+	}
 	if q.Op == "register" {
 		if mesh.LighthouseAddress(a.file) != "" {
 			return nil, invalid
@@ -260,9 +287,17 @@ func (a *networkWizard) do(ctx context.Context, q setupRequest) (any, error) {
 		if st.Mode != "join" || st.Done || a.b.running != nil {
 			return nil, invalid
 		}
-		if err := a.save(networkState{}); err != nil {
+		// A previous claim may already have persisted a partial identity.
+		// Never reuse it for the next, possibly unrelated subnet.
+		next := networkState{Profile: freshID(""), Outboxes: st.Outboxes}
+		dir := filepath.Join(a.root, "profiles", next.Profile)
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, err
 		}
+		if err := a.save(next); err != nil {
+			return nil, err
+		}
+		a.b.dir = dir
 	case "renew", "revoke":
 		if a.b.running == nil || (!st.Done && st.Mode != "create") {
 			return nil, invalid
@@ -350,7 +385,7 @@ func (a *networkWizard) do(ctx context.Context, q setupRequest) (any, error) {
 				return map[string]any{"waiting": true}, nil
 			}
 		}
-		st.Done, st.JoinCode = true, ""
+		st.Done, st.JoinCode, st.LastChange = true, "", ""
 		st.Draft = profileDraft{}
 		if err := a.save(st); err != nil {
 			return nil, err
@@ -361,12 +396,18 @@ func (a *networkWizard) do(ctx context.Context, q setupRequest) (any, error) {
 	st = a.state
 	address := mesh.LighthouseAddress(a.file)
 	result := map[string]any{"address": address, "configured": configured, "done": st.Done, "network": st.Network, "mode": st.Mode, "draft": st.Draft}
+	result["lastChange"] = st.LastChange
+	result["profile"] = st.Profile
 	if st.Mode == "join" && !st.Done {
 		result["pending"] = st.Draft.Name != ""
 	}
 	if a.b.running != nil {
 		s := a.hub.station.Load()
 		result["device"] = s.reviewCard().Draft.Name
+		result["node"] = s.host.Node
+		if st.Done {
+			a.manageStatus(s, result)
+		}
 		if st.Offer != "" && s.link.(*meshLink).OwnInvitationPending(st.OfferID) {
 			result["offer"] = st.Offer
 			result["expires"] = st.Expires

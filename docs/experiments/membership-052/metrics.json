@@ -1,0 +1,57 @@
+{
+  "race_cases": 39,
+  "boundary": {
+    "TestMembershipSwitch": 4,
+    "TestMembershipOffline": 4,
+    "TestMembershipRemove": 4,
+    "TestMembershipOfflineRemoval": 4,
+    "TestMembershipBridge": 4,
+    "TestMembershipHandoff": 4,
+    "TestMembershipAbandon": 4
+  },
+  "same_name_evictions": 3,
+  "during_execution": {
+    "replaceLight": 4,
+    "remove": 4
+  },
+  "regressions_per_run": 26,
+  "scale": {
+    "regress": {
+      "nodes": "48",
+      "hot": "2574",
+      "reset2": "0",
+      "reset3": "0",
+      "reset4": "0",
+      "bursts": "36",
+      "cuts": "18",
+      "recovered": "18",
+      "first": "27",
+      "repeat": "570",
+      "redials": "269",
+      "refills": "2",
+      "dials": "350",
+      "peak": "13",
+      "avg": "6.589",
+      "drained": "600"
+    },
+    "regress-final": {
+      "nodes": "48",
+      "hot": "2574",
+      "reset2": "0",
+      "reset3": "0",
+      "reset4": "0",
+      "bursts": "36",
+      "cuts": "18",
+      "recovered": "18",
+      "first": "27",
+      "repeat": "570",
+      "redials": "270",
+      "refills": "4",
+      "dials": "353",
+      "peak": "13",
+      "avg": "6.588",
+      "drained": "600"
+    }
+  },
+  "asset_sha256": "e2332f206e1ef7f7d24704dcdeb801dcaeb08ba0b08bd7f4b4c473e3c77589a1"
+}

@@ -316,6 +316,9 @@ func (l *meshLink) directoryRPC(ctx context.Context, p c.Principal, r c.Request)
 		if decodeLocal(r.Arguments, &q) != nil {
 			return nil, c.ErrInvalid
 		}
+		if q.Action == "member.left" || q.Action == "member.notice" || q.Action == "member.bridge" || q.Action == "member.return" {
+			return l.memberRPC(ctx, p.Node, q)
+		}
 		if q.Action == "own.workStatus" {
 			if l.station.workEpoch(p) == "" {
 				return nil, c.ErrDenied
@@ -547,6 +550,7 @@ func directoryGrantKey(g bridge.Share) string {
 // limited to live grants, so a restarted recipient catches up without a scan.
 func (l *meshLink) maintain(ctx context.Context) {
 	l.maintainMap(ctx)
+	l.syncDepartures(ctx)
 	p, h := l.pool, l.station.host
 	local := map[string][]string{}
 	for _, g := range userShares(h.List("")) {

@@ -31,7 +31,7 @@ func (r *iceRound) failureEvidence() NATReport {
 		ctx, cancel := context.WithTimeout(r.ctx, 450*time.Millisecond)
 		defer cancel()
 		for _, l := range r.w.lights {
-			if netip.MustParseAddrPort(l.config.Address) == r.lightServer {
+			if netip.MustParseAddrPort(l.access().Address) == r.lightServer {
 				continue
 			}
 			if d := mappingDelta(r.light, l.observedSelf(ctx)); d != "unknown" {

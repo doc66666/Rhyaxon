@@ -832,7 +832,7 @@ function settings(page = "general") {
  ${providerSection}
  <section data-section="general">
  ${button("settingTab",icon("pulse")+"模型与 API · "+esc(state.model),"provider","row")}
- ${stationView().device?.networkSetup ? button("desktopNetwork",icon("nodes")+"灯塔与子网邀请","network","row") : ""}
+ ${stationView().device?.networkSetup ? button("desktopNetwork",icon("nodes")+"灯塔与子网","network","row") : ""}
  <b>${icon("folder")}工作目录</b><form id="workform"><input aria-label="工作目录" name="path" required value="${esc(state.workspace)}">${nativeWindow()?'<button type="button" data-act="chooseWorkspace">浏览…</button>':""}<button class="primary">应用</button></form>
  <small>新文件默认存入工作目录下的任务文件夹。切换目录会保留历史并暂停原目录的持续任务。</small>
  <b><label for="axonLimit">Axon 并行数量</label></b>

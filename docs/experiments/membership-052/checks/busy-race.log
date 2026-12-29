@@ -1,0 +1,34 @@
+=== RUN   TestMembershipExecuting
+=== RUN   TestMembershipExecuting/replaceLight
+    membership_mesh_test.go:449: op=replaceLight worker_calls=1 phase=completed resumable=false
+=== RUN   TestMembershipExecuting/remove
+    membership_mesh_test.go:449: op=remove worker_calls=1 phase=blocked resumable=true
+--- PASS: TestMembershipExecuting (4.18s)
+    --- PASS: TestMembershipExecuting/replaceLight (2.47s)
+    --- PASS: TestMembershipExecuting/remove (1.71s)
+=== RUN   TestMembershipExecuting
+=== RUN   TestMembershipExecuting/replaceLight
+    membership_mesh_test.go:449: op=replaceLight worker_calls=1 phase=completed resumable=false
+=== RUN   TestMembershipExecuting/remove
+    membership_mesh_test.go:449: op=remove worker_calls=1 phase=blocked resumable=true
+--- PASS: TestMembershipExecuting (6.57s)
+    --- PASS: TestMembershipExecuting/replaceLight (2.90s)
+    --- PASS: TestMembershipExecuting/remove (3.67s)
+=== RUN   TestMembershipExecuting
+=== RUN   TestMembershipExecuting/replaceLight
+    membership_mesh_test.go:449: op=replaceLight worker_calls=1 phase=completed resumable=false
+=== RUN   TestMembershipExecuting/remove
+    membership_mesh_test.go:449: op=remove worker_calls=1 phase=blocked resumable=true
+--- PASS: TestMembershipExecuting (20.50s)
+    --- PASS: TestMembershipExecuting/replaceLight (12.83s)
+    --- PASS: TestMembershipExecuting/remove (7.67s)
+=== RUN   TestMembershipExecuting
+=== RUN   TestMembershipExecuting/replaceLight
+    membership_mesh_test.go:449: op=replaceLight worker_calls=1 phase=completed resumable=false
+=== RUN   TestMembershipExecuting/remove
+    membership_mesh_test.go:449: op=remove worker_calls=1 phase=blocked resumable=true
+--- PASS: TestMembershipExecuting (12.91s)
+    --- PASS: TestMembershipExecuting/replaceLight (6.92s)
+    --- PASS: TestMembershipExecuting/remove (5.98s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	49.274s

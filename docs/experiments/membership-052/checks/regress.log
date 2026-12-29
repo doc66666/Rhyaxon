@@ -1,0 +1,156 @@
+=== RUN   TestDeskTimer
+    desk_mesh_test.go:176: timer elapsed=3.375s revision=true result="定时任务 · 帮我核算海棠展馆门票：成人票36张每张48元，儿童票17张每张25元，退了2张成人票。请告诉我净票款和入场人数。\n\n2057元，51人"
+    desk_mesh_test.go:157: followup 33.33
+    desk_mesh_test.go:176: offline replay, read sync, quoted continuation, duplicate suppression and revocation passed
+--- PASS: TestDeskTimer (12.58s)
+=== RUN   TestDeskSwitch
+    desk_mesh_test.go:236: generation=1 elapsed=839ms phase=completed answer=缺5人
+    desk_mesh_test.go:236: generation=2 elapsed=835ms phase=completed answer=剩72张
+    desk_mesh_test.go:236: generation=1 elapsed=589ms phase=completed answer=缺7人
+    desk_mesh_test.go:277: old & new owners verified; old receipt isolated; stale config and unauthorized update rejected
+--- PASS: TestDeskSwitch (5.67s)
+=== RUN   TestDeskProject
+    desk_project_mesh_test.go:129: cut elapsed=1.694s steps=3 completed=1 pending=1 graph=[{Pinned:false Requires:0x3e24d28de2c0 ID:seats Node:u-c77865a68538f8df583b2f2c6022433f/d-cd543c4e41f053c76a9e328c7f1c6e1e Capability:plan.project Check:座位 Depends:[]} {Pinned:false Requires:0x3e24d28de420 ID:bill Node:u-c77865a68538f8df583b2f2c6022433f/d-7b03c88b7e123a7008b940b85684bea9 Capability:plan.project Check:账单 Depends:[seats]} {Pinned:false Requires:0x3e24d28de4d0 ID:suite Node:u-c77865a68538f8df583b2f2c6022433f/d-356c55b9655e7a47e832bcf29c7d9ca5 Capability:plan.project Check:测试 Depends:[bill]}]
+    desk_project_mesh_test.go:129: resumed elapsed=2.871s originalReceipt=true oldResume=denied takeoverReplay=same-task
+    desk_project_mesh_test.go:129: elapsed=3.857s phase=completed rounds=1 checks=[node --test exit 0 · 201 ms
+        TAP version 13
+        # Subtest: linked
+        ok 1 - linked
+          ---
+          duration_ms: 0.4524
+          type: 'test'
+          ...
+        1..1
+        # tests 1
+        # suites 0
+        # pass 1
+        # fail 0
+        # cancelled 0
+        # skipped 0
+        # todo 0
+        # duration_ms 18.815
+        ] result=ready
+        已保存到工作区的 sinan-ckjfqrbl4mekn6 目录。
+    desk_project_mesh_test.go:129: new dispatch step=suite round=1
+    desk_project_mesh_test.go:129: dispatch old=2 new=1 duplicate=0 files=3 deliveries old=0 new=1
+--- PASS: TestDeskProject (9.86s)
+=== RUN   TestDeskProjectLocalBackup
+    desk_project_mesh_test.go:130: cut elapsed=1.247s steps=3 completed=1 pending=1 graph=[{Pinned:false Requires:0x3e24d28de0b0 ID:seats Node:u-c7139d9a67197117b5ceb7f796dd9ce2/d-a09ed7640ec2d81f90dfe67ce252fad6 Capability:plan.project Check:座位 Depends:[]} {Pinned:false Requires:0x3e24d28de2c0 ID:bill Node:u-c7139d9a67197117b5ceb7f796dd9ce2/d-0c0fa2449d75a3f5bb18c42d53544cb1 Capability:plan.project Check:账单 Depends:[seats]} {Pinned:false Requires:0x3e24d28de370 ID:suite Node:u-c7139d9a67197117b5ceb7f796dd9ce2/d-6f84506f73ea81020181e736cd831a38 Capability:plan.project Check:测试 Depends:[bill]}]
+    desk_project_mesh_test.go:130: resumed elapsed=2.57s originalReceipt=true oldResume=denied takeoverReplay=same-task
+    desk_project_mesh_test.go:130: elapsed=3.475s phase=completed rounds=1 checks=[node --test exit 0 · 160 ms
+        TAP version 13
+        # Subtest: linked
+        ok 1 - linked
+          ---
+          duration_ms: 0.46
+          type: 'test'
+          ...
+        1..1
+        # tests 1
+        # suites 0
+        # pass 1
+        # fail 0
+        # cancelled 0
+        # skipped 0
+        # todo 0
+        # duration_ms 16.0033
+        ] result=ready
+        已保存到工作区的 sinan-iqsybrcj7g5q3s 目录。
+    desk_project_mesh_test.go:130: new dispatch step=suite round=1
+    desk_project_mesh_test.go:130: dispatch old=2 new=1 duplicate=0 files=3 deliveries old=0 new=1
+--- PASS: TestDeskProjectLocalBackup (9.00s)
+=== RUN   TestDeskHandoff
+--- PASS: TestDeskHandoff (4.00s)
+=== RUN   TestDeskIsolation
+--- PASS: TestDeskIsolation (1.63s)
+=== RUN   TestDeviceNamesAcrossRestart
+--- PASS: TestDeviceNamesAcrossRestart (1.50s)
+=== RUN   TestDeviceNamesRespectScope
+--- PASS: TestDeviceNamesRespectScope (0.00s)
+=== RUN   TestOfflineRosterLabels
+--- PASS: TestOfflineRosterLabels (0.38s)
+=== RUN   TestDeskLabReview
+--- PASS: TestDeskLabReview (1.12s)
+=== RUN   TestDeskLabConcurrentConfirm
+--- PASS: TestDeskLabConcurrentConfirm (0.99s)
+=== RUN   TestDurableCrashQueue
+    lifetime_mesh_test.go:215: restore ready blocked false map[]
+    lifetime_mesh_test.go:215: restore paused blocked true map[]
+    lifetime_mesh_test.go:215: restore planner blocked false map[]
+    lifetime_mesh_test.go:232: phase=completed steps=[{false 0x3e24d2d41268 1 lab/home plan.text paused []}] results=map[1:done] answer=done
+--- PASS: TestDurableCrashQueue (4.72s)
+=== RUN   TestDurableRemote
+=== RUN   TestDurableRemote/stop=false
+    lifetime_mesh_test.go:280: completed ok 135009 [已找到 1 台可用设备 按依赖关系执行 a lab/peer 准备派发 a lab/peer 接手 a lab/peer 已交付 核对结果]
+=== RUN   TestDurableRemote/stop=true
+    lifetime_mesh_test.go:280: cancelled 已停止计划。已接单的设备可能仍在完成当前步骤。 0 [已找到 1 台可用设备 按依赖关系执行 a lab/peer 准备派发 a lab/peer 接手]
+--- PASS: TestDurableRemote (3.26s)
+    --- PASS: TestDurableRemote/stop=false (1.82s)
+    --- PASS: TestDurableRemote/stop=true (1.44s)
+=== RUN   TestLighthouseStrictNATFailover
+=== RUN   TestLighthouseStrictNATFailover/disconnect
+    lighthouse_failover_mesh_test.go:408: strict endpoints=2 relay=1->2 failover=171ms dispatch=1 calls=1 queries=2 completed=total 407 file=6291473 verified offsets=[0 393216]
+=== RUN   TestLighthouseStrictNATFailover/silent
+    lighthouse_failover_mesh_test.go:408: strict endpoints=2 relay=1->2 failover=3.706s dispatch=1 calls=1 queries=3 completed=total 407 file=6291473 verified offsets=[0 983040]
+--- PASS: TestLighthouseStrictNATFailover (15.28s)
+    --- PASS: TestLighthouseStrictNATFailover/disconnect (5.59s)
+    --- PASS: TestLighthouseStrictNATFailover/silent (9.69s)
+=== RUN   TestMethodSharingLifecycle
+    methods_mesh_test.go:159: index only -> reviewed -> adopted -> relevant chat -> offline copy -> resync revoked
+--- PASS: TestMethodSharingLifecycle (2.00s)
+=== RUN   TestOwnAutomaticAdmission
+--- PASS: TestOwnAutomaticAdmission (3.42s)
+=== RUN   TestMatchedOwnReferral
+--- PASS: TestMatchedOwnReferral (1.91s)
+=== RUN   TestReceiptAutoRestart
+--- PASS: TestReceiptAutoRestart (11.63s)
+=== RUN   TestProjectTakeoverAfterParallelLoss
+    plan_takeover_mesh_test.go:198: 已找到 6 台可用设备|lab/cold 忙碌，跳过|lab/warm 忙碌，跳过|按依赖关系执行|core lab/origin 准备派发|other lab/side 准备派发|other lab/side 接手|core lab/origin 接手|core lab/origin 已收到补充：amended 40|core lab/origin 通信中断，查询原回执|other lab/side 收到 1 个文件 · d00b288b815a|other lab/side 已交付|core lab/origin 原执行权已失效，已通知司南决定接手设备|core lab/warm 司南决定接管 lab/origin 的分工，空闲槽位 1，需求 v2|core lab/warm 接手|core lab/warm 收到 1 个文件 · ccc5d8347cb1|core lab/warm 已交付|check lab/join 准备派发|check lab/join 提供 2 个依赖文件的目录 · 需求 v2|check lab/join 接手|check lab/join 收到 1 个文件 · 6d7e20f9d1f1|check lab/join 已交付|核对结果
+--- PASS: TestProjectTakeoverAfterParallelLoss (13.97s)
+=== RUN   TestTakeoverCheckpointAndReview
+--- PASS: TestTakeoverCheckpointAndReview (0.01s)
+=== RUN   TestEnrollmentScope
+--- PASS: TestEnrollmentScope (1.52s)
+=== RUN   TestDesktopUpgradeAddsOnlyBundledToolsToUneditedDefaults
+--- PASS: TestDesktopUpgradeAddsOnlyBundledToolsToUneditedDefaults (0.01s)
+=== RUN   TestLighthousePoolSwitchWithActiveLease
+--- PASS: TestLighthousePoolSwitchWithActiveLease (0.51s)
+=== RUN   TestLighthouseStationFile
+=== RUN   TestLighthouseStationFile/relay
+=== RUN   TestLighthouseStationFile/upgrade
+--- PASS: TestLighthouseStationFile (2.83s)
+    --- PASS: TestLighthouseStationFile/relay (2.06s)
+    --- PASS: TestLighthouseStationFile/upgrade (0.76s)
+=== RUN   TestSparseScale
+    sparse_scale_mesh_test.go:98: district setup=26.6528487s
+    sparse_scale_mesh_test.go:227: hot reads=2574 openBefore=2522 cold=52 open_p50=1.004ms open_p95=2.023ms cold_p50=3.203ms cold_p95=10.478ms
+    sparse_scale_mesh_test.go:228: occasional reads=597 openBefore=301 cold=296 open_p50=1.01ms open_p95=4.763ms cold_p50=6.04ms cold_p95=8.203ms
+    sparse_scale_mesh_test.go:229: scale nodes=48 hot=2574 reset2=0 reset3=0 reset4=0 bursts=36 cuts=18 recovered=18 first=27 repeat=570 redials=269 refills=2 dials=350 peak=13 avg=6.589 drained=600
+--- PASS: TestSparseScale (27.64s)
+=== RUN   TestSparseTopologyShift
+    sparse_topology_mesh_test.go:228: t=0s desk=[build store]
+    sparse_topology_mesh_test.go:228: t=180s desk=[aux1 aux2 aux3 aux4 aux5 aux6 aux7 build store]
+    sparse_topology_mesh_test.go:228: t=195s desk=[aux1 aux2 build store]
+    sparse_topology_mesh_test.go:228: t=300s desk=[build store]
+    sparse_topology_mesh_test.go:228: t=600s desk=[build store]
+    sparse_topology_mesh_test.go:228: t=895s desk=[build store]
+    sparse_topology_mesh_test.go:228: t=900s desk=[build render store]
+    sparse_topology_mesh_test.go:228: t=1200s desk=[render store]
+    sparse_topology_mesh_test.go:228: t=1320s desk=[aux1 aux2 aux3 aux4 aux5 aux6 aux7 render store]
+    sparse_topology_mesh_test.go:228: t=1335s desk=[aux2 aux3 aux4 render store]
+    sparse_topology_mesh_test.go:228: t=1500s desk=[render store]
+    sparse_topology_mesh_test.go:228: t=1800s desk=[render store]
+    sparse_topology_mesh_test.go:228: t=2100s desk=[store]
+    sparse_topology_mesh_test.go:228: t=2400s desk=[]
+    sparse_topology_mesh_test.go:228: t=2460s desk=[]
+    sparse_topology_mesh_test.go:228: t=2700s desk=[]
+    sparse_topology_mesh_test.go:228: t=3000s desk=[]
+    sparse_topology_mesh_test.go:231: steady reads=1312 openBefore=1306 cold=6 open_p50=516µs open_p95=1.085ms cold_p50=3.802ms cold_p95=3.802ms
+    sparse_topology_mesh_test.go:232: hot_during_aux reads=112 openBefore=112 cold=0 open_p50=517µs open_p95=1.512ms cold_p50=0s cold_p95=0s
+    sparse_topology_mesh_test.go:233: hot_5s_after_burst reads=16 openBefore=16 cold=0 open_p50=0s open_p95=518µs cold_p50=0s cold_p95=0s
+    sparse_topology_mesh_test.go:234: aux reads=52 openBefore=12 cold=40 open_p50=522µs open_p95=2ms cold_p50=2ms cold_p95=3.369ms
+    sparse_topology_mesh_test.go:235: hot_redials=0 times=[] refills=1 over_10min=0 drained_s=600
+    sparse_topology_mesh_test.go:248: nodes=12 pairs=13 hot=1440 hot_cold=6 aux=52 bursts=4 peak_desk=9 dials=47 reused=1446 evictions=47 old_idle_s=240
+--- PASS: TestSparseTopologyShift (7.26s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	154.128s

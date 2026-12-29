@@ -1,0 +1,23 @@
+> rhyaxon@0.1.0 build
+> tsc -p web --noEmit && esbuild web/src/app.ts web/src/mobile.ts web/enroll.js web/setup.js --bundle --loader:.svg=text --platform=browser --target=es2022 --minify --entry-names=[name] --outdir=web/dist
+
+
+  web\dist\app.js     673.4kb
+  web\dist\enroll.js  163.7kb
+  web\dist\mobile.js   29.6kb
+  web\dist\setup.js    26.4kb
+
+Done in 35ms
+# github.com/doc66666/Rhyaxon/cmd/rhyax
+cmd\rhyax\setup_mesh.go:319:13: undefined: dir
+Traceback (most recent call last):
+  File "<checkout>\scripts\build-windows-desktop.py", line 26, in <module>
+    run('go','build','-trimpath','-tags=mesh,client','-ldflags=-s -w','-o',package/'rhyaxon-node.exe','./cmd/rhyax')
+    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<checkout>\scripts\build-windows-desktop.py", line 23, in run
+    subprocess.run([str(s) for s in args],check=True)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<python>\Lib\subprocess.py", line 692, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command ['go', 'build', '-trimpath', '-tags=mesh,client', '-ldflags=-s -w', '-o', '<checkout>\\.local\\desktop-build\\app\\rhyaxon-node.exe', './cmd/rhyax'] returned non-zero exit status 1.

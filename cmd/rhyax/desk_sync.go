@@ -88,6 +88,7 @@ func (st *deskState) remember(p planProgress) {
 	if old.Term > p.Term || old.Term == p.Term && (old.Updated > p.Updated || old.Revision > p.Revision) {
 		return
 	}
+	delete(st.Interrupted, p.ID)
 	st.Remote[p.ID] = p
 	if len(st.Remote) > 128 {
 		var evict string

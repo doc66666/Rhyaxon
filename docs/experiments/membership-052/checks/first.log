@@ -1,0 +1,14 @@
+=== RUN   TestMembershipSwitch
+    membership_mesh_test.go:90: invalid + same subnet preserved old session; valid switch changed identity, kept device profile, no old trust
+    membership_mesh_test.go:102: wrong lighthouse key rejected, alternate reservation validated, station and pairing preserved
+    membership_mesh_test.go:113: restart after withdrawal stayed at subnet selector
+--- PASS: TestMembershipSwitch (2.03s)
+=== RUN   TestMembershipOffline
+    membership_mesh_test.go:144: disconnected both peers and stopped relay; old identity inactive, notice retained
+    membership_mesh_test.go:184: relay + peer restart, notification verified, action tamper and replay rejected, signed receipt collected
+--- PASS: TestMembershipOffline (1.36s)
+=== RUN   TestMembershipRemove
+    membership_mesh_test.go:223: three nodes: selected old leader removed, member tombstone converged, file grant dropped; replay, stale pin and indirect self-eviction rejected
+--- PASS: TestMembershipRemove (1.72s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	13.292s

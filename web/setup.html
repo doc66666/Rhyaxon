@@ -25,7 +25,7 @@
 <small>同一灯塔邀请码可在 24 小时内重复使用。设备登记后会自动重连。</small>
 <button class="primary">接入灯塔</button>
 </form>
-<div class="success" id="registered" hidden><span id="registeredIP"></span><small>已登记</small></div>
+<div class="success" id="registered" hidden><span id="registeredIP"></span><small>已登记</small><button type="button" id="swapRegistered" class="link">更换灯塔</button></div>
 <form id="provider" autocomplete="off" hidden>
 <h2>模型 API</h2>
 <div class="grid">
@@ -44,7 +44,7 @@
 </section>
 <section id="network" hidden>
 <h1>选择子网</h1>
-<p id="light"></p>
+<div class="toolbar"><span id="light"></span><button class="link" id="switchEntry">更换灯塔</button></div>
 <nav id="modes" aria-label="选择操作"><button id="create" aria-pressed="true">创建新网络</button><button id="join" aria-pressed="false">加入已有子网</button></nav>
 <form id="networkForm">
 <label id="nameLabel">子网名称<input id="networkName" maxlength="48" placeholder="例如，工作室"></label>
@@ -69,15 +69,18 @@
 <div class="actions"><button class="primary" id="finish">加入子网并进入工作台</button></div>
 </div>
 <button type="button" id="change" class="link" hidden>更换子网邀请码</button>
+<button type="button" id="abandon" class="link" hidden>返回选择子网</button>
 </form>
 </section>
 <section id="manage" hidden>
-<h1>灯塔与子网</h1>
-<div class="success"><span id="current"></span><button id="check">检查连接</button></div>
+<div class="toolbar"><h1>灯塔与子网</h1><button id="home">返回工作台</button></div>
+<div class="success"><span id="current"></span><div class="actions"><button id="check">检查连接</button><button id="switchLight">更换灯塔</button></div></div>
 <h2>添加我的设备</h2>
-<p>新设备先用独立的灯塔码接入同一灯塔，然后选择「加入已有子网」。</p>
+<small>在其他设备上接入同一灯塔，选择「加入已有子网」。</small>
 <div id="existingInvite"></div>
-<button class="primary" id="home">返回工作台</button>
+<h2>子网设备</h2>
+<div id="members"></div>
+<div class="net-actions"><button id="switchNetwork">切换子网</button><button class="link danger" id="leaveNetwork">退出子网</button></div>
 </section>
 <div id="offer" hidden>
 <div id="valid">
@@ -87,6 +90,14 @@
 <div class="actions"><button id="renew" class="link">生成子网邀请码</button><button id="revoke" class="link">撤销</button></div>
 </div>
 <div role="status" aria-live="polite" id="note">正在读取本机配置…</div>
+<dialog id="changeSheet" aria-labelledby="changeTitle">
+<form id="changeForm" autocomplete="off">
+<h2 id="changeTitle"></h2><p id="impact"></p>
+<label id="hostRow">灯塔公网 IP<input id="newHost" placeholder="IPv4 地址，可带端口" spellcheck="false"></label>
+<label id="ticketRow"><span id="kindLabel"></span><input id="newCode" spellcheck="false"></label>
+<small id="changeError" role="alert"></small>
+<div class="actions"><button type="button" id="stay">取消</button><button id="confirmChange" class="primary">确认</button></div>
+</form></dialog>
 </article>
 </main>
 </body>

@@ -291,12 +291,16 @@ func run(args []string) error {
 		}
 		watchCtx, done := context.WithCancel(ctx)
 		go station.peripherals.watch(watchCtx)
+		watchDone := make(chan struct{})
 		if id != "" {
-			go station.watch(watchCtx)
+			go func() { defer close(watchDone); station.watch(watchCtx) }()
+		} else {
+			close(watchDone)
 		}
 		mobile.station.Store(station)
 		return station.handler(e, addr), reply, func() {
 			done()
+			<-watchDone
 			if station.link != nil {
 				station.link.Close()
 			}

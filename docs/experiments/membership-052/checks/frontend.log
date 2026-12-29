@@ -1,0 +1,10 @@
+> rhyaxon@0.1.0 build
+> tsc -p web --noEmit && esbuild web/src/app.ts web/src/mobile.ts web/enroll.js web/setup.js --bundle --loader:.svg=text --platform=browser --target=es2022 --minify --entry-names=[name] --outdir=web/dist
+
+
+  web\dist\app.js     673.4kb
+  web\dist\enroll.js  163.7kb
+  web\dist\mobile.js   29.6kb
+  web\dist\setup.js    26.3kb
+
+Done in 48ms

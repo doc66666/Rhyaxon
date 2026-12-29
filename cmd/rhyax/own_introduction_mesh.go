@@ -16,7 +16,7 @@ import (
 // No task text, execution permissions or user credentials travel this path.
 func (l *meshLink) introduceOwn(ctx context.Context, via, target string) error {
 	owner := l.station.host.Owner
-	if !managedOwner(owner) || !validManagedNode(target, owner) || target == l.station.host.Node || l.ownerEpochs()[via] == "" || l.Pin(target) != "" {
+	if l.retired(target) || l.station.leaving.Load() || !managedOwner(owner) || !validManagedNode(target, owner) || target == l.station.host.Node || l.ownerEpochs()[via] == "" || l.Pin(target) != "" {
 		return c.ErrDenied
 	}
 	inv, err := l.CreateInvitation(5*time.Minute, "own-device")
@@ -35,7 +35,9 @@ func (l *meshLink) introduceOwn(ctx context.Context, via, target string) error {
 	if acc.InvitationID != inv.ID || acc.Accepter.Node != target || acc.Accepter.Subject != owner || l.ownerEpochs()[via] == "" {
 		return c.ErrDenied
 	}
-	_, err = l.CompletePair(&acc, func(aud, node, subject string) bool { return aud == "own-device" && node == target && subject == owner })
+	_, err = l.CompletePair(&acc, func(aud, node, subject string) bool {
+		return !l.retired(node) && aud == "own-device" && node == target && subject == owner
+	})
 	if err != nil {
 		return err
 	}
@@ -45,7 +47,7 @@ func (l *meshLink) introduceOwn(ctx context.Context, via, target string) error {
 func (l *meshLink) serveIntroduction(ctx context.Context, actor string, q deskRequest) (any, error) {
 	owner := l.station.host.Owner
 	var inv mesh.Invitation
-	if !managedOwner(owner) || l.ownerEpochs()[actor] == "" || json.Unmarshal(q.Data, &inv) != nil || inv.JoinerAudience != "own-device" || inv.Inviter.Subject != owner || !validManagedNode(inv.Inviter.Node, owner) || inv.Inviter.Node == l.station.host.Node {
+	if l.retired(q.Worker) || !managedOwner(owner) || l.ownerEpochs()[actor] == "" || json.Unmarshal(q.Data, &inv) != nil || inv.JoinerAudience != "own-device" || inv.Inviter.Subject != owner || !validManagedNode(inv.Inviter.Node, owner) || inv.Inviter.Node == l.station.host.Node {
 		return nil, c.ErrDenied
 	}
 	if q.Action == "own.accept" {

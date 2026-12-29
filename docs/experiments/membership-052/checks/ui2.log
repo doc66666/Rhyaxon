@@ -1,0 +1,5 @@
+PASS real client enrollment, device list and cancel
+PASS invalid and then valid switch, network changed with name retained
+PASS hot lighthouse replacement retained node ID
+PASS narrow view exit and reload
+PASS real removal, remote UI returned to selection, no page errors

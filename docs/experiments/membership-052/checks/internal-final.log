@@ -1,0 +1,17 @@
+ok  	github.com/doc66666/Rhyaxon/internal/bridge	5.123s
+ok  	github.com/doc66666/Rhyaxon/internal/bridge/synapse	2.628s
+?   	github.com/doc66666/Rhyaxon/internal/checkpoint	[no test files]
+ok  	github.com/doc66666/Rhyaxon/internal/contracts	2.167s
+ok  	github.com/doc66666/Rhyaxon/internal/contracts/contracttest	3.129s
+ok  	github.com/doc66666/Rhyaxon/internal/embedding	4.542s
+ok  	github.com/doc66666/Rhyaxon/internal/extensions/devices	5.538s
+ok  	github.com/doc66666/Rhyaxon/internal/extensions/devices/gpu	3.135s
+ok  	github.com/doc66666/Rhyaxon/internal/extensions/mcp	6.848s
+ok  	github.com/doc66666/Rhyaxon/internal/learning	4.136s
+ok  	github.com/doc66666/Rhyaxon/internal/mesh	31.729s
+ok  	github.com/doc66666/Rhyaxon/internal/mesh/memorysync	3.376s
+ok  	github.com/doc66666/Rhyaxon/internal/pool	15.514s
+ok  	github.com/doc66666/Rhyaxon/internal/redact	2.616s
+ok  	github.com/doc66666/Rhyaxon/internal/rhyax	127.697s
+ok  	github.com/doc66666/Rhyaxon/internal/sandbox	20.570s
+ok  	github.com/doc66666/Rhyaxon/internal/workspace	44.695s

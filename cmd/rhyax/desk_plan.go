@@ -64,6 +64,11 @@ func (s *station) allPlans() []planProgress {
 	d := &s.desk
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	for id, p := range d.state.Interrupted {
+		if !slices.ContainsFunc(plans, func(x planProgress) bool { return x.ID == id }) {
+			plans = append(plans, p)
+		}
+	}
 	if len(d.state.Remote) == 0 {
 		return plans
 	}
