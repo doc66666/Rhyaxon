@@ -1,0 +1,143 @@
+{
+  "run": 1,
+  "execution": "Windows, 4 processes, actual GPT API",
+  "steps": [
+    {
+      "step": "开发",
+      "device": "A",
+      "kind": "files",
+      "dependencies": []
+    },
+    {
+      "step": "评价",
+      "device": "B",
+      "kind": "verify",
+      "dependencies": [
+        "开发"
+      ]
+    },
+    {
+      "step": "部署",
+      "device": "C",
+      "kind": "action",
+      "dependencies": [
+        "开发",
+        "评价"
+      ]
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-29T15:12:53.026Z",
+      "progress": {
+        "phase": "planning",
+        "state": {},
+        "revision": 1,
+        "deliveries": {}
+      }
+    },
+    {
+      "at": "2026-12-29T15:13:03.586Z",
+      "progress": {
+        "phase": "running",
+        "state": {
+          "开发": "running",
+          "评价": "queued",
+          "部署": "queued"
+        },
+        "revision": 1,
+        "deliveries": {}
+      }
+    },
+    {
+      "at": "2026-12-29T15:18:38.421Z",
+      "progress": {
+        "phase": "running",
+        "state": {
+          "开发": "completed",
+          "评价": "running",
+          "部署": "queued"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "f7c84d2bed76d858f7472c4d28c805b64e8e9a8a6618d110558d45560f69414f",
+            "fileCount": 29,
+            "successfulCommands": 4
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-29T15:18:59.545Z",
+      "progress": {
+        "phase": "review",
+        "state": {
+          "开发": "completed",
+          "评价": "failed",
+          "部署": "queued"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "f7c84d2bed76d858f7472c4d28c805b64e8e9a8a6618d110558d45560f69414f",
+            "fileCount": 29,
+            "successfulCommands": 4
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-29T15:19:04.066Z",
+      "progress": {
+        "phase": "running",
+        "state": {
+          "开发": "running",
+          "评价": "queued",
+          "部署": "queued"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "f7c84d2bed76d858f7472c4d28c805b64e8e9a8a6618d110558d45560f69414f",
+            "fileCount": 29,
+            "successfulCommands": 4
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-29T15:19:11.590Z",
+      "progress": {
+        "phase": "cancelled",
+        "state": {
+          "开发": "uncertain",
+          "评价": "blocked",
+          "部署": "blocked"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "f7c84d2bed76d858f7472c4d28c805b64e8e9a8a6618d110558d45560f69414f",
+            "fileCount": 29,
+            "successfulCommands": 4
+          }
+        }
+      }
+    }
+  ],
+  "finalSnapshotTime": "2026-12-29T15:19:11.590Z",
+  "snapshotCount": 6,
+  "eventsFileSHA256": "7b2090348e218a96c25601b780692e4c3395140cc1b2782ca932c099d774ca29",
+  "replica": {
+    "phase": "cancelled",
+    "answerMatches": true,
+    "partialMatches": true,
+    "eventsMatch": false,
+    "detailPending": false
+  }
+}

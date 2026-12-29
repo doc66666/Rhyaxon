@@ -1,0 +1,468 @@
+[
+  {
+    "topology": [
+      {
+        "id": "19fa1fee8eb8a87a226d71bb",
+        "links": [
+          {
+            "to": "0922ef90f8529dde5bec65e9",
+            "route": "available"
+          },
+          {
+            "to": "da228475cde30635c35637b2",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ]
+      },
+      {
+        "rev": 1798558518178661,
+        "id": "0922ef90f8529dde5bec65e9",
+        "links": [
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ],
+        "age": 497,
+        "hops": 1
+      },
+      {
+        "rev": 1798558518435288,
+        "id": "da228475cde30635c35637b2",
+        "links": [
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ],
+        "age": 239,
+        "hops": 1
+      },
+      {
+        "rev": 1798558518178091,
+        "id": "dc77a1e9cbeeebe21f52eece",
+        "links": [
+          {
+            "to": "0922ef90f8529dde5bec65e9",
+            "route": "direct"
+          },
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "direct"
+          },
+          {
+            "to": "da228475cde30635c35637b2",
+            "route": "pending"
+          }
+        ],
+        "age": 751,
+        "hops": 1
+      }
+    ],
+    "peers": [
+      {
+        "directFamily": "IPv4",
+        "mapId": "dc77a1e9cbeeebe21f52eece",
+        "node": "lab/dc77a1e9cbeeebe21f52eece",
+        "online": true,
+        "route": "direct",
+        "subject": "lab",
+        "observedAt": 1798558518691,
+        "connected": true,
+        "tier": "neighbor"
+      },
+      {
+        "punchAttempts": 2,
+        "mapId": "da228475cde30635c35637b2",
+        "node": "lab/da228475cde30635c35637b2",
+        "online": true,
+        "route": "relay",
+        "subject": "lab",
+        "observedAt": 1798558518692,
+        "connected": false,
+        "tier": "neighbor"
+      },
+      {
+        "punchAttempts": 2,
+        "mapId": "0922ef90f8529dde5bec65e9",
+        "node": "lab/0922ef90f8529dde5bec65e9",
+        "online": true,
+        "route": "relay",
+        "subject": "lab",
+        "observedAt": 1798558518691,
+        "connected": false,
+        "tier": "neighbor"
+      }
+    ],
+    "stats": {
+      "introductions": 0,
+      "findQueries": 0,
+      "relayedQueries": 0,
+      "joinedQueries": 0,
+      "dials": 0,
+      "reused": 0,
+      "evictions": 0,
+      "peak": 0,
+      "directChecks": 28,
+      "directoryBytes": 11257,
+      "workBytes": 0,
+      "fileBytes": 0
+    }
+  },
+  {
+    "topology": [
+      {
+        "id": "0922ef90f8529dde5bec65e9",
+        "links": [
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ]
+      },
+      {
+        "rev": 1798558517931166,
+        "id": "19fa1fee8eb8a87a226d71bb",
+        "links": [
+          {
+            "to": "0922ef90f8529dde5bec65e9",
+            "route": "available"
+          },
+          {
+            "to": "da228475cde30635c35637b2",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ],
+        "age": 997,
+        "hops": 1
+      },
+      {
+        "rev": 1798558518430768,
+        "id": "dc77a1e9cbeeebe21f52eece",
+        "links": [
+          {
+            "to": "0922ef90f8529dde5bec65e9",
+            "route": "direct"
+          },
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "direct"
+          },
+          {
+            "to": "da228475cde30635c35637b2",
+            "route": "direct"
+          }
+        ],
+        "age": 500,
+        "hops": 1
+      },
+      {
+        "rev": 1798558518435288,
+        "id": "da228475cde30635c35637b2",
+        "links": [
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ],
+        "age": 495,
+        "hops": 2
+      }
+    ],
+    "peers": [
+      {
+        "directFamily": "IPv4",
+        "mapId": "dc77a1e9cbeeebe21f52eece",
+        "node": "lab/dc77a1e9cbeeebe21f52eece",
+        "online": true,
+        "route": "direct",
+        "subject": "lab",
+        "observedAt": 1798558518689,
+        "connected": true,
+        "tier": "neighbor"
+      },
+      {
+        "punchAttempts": 2,
+        "mapId": "19fa1fee8eb8a87a226d71bb",
+        "node": "lab/19fa1fee8eb8a87a226d71bb",
+        "online": true,
+        "route": "relay",
+        "subject": "lab",
+        "observedAt": 1798558518710,
+        "connected": false,
+        "tier": "neighbor"
+      }
+    ],
+    "stats": {
+      "introductions": 0,
+      "findQueries": 0,
+      "relayedQueries": 0,
+      "joinedQueries": 0,
+      "dials": 1,
+      "reused": 0,
+      "evictions": 0,
+      "peak": 1,
+      "directChecks": 18,
+      "directoryBytes": 6577,
+      "workBytes": 0,
+      "fileBytes": 0
+    }
+  },
+  {
+    "topology": [
+      {
+        "id": "da228475cde30635c35637b2",
+        "links": [
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ]
+      },
+      {
+        "rev": 1798558517931166,
+        "id": "19fa1fee8eb8a87a226d71bb",
+        "links": [
+          {
+            "to": "0922ef90f8529dde5bec65e9",
+            "route": "available"
+          },
+          {
+            "to": "da228475cde30635c35637b2",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ],
+        "age": 997,
+        "hops": 1
+      },
+      {
+        "rev": 1798558518430768,
+        "id": "dc77a1e9cbeeebe21f52eece",
+        "links": [
+          {
+            "to": "0922ef90f8529dde5bec65e9",
+            "route": "direct"
+          },
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "direct"
+          },
+          {
+            "to": "da228475cde30635c35637b2",
+            "route": "direct"
+          }
+        ],
+        "age": 495,
+        "hops": 1
+      },
+      {
+        "rev": 1798558518178661,
+        "id": "0922ef90f8529dde5bec65e9",
+        "links": [
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ],
+        "age": 751,
+        "hops": 2
+      }
+    ],
+    "peers": [
+      {
+        "directFamily": "IPv4",
+        "mapId": "dc77a1e9cbeeebe21f52eece",
+        "node": "lab/dc77a1e9cbeeebe21f52eece",
+        "online": true,
+        "route": "direct",
+        "subject": "lab",
+        "observedAt": 1798558518690,
+        "connected": true,
+        "tier": "neighbor"
+      },
+      {
+        "punchAttempts": 2,
+        "mapId": "19fa1fee8eb8a87a226d71bb",
+        "node": "lab/19fa1fee8eb8a87a226d71bb",
+        "online": true,
+        "route": "relay",
+        "subject": "lab",
+        "observedAt": 1798558518712,
+        "connected": false,
+        "tier": "neighbor"
+      }
+    ],
+    "stats": {
+      "introductions": 0,
+      "findQueries": 0,
+      "relayedQueries": 0,
+      "joinedQueries": 0,
+      "dials": 1,
+      "reused": 0,
+      "evictions": 0,
+      "peak": 1,
+      "directChecks": 15,
+      "directoryBytes": 5872,
+      "workBytes": 0,
+      "fileBytes": 0
+    }
+  },
+  {
+    "topology": [
+      {
+        "id": "dc77a1e9cbeeebe21f52eece",
+        "links": [
+          {
+            "to": "0922ef90f8529dde5bec65e9",
+            "route": "direct"
+          },
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "direct"
+          },
+          {
+            "to": "da228475cde30635c35637b2",
+            "route": "direct"
+          }
+        ]
+      },
+      {
+        "rev": 1798558518178661,
+        "id": "0922ef90f8529dde5bec65e9",
+        "links": [
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ],
+        "age": 752,
+        "hops": 1
+      },
+      {
+        "rev": 1798558517931166,
+        "id": "19fa1fee8eb8a87a226d71bb",
+        "links": [
+          {
+            "to": "0922ef90f8529dde5bec65e9",
+            "route": "available"
+          },
+          {
+            "to": "da228475cde30635c35637b2",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ],
+        "age": 999,
+        "hops": 1
+      },
+      {
+        "rev": 1798558518435288,
+        "id": "da228475cde30635c35637b2",
+        "links": [
+          {
+            "to": "19fa1fee8eb8a87a226d71bb",
+            "route": "available"
+          },
+          {
+            "to": "dc77a1e9cbeeebe21f52eece",
+            "route": "direct"
+          }
+        ],
+        "age": 496,
+        "hops": 1
+      }
+    ],
+    "peers": [
+      {
+        "directFamily": "IPv4",
+        "mapId": "da228475cde30635c35637b2",
+        "node": "lab/da228475cde30635c35637b2",
+        "online": true,
+        "route": "direct",
+        "subject": "lab",
+        "observedAt": 1798558518690,
+        "connected": true,
+        "tier": "neighbor"
+      },
+      {
+        "directFamily": "IPv4",
+        "mapId": "19fa1fee8eb8a87a226d71bb",
+        "node": "lab/19fa1fee8eb8a87a226d71bb",
+        "online": true,
+        "route": "direct",
+        "subject": "lab",
+        "observedAt": 1798558518691,
+        "connected": true,
+        "tier": "neighbor"
+      },
+      {
+        "directFamily": "IPv4",
+        "mapId": "0922ef90f8529dde5bec65e9",
+        "node": "lab/0922ef90f8529dde5bec65e9",
+        "online": true,
+        "route": "direct",
+        "subject": "lab",
+        "observedAt": 1798558518689,
+        "connected": true,
+        "tier": "neighbor"
+      }
+    ],
+    "stats": {
+      "introductions": 0,
+      "findQueries": 0,
+      "relayedQueries": 0,
+      "joinedQueries": 0,
+      "dials": 0,
+      "reused": 0,
+      "evictions": 0,
+      "peak": 0,
+      "directChecks": 17,
+      "directoryBytes": 4827,
+      "workBytes": 0,
+      "fileBytes": 0
+    }
+  }
+]

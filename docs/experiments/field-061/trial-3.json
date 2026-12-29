@@ -1,0 +1,134 @@
+{
+  "run": 3,
+  "execution": "Windows, 4 processes, actual GPT API",
+  "steps": [
+    {
+      "step": "开发",
+      "device": "A",
+      "kind": "files",
+      "dependencies": []
+    },
+    {
+      "step": "内网部署",
+      "device": "C",
+      "kind": "action",
+      "dependencies": [
+        "开发"
+      ]
+    },
+    {
+      "step": "体验验收",
+      "device": "B",
+      "kind": "verify",
+      "dependencies": [
+        "内网部署"
+      ]
+    },
+    {
+      "step": "本机可达验收",
+      "device": "A",
+      "kind": "verify",
+      "dependencies": [
+        "内网部署"
+      ]
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-29T15:37:25.674Z",
+      "progress": {
+        "phase": "planning",
+        "state": {},
+        "revision": 1,
+        "deliveries": {}
+      }
+    },
+    {
+      "at": "2026-12-29T15:37:39.264Z",
+      "progress": {
+        "phase": "running",
+        "state": {
+          "体验验收": "queued",
+          "内网部署": "queued",
+          "开发": "running",
+          "本机可达验收": "queued"
+        },
+        "revision": 1,
+        "deliveries": {}
+      }
+    },
+    {
+      "at": "2026-12-29T15:43:49.099Z",
+      "progress": {
+        "phase": "running",
+        "state": {
+          "体验验收": "queued",
+          "内网部署": "running",
+          "开发": "completed",
+          "本机可达验收": "queued"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "cbb330abf8a534f7ad79c48012da24fb94fcf163fe985d6079bdaa7c45d37704",
+            "fileCount": 16,
+            "successfulCommands": 8
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-29T15:44:49.443Z",
+      "progress": {
+        "phase": "review",
+        "state": {
+          "体验验收": "queued",
+          "内网部署": "failed",
+          "开发": "completed",
+          "本机可达验收": "queued"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "cbb330abf8a534f7ad79c48012da24fb94fcf163fe985d6079bdaa7c45d37704",
+            "fileCount": 16,
+            "successfulCommands": 8
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-29T15:44:53.959Z",
+      "progress": {
+        "phase": "blocked",
+        "state": {
+          "体验验收": "blocked",
+          "内网部署": "failed",
+          "开发": "completed",
+          "本机可达验收": "blocked"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "cbb330abf8a534f7ad79c48012da24fb94fcf163fe985d6079bdaa7c45d37704",
+            "fileCount": 16,
+            "successfulCommands": 8
+          }
+        }
+      }
+    }
+  ],
+  "finalSnapshotTime": "2026-12-29T15:44:53.959Z",
+  "snapshotCount": 5,
+  "eventsFileSHA256": "fa0b2012dbfc79274722aaa91686291ec64f5b63d8011a16978af438d1f17a1a",
+  "replica": {
+    "phase": "blocked",
+    "answerMatches": true,
+    "partialMatches": true,
+    "eventsMatch": true,
+    "detailPending": false
+  }
+}

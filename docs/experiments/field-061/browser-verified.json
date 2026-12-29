@@ -1,0 +1,24 @@
+[
+  {
+    "width": 1280,
+    "articles": 4,
+    "query": "在蓝色的时刻回家",
+    "exact": 1,
+    "partial": 1,
+    "empty": 0,
+    "restored": 4,
+    "article": "/articles/blue-hour/",
+    "errors": []
+  },
+  {
+    "width": 390,
+    "articles": 4,
+    "query": "在蓝色的时刻回家",
+    "exact": 1,
+    "partial": 1,
+    "empty": 0,
+    "restored": 4,
+    "article": "/articles/blue-hour/",
+    "errors": []
+  }
+]

@@ -1,0 +1,114 @@
+[
+  {
+    "path": "/",
+    "status": 200,
+    "bytes": 4564,
+    "sha256": "b537ad42d8daabe4ed6f4840ca156e8333a5621853f94f86ca640543afc2a6a8",
+    "type": "text/html",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/articles/",
+    "status": 200,
+    "bytes": 5847,
+    "sha256": "626387c307b49e13cb539bdbe0f8019e862a8040a0af1b6533fd7ef54fb053cd",
+    "type": "text/html",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/articles/after-the-ebb/",
+    "status": 200,
+    "bytes": 4680,
+    "sha256": "70c229d465a6c7034d7302ea65a714db2f7cacf2eb6b228ff22a19e261c19c79",
+    "type": "text/html",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/articles/blue-hour/",
+    "status": 200,
+    "bytes": 3775,
+    "sha256": "ee583c58ccb534c84a3d9e99a0bfe18663a821272b7eb38cfa3cd7188d1d6917",
+    "type": "text/html",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/articles/designing-space/",
+    "status": 200,
+    "bytes": 4233,
+    "sha256": "a5a68c02558a5f979e34abb9276c3fe991fbea3349dd8f973ed14889b2fbb0a9",
+    "type": "text/html",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/articles/window-coffee/",
+    "status": 200,
+    "bytes": 4028,
+    "sha256": "92f8d97c339ff20014b204f0d65625d9a4ba9de4ea77390b45a5f30a54b0bbe3",
+    "type": "text/html",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/assets/coffee.svg",
+    "status": 200,
+    "bytes": 1087,
+    "sha256": "808b61bad29e599d3d9c885cf381506e1701c45a7e32cae97e1ee358ea72cdb1",
+    "type": "image/svg+xml",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/assets/evening.svg",
+    "status": 200,
+    "bytes": 1016,
+    "sha256": "be143984a147442b1f9ef3ff25aad24f83fe1593c983417b4a6ca8e6163710b3",
+    "type": "image/svg+xml",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/assets/filter.js",
+    "status": 200,
+    "bytes": 1781,
+    "sha256": "2f7d4bf7637fcb4d64fa925276cf11e17eaf954b9dff167832b40449d56bf72d",
+    "type": "text/javascript",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/assets/grid.svg",
+    "status": 200,
+    "bytes": 1030,
+    "sha256": "087869953a353825ff4e1f0aa249d3576d8fe50ce306ae7c6dd17f36049b5124",
+    "type": "image/svg+xml",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/assets/mark.svg",
+    "status": 200,
+    "bytes": 284,
+    "sha256": "0ef8b087895f6fe67e3c56b74a34fbe3495381a99da9f23d86aef8f45da8c5b6",
+    "type": "image/svg+xml",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/assets/shore.svg",
+    "status": 200,
+    "bytes": 1163,
+    "sha256": "92b2ba0c77b5f089abbda52acc4a01018aa33f6e7dbb2bb1653d9aa2bc5b02aa",
+    "type": "image/svg+xml",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/assets/site.css",
+    "status": 200,
+    "bytes": 12955,
+    "sha256": "5fe2fec64a994b0142fa02b06d865023572f2bcefad15c563e1feab20e3a18c1",
+    "type": "text/css",
+    "onDeployingNode": true
+  },
+  {
+    "path": "/assets/tide.svg",
+    "status": 200,
+    "bytes": 3338,
+    "sha256": "0a5c2c98ca6492615430f053fa240312a556ce1b5f3fe61a059351c35c1478b4",
+    "type": "image/svg+xml",
+    "onDeployingNode": true
+  }
+]

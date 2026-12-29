@@ -1,0 +1,845 @@
+{
+  "run": 4,
+  "execution": "Windows, 4 processes, actual GPT API",
+  "steps": [
+    {
+      "step": "开发",
+      "device": "A",
+      "kind": "files",
+      "dependencies": []
+    },
+    {
+      "step": "评价",
+      "device": "B",
+      "kind": "verify",
+      "dependencies": [
+        "开发"
+      ]
+    },
+    {
+      "step": "部署",
+      "device": "C",
+      "kind": "action",
+      "dependencies": [
+        "开发",
+        "评价"
+      ]
+    },
+    {
+      "step": "发起端验收",
+      "device": "A",
+      "kind": "verify",
+      "dependencies": [
+        "部署"
+      ]
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-29T15:47:48.130Z",
+      "progress": {
+        "phase": "planning",
+        "state": {},
+        "revision": 1,
+        "deliveries": {}
+      }
+    },
+    {
+      "at": "2026-12-29T15:48:06.216Z",
+      "progress": {
+        "phase": "running",
+        "state": {
+          "发起端验收": "queued",
+          "开发": "running",
+          "评价": "queued",
+          "部署": "queued"
+        },
+        "revision": 1,
+        "deliveries": {}
+      }
+    },
+    {
+      "at": "2026-12-29T15:51:07.471Z",
+      "progress": {
+        "phase": "running",
+        "state": {
+          "发起端验收": "queued",
+          "开发": "completed",
+          "评价": "queued",
+          "部署": "queued"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "95273d1f9f4c04144dbe39472616ad3bd495bae15dff5f0078cfeef5a1c5b648",
+            "fileCount": 31,
+            "successfulCommands": 3
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-29T15:51:08.979Z",
+      "progress": {
+        "phase": "running",
+        "state": {
+          "发起端验收": "queued",
+          "开发": "completed",
+          "评价": "running",
+          "部署": "queued"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "95273d1f9f4c04144dbe39472616ad3bd495bae15dff5f0078cfeef5a1c5b648",
+            "fileCount": 31,
+            "successfulCommands": 3
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-29T15:53:46.042Z",
+      "progress": {
+        "phase": "running",
+        "state": {
+          "发起端验收": "queued",
+          "开发": "completed",
+          "评价": "completed",
+          "部署": "running"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "95273d1f9f4c04144dbe39472616ad3bd495bae15dff5f0078cfeef5a1c5b648",
+            "fileCount": 31,
+            "successfulCommands": 3
+          },
+          "评价": {
+            "kind": "verify",
+            "digest": "62a9a66c57f0ed6772bd274a6afaf4a4c4d303998d5944787cde52d1d22a68d9",
+            "fileCount": 36,
+            "successfulCommands": 5
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-29T15:55:42.301Z",
+      "progress": {
+        "phase": "running",
+        "state": {
+          "发起端验收": "running",
+          "开发": "completed",
+          "评价": "completed",
+          "部署": "completed"
+        },
+        "revision": 1,
+        "deliveries": {
+          "开发": {
+            "kind": "files",
+            "digest": "95273d1f9f4c04144dbe39472616ad3bd495bae15dff5f0078cfeef5a1c5b648",
+            "fileCount": 31,
+            "successfulCommands": 3
+          },
+          "评价": {
+            "kind": "verify",
+            "digest": "62a9a66c57f0ed6772bd274a6afaf4a4c4d303998d5944787cde52d1d22a68d9",
+            "fileCount": 36,
+            "successfulCommands": 5
+          },
+          "部署": {
+            "kind": "action",
+            "digest": "b0c262de804ce0d96ab3fe0515a98fa1cd2a45d63d9f3de47cdf536b64e8ac17",
+            "fileCount": 43,
+            "successfulCommands": 8
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-29T15:56:54.845Z",
+      "progress": {
+        "phase": "review",
+        "state": {
+          "发起端验收": "completed",
+          "开发": "completed",
+          "评价": "completed",
+          "部署": "completed"
+        },
+        "revision": 1,
+        "deliveries": {
+          "发起端验收": {
+            "kind": "verify",
+            "digest": "a05ffea68140e5c4d50875f9df8235a8ec8711d0da75e0df55f648d145f04ab9",
+            "fileCount": 4,
+            "successfulCommands": 3
+          },
+          "开发": {
+            "kind": "files",
+            "digest": "95273d1f9f4c04144dbe39472616ad3bd495bae15dff5f0078cfeef5a1c5b648",
+            "fileCount": 31,
+            "successfulCommands": 3
+          },
+          "评价": {
+            "kind": "verify",
+            "digest": "62a9a66c57f0ed6772bd274a6afaf4a4c4d303998d5944787cde52d1d22a68d9",
+            "fileCount": 36,
+            "successfulCommands": 5
+          },
+          "部署": {
+            "kind": "action",
+            "digest": "b0c262de804ce0d96ab3fe0515a98fa1cd2a45d63d9f3de47cdf536b64e8ac17",
+            "fileCount": 43,
+            "successfulCommands": 8
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-29T15:56:59.372Z",
+      "progress": {
+        "phase": "completed",
+        "state": {
+          "发起端验收": "completed",
+          "开发": "completed",
+          "评价": "completed",
+          "部署": "completed"
+        },
+        "revision": 1,
+        "deliveries": {
+          "发起端验收": {
+            "kind": "verify",
+            "digest": "a05ffea68140e5c4d50875f9df8235a8ec8711d0da75e0df55f648d145f04ab9",
+            "fileCount": 4,
+            "successfulCommands": 3
+          },
+          "开发": {
+            "kind": "files",
+            "digest": "95273d1f9f4c04144dbe39472616ad3bd495bae15dff5f0078cfeef5a1c5b648",
+            "fileCount": 31,
+            "successfulCommands": 3
+          },
+          "评价": {
+            "kind": "verify",
+            "digest": "62a9a66c57f0ed6772bd274a6afaf4a4c4d303998d5944787cde52d1d22a68d9",
+            "fileCount": 36,
+            "successfulCommands": 5
+          },
+          "部署": {
+            "kind": "action",
+            "digest": "b0c262de804ce0d96ab3fe0515a98fa1cd2a45d63d9f3de47cdf536b64e8ac17",
+            "fileCount": 43,
+            "successfulCommands": 8
+          }
+        }
+      }
+    }
+  ],
+  "finalSnapshotTime": "2026-12-29T15:56:59.372Z",
+  "snapshotCount": 8,
+  "eventsFileSHA256": "0659ba6dd3b9b74cb160f209aa2723772770afbe79b3700946f0d84ae9969702",
+  "replica": {
+    "phase": "completed",
+    "answerMatches": true,
+    "partialMatches": true,
+    "eventsMatch": true,
+    "detailPending": false,
+    "answerSHA256": "f676a428fe698c653da9bff44b0c5634fad5d0b95f64627aaa04327fcd05fa03"
+  },
+  "files": {
+    "发起端验收": {
+      "coordinatorAndIssuerIdentical": true,
+      "manifest": [
+        {
+          "path": "verification/article.png",
+          "bytes": 182585,
+          "sha256": "2bc9c73823bbee1df69ff90c746f601aca3aa1276280f213ab6a0483330351c5"
+        },
+        {
+          "path": "verification/origin-browser.log",
+          "bytes": 661,
+          "sha256": "21e8e3e9c63fecead0b07f316478969090f60dcf3849f5479933e2e4f3ffa0fe"
+        },
+        {
+          "path": "verification/search.png",
+          "bytes": 189863,
+          "sha256": "1b54114c7c9e092c7841429f508f989faacb6fe8a86c30a038bdb864317ac56f"
+        },
+        {
+          "path": "verification/verify-origin.mjs",
+          "bytes": 6891,
+          "sha256": "9bd66c2ee4d9a18df3ec59f65510fb851e55643b7d616fa00b4c8ca70766e76d"
+        }
+      ]
+    },
+    "开发": {
+      "coordinatorAndIssuerIdentical": true,
+      "manifest": [
+        {
+          "path": "tidal-notes-title-search/README.md",
+          "bytes": 3871,
+          "sha256": "0bffb0e16c048400985c52fd7fce0607151673856fa467b215400283afa815f6"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/coffee.svg",
+          "bytes": 1087,
+          "sha256": "808b61bad29e599d3d9c885cf381506e1701c45a7e32cae97e1ee358ea72cdb1"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/evening.svg",
+          "bytes": 1016,
+          "sha256": "be143984a147442b1f9ef3ff25aad24f83fe1593c983417b4a6ca8e6163710b3"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/filter.js",
+          "bytes": 1781,
+          "sha256": "2f7d4bf7637fcb4d64fa925276cf11e17eaf954b9dff167832b40449d56bf72d"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/grid.svg",
+          "bytes": 1030,
+          "sha256": "087869953a353825ff4e1f0aa249d3576d8fe50ce306ae7c6dd17f36049b5124"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/mark.svg",
+          "bytes": 284,
+          "sha256": "0ef8b087895f6fe67e3c56b74a34fbe3495381a99da9f23d86aef8f45da8c5b6"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/shore.svg",
+          "bytes": 1163,
+          "sha256": "92b2ba0c77b5f089abbda52acc4a01018aa33f6e7dbb2bb1653d9aa2bc5b02aa"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/site.css",
+          "bytes": 12955,
+          "sha256": "5fe2fec64a994b0142fa02b06d865023572f2bcefad15c563e1feab20e3a18c1"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/tide.svg",
+          "bytes": 3338,
+          "sha256": "0a5c2c98ca6492615430f053fa240312a556ce1b5f3fe61a059351c35c1478b4"
+        },
+        {
+          "path": "tidal-notes-title-search/build.mjs",
+          "bytes": 9362,
+          "sha256": "fd432d8b43427cee032a6e93c0868a9dfe2fa5979f417fd1cbcca3c2237f2940"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/404.html",
+          "bytes": 1803,
+          "sha256": "3363cb1f7518d6856bcd0c841e95f066f0702344854428c55bac032f40a76fe3"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/articles/after-the-ebb/index.html",
+          "bytes": 4680,
+          "sha256": "70c229d465a6c7034d7302ea65a714db2f7cacf2eb6b228ff22a19e261c19c79"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/articles/blue-hour/index.html",
+          "bytes": 3775,
+          "sha256": "ee583c58ccb534c84a3d9e99a0bfe18663a821272b7eb38cfa3cd7188d1d6917"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/articles/designing-space/index.html",
+          "bytes": 4233,
+          "sha256": "a5a68c02558a5f979e34abb9276c3fe991fbea3349dd8f973ed14889b2fbb0a9"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/articles/index.html",
+          "bytes": 5847,
+          "sha256": "626387c307b49e13cb539bdbe0f8019e862a8040a0af1b6533fd7ef54fb053cd"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/articles/window-coffee/index.html",
+          "bytes": 4028,
+          "sha256": "92f8d97c339ff20014b204f0d65625d9a4ba9de4ea77390b45a5f30a54b0bbe3"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/coffee.svg",
+          "bytes": 1087,
+          "sha256": "808b61bad29e599d3d9c885cf381506e1701c45a7e32cae97e1ee358ea72cdb1"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/evening.svg",
+          "bytes": 1016,
+          "sha256": "be143984a147442b1f9ef3ff25aad24f83fe1593c983417b4a6ca8e6163710b3"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/filter.js",
+          "bytes": 1781,
+          "sha256": "2f7d4bf7637fcb4d64fa925276cf11e17eaf954b9dff167832b40449d56bf72d"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/grid.svg",
+          "bytes": 1030,
+          "sha256": "087869953a353825ff4e1f0aa249d3576d8fe50ce306ae7c6dd17f36049b5124"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/mark.svg",
+          "bytes": 284,
+          "sha256": "0ef8b087895f6fe67e3c56b74a34fbe3495381a99da9f23d86aef8f45da8c5b6"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/shore.svg",
+          "bytes": 1163,
+          "sha256": "92b2ba0c77b5f089abbda52acc4a01018aa33f6e7dbb2bb1653d9aa2bc5b02aa"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/site.css",
+          "bytes": 12955,
+          "sha256": "5fe2fec64a994b0142fa02b06d865023572f2bcefad15c563e1feab20e3a18c1"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/tide.svg",
+          "bytes": 3338,
+          "sha256": "0a5c2c98ca6492615430f053fa240312a556ce1b5f3fe61a059351c35c1478b4"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/index.html",
+          "bytes": 4564,
+          "sha256": "b537ad42d8daabe4ed6f4840ca156e8333a5621853f94f86ca640543afc2a6a8"
+        },
+        {
+          "path": "tidal-notes-title-search/package.json",
+          "bytes": 290,
+          "sha256": "9f2a15477fec32ed57c0c1a0f6190398d30ab89be7b1f3d2bbc706bc5bb6506c"
+        },
+        {
+          "path": "tidal-notes-title-search/paths.mjs",
+          "bytes": 502,
+          "sha256": "ff214f977fef2ca4d4ce8adf7f630b4a7d6f7a7702ed017f14c8bc8bbfc3e857"
+        },
+        {
+          "path": "tidal-notes-title-search/posts.mjs",
+          "bytes": 4853,
+          "sha256": "64e58cbe9b374624f3d1549182437e463d29f9637f2cf0647d815691ad7d8cd2"
+        },
+        {
+          "path": "tidal-notes-title-search/server.mjs",
+          "bytes": 2260,
+          "sha256": "c97dece852e4d1436694d852efbc0e90448d095652464978fa8015f7cdab2904"
+        },
+        {
+          "path": "tidal-notes-title-search/verify-browser.mjs",
+          "bytes": 7691,
+          "sha256": "ee181c28cc1f7a3a60a3333d5283127dd7d789c65e8d7fdbd33f5413a75eb0f9"
+        },
+        {
+          "path": "tidal-notes-title-search/verify.mjs",
+          "bytes": 6844,
+          "sha256": "572db5dcbf3d603c65ed83194f72394f1309f23f2473a96d2c8a9e548420cc53"
+        }
+      ]
+    },
+    "评价": {
+      "coordinatorAndIssuerIdentical": true,
+      "manifest": [
+        {
+          "path": "evaluation/search-desktop.png",
+          "bytes": 262677,
+          "sha256": "29224c7cd7f29064ec07050e2882962fa9311d5d375beec872642f23da0893e7"
+        },
+        {
+          "path": "evaluation/search-mobile.png",
+          "bytes": 97181,
+          "sha256": "1f9894310099d6ae3a252b90663b44311fcc383dea56dcdf425bfe8e48c9a987"
+        },
+        {
+          "path": "evaluation/verification.log",
+          "bytes": 1707,
+          "sha256": "43851aabe455dcb0e9baeeb6c87d9ea36e43232443076efb588ac093aef72129"
+        },
+        {
+          "path": "evaluation/verify-ui.mjs",
+          "bytes": 7908,
+          "sha256": "ced6f358b05eb8c39cac0a1f8cfd701acd544d95d61b854f60ebeaea4d86cc5f"
+        },
+        {
+          "path": "evaluation/评价报告.md",
+          "bytes": 2833,
+          "sha256": "66bf712581c7ebb9b3a4042211899920bc8448ed140121fd6fd27880ce1dc08b"
+        },
+        {
+          "path": "tidal-notes-title-search/README.md",
+          "bytes": 3871,
+          "sha256": "0bffb0e16c048400985c52fd7fce0607151673856fa467b215400283afa815f6"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/coffee.svg",
+          "bytes": 1087,
+          "sha256": "808b61bad29e599d3d9c885cf381506e1701c45a7e32cae97e1ee358ea72cdb1"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/evening.svg",
+          "bytes": 1016,
+          "sha256": "be143984a147442b1f9ef3ff25aad24f83fe1593c983417b4a6ca8e6163710b3"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/filter.js",
+          "bytes": 1781,
+          "sha256": "2f7d4bf7637fcb4d64fa925276cf11e17eaf954b9dff167832b40449d56bf72d"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/grid.svg",
+          "bytes": 1030,
+          "sha256": "087869953a353825ff4e1f0aa249d3576d8fe50ce306ae7c6dd17f36049b5124"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/mark.svg",
+          "bytes": 284,
+          "sha256": "0ef8b087895f6fe67e3c56b74a34fbe3495381a99da9f23d86aef8f45da8c5b6"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/shore.svg",
+          "bytes": 1163,
+          "sha256": "92b2ba0c77b5f089abbda52acc4a01018aa33f6e7dbb2bb1653d9aa2bc5b02aa"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/site.css",
+          "bytes": 12955,
+          "sha256": "5fe2fec64a994b0142fa02b06d865023572f2bcefad15c563e1feab20e3a18c1"
+        },
+        {
+          "path": "tidal-notes-title-search/assets/tide.svg",
+          "bytes": 3338,
+          "sha256": "0a5c2c98ca6492615430f053fa240312a556ce1b5f3fe61a059351c35c1478b4"
+        },
+        {
+          "path": "tidal-notes-title-search/build.mjs",
+          "bytes": 9362,
+          "sha256": "fd432d8b43427cee032a6e93c0868a9dfe2fa5979f417fd1cbcca3c2237f2940"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/404.html",
+          "bytes": 1803,
+          "sha256": "3363cb1f7518d6856bcd0c841e95f066f0702344854428c55bac032f40a76fe3"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/articles/after-the-ebb/index.html",
+          "bytes": 4680,
+          "sha256": "70c229d465a6c7034d7302ea65a714db2f7cacf2eb6b228ff22a19e261c19c79"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/articles/blue-hour/index.html",
+          "bytes": 3775,
+          "sha256": "ee583c58ccb534c84a3d9e99a0bfe18663a821272b7eb38cfa3cd7188d1d6917"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/articles/designing-space/index.html",
+          "bytes": 4233,
+          "sha256": "a5a68c02558a5f979e34abb9276c3fe991fbea3349dd8f973ed14889b2fbb0a9"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/articles/index.html",
+          "bytes": 5847,
+          "sha256": "626387c307b49e13cb539bdbe0f8019e862a8040a0af1b6533fd7ef54fb053cd"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/articles/window-coffee/index.html",
+          "bytes": 4028,
+          "sha256": "92f8d97c339ff20014b204f0d65625d9a4ba9de4ea77390b45a5f30a54b0bbe3"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/coffee.svg",
+          "bytes": 1087,
+          "sha256": "808b61bad29e599d3d9c885cf381506e1701c45a7e32cae97e1ee358ea72cdb1"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/evening.svg",
+          "bytes": 1016,
+          "sha256": "be143984a147442b1f9ef3ff25aad24f83fe1593c983417b4a6ca8e6163710b3"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/filter.js",
+          "bytes": 1781,
+          "sha256": "2f7d4bf7637fcb4d64fa925276cf11e17eaf954b9dff167832b40449d56bf72d"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/grid.svg",
+          "bytes": 1030,
+          "sha256": "087869953a353825ff4e1f0aa249d3576d8fe50ce306ae7c6dd17f36049b5124"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/mark.svg",
+          "bytes": 284,
+          "sha256": "0ef8b087895f6fe67e3c56b74a34fbe3495381a99da9f23d86aef8f45da8c5b6"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/shore.svg",
+          "bytes": 1163,
+          "sha256": "92b2ba0c77b5f089abbda52acc4a01018aa33f6e7dbb2bb1653d9aa2bc5b02aa"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/site.css",
+          "bytes": 12955,
+          "sha256": "5fe2fec64a994b0142fa02b06d865023572f2bcefad15c563e1feab20e3a18c1"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/assets/tide.svg",
+          "bytes": 3338,
+          "sha256": "0a5c2c98ca6492615430f053fa240312a556ce1b5f3fe61a059351c35c1478b4"
+        },
+        {
+          "path": "tidal-notes-title-search/dist/index.html",
+          "bytes": 4564,
+          "sha256": "b537ad42d8daabe4ed6f4840ca156e8333a5621853f94f86ca640543afc2a6a8"
+        },
+        {
+          "path": "tidal-notes-title-search/package.json",
+          "bytes": 290,
+          "sha256": "9f2a15477fec32ed57c0c1a0f6190398d30ab89be7b1f3d2bbc706bc5bb6506c"
+        },
+        {
+          "path": "tidal-notes-title-search/paths.mjs",
+          "bytes": 502,
+          "sha256": "ff214f977fef2ca4d4ce8adf7f630b4a7d6f7a7702ed017f14c8bc8bbfc3e857"
+        },
+        {
+          "path": "tidal-notes-title-search/posts.mjs",
+          "bytes": 4853,
+          "sha256": "64e58cbe9b374624f3d1549182437e463d29f9637f2cf0647d815691ad7d8cd2"
+        },
+        {
+          "path": "tidal-notes-title-search/server.mjs",
+          "bytes": 2260,
+          "sha256": "c97dece852e4d1436694d852efbc0e90448d095652464978fa8015f7cdab2904"
+        },
+        {
+          "path": "tidal-notes-title-search/verify-browser.mjs",
+          "bytes": 7691,
+          "sha256": "ee181c28cc1f7a3a60a3333d5283127dd7d789c65e8d7fdbd33f5413a75eb0f9"
+        },
+        {
+          "path": "tidal-notes-title-search/verify.mjs",
+          "bytes": 6844,
+          "sha256": "572db5dcbf3d603c65ed83194f72394f1309f23f2473a96d2c8a9e548420cc53"
+        }
+      ]
+    },
+    "部署": {
+      "coordinatorAndIssuerIdentical": true,
+      "manifest": [
+        {
+          "path": "deployment/evidence/approved-sha256.txt",
+          "bytes": 2659,
+          "sha256": "772e3f18dfb36d4269364032a22bacb8bda1d86de85d6619d41b6823c2de49e8"
+        },
+        {
+          "path": "deployment/evidence/browser-verification.log",
+          "bytes": 624,
+          "sha256": "231c163de9312e9998a27bb79e00194e7dc9469ec62029ee84a40e7b0da14889"
+        },
+        {
+          "path": "deployment/evidence/final-listener.log",
+          "bytes": 368,
+          "sha256": "2a358a099fca0470fa3842913f471fde0f77699083e18564fe6535b644ecf22a"
+        },
+        {
+          "path": "deployment/evidence/http-verification.log",
+          "bytes": 1409,
+          "sha256": "1b038a732b981ee1e35868a4cb2a7871fedefa038d4c56e38c3c395f28e696ba"
+        },
+        {
+          "path": "deployment/evidence/preview.json",
+          "bytes": 273,
+          "sha256": "4f4c9e84353fa9b7e9df126f1463eec361e370c304491851183c27f9d5b6b1b9"
+        },
+        {
+          "path": "deployment/evidence/search-desktop.png",
+          "bytes": 262677,
+          "sha256": "29224c7cd7f29064ec07050e2882962fa9311d5d375beec872642f23da0893e7"
+        },
+        {
+          "path": "deployment/evidence/search-mobile.png",
+          "bytes": 97181,
+          "sha256": "1f9894310099d6ae3a252b90663b44311fcc383dea56dcdf425bfe8e48c9a987"
+        },
+        {
+          "path": "deployment/evidence/server.stderr.log",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "deployment/evidence/server.stdout.log",
+          "bytes": 45,
+          "sha256": "d3fa3e616760ab3719e9d16f32ae6becea91bbfb28f863e612271da67826ff4a"
+        },
+        {
+          "path": "deployment/evidence/verify-served.mjs",
+          "bytes": 1482,
+          "sha256": "92021aa52e1bd855890ef43487787a5c5a0c30b02e68d5e7d1a3299040b19694"
+        },
+        {
+          "path": "deployment/evidence/verify-ui.mjs",
+          "bytes": 7908,
+          "sha256": "ced6f358b05eb8c39cac0a1f8cfd701acd544d95d61b854f60ebeaea4d86cc5f"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/README.md",
+          "bytes": 3871,
+          "sha256": "0bffb0e16c048400985c52fd7fce0607151673856fa467b215400283afa815f6"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/assets/coffee.svg",
+          "bytes": 1087,
+          "sha256": "808b61bad29e599d3d9c885cf381506e1701c45a7e32cae97e1ee358ea72cdb1"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/assets/evening.svg",
+          "bytes": 1016,
+          "sha256": "be143984a147442b1f9ef3ff25aad24f83fe1593c983417b4a6ca8e6163710b3"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/assets/filter.js",
+          "bytes": 1781,
+          "sha256": "2f7d4bf7637fcb4d64fa925276cf11e17eaf954b9dff167832b40449d56bf72d"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/assets/grid.svg",
+          "bytes": 1030,
+          "sha256": "087869953a353825ff4e1f0aa249d3576d8fe50ce306ae7c6dd17f36049b5124"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/assets/mark.svg",
+          "bytes": 284,
+          "sha256": "0ef8b087895f6fe67e3c56b74a34fbe3495381a99da9f23d86aef8f45da8c5b6"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/assets/shore.svg",
+          "bytes": 1163,
+          "sha256": "92b2ba0c77b5f089abbda52acc4a01018aa33f6e7dbb2bb1653d9aa2bc5b02aa"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/assets/site.css",
+          "bytes": 12955,
+          "sha256": "5fe2fec64a994b0142fa02b06d865023572f2bcefad15c563e1feab20e3a18c1"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/assets/tide.svg",
+          "bytes": 3338,
+          "sha256": "0a5c2c98ca6492615430f053fa240312a556ce1b5f3fe61a059351c35c1478b4"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/build.mjs",
+          "bytes": 9362,
+          "sha256": "fd432d8b43427cee032a6e93c0868a9dfe2fa5979f417fd1cbcca3c2237f2940"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/404.html",
+          "bytes": 1803,
+          "sha256": "3363cb1f7518d6856bcd0c841e95f066f0702344854428c55bac032f40a76fe3"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/articles/after-the-ebb/index.html",
+          "bytes": 4680,
+          "sha256": "70c229d465a6c7034d7302ea65a714db2f7cacf2eb6b228ff22a19e261c19c79"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/articles/blue-hour/index.html",
+          "bytes": 3775,
+          "sha256": "ee583c58ccb534c84a3d9e99a0bfe18663a821272b7eb38cfa3cd7188d1d6917"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/articles/designing-space/index.html",
+          "bytes": 4233,
+          "sha256": "a5a68c02558a5f979e34abb9276c3fe991fbea3349dd8f973ed14889b2fbb0a9"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/articles/index.html",
+          "bytes": 5847,
+          "sha256": "626387c307b49e13cb539bdbe0f8019e862a8040a0af1b6533fd7ef54fb053cd"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/articles/window-coffee/index.html",
+          "bytes": 4028,
+          "sha256": "92f8d97c339ff20014b204f0d65625d9a4ba9de4ea77390b45a5f30a54b0bbe3"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/assets/coffee.svg",
+          "bytes": 1087,
+          "sha256": "808b61bad29e599d3d9c885cf381506e1701c45a7e32cae97e1ee358ea72cdb1"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/assets/evening.svg",
+          "bytes": 1016,
+          "sha256": "be143984a147442b1f9ef3ff25aad24f83fe1593c983417b4a6ca8e6163710b3"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/assets/filter.js",
+          "bytes": 1781,
+          "sha256": "2f7d4bf7637fcb4d64fa925276cf11e17eaf954b9dff167832b40449d56bf72d"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/assets/grid.svg",
+          "bytes": 1030,
+          "sha256": "087869953a353825ff4e1f0aa249d3576d8fe50ce306ae7c6dd17f36049b5124"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/assets/mark.svg",
+          "bytes": 284,
+          "sha256": "0ef8b087895f6fe67e3c56b74a34fbe3495381a99da9f23d86aef8f45da8c5b6"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/assets/shore.svg",
+          "bytes": 1163,
+          "sha256": "92b2ba0c77b5f089abbda52acc4a01018aa33f6e7dbb2bb1653d9aa2bc5b02aa"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/assets/site.css",
+          "bytes": 12955,
+          "sha256": "5fe2fec64a994b0142fa02b06d865023572f2bcefad15c563e1feab20e3a18c1"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/assets/tide.svg",
+          "bytes": 3338,
+          "sha256": "0a5c2c98ca6492615430f053fa240312a556ce1b5f3fe61a059351c35c1478b4"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/dist/index.html",
+          "bytes": 4564,
+          "sha256": "b537ad42d8daabe4ed6f4840ca156e8333a5621853f94f86ca640543afc2a6a8"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/package.json",
+          "bytes": 290,
+          "sha256": "9f2a15477fec32ed57c0c1a0f6190398d30ab89be7b1f3d2bbc706bc5bb6506c"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/paths.mjs",
+          "bytes": 502,
+          "sha256": "ff214f977fef2ca4d4ce8adf7f630b4a7d6f7a7702ed017f14c8bc8bbfc3e857"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/posts.mjs",
+          "bytes": 4853,
+          "sha256": "64e58cbe9b374624f3d1549182437e463d29f9637f2cf0647d815691ad7d8cd2"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/server.mjs",
+          "bytes": 2260,
+          "sha256": "c97dece852e4d1436694d852efbc0e90448d095652464978fa8015f7cdab2904"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/verify-browser.mjs",
+          "bytes": 7691,
+          "sha256": "ee181c28cc1f7a3a60a3333d5283127dd7d789c65e8d7fdbd33f5413a75eb0f9"
+        },
+        {
+          "path": "deployment/tidal-notes-title-search/verify.mjs",
+          "bytes": 6844,
+          "sha256": "572db5dcbf3d603c65ed83194f72394f1309f23f2473a96d2c8a9e548420cc53"
+        },
+        {
+          "path": "deployment/部署交接.md",
+          "bytes": 1836,
+          "sha256": "2bfc089a835ac758f575437cced72198bd5e50f75bad1dac9795df53f3e80de0"
+        }
+      ]
+    }
+  }
+}
