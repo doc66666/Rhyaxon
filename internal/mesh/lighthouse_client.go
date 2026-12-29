@@ -247,6 +247,7 @@ func (l *lightClient) run() {
 		ctx, stop := context.WithCancel(w.ctx)
 		closeLink := context.AfterFunc(ctx, func() { _ = session.Close() })
 		w.node.wg.Go(func() { l.renew(ctx, session) })
+		w.node.wg.Go(func() { l.relist(ctx, session) })
 		w.node.wg.Go(func() { l.observe(ctx, session, access) })
 		for _, p := range recent {
 			w.node.wg.Go(func() { l.resume(ctx, p) })

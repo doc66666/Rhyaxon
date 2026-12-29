@@ -166,6 +166,9 @@ const fake = createServer(async (req, res) => {
     )
   if (data.includes("DELTA-42"))
     res.end(JSON.stringify({ choices: [{ message: { content: "修订已送达" } }] }))
+  // A single-device contact executes an accepted delegation directly.
+  if (JSON.parse(data).messages?.at(-1)?.content === JSON.stringify("帮我整理展馆交班摘要"))
+    return answer("展馆已交班，交接清单已整理")
   // Other synthetic workers stay active until the test ends.
 })
 const model = await listen(fake)
@@ -966,7 +969,8 @@ async function exerciseStation() {
     (await res.json()).peers.some(p=>p.node===peer && p.shares?.some(s=>s.kind==="swarm")))
   await right.click("#closeStation")
   await right.selectOption("#execScope","project")
-  const swarmID=await composePlan(right,"swarm","为科技展写一句交班语",{swarm:true,peers:[peer],entry:peer})
+  // Main composer leaves the entry to the scheduler. Only a specific device desk pins it.
+  const swarmID=await composePlan(right,"swarm","为科技展写一句交班语",{swarm:true})
   await stationSection(right,"planBoard")
   await right.locator("#planHistory article").filter({ hasText: "展馆已交班" }).waitFor()
   await wait(async () => (await b.flows()).plans.some((p) => p.id===swarmID && p.swarm && !p.project && p.phase === "completed"))
@@ -1111,9 +1115,9 @@ async function exerciseStation() {
   await left.click("#privateRoom [data-co=direct]")
   assert.ok(await left.isChecked("#coPeople input[type=checkbox]:not(:disabled)"))
   assert.equal(await left.isVisible("#coProject"), false)
-  await left.selectOption("#coMode", "joint")
+  await left.click(`.coModes [data-mode="joint"]`)
   await left.check("#coProject")
-  await left.selectOption("#coMode", "simple")
+  await left.click(`.coModes [data-mode="simple"]`)
   assert.equal(await left.isVisible("#coProject"), false)
   await left.fill("#coGoal", "帮我整理展馆交班摘要")
   await left.click("#coMain [data-co=start]")
@@ -1122,8 +1126,11 @@ async function exerciseStation() {
   await remote.locator("#privateRoom [data-co=chatAccept]").waitFor({state:"detached"})
   assert.equal(await remote.locator("#coop[open]").count(),0)
   await remote.locator("#privateRoom [data-co=job]").first().click()
-  await left.locator("#coMain [data-co=preview]").first().waitFor()
-  assert.match(await left.locator("#coMain").innerText(), /展馆已交班/)
+  try{ await left.locator("#coMain [data-co=preview]").first().waitFor() }catch(error){
+    console.log("delegation status",await left.locator("#coMain").innerText(),await remote.locator("#coMain").innerText())
+    throw error
+  }
+  assert.match(await left.locator("#coMain").innerText(), /展馆已交班，交接清单已整理/)
   await remote.locator("#coMain [data-co=attach]").waitFor()
   assert.ok(await remote.locator("#coop").evaluate(e=>e.scrollWidth <= e.clientWidth + 1))
   const photo = remote.waitForEvent("filechooser")

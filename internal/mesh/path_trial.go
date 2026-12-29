@@ -198,3 +198,26 @@ func (w *publicNet) pathPing(ctx context.Context, p TrustedPeer, via bool) time.
 	}
 	return time.Since(start)
 }
+
+// RouteSample reports only observations tied to the current authenticated
+// transport. It is local diagnostics, never a topology advertisement.
+type RouteSample struct {
+	DirectMS    int64 `json:"directMs"`
+	RelayMS     int64 `json:"relayMs"`
+	PreferRelay bool  `json:"preferRelay"`
+	At          int64 `json:"at"`
+}
+
+func (n *Node) RouteSample(p TrustedPeer) *RouteSample {
+	w := n.publicNet()
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	t := w.trials[p.Node]
+	if t == nil || t.path != w.existingLocked(p) || t.last.IsZero() || time.Since(t.last) >= 30*time.Second || !w.hasRelayLocked() {
+		return nil
+	}
+	return &RouteSample{max(1, t.direct.Round(time.Millisecond).Milliseconds()), max(1, t.relay.Round(time.Millisecond).Milliseconds()), t.via, t.last.UnixMilli()}
+}

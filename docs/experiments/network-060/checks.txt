@@ -1,0 +1,234 @@
+[regression060]
+--- PASS: TestChatOfflineAndReplay (1.34s)
+--- PASS: TestChatAttachments (1.88s)
+--- PASS: TestChatHistory (1.54s)
+--- PASS: TestChatPlanProjection (1.85s)
+--- PASS: TestChatRetryAndProjection (0.03s)
+--- PASS: TestChatOwnerSync (3.56s)
+--- PASS: TestChatSyncPages (2.31s)
+--- PASS: TestChatMissingLegacyAttachment (1.54s)
+--- PASS: TestChatStagedFileResume (1.17s)
+--- PASS: TestChatMultiplePaths (2.61s)
+--- PASS: TestContactDelivery (6.81s)
+--- PASS: TestContactPendingRestart (1.26s)
+--- PASS: TestContactUpgrade (30.04s)
+--- PASS: TestContactRestartPolling (5.61s)
+--- PASS: TestContactInvitationClock (0.13s)
+--- PASS: TestContactOfflineReturn (4.91s)
+--- PASS: TestContactAnswer (0.00s)
+--- PASS: TestContactBoard (2.64s)
+--- SKIP: TestContactDesktopFixture (0.00s)
+--- PASS: TestCoopBoundaryDAG (0.12s)
+--- PASS: TestCoopBoundaryStorage (0.03s)
+--- PASS: TestCoopSwarmProgress (6.53s)
+--- PASS: TestCoopLifecycle (44.83s)
+--- PASS: TestCoopPolicies (1.93s)
+--- PASS: TestCoopInlineCSV (0.02s)
+--- PASS: TestCoopReuseProvenance (0.00s)
+--- PASS: TestCoopRevisionBarrier (0.00s)
+--- PASS: TestCoopRestartRequiresConsent (0.02s)
+--- PASS: TestCoopPartitionAfterAcceptance (53.44s)
+--- PASS: TestCoopEngineering (17.42s)
+--- PASS: TestCoopProjectSeedValidation (0.01s)
+--- PASS: TestCoopRelay (13.37s)
+--- PASS: TestCoopRelayRefresh (0.00s)
+--- PASS: TestCoopRelayReceipts (0.00s)
+--- PASS: TestCoopSelectiveInvalidation (14.43s)
+--- PASS: TestCoopShortWindowsReader (0.11s)
+--- PASS: TestPendingReceiptRecovery (0.00s)
+--- PASS: TestReceiptExpiryAndManualReturn (0.00s)
+--- PASS: TestInvitationPreservesDraft (0.92s)
+--- PASS: TestOwnInvitationReturn (1.10s)
+--- PASS: TestLegacyTopologyUpgrade (0.90s)
+--- PASS: TestOfflineRosterLabels (0.34s)
+--- PASS: TestSparseReapConcurrentLease (0.90s)
+--- PASS: TestSparseBusyStreamThenColdRedial (0.94s)
+--- PASS: TestSparsePressureAndProtection (3.20s)
+--- PASS: TestSparseReturnedPeer (0.00s)
+--- PASS: TestSparseRefillDeadline (0.00s)
+--- PASS: TestAdaptiveCoverage (0.00s)
+--- PASS: TestAdaptiveHubReference (0.00s)
+--- PASS: TestAdaptiveNegotiation (0.92s)
+--- PASS: TestStalledAddressLeavesTimeForPairedPeer (0.72s)
+--- PASS: TestPionIPv6ChangedCandidate (0.03s)
+--- PASS: TestContactSimultaneousIPv6 (0.06s)
+--- PASS: TestSignedAddressRecordMonotonicPersistenceAndReconnect (0.06s)
+--- PASS: TestRevokePeerClosesMuxSessionsAndBlocksStaleRepair (0.07s)
+--- PASS: TestPairingPinsIdentityAndPersistsTrust (0.05s)
+--- PASS: TestInvitationRejectsTamperExpiryAndWrongUse (0.01s)
+--- PASS: TestPathHysteresis (0.00s)
+--- PASS: TestSessionRPCAmbiguousWrite (0.02s)
+--- PASS: TestSessionRPCFragmentAndCancel (0.02s)
+
+[mesh060]
+--- PASS: TestStalledAddressLeavesTimeForPairedPeer (0.73s)
+--- PASS: TestCertificateRenewsBeforeExpiryKeepingPinnedIdentity (0.03s)
+--- PASS: TestLostReplyQueryAcrossCertificateRenewal (0.01s)
+--- PASS: TestConcurrentHandshakesShareOneCertificateRenewal (0.02s)
+--- PASS: TestPublicAdvertisedPortDefaultsToFixedBind (0.03s)
+--- PASS: TestPublicStaleDialCanBeWonByNewAddressOrReverse (0.04s)
+--- PASS: TestPublicPolicyCooldownAndFreshAddress (0.67s)
+--- PASS: TestPublicPolicyMemoryAndConcurrentReuse (0.02s)
+--- PASS: TestLighthousePolicyNoFallbackOnBadPin (0.05s)
+--- PASS: TestLighthousePolicyBlockedDirectAndRelayLoss (0.51s)
+--- PASS: TestLighthouseSilentLossAndRecovery (3.21s)
+--- PASS: TestLighthouseSilentRPCRecovery (3.77s)
+--- PASS: TestSilentWatchKeepsSlowButAcknowledgedPath (0.67s)
+--- PASS: TestLighthouseRegistrationDuringFirstRequest (0.20s)
+--- PASS: TestPublicDrainingMuxKeepsOpenTransfer (2.04s)
+--- PASS: TestLighthouseEntry (0.18s)
+--- PASS: TestNetworkOfferRestartAndLostAck (0.08s)
+--- PASS: TestSharedCodesConcurrentAndLegacy (0.21s)
+--- PASS: TestLighthouseLostRegistrationReply (0.07s)
+--- PASS: TestICEPeerReflexiveAdmission (0.00s)
+--- PASS: TestPionNoPairAcrossDisjointFamilies (0.03s)
+--- PASS: TestPionSharedSocketPromotesQUIC (0.77s)
+--- PASS: TestPionIPv6ChangedCandidate (0.04s)
+--- PASS: TestICEClassification (0.00s)
+--- PASS: TestPionRetryKeepsSelectedPort (0.60s)
+--- PASS: TestContactSimultaneousIPv6 (0.07s)
+--- PASS: TestLANUpgradeScope (0.00s)
+--- PASS: TestNodeSnapshotEventsAndCloseIdleGuard (0.06s)
+--- PASS: TestCloseIdleRacesStartingOpenWithoutClosingAcceptedStream (0.13s)
+--- PASS: TestLighthousePoolDelayedRenewal (5.27s)
+--- PASS: TestLighthousePoolCommonBackupAndRevocation (0.70s)
+--- PASS: TestLighthousePoolAutoSwitchAndStickyRecovery (1.27s)
+--- PASS: TestLighthousePoolAlternateUDPObservation (0.24s)
+--- PASS: TestLighthousePoolDuplicateConfiguration (0.03s)
+--- PASS: TestLighthouseOwnObservation (0.05s)
+--- PASS: TestMappingDelta (0.00s)
+--- PASS: TestLighthouseRelayAndRevoke (0.24s)
+--- PASS: TestLighthouseUpgradeAndServiceLoss (0.21s)
+--- PASS: TestLighthouseAdmission (0.06s)
+--- PASS: TestLighthouseRefreshPublicEndpoint (0.11s)
+--- PASS: TestTrialRoster (0.00s)
+--- PASS: TestTrialCannotRelayToNormalDevice (0.43s)
+--- PASS: TestLighthouseObserverSource (0.00s)
+--- PASS: TestMuxLifecycleDuringHandshake (0.03s)
+--- PASS: TestCanceledSendPreservesCreditAndSequence (0.00s)
+--- PASS: TestCanceledResumeCanRetryOnce (0.00s)
+--- PASS: TestStageStreamResumesMuxTransferAfterDisconnectWithoutRepublishing (0.19s)
+--- PASS: TestStageStreamRejectsResumeAfterRevocation (0.05s)
+--- PASS: TestMuxArtifactTransferOrderingAndFlowControl (0.03s)
+--- PASS: TestMuxControlRemainsResponsiveWhileArtifactWindowIsFull (0.02s)
+--- PASS: TestMuxEventStreamUsesExistingEventCursor (0.01s)
+--- PASS: TestMuxWireRejectsMalformedFrames (0.00s)
+--- PASS: TestMuxRejectsInvalidLocalOpenAndStreamDirection (0.01s)
+--- PASS: TestMuxWithoutHandlerIsDisabled (0.01s)
+--- PASS: TestSignedAddressRecordMonotonicPersistenceAndReconnect (0.07s)
+--- PASS: TestAddressRecordRejectsTamperExpiryFutureAndStrangers (0.02s)
+--- PASS: TestRevokePeerClosesMuxSessionsAndBlocksStaleRepair (0.04s)
+--- PASS: TestLANDiscoveryUpdatesOnlyPairedPeersAndReconnectAfterRestart (0.08s)
+--- PASS: TestDirectionalObservation (0.01s)
+--- PASS: TestMuxCancelledPendingOpenDoesNotCloseOtherStreams (0.01s)
+--- PASS: TestPairingPinsIdentityAndPersistsTrust (0.06s)
+--- PASS: TestInvitationRejectsTamperExpiryAndWrongUse (0.01s)
+--- PASS: TestTrustStoreRefusesIdentityRebinding (0.01s)
+--- PASS: TestIdentityFileRejectsMismatchedAlias (0.01s)
+--- SKIP: TestPathRecoveryLab (0.00s)
+--- PASS: TestPathHysteresis (0.00s)
+--- PASS: TestSourcePreferredBeforeTruncation (0.00s)
+--- PASS: TestLateCheckIsEvidenceOnly (0.00s)
+--- PASS: TestPairedCheckLearnsRemappedPort (0.07s)
+--- PASS: TestIPv6CandidateScope (0.00s)
+--- PASS: TestPunchFailureBackoff (0.00s)
+--- SKIP: TestDirectRendezvousWAN (0.00s)
+--- PASS: TestPeerFileExistingLegsOnly (0.03s)
+--- PASS: TestPeerFileBlocksOtherAudience (0.01s)
+--- PASS: TestLighthouseProjectRelayOnly (0.10s)
+--- PASS: TestWireFrameRoundTripAndStrictDecode (0.00s)
+--- PASS: TestStableWireErrorCodesDoNotLeakRawText (0.00s)
+--- PASS: TestProviderListsOnlyLocalOwnerAndReportsObservedRoute (0.02s)
+--- PASS: TestProviderRejectsBadRequestsAndUnpairedPeersStayInvisible (0.02s)
+--- PASS: TestPublicQUICReverseAndRevocation (0.01s)
+--- PASS: TestPublicQUICFallback (0.51s)
+--- PASS: TestPublicSTUNBinding (0.01s)
+--- PASS: TestPublicSTUNUnavailable (4.06s)
+--- PASS: TestPublicReturnAfterRestart (1.23s)
+--- PASS: TestSessionRPCAmbiguousWrite (0.01s)
+--- PASS: TestSessionRPCFragmentAndCancel (0.02s)
+--- SKIP: TestMeshWallClockSoak (0.00s)
+--- PASS: TestSendAuthenticatesPeerAndIsIdempotentByOperation (0.03s)
+--- PASS: TestConcurrentIndependentTasksDoNotCollapse (0.03s)
+--- PASS: TestDroppedReplyNeverCausesBlindResend (0.06s)
+--- PASS: TestReceiptStatusesArePreserved (0.10s)
+--- PASS: TestStrangerAndForgedEnvelopeCannotReachExecutor (0.02s)
+--- PASS: TestPinnedServerKeyRejectsRogueListener (0.02s)
+--- PASS: TestOfferUsesAuthenticatedPrincipalAndNeverCreatesGrant (0.01s)
+--- PASS: TestReceiverWithoutExecutorIsDisabled (0.01s)
+--- PASS: TestInvalidLocalSendIsRejectedBeforeDial (0.00s)
+--- SKIP: TestMeshHelperProcess (0.00s)
+--- PASS: TestTwoProcessQueryAfterDroppedReply (0.20s)
+--- PASS: TestTwoProcessBoundedResendRecoversDroppedReply (0.06s)
+
+[race060]
+--- PASS: TestContactDelivery (7.54s)
+--- PASS: TestContactPendingRestart (1.33s)
+--- PASS: TestContactUpgrade (30.21s)
+--- PASS: TestContactRestartPolling (7.30s)
+--- PASS: TestContactInvitationClock (0.14s)
+--- PASS: TestContactOfflineReturn (5.01s)
+    contact_path_mesh_test.go:414: subnets=8 nodes=16 owner_edges=8 contact_edges=8 directed_flows=16 delivered=48
+--- PASS: TestMixedSubnets (11.72s)
+--- PASS: TestContactAnswer (0.00s)
+--- PASS: TestContactBoard (2.08s)
+--- SKIP: TestContactDesktopFixture (0.00s)
+--- PASS: TestPionIPv6ChangedCandidate (0.06s)
+--- PASS: TestContactSimultaneousIPv6 (0.05s)
+--- PASS: TestPathHysteresis (0.00s)
+
+[contacts-final]
+--- PASS: TestContactDelivery (7.29s)
+--- PASS: TestContactBoard (2.04s)
+--- PASS: TestContactLegacyLight (1.12s)
+--- PASS: TestContactReboot (4.45s)
+
+[reboot]
+--- PASS: TestContactReboot (4.13s)
+--- PASS: TestContactReboot (4.17s)
+
+[legacy-light]
+--- PASS: TestContactLegacyLight (2.62s)
+
+[station]
+OK paired devices
+OK local guide citations, catalog and paired device isolation
+OK scoped profiles, resource filters and revoke
+OK task isolation, event delta, snapshot fallback, idempotent notes, revoked and denied grants
+OK multi-chunk file and duplicate receipt
+OK cross-node GUI guidance and task completion
+OK probe, version comparison, stale preview denial, explicit two-row delivery and replay denial
+OK per-grant skill selection, private rules and live revocation across paired devices
+OK two sample points, opt-in direct reads, selective withdrawal and plan revocation
+OK swarm grant, mode isolation, admission, delivery and revocation
+OK device profiles, probe and sharing, model, MCP, skills, directory and memory centers
+OK guide search, read-only conversation, task focus and private display preview
+OK paired private chat, draft, offline-ready text and image attachments, delivery and mobile reply
+OK replacement selection, owner filtering, handoff, retained draft
+OK direct subnet invitation, mobile consent, file receipt and preview
+OK remote graph selection, handoff projection, authorized change via coordinator
+OK Sinan grant, live P2P steering, resumed worker and coordinator, handoff, graph and chat draft
+OK project grants, cross-device files, sandbox and integration evidence
+OK local attachment submit and reopen from chat
+OK cross-subnet identity, scoped attachments, revoke and draft isolation
+OK coordinator process restart, browser resume and no duplicate work
+OK same-subnet automatic referral and execution, no extra pairing or grant
+OK goal-only discovery and completed assignment without a second prompt
+OK paired workspaces, chat, GPU and routes active without per-device prompts
+OK mobile notice, quoted follow-up and direct device navigation
+OK selected project backup and draft preserved after a rejected submission
+OK owner workspace, remote reminder, cross-device notice, quote and read-only observation
+OK independent chat sync, owner-only contact, offline first preview and queued reply through original pairing
+OK new subnet, own-device invitation, draft rescan, profile suggestion, versioned confirmation and restart
+OK read-only preview, stop and revocation
+
+[ui5]
+private message received
+QR added another contact
+visibility controls, revoke, compact layout, grant settings passed
+
+[topology-test]
+OK drag and pan, attached sensors, selection stability, focal zoom, rig mode, pause, reduced motion and pinch
+OK 11 stations, 5 subnets, responsive map, P3 probe and grant withdrawal
+OK 120-device snapshot, filtered paging, resource search, private profile isolation and jump to node
+OK active arcs, zoom, pause, disconnect, reconnect and subnet overview

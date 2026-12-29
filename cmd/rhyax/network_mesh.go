@@ -350,3 +350,40 @@ func (l *meshLink) queueContact(raw json.RawMessage, value any) bool {
 	a, ok := value.(*mesh.Acceptance)
 	return ok && a != nil && json.Unmarshal(raw, &inv) == nil && l.HoldContactReply(inv, *a)
 }
+
+func (l *meshLink) contacts(ctx context.Context, a request) (any, error) {
+	s := l.station
+	op := strings.TrimPrefix(a.Op, "contacts.")
+	if a.ID != s.host.Node || s.leaving.Load() {
+		return nil, c.ErrDenied
+	}
+	switch op {
+	case "list", "code", "revoke", "show", "hide":
+		return l.Contacts(ctx, s.lighthouseFile, op, strings.TrimSpace(a.Material))
+	case "lookup":
+		card, err := mesh.ReadContact(ctx, s.lighthouseFile, a.Material)
+		if err != nil {
+			return nil, err
+		}
+		p := card.Invite.Inviter
+		if p.Subject == s.host.Owner || !validManagedNode(p.Node, p.Subject) || !managedOwner(p.Subject) || l.retired(p.Node) {
+			return nil, c.ErrDenied
+		}
+		return card, nil
+	case "add":
+		var card mesh.ContactCard
+		if decodeLocal(a.Payload, &card) != nil || !card.Valid(time.Now()) {
+			return nil, c.ErrInvalid
+		}
+		p := card.Invite.Inviter
+		if !managedOwner(p.Subject) || !validManagedNode(p.Node, p.Subject) || s.host.Owner == p.Subject || l.retired(p.Node) {
+			return nil, c.ErrDenied
+		}
+		if old, ok := l.Identity(p.Node); ok && (old.Subject != p.Subject || old.Audience != "member") {
+			return nil, c.ErrDenied
+		}
+		raw, _ := json.Marshal(card.Invite)
+		return s.action(ctx, request{Op: "acceptContact", Payload: raw})
+	}
+	return nil, c.ErrInvalid
+}

@@ -1,3 +1,4 @@
+import {setupPeople} from "./people"
 import {contactName} from "./contact"
 import { receivedFile, receivedName } from "./received-file"
 import { taskTitle, actionTitle, summary, prose } from "./presentation"
@@ -157,6 +158,7 @@ export function createShell(actions: {
           state?.messages?.find((m) => m.id === id)?.text ||
           taskTitle(id,"本机任务")
   }
+  const addPerson=setupPeople(peer=>select({kind:"direct",peer}),()=>showStation("pair","legacy"))
   function channels() {
     const { device } = stationView(),
       ownGroup = scope === "own"
@@ -211,14 +213,19 @@ export function createShell(actions: {
     const people = ownGroup ? "" : Array.from(contacts.values()).map(group=>{
       const p=group.find(p=>room.kind==="direct"&&p.node===room.peer) ?? group[0]
       const count=group.reduce((n,p)=>n+unread(p),0)
-      const subtitle=p.route==="synced"?"来自我的设备":group.length>1?"多设备私聊":fallbackName(p.node)
+      const subtitle=p.route==="synced"?"来自我的设备":group.length>1?group.filter(t=>t.online).length+" / "+group.length+" 台在线":peerState(p)+" · "+p.node.slice(-6)
       return btn("direct",p.node,tag(personName(p))+item(personName(p),subtitle)+
         (count?`<span class="dmUnread">${count}</span>`:""),
         "channel"+(room.kind==="direct"&&room.peer===p.node?" current":""),personName(p))
     }).join("")
 
+    const peopleView=!!device?.networkSetup && !ownGroup
     patch(
       "channelsList",
+      peopleView ? btn("people","",""+icon("plus")+"添加联系人","peopleAdd") +
+        `<div class="railLabel">联系人${line}<small>${contacts.size}</small></div>` +
+        (people||`<div class="peopleIntro">${icon("people")}<b>还没有联系人</b><p>在同一灯塔发现用户，或输入对方的联系码。</p></div>`) +
+        `<button class="connect" data-co="profile">${icon("settings")}备注与委托权限</button>` :
       (ownGroup ? self : `<div class="railLabel">联系人</div>` + people) +
         (managed ? "" : `<div class="railLabel">${ownGroup ? "节点对话" : "跨网节点"}${line}<small>${peers.length}</small></div>`) +
         (list || note(!device ? "正在获取设备…" : device.enabled ? "暂无已配对设备" : "当前为本机独立运行")) +
@@ -385,7 +392,7 @@ export function createShell(actions: {
           : personName(available(id)!)
     patch(
       "roomHead",
-      `<strong>${esc(caption)}</strong>${ownRoom ? "" : `<small>${pair ? icon("eye") + "只读" : room.kind==="device"?"设备工作台":synced?"私聊 · 跨设备同步":"私聊"}</small>`}${line}${split}${btn("preview", "", icon("windows") + "预览", "", "打开本地文件预览")}`,
+      `<strong>${esc(caption)}</strong>${ownRoom ? "" : `<small>${pair ? icon("eye") + "只读" : room.kind==="device"?"设备工作台":synced?"私聊 · 跨设备同步":"私聊"}</small>`}${line}${split}${person&&!synced&&stationView().device?.networkSetup?`<button data-ui="nodes" data-value="${esc(id)}">${icon("sync")} 查看交接</button>`:""}${btn("preview", "", icon("windows") + "预览", "", "打开本地文件预览")}`,
     )
     if (pair) {
       const target = el("channelsView")
@@ -416,7 +423,7 @@ export function createShell(actions: {
       const d = draft(epoch)
       if (changed) {
         el("privateRoom").innerHTML =
-          `<label class="dmSearch">${icon("search")}<input type="search" placeholder="查找消息或附件" aria-label="查找消息或附件"></label><div id="privateMessages" class="scrollChat"></div><div class="directComposer"><div id="dmQuote"></div><div id="dmFiles"></div><textarea aria-label="私聊消息" rows="2" placeholder="发送消息，或粘贴图片"></textarea><input type="file" multiple hidden id="dmPicker"><div class="row">${btn("dmPick",id,icon("attach")+"附件","","添加图片、视频或文件")}${synced?"":btn("offer",id,icon("clock")+"临时共享","","单独共享文件 15 分钟，可撤回")}${line}${btn("sendDM",id,icon("send")+"发送")}</div></div>`
+          `<label class="dmSearch">${icon("search")}<input type="search" placeholder="查找消息或附件" aria-label="查找消息或附件"></label><div id="privateMessages" class="scrollChat"></div><div class="directComposer"><div id="dmQuote"></div><div id="dmFiles"></div><textarea aria-label="私聊消息" rows="2" placeholder="发送消息，或粘贴图片"></textarea><input type="file" multiple hidden id="dmPicker"><div class="row">${btn("dmPick",id,icon("attach")+"附件","","添加图片、视频或文件")}${synced?"":`<button data-co="direct" data-id="${esc(id)}">${icon("graph")}委托</button>`+btn("offer",id,icon("clock")+"临时共享","","单独共享文件 15 分钟，可撤回")}${line}${btn("sendDM",id,icon("send")+"发送")}</div></div>`
         const input = el("privateRoom").querySelector("textarea")!
         const find = el("privateRoom").querySelector<HTMLInputElement>("input[type=search]")!
         find.oninput=()=>void searchChat(id,find.value).catch(actions.notify)
@@ -670,7 +677,7 @@ export function createShell(actions: {
       ownCount: 1 + allowedPeers("own").length,
       navigation: map,
       rows: stationView().subnetRows,
-      peers: peers.map(p=>({...p,displayName:label(p.node)})), profiles,
+      peers: peers.map(p=>({...p,displayName:own(p)?label(p.node):personName(p)})), profiles,
       localName: label(localName()),
       canUse: desk.canUse,
     })
@@ -1064,6 +1071,7 @@ export function createShell(actions: {
     dock()
   }
   document.addEventListener("cooprefresh",()=>{
+    channels()
     if(room.kind==="direct") conversations()
     if(tab==="tasks") dock()
   })
@@ -1152,6 +1160,10 @@ export function createShell(actions: {
         return
       case "dismiss":
         return dismiss()
+      case "people":
+        dismiss()
+        addPerson()
+        return
       case "scope":
         scope = id
         channels()

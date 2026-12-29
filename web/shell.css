@@ -2919,3 +2919,90 @@ select { color-scheme:dark }
 #coop .co-label {display:flex;align-items:center;gap:6px}
 #coop .co-label input {width:clamp(110px,15vw,210px)}
 #coop .co-contact [role=switch][aria-checked=true] {background:var(--text,#ededed);color:var(--bg,#151515)}
+
+/* Users on this lighthouse. Keep private invitations out of the device flow. */
+#shell #channels .peopleAdd {display:flex;gap:9px;align-items:center;justify-content:center;width:100%;padding:11px 6px;margin:2px 0 16px;border-radius:11px;color:var(--onpick);background:var(--picked);border:0;font-weight:550}
+#shell #channels .peopleAdd:hover {background:#303236}
+.peopleIntro {display:grid;justify-items:center;text-align:center;gap:10px;margin:28px 12px 38px}
+.peopleIntro svg {width:34px;height:34px;color:#969da5}
+.peopleIntro p {margin:0;color:#a6abb2;line-height:1.75;font-size:13px}
+#peopleHub {width:min(790px,95vw);max-width:95vw;max-height:91dvh;margin:auto;padding:0;overflow:auto;border:1px solid #33363a;border-radius:20px;background:#121315;color:#eaebed;box-shadow:0 28px 95px #0008;color-scheme:dark;font-size:14px}
+#peopleHub[open]{display:flex;flex-direction:column}
+#peopleHub::backdrop{background:#010203a8;backdrop-filter:blur(5px)}
+#peopleHub :is(h2,h3,p){margin:0}
+#peopleHub h2 {font-size:16px;font-weight:600}
+#peopleHub h3{font-size:14px;font-weight:580}
+#peopleHub header,#peopleHub header>div,#peopleHub .person,#peopleHub nav,#peopleHub .myName,#peopleHub .private>div,#peopleHub .visibility,#peopleHub .peopleLookup,#peopleHub .peopleImport,#peopleHub label{display:flex;align-items:center;gap:10px}
+#peopleHub header {padding:14px 18px 14px 24px;border-bottom:1px solid #28292c;justify-content:space-between}
+#peopleHub button{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:transparent;border:none;box-shadow:none;color:#b1b6be;font:inherit;border-radius:9px;padding:8px 12px;cursor:pointer;white-space:nowrap;transition:background .16s,color .16s}
+#peopleHub button:is(:hover,[aria-pressed=true]) {color:#f0f1f2;background:#292b2f}
+#peopleHub button:focus-visible,#peopleHub input:focus-visible {outline:2px solid #a6acb6;outline-offset:2px}
+#peopleHub .primary {color:#151618;background:#f0f0f1;font-weight:550}
+#peopleHub .primary:hover {background:#d4d6da;color:#101112}
+#peopleHub button:disabled{opacity:.4;cursor:default}
+#peopleHub svg {width:17px;height:17px;flex:none}
+#peopleHub .peopleGrid {display:grid;grid-template-columns:272px minmax(0,1fr);min-height:0;overflow:auto;flex:1}
+#peopleHub aside,#peopleHub section {min-width:0;padding:24px}
+#peopleHub aside{border-right:1px solid #28292c;background:#151618}
+#peopleHub section{display:flex;flex-direction:column;gap:16px}
+#peopleHub .myName{margin:14px 0 18px}
+#peopleHub .face{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:50%;background:linear-gradient(155deg,#404247,#24262a);color:#f6f7f8;font-weight:550;font-size:16px}
+#peopleHub input,#peopleHub label{font:inherit;flex:1;min-width:0;color:#edeef0;padding:10px 12px;background:#0e0f11;border:1px solid #323437;border-radius:10px;line-height:1.5;box-sizing:border-box}
+#peopleHub label {flex:none;color:#979ba1}
+#peopleHub label input{padding:0;background:transparent;border:0;outline:0}
+#peopleHub label:focus-within {border-color:#9ca2ac}
+#peopleHub .visibility {justify-content:space-between}
+#peopleHub button[role=switch] {width:36px;height:21px;border-radius:14px;background:#42454a;padding:0;justify-content:flex-start}
+#peopleHub button[role=switch]::before {content:"";width:15px;height:15px;border-radius:50%;background:#bbbfc5;transform:translateX(3px);transition:transform .2s}
+#peopleHub button[role=switch][aria-checked=true]{background:#f4f4f5}
+#peopleHub button[role=switch][aria-checked=true]::before{transform:translateX(18px);background:#1a1b1c}
+#peopleHub p,#peopleHub small,#peopleHub footer {font-size:13px;color:#a4a8b0;line-height:1.65}
+#peopleHub p,#peopleHub .private small{display:block;margin:7px 0 12px}
+#peopleHub .private {margin-top:20px;padding-top:20px;border-top:1px solid #303134}
+#peopleHub .private>button {background:#292b2f;color:#ebedf0;width:100%}
+#peopleHub .private>div{justify-content:space-between}
+#peopleHub #people-key {width:100%;font-family:monospace;font-size:12px;padding:7px 5px;margin:10px 0;user-select:all;text-align:center}
+#peopleHub #people-qr{justify-content:center}
+#peopleHub canvas{width:132px;border-radius:9px;image-rendering:pixelated}
+#peopleHub nav{gap:4px;flex-wrap:wrap}
+#peopleHub nav button:last-child[data-person=refresh] {margin-left:auto;font-size:13px}
+#peopleHub .person{gap:12px;padding:14px 0}
+#peopleHub .person+.person{border-top:1px solid #25272a}
+#peopleHub .person>div{flex:1;min-width:0}
+#peopleHub .person b,#peopleHub .person small{display:block;overflow-wrap:anywhere}
+#peopleHub .person small{margin-top:4px}
+#peopleHub .peopleEmpty{padding:42px 0 20px;display:grid;text-align:center;justify-items:center;gap:10px}
+#peopleHub .peopleEmpty svg{width:30px;height:30px;color:#949aa3}
+#peopleHub .peopleImport {flex-wrap:wrap;justify-content:space-between;gap:4px;font-size:13px}
+#peopleHub footer{border-top:1px solid #292b2e;padding:13px 24px}
+#peopleHub[aria-busy=true] button:not([data-person=close]){opacity:.65;cursor:progress}
+#shell .routeScore {display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px;font-variant-numeric:tabular-nums;color:#b9bfc4}
+#shell .routeScore b{color:#f0f1f2;margin-left:7px}
+@media(max-width:720px){
+ #peopleHub .peopleGrid {grid-template-columns:1fr}
+ #peopleHub aside{border:none;border-top:1px solid #28292c}
+ #peopleHub section{grid-row:1;gap:12px}
+ #peopleHub aside,#peopleHub section{padding:16px}
+ #peopleHub button{padding:8px 9px}
+ #peopleHub .peopleEmpty{padding:20px 0}
+}
+
+#coop .coModes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 18px}
+#coop .coModes button{display:grid;justify-content:start;gap:5px;text-align:left;background:transparent;border:1px solid #303237;padding:14px 16px;font-weight:550;border-radius:13px;white-space:normal}
+#coop .coModes small{color:#a7acb4;font-size:13px;font-weight:400}
+#coop .coModes button[aria-pressed=true]{background:#222427;border-color:#6d7178}
+#coop .coModes button:disabled{opacity:1}
+#coop button,#coop :is(input,textarea,select){border-radius:10px}
+#coop .coPeopleHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#coop .coPeopleHead h2{margin:0}
+#coop .co-contact{display:grid;grid-template-columns:minmax(110px,1fr) auto;align-items:center;gap:8px;padding:14px 0}
+#coop .co-contact>label{overflow-wrap:anywhere;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+#coop .co-contact>.co-label{grid-row:2;grid-column:1/-1;display:flex;align-items:center;gap:8px;margin:0}
+#coop .co-contact input{margin:0;min-width:0;flex:1}
+#coop .co-contact button[role=switch]{display:flex;align-items:center;gap:8px;color:#d2d5da;background:none;border:none}
+#coop .co-contact button[role=switch]::after{content:"";width:31px;height:18px;border-radius:12px;background:radial-gradient(circle at 9px,#b8bbc1 0 6px,transparent 6.5px),#44474b}
+#coop .co-contact button[aria-checked=true]::after{background:radial-gradient(circle at 22px,#222427 0 6px,transparent 6.5px),#f0f1f2}
+#coop .coMyProfile{margin:24px 0;border-top:1px solid #2d2f33;padding-top:10px}
+#coop .coMyProfile label{display:block;margin:12px 0;color:#a7abb3}
+#coop .co-body aside button[aria-pressed=true]{background:#25272a;border-color:transparent;color:#f4f5f6}
+#shell #privateRoom .directComposer .row {flex-wrap:wrap}

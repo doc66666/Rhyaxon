@@ -91,7 +91,7 @@ func (n *Node) restoreContacts() {
 func (n *Node) saveContactsLocked(skip string) error {
 	var offers []Invitation
 	for id, inv := range n.pending {
-		if id != skip && n.autoReply[id] && inv.JoinerAudience == "member" && n.now().Before(inv.ExpiresAt) {
+		if id != skip && id != n.publicOffer && n.autoReply[id] && inv.JoinerAudience == "member" && n.now().Before(inv.ExpiresAt) {
 			offers = append(offers, inv)
 		}
 	}

@@ -143,6 +143,9 @@ func (l *meshLink) localPeers() localNetwork {
 	add := func(id, tier string) {
 		peer := localPeer{VisiblePeer: c.VisiblePeer{Node: id, Route: "unknown"}, Subject: current[id].Subject, Tier: tier, Connected: connected[id]}
 		peer.DirectFamily, peer.PunchAttempts, peer.PunchTimeouts = wan.DirectEvidence(current[id])
+		if sample := l.RouteSample(current[id]); sample != nil {
+			peer.Sample = sample
+		}
 		epoch := pairingPin(current[id])
 		peer.ChatEpoch = l.station.chatEpoch(id, epoch)
 		if current[id].Audience == "own-device" && peer.Subject == l.station.host.Owner && validManagedNode(id, peer.Subject) {

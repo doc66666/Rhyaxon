@@ -21,8 +21,8 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
-// A reservation belongs to a live authenticated connection. There is no
-// peer-list API, forwarding to arbitrary destinations or durable routing data.
+// A reservation belongs to a live authenticated connection. Only explicitly
+// published contact cards are discoverable while the reservation lives.
 const (
 	lightProto          = "rhyaxon-lighthouse/v1"
 	lightRelay     byte = 1
@@ -35,6 +35,7 @@ const (
 	lightEndTrial  byte = 8
 	lightSelf      byte = 9
 	lightPair      byte = 10
+	lightDirectory byte = 11
 	lightLease          = 45 * time.Second
 	lightHandshake      = 5 * time.Second
 	lightLimit          = 32
@@ -99,6 +100,7 @@ func readOK(s io.Reader) bool {
 }
 
 type reservation struct {
+	card     *ContactCard
 	key      ed25519.PublicKey
 	trial    *TrialEnrollment
 	link     *yamux.Session
@@ -359,6 +361,11 @@ func (h *lighthouse) request(parent context.Context, from *reservation, src *yam
 	h.mu.Lock()
 	if h.members[string(from.key)] != from || time.Now().After(from.expires) {
 		h.mu.Unlock()
+		return
+	}
+	if op[0] == lightDirectory {
+		h.mu.Unlock()
+		h.directory(from, src)
 		return
 	}
 	if op[0] == lightSelf {

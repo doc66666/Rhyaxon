@@ -1,0 +1,102 @@
+// Start TestContactDesktopFixture with -tags mesh,client and RHY_CONTACT_FIXTURE set to an empty temp path.
+import { chromium } from "playwright-core"
+import { readFile,writeFile } from "node:fs/promises"
+import { dirname,join } from "node:path"
+import assert from "node:assert/strict"
+const file=process.argv[2],dir=dirname(file),urls=JSON.parse(await readFile(file,"utf8"))
+const browser=await chromium.launch({channel:"chrome",headless:true})
+const errors=[]
+async function pageFor(i){
+ const page=await browser.newPage({viewport:{width:1366,height:850}})
+ page.setDefaultTimeout(6800)
+ page.on("pageerror",e=>errors.push(e.message))
+ page.on("response",r=>{if(r.status()>=400&&r.url().includes("/api/"))console.log("http",r.status(),new URL(r.url()).pathname)})
+ await page.goto(urls[i],{waitUntil:"domcontentloaded"})
+ return page
+}
+let current
+async function open(page){
+ current=page
+ await page.click('#scope [data-value="people"]')
+ await page.click('#channels [data-ui="people"]')
+ await page.waitForSelector('#peopleHub[open]:not([aria-busy])')
+}
+const shot=async name=>current.screenshot({animations:"disabled",path:join(dir,name+".png")})
+try{
+ const a=await pageFor(0)
+ await open(a)
+ await a.waitForSelector("#people-rows .person")
+ await shot("discover")
+ await a.fill("#people-search","青禾")
+ assert.equal(await a.locator("#people-rows .person").count(),1)
+ await a.click('[data-person="add"]')
+ await a.waitForSelector("#privateMessages")
+ await a.fill('[aria-label="私聊消息"]',"跨子网首条消息")
+ await a.click('[data-ui="sendDM"]')
+ await a.getByText("跨子网首条消息",{exact:true}).first().waitFor()
+ const c=await pageFor(2)
+ await c.click('#scope [data-value="people"]')
+ await c.click('#channels [data-ui="direct"]')
+ await c.getByText("跨子网首条消息",{exact:true}).first().waitFor()
+ console.log("private message received")
+ await shot("conversation")
+ await a.click('.directComposer [data-co="direct"]')
+ await a.waitForSelector('#coPeople input[type=checkbox]:not(:disabled):checked',{state:'attached'})
+ await shot("delegate")
+ await a.click('.coModes [data-mode=joint]')
+ assert.equal(await a.isVisible("#coProjectLine"),true)
+ await a.click('.coModes [data-mode=simple]')
+ assert.equal(await a.isVisible("#coProjectLine"),false)
+ await a.click('#coop [data-co="close"]')
+ await a.click('#dockTabs [data-value="network"]')
+ await a.click('.netMap [data-ui="map"][data-value="people"]')
+ await a.waitForSelector('.netMap [data-ui="people"]')
+ await shot("topology")
+ await a.click('.netMap [data-ui="people"]')
+ await a.waitForSelector('#peopleHub[open]:not([aria-busy])')
+ await a.fill("#people-name","知远")
+ await a.click('[data-person="code"]')
+ await a.waitForSelector("#people-key")
+ const code=await a.inputValue("#people-key")
+ assert.match(code,/^CT1-/)
+ const qr=await a.locator('#people-qr canvas').screenshot()
+ await shot("private-code")
+ const b=await pageFor(1)
+ await open(b)
+ await b.click('[data-person="lookup"]')
+ await b.setInputFiles("#people-file",{buffer:qr,name:"contact.png",mimeType:"image/png"})
+ await b.waitForSelector("#people-rows .person")
+ assert.equal(await b.inputValue("#people-invite"),code)
+ await b.click('[data-person="add"]')
+ await b.waitForSelector("#privateMessages")
+ console.log("QR added another contact")
+ current=a
+ await a.click('[data-person="revoke"]')
+ await a.waitForSelector('[data-person="code"]')
+ await a.click('[data-person="show"]')
+ await a.waitForSelector('[data-person="hide"]')
+ await a.click('[data-person="hide"]')
+ await a.waitForSelector('[data-person="show"]')
+ await a.setViewportSize({width:950,height:640})
+ await shot("compact")
+ assert.equal(await a.locator('#peopleHub').evaluate(x=>x.scrollWidth<=x.clientWidth),true)
+ await a.click('[data-person="close"]')
+ await a.click('#channels [data-co="profile"]')
+ await a.waitForSelector(".co-contact")
+ const row=a.locator(".co-contact").first()
+ await row.locator("input").fill("设计同伴")
+ await row.locator("[data-co=rename]").click()
+ await row.getByText(/设计同伴/).first().waitFor()
+ await row.locator("button[data-co=allow]").click()
+ await row.locator("button[data-co=ask]").waitFor()
+ await shot("permissions")
+ await row.locator("button[data-co=ask]").click()
+ await row.locator("button[data-co=allow]").waitFor()
+ console.log("visibility controls, revoke, compact layout, grant settings passed")
+ assert.deepEqual(errors,[])
+ await writeFile(file+".done","ok")
+} catch(e){
+ if(current){await shot("diagnostic");console.log("body",(await current.locator("body").innerText()).slice(-440).replace(/CT1-\S+/g,"[redacted]"))}
+ console.error(errors,e)
+ process.exitCode=1
+}finally{await browser.close()}

@@ -25,6 +25,7 @@ type networkCounters struct {
 	FileBytes      int64 `json:"fileBytes"`
 }
 type localPeer struct {
+	Sample         any           `json:"sample,omitempty"`
 	measuredCost   time.Duration // local only, not part of peer identity
 	directoryStale bool          // private hint for targeted renewal at submission
 	ownerEpoch     string        // same-owner pairing at the time of this snapshot

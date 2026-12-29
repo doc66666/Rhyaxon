@@ -170,7 +170,8 @@ export function coopCards(peer: string) {
     (j) =>
       j.Spec.Origin === peer || (j.Spec.Origin === data?.Self && j.Spec.Parties.some((p) => p.Peer === peer)),
   )
-  return `<div class="co-thread">${btn("direct", "委托给对方", peer)}${cards.map(j => {
+  if(!cards.length)return ""
+  return `<div class="co-thread">${cards.map(j => {
     const invite = j.Spec.Origin===peer && j.Phase==="invited" && peer!==data?.Self
     const part = j.Spec.Parties.find(p=>p.Peer===data?.Self)
     const actions = invite ? `<div class="co-invite" data-origin="${esc(peer)}" data-round="${j.Spec.Round}">
@@ -314,20 +315,27 @@ function compose(previous?: Job, peer = "") {
    <input type="text" placeholder="可指定负责内容" value="${esc(old?.Role || "")}"></div></div>`
   }
   content(`<h2>${previous ? "重新组织协作" : "发起协作"}</h2>
- <ol class="coPath" aria-label="协作流程"><li>选择协作者</li><li>确认分工</li><li>等待接单</li><li>查看交付</li></ol>
- <label class="co-label" for="coMode">协作方式</label>
- <select id="coMode" ${previous ? "disabled" : ""}><option value="simple">直接委托 · 一位协作者</option><option value="joint" ${!simple ? "selected" : ""}>联合计划 · 含我的子网</option></select>
+ <div class="coModes" role="group" aria-label="协作方式">
+    <button type="button" data-mode="simple" ${previous?"disabled":""}>直接委托<small>交给一位联系人</small></button>
+    <button type="button" data-mode="joint" ${previous?"disabled":""}>联合计划<small>我的子网与对方共同完成</small></button>
+ </div>
+ <input type="hidden" id="coMode" value="${simple?"simple":"joint"}">
  <label id="coProjectLine"><input type="checkbox" id="coProject" ${previous?.Spec.Project ? "checked" : ""} ${previous ? "disabled" : ""}> 工程开发 · 同步源码，在沙箱运行和集成测试</label>
  <label class="co-label" for="coGoal">任务目标</label>
  <textarea id="coGoal" rows="4" placeholder="描述要解决的问题和期望的交付物…">${esc(previous?.Spec.Goal || "")}</textarea>
- <h3>选择协作对象</h3>${peers.length === 1 ? "<p>先在设备与共享中邀请其他用户。</p>" + btn("pair", "前往配对") : ""}
+ <h3>选择协作对象</h3>${peers.length === 1 ? "<p>添加联系人后即可邀请对方协作。</p>" + btn("pair", "添加联系人") : ""}
  <div id="coPeople">${peers.map(row).join("")}</div>
  ${previous ? '<label><input type="checkbox" id="coInherit" checked> 继承补充和可复用成果，允许新协作者读取必要交接内容</label>' : ""}
  <div class="co-send"><p>仅向所选用户发送，对方不能再次转委托。</p>${btn("start", "发送协作请求")}</div>`)
   const mode = input("coMode")
   const choices = () =>
     Array.from(el("coPeople").querySelectorAll<HTMLInputElement>('input[type="checkbox"]:not(:disabled)'))
+  el("coMain").querySelectorAll<HTMLButtonElement>(".coModes button").forEach(b=>b.onclick=()=>{
+    mode.value=b.dataset.mode!
+    adapt()
+  })
   const adapt = () => {
+    el("coMain").querySelectorAll<HTMLButtonElement>(".coModes button").forEach(b=>b.setAttribute("aria-pressed",String(mode.value===b.dataset.mode)))
     el("coProjectLine").hidden = mode.value !== "joint"
     el("coPeople").classList.toggle("co-simple", mode.value === "simple")
     if (mode.value === "simple")
@@ -353,18 +361,19 @@ function settings() {
   selected = ""
   composing = ""
   const p = data.Profile
-  content(`<h2>子网档案</h2><label>称呼<input id="coName" value="${esc(p.Name)}"></label>
- <label>手动说明<textarea id="coManual" rows="3">${esc(p.Manual)}</textarea></label>
- <small>能力概括 · 按需更新</small><p>${esc(p.Summary || "尚未生成")}</p>
- <div class="co-send">${btn("settings","保存档案")}</div>
- <h3>联系人</h3><p>直接委托默认逐项询问。开启自动接收后，该设备可使用本机模型处理普通委托，可能产生费用。联合计划和工程仍需确认。</p>
+  content(`<div class="coPeopleHead"><h2>联系人与权限</h2>${btn("pair","添加联系人")}</div>
+ <p>默认逐项询问。允许自动接收后，对方能直接使用你的模型执行普通委托，可能产生费用。联合计划与工程仍需确认。</p>
  ${(data.Peers||[]).map(p=>{
  const auto=data?.Auto?.some(r=>r.Peer===p.Peer && r.Simple)
  return `<div class="co-person co-contact" data-peer="${esc(p.Peer)}">
  <label title="${esc(identity(p.Peer))}">${esc(who(p.Peer))} · ${esc(p.Peer.slice(-6))}<small>${p.Online?"在线":"暂离"}</small></label>
  <div class="co-label"><input aria-label="本机备注" placeholder="本机备注" value="${esc(contactName(data!.Self,p.Peer))}">${btn("rename","保存备注",p.Peer)}</div>
  <button type="button" data-co="${auto?"ask":"allow"}" data-id="${esc(p.Peer)}" role="switch" aria-checked="${!!auto}">自动接收 · ${auto?"开":"关"}</button></div>`
- }).join("")||btn("pair","添加联系人")}`)
+ }).join("")||"<p>还没有联系人。</p>"}
+ <div class="coMyProfile"><h3>我的子网档案</h3><label>对外称呼<input id="coName" value="${esc(p.Name)}"></label>
+ <label>能力说明<textarea id="coManual" rows="2" placeholder="向联系人介绍可以协助的工作">${esc(p.Manual)}</textarea></label>
+ ${p.Summary?`<p>${esc(p.Summary)}</p>`:""}
+ ${btn("settings","保存档案")}</div>`)
   history()
 }
 
@@ -439,7 +448,8 @@ export function setupCoop(studio: Studio) {
     }
     if (op === "pair") {
       dialog.close()
-      showStation("pair")
+      if(stationView().device?.networkSetup)document.dispatchEvent(new Event("openpeople"))
+      else showStation("pair")
       return
     }
     if (!dialog.open) {

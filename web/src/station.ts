@@ -58,7 +58,7 @@ type Profile = {
   files?: unknown[]
 }
 export type MapRow = {id:string; name?:string; links?:{to:string;route:string}[]; hops?:number; age?:number}
-type Peer = { directFamily?:string; punchAttempts?:number; punchTimeouts?:number; displayName?:string; legacy?:boolean; mapId?:string; chatEpoch?: string; chatVersion?: number; nodeVersion?: number; incoming?: number; readCount?:number; subject?: string; node: string; online: boolean; route: string; observedAt?: number; connected?: boolean; tier?: string; shares?: Share[] }
+type Peer = { sample?:{directMs:number;relayMs:number;preferRelay:boolean;at:number}; directFamily?:string; punchAttempts?:number; punchTimeouts?:number; displayName?:string; legacy?:boolean; mapId?:string; chatEpoch?: string; chatVersion?: number; nodeVersion?: number; incoming?: number; readCount?:number; subject?: string; node: string; online: boolean; route: string; observedAt?: number; connected?: boolean; tier?: string; shares?: Share[] }
 type Share = {
   fileName?: string
   project?: boolean
@@ -218,8 +218,8 @@ let current = "",
   pinned: View | undefined
 let lastPoll = 0
 let snapshotStale = false
-let polling = false,
-  refreshing = false,
+let ongoing:Promise<void>|undefined
+let refreshing = false,
   pending = false,
   epoch = 0
 const key = (v: View) => JSON.stringify([v.peer, v.flow.taskId])
@@ -1207,7 +1207,7 @@ function devices() {
   el("inviteOwn").hidden = !!device.networkSetup || !device.managed || !!currentInvite
   el("firstPair").textContent = device.pendingReceipt ? "回执待送达" : "连接设备"
   if (!device.networkSetup && !el("pairHint").textContent && device.managed && !device.pendingReceipt)
-    el("pairHint").textContent = "只给自己的设备发送入网邀请。与其他人协作，请选择「邀请其他用户」。"
+    el("pairHint").textContent = "添加设备会加入你的子网。其他用户可通过联系人私聊与协作。"
   el("invite").textContent = device.managed ? "邀请其他用户" : "创建邀请"
   el("myCardTitle").textContent = "本机身份与能力 · " + (device.resources.profileVersion ? "v" + device.resources.profileVersion : "待确认")
   if (device.enabled && !openingCard && (location.hash === "#my-device" || (device.managed && !device.resources.profileVersion))) {
@@ -1359,9 +1359,15 @@ function markNetworkStale(){
   draw()
   note(waitingForNetwork)
 }
-async function poll() {
-  if (!device?.enabled || polling || document.hidden&&!ready&&!capture&&!watchingWindows.size) return
-  polling = true
+export async function refreshContacts(){
+  if(ongoing) await ongoing
+  await poll()
+}
+function poll(){
+  return ongoing??=readPeers().finally(()=>{ongoing=undefined})
+}
+async function readPeers() {
+  if (!device?.enabled || document.hidden&&!ready&&!capture&&!watchingWindows.size) return
   lastPoll = Date.now()
   const gen = epoch
   const signal = AbortSignal.timeout(12000)
@@ -1448,7 +1454,6 @@ async function poll() {
     }
     markNetworkStale()
   } finally {
-    polling = false
     refreshWorkspace()
   }
 }
@@ -1526,6 +1531,7 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
   const pairActions=el("pairActions") as HTMLFieldSetElement
   el("networkInvite").onclick=()=>location.assign("/setup")
   el("externalPair").onclick=()=>{
+    if(device.networkSetup){dlg().close();document.dispatchEvent(new Event("openpeople"));return}
     pairActions.hidden=!pairActions.hidden
     el("externalPair").setAttribute("aria-expanded",String(!pairActions.hidden))
     if(!el("pairHint").textContent)el("pairHint").textContent="仅用于与其他用户协作，不会将对方加入你的子网。"
@@ -1877,7 +1883,11 @@ export function showStation(
     pair: "pair",
   }[section]
   if (deviceSections[target]) devicePage(target)
-  if(target==="pair" && device.networkSetup && el("pairActions").hidden)el("externalPair").click()
+  if(target==="pair" && device.networkSetup){
+    el("externalPair").setAttribute("aria-expanded",String(peer==="legacy"))
+    el("pairActions").hidden=peer!=="legacy"
+    el("pairHint").textContent=peer==="legacy"?"仅用于兼容旧版配对文件、二维码或回执。":"添加设备会加入你的子网。其他用户可通过联系人私聊与协作。"
+  }
   requestAnimationFrame(() => {
     if (section === "devices" || section === "tasks") dlg().scrollTop = 0
     else el(target).scrollIntoView({ block: "nearest" })

@@ -56,6 +56,7 @@ function route(peer: Peer): Route {
 export const subnetKey = (p: Peer) => p.subject ? "owner/" + p.subject : "peer/" + p.node
 function subnetName(p: Peer) {
   const owner = p.subject
+  if(p.displayName && owner?.startsWith("u-"))return p.displayName+" 的子网"
   if (!owner) return "未确认归属 · " + nickname(p.node)
   return /^u-[a-f0-9]{32}$/.test(owner) ? "子网 " + owner.slice(-6) : owner
 }
@@ -81,7 +82,7 @@ function subnets(peers: Peer[]): Entry[] {
 function matches(entry: Entry, q: string, profiles: Map<string, Profile>) {
   return entry.name.toLowerCase().includes(q) || entry.members.some(p => {
     const card = profiles.get(p.node)
-    return [p.node, p.subject, card?.displayName, card?.role, card?.os, ...(card?.tags ?? []),
+    return [p.node, p.subject, p.displayName, card?.displayName, card?.role, card?.os, ...(card?.tags ?? []),
       ...(card?.tools ?? []), ...(card?.devices ?? []).map(probeName)].join(" ").toLowerCase().includes(q)
   })
 }
@@ -218,18 +219,22 @@ function inspector(input: MapInput, selected?: Entry) {
   const details = selected?.members[0]?.legacy ? "对方使用旧版客户端，更新后可同步完整拓扑" : card ? [card.role, systemName(card), architecture(card.arch)].filter(Boolean).join(" · ")
     : selected ? "未共享能力档案" : "正在读取"
   const state = selected ? peerState(selected.members[0]) : "本机"
+  const sample=selected?.members[0]?.sample
+  const fresh=sample&&selected?.members[0]?.online&&Date.now()-sample.at<30000?sample:undefined
+  const comparison=fresh?`<div class="routeScore" aria-label="最近路径测量"><span>短消息优选<b>${fresh.preferRelay?"中继":"直连"}</b></span><span>直连 ${fresh.directMs} ms</span><span>中继 ${fresh.relayMs} ms</span></div>`:""
   const metrics = [
     ["逻辑核", card?.cpu ?? "—"], ["空闲执行位", card?.unlimited ? "不限" : card?.queueable ? "忙碌，可排队" : card?.slots ?? "—"], ["连接", state],
   ].map(([key,value]) => `<div><dt>${key}</dt><dd>${esc(value)}</dd></div>`).join("")
   const tools = [...(card?.tools ?? []), ...(card?.tags ?? [])]
   const member=selected?.members[0]
-  const transport=member?.directFamily && member.online ? member.directFamily+" 直连" :
+  const transport=member?.directFamily && member.online && member.route==="direct" ? member.directFamily+" 直连" :
     member?.online && member.route==="relay" ? "中继可用，后台会尝试直连" : ""
   const probes=member?.punchAttempts ? "本次运行 · IPv4 同步打洞 "+member.punchAttempts+" 次，超时 "+(member.punchTimeouts??0)+" 次" : ""
   const description = [transport,probes,card?.description, tools.length && "工具与能力 · " + tools.join("、")]
     .filter(Boolean).map(text => `<p>${esc(text)}</p>`).join("")
-  const actions = selected
-    ? btn("nodes", node, "查看交接", "netLink") +
+  const actions = selected && input.navigation.scope!=="own" && device?.networkSetup
+    ? btn("direct",node,icon("chat")+" 发消息","enterDevice")
+    : selected ? btn("nodes", node, "查看交接", "netLink") +
       (canUse(node) ? btn("desk", node, "进入设备" + icon("arrow"), "enterDevice") : "")
     : (device?.enabled ? btn("rights", "", "设备互通", "netLink") : "") +
       btn("local", "", "本机对话" + icon("arrow"), "enterDevice")
@@ -242,7 +247,7 @@ function inspector(input: MapInput, selected?: Entry) {
           ${btn("profile", node, "共享设置" + icon("right"), "netLink")}
         </div>
       </details>
-      <dl>${metrics}</dl>
+      ${comparison||`<dl>${metrics}</dl>`}
       <div class="netActions">${actions}</div>
     </div>`
 }
@@ -335,7 +340,7 @@ export function topology(input: MapInput) {
         data-query="${esc(q)}" data-count="${visible.length}" tabindex="0" role="group" aria-label="网络画布，拖动平移，滚轮或双指缩放，按 0 适应画布">
       <div class="netPlane">${deviceSymbols}${links(visible,reported)}${machine()}${visible.map(machine).join("")}</div>
     </div>`
-  const pair = device?.enabled ? btn("pair", "", icon("plus") + (own ? "接入设备" : "连接用户"), "netPair") : ""
+  const pair = device?.enabled ? btn(!own&&device.networkSetup?"people":"pair", "", icon("plus") + (own ? "接入设备" : "添加联系人"), "netPair") : ""
   return `<section class="netMap" data-page="${nav.page}" aria-label="${esc(heading)}">
     <div class="netTop"><div><div class="netScope">${tabs}</div><small>${info}</small></div>${search}${pair}</div>
     ${body}

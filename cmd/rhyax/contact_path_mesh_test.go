@@ -167,6 +167,9 @@ func TestContactDelivery(t *testing.T) {
 		if done.Answer != "120" {
 			t.Fatal("missing answer")
 		}
+		if len(done.Reports) != 1 || len(done.Reports[0].Graph) != 1 || done.Reports[0].Graph[0].Name != "本地处理" {
+			t.Fatal("standalone delegation reported as a swarm")
+		}
 	}
 }
 func TestContactPendingRestart(t *testing.T) {

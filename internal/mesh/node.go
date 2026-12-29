@@ -107,9 +107,11 @@ type Config struct {
 // Node is both the contracts.Transport implementation and owner of one local
 // mesh identity/listener. All Send/Query/Offer calls are safe for concurrent use.
 type Node struct {
-	cfg      Config
-	identity *Identity
-	trust    *trustStore
+	board       contactBoard
+	publicOffer string // session-only invitation under pendingMu
+	cfg         Config
+	identity    *Identity
+	trust       *trustStore
 
 	certMu        sync.Mutex
 	cert          tls.Certificate

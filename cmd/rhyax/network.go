@@ -204,6 +204,15 @@ func (s *station) action(ctx context.Context, a request) (any, error) {
 	if s.leaving.Load() {
 		return nil, c.ErrDisabled
 	}
+	if strings.HasPrefix(a.Op, "contacts.") {
+		l, ok := s.link.(interface {
+			contacts(context.Context, request) (any, error)
+		})
+		if !ok || !s.networkSetup || !managedOwner(s.host.Owner) {
+			return nil, c.ErrDisabled
+		}
+		return l.contacts(ctx, a)
+	}
 	if a.Op == "work.pause" || a.Op == "work.resume" {
 		if a.Peer != "" || a.Task != "" || a.ID != "" || len(a.Payload) != 0 || !managedOwner(s.host.Owner) {
 			return nil, c.ErrDenied

@@ -1,6 +1,6 @@
 # 从 0.5.1 跟进到 0.5.2
 
-[前一版迁移说明](client-migration-0.4.12-to-0.5.1.md) · [实验记录](experiments/membership-052/README.md) · [代码差异](https://github.com/doc66666/Rhyaxon/compare/v0.5.1...v0.5.2)
+[下一版 0.6.0 迁移说明](client-migration-0.5.2-to-0.6.0.md) · [前一版迁移说明](client-migration-0.4.12-to-0.5.1.md) · [实验记录](experiments/membership-052/README.md) · [代码差异](https://github.com/doc66666/Rhyaxon/compare/v0.5.1...v0.5.2)
 
 本次交付 Windows x64 客户端及其 Go 运行时。沿用现有灯塔的登记和不透明槽位服务，不需要重新部署灯塔。其他客户端尚未改动。以下是独立客户端实现互通时需要遵循的行为。
 

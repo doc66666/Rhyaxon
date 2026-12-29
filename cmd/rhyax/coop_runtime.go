@@ -315,7 +315,7 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 		return nil
 	}
 	graph := []coopStep{{Name: "本地处理"}}
-	if simple {
+	if simple && len(ids) > 0 {
 		graph[0].Name = "蜂群委托"
 	}
 	var nested *coopGate
