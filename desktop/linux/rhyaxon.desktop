@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rhyaxon
+Name[zh_CN]=潮生
+Comment=Rhyaxon multi-device workbench
+Comment[zh_CN]=潮生多设备工作台
+Exec=/usr/bin/rhyaxon gui
+Icon=rhyaxon
+Terminal=false
+Categories=Utility;Network;
+StartupWMClass=Rhyaxon

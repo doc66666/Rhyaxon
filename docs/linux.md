@@ -1,0 +1,95 @@
+# 潮生 Linux 0.5.1
+
+服务器和桌面是同一种子网节点。桌面版包含终端命令。灯塔由管理员另行部署，客户端不会自动架设灯塔。
+
+## 安装与打开
+
+Debian 及兼容发行版从下载目录选择一个包。桌面版已经包含命令行，两种包可相互替换。使用正常登录账户运行客户端。
+
+```sh
+# x86_64 桌面
+sudo apt install ./rhyaxon-desktop_0.5.1-1_amd64.deb
+rhyaxon gui
+```
+
+```sh
+# x86_64 服务器。ARM64 服务器将 amd64 换成 arm64
+sudo apt install ./rhyaxon-cli_0.5.1-1_amd64.deb
+rhyaxon
+```
+
+免安装包解压后在包内执行 `./rhyaxon` 或 `./rhyaxon gui`。保留同目录的 tools 和桌面组件。基础运行需要 Git、受信任的证书和 UTF-8 终端。桌面需要 GTK 3、WebKitGTK 4.1（2.40 以上）、GIO 和图形会话，构建机为 Debian 13，桌面启动器需要 glibc 2.34 以上。没有桌面环境时直接用终端。中文显示需要系统或 SSH 客户端有中文字形。
+
+工程协作另需 Bubblewrap 0.8 以上和可用的非特权用户命名空间。安装包内置 Node.js 24.12.0，工程隔离进程优先用随包版本。本机已有 Node 时普通命令仍优先使用系统版本。自选 Go、Python 工程需要对应语言工具链。受限容器可能禁止工程隔离进程，普通对话和组网不依赖这些工具。不要为了试用在宿主机上全局关闭隔离。
+
+## 从旧版更新
+
+服务器选 CLI，桌面选 Desktop。先看 `rhyaxon tasks` 和 `rhyaxon flow`。有进行中的任务时先完成或手动暂停。由 systemd 管理的实例用 `systemctl --user stop rhyaxon` 停止，其他实例使用 `rhyaxon shutdown`。在原账户下保留配置和工作目录，使用上方安装命令升级。免安装包解压到新目录，保留原包。再用原启动方式打开，通过 `rhyaxon --version` 确认版本，通过 `rhyaxon status` 核对身份。
+
+先更新执行端，再更新协调端，灯塔无需升级。0.5.1 的新任务不再共用 12 分钟倒计时。旧期限和授权期限照常生效。重启后默认按持久化回执继续已确认可恢复的工作，可能继续消耗模型额度。手动暂停保留，无法确认外部操作结果时需要复核。要关闭自动接续，在后台停止后运行 `rhyaxon start --resume-committed=false`。systemd 用户可用 `systemctl --user edit rhyaxon` 覆盖启动行，然后重启服务。
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/rhyaxon serve --resume-committed=false
+```
+
+## 首次使用
+
+1. 输入管理员提供的灯塔地址和 LH1 邀请。默认端口是 49285。选模型，配置自己的 API。密钥在终端隐藏输入。可选本机加密保存，以便重启后恢复。
+2. 创建并命名子网，或输入 NET1 邀请加入。邀请在 24 小时内允许多台设备复用。邀请设备需在线，无需互填确认码。
+3. 输入设备名，回车扫描并生成档案。可编辑职责、简介和标签。自动生成会调用已配置的模型一次，输入 `-` 可手填。中断后执行 `rhyaxon setup` 继续。
+
+在已入网的设备运行 `rhyaxon invite` 查看子网邀请。`invite renew` 换新并使原码失效，`invite revoke` 撤销邀请。子网邀请只给自己的设备使用，避免在截图、共享日志或反馈中公开邀请码与密钥。
+
+## 终端工作台
+
+输入需求即可发起对话。`/help` 查看命令，`/q` 离开。下列命令也可直接在 SSH 里执行。查询支持 `--json`，例如 `rhyaxon network --json`。
+
+```sh
+rhyaxon --version
+rhyaxon status
+rhyaxon limit
+rhyaxon network
+rhyaxon chat "当前工作目录在哪里"
+rhyaxon send "请检查当前项目，输出一份 Markdown 说明"
+rhyaxon tasks
+rhyaxon flow
+rhyaxon history
+rhyaxon results
+rhyaxon timers
+rhyaxon transfers
+```
+
+- 用 `pause ID`、`resume ID`、`cancel ID` 控制本机任务或司南计划，`guide ID 补充要求` 引导本机任务。`plan 需求` 启动司南协作。跨用户授权、复杂表单、共享窗口和图形预览使用桌面工作台。
+- `share 节点ID 文件路径` 共享文件。接收方用 `inbox 发送方节点ID` 查文件编号，`fetch 发送方节点ID 文件ID 保存路径` 保存到本机。已存在的目标文件会保留。路径含空格时在系统 shell 中加引号。
+- `workspace 路径` 切换已有工作目录。`model` 更新模型。多终端与桌面共用会话，`chat` 等待本次请求的回复，`send` 立即返回消息编号。超过 90 秒可用 `history` 查看进度，任务仍在后台执行。
+
+## 后台和配置
+
+同一 Linux 用户的终端和桌面共用一份身份和后台。关闭窗口或退出终端后后台继续工作。`rhyaxon shutdown` 停止后台，`rhyaxon start` 再次启动。更新或卸载前先停止后台。桌面从系统应用菜单打开潮生，或运行 `rhyaxon gui`。
+
+安装 deb 后可选用 `systemctl --user enable --now rhyaxon.service` 管理服务。先停掉手动启动的后台。用 `systemctl --user disable --now rhyaxon.service` 取消。是否允许最后一个登录会话结束后继续运行取决于宿主机的登录管理策略。
+
+默认配置和日志在 `~/.config/Rhyaxon`（遵循 XDG_CONFIG_HOME），工作目录在 `~/Rhyaxon/Workspace`。用户私有目录权限为 0700。模型配置以 AES-GCM 保存，本地密钥单独存放在同一账户的 .model-key 文件中。能读取整份用户目录的进程也能恢复配置。卸载软件不会移除配置和成果。不要将配置目录打包发给其他测试者。
+
+## 桌面验收清单
+
+给测试者一份桌面包即可。推荐在普通用户的真实桌面测试，记录发行版、桌面环境、X11 或 Wayland、缩放比例以及出现问题的步骤。
+
+1. 先用 `rhyaxon gui --self-check` 检查能否加载页面，随后从应用菜单启动窗口。拖动标题栏、最大化、恢复、调整大小，在不同缩放下检查字体、菜单、中文输入和左下角波纹。
+2. 用测试灯塔完成入网，校对设备名和能力。关窗重开，核对身份与消息。终端执行 `rhyaxon status`，两端设备 ID 应一致。
+3. 从桌面选择含中文和空格的工作目录，生成 Markdown 和 HTML，核对项目归类、预览、关闭返回、另存为、打开方式和文件夹定位。
+4. 两台设备互传文件并比对内容。启动任务后从另一入口暂停、补充、恢复或停止。观察拓扑、离线提示和恢复时间。跨设备测试使用独立用户目录，不复制身份。
+5. 报告实际结果。只记录失败步骤所需的日志，隐去密钥和邀请码。没有满足条件的项目标记为未测。
+
+## 源码构建与离线验证
+
+原生 Linux 构建机使用 Go 1.25+、Node.js、npm、Python 3、dpkg-deb、C 编译器、pkg-config 和 libwebkit2gtk-4.1-dev。在仓库根目录执行 `npm ci` 和 `python3 scripts/build-linux.py`，产物位于 `.local/linux/dist`。只打服务器包增加 `--cli-only`。可加 `--arch arm64` 交叉编译终端版。构建脚本按固定 SHA-256 校验 Node 归档，许可证放在 tools/LICENSE。
+
+解压桌面包后，可以在具备 Xvfb 和 D-Bus 的 Linux 上复现不消耗模型额度的测试。将 CLIENT 替换为解压后的 rhyaxon 文件路径。使用临时灯塔、独立临时用户目录和本机模拟模型。
+
+```sh
+go build -o .local/linux/lighthouse ./cmd/lighthouse
+xvfb-run -a dbus-run-session -- python3 scripts/linux-client-eval.py "$CLIENT" .local/linux/lighthouse --desktop --files
+```

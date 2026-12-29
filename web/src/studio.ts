@@ -53,7 +53,26 @@ for(const [name,grammar] of Object.entries({javascript,typescript,python,go,json
 const languages:Record<string,string>={ts:"typescript",tsx:"typescript",js:"javascript",mjs:"javascript",jsx:"javascript",html:"xml",htm:"xml",xml:"xml",py:"python",go:"go",css:"css",json:"json"}
 type Draft={file:File; source:string; initial:string; mode:string; writable:boolean}
 type Output = { id:string; path:string }
-export const desktopFiles=()=> (window as Window & {chrome?:{webview?:{postMessage:(value:string)=>void;addEventListener?:(name:"message",fn:(e:MessageEvent)=>void)=>void}}}).chrome?.webview
+type DesktopFiles={postMessage:(value:string)=>void;addEventListener?:(name:"message",fn:(e:MessageEvent)=>void)=>void}
+function linuxFiles():DesktopFiles|undefined{
+  if(!(window as Window & {rhyaxonLinux?:boolean}).rhyaxonLinux)return
+  const bus=new EventTarget()
+  return {
+    addEventListener:(name,fn)=>bus.addEventListener(name,fn as EventListener),
+    async postMessage(value){
+      try{
+        const r=await fetch("/_desktop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(value)})
+        if(!r.ok)throw Error()
+        const data=await r.json()
+        if(data)bus.dispatchEvent(new MessageEvent("message",{data}))
+      }catch{
+        if(value!=="list-viewers")window.alert("无法打开，请检查文件位置和桌面应用。")
+      }
+    },
+  }
+}
+const linuxDesktop=linuxFiles()
+export const desktopFiles=()=> linuxDesktop ?? (window as Window & {chrome?:{webview?:DesktopFiles}}).chrome?.webview
 export async function outputAction(output:Output,open:boolean) {
   const bridge=desktopFiles()
   if(bridge)bridge.postMessage((open?"open-output:":"locate-output:")+output.id)
