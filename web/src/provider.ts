@@ -13,7 +13,7 @@ export const providerSection=`<section data-section="provider" hidden>
     <label class="wide">模型服务<select name="provider"><option>DeepSeek</option><option>OpenAI</option><option value="custom">自定义兼容服务</option></select></label>
     <small class="wide" id="providerTarget"></small>
     <label class="wide"><span>API 密钥<span id="providerKeyState" hidden> · 已配置</span></span><input name="key" type="password" spellcheck="false" autocomplete="new-password" placeholder="粘贴服务商提供的密钥"></label>
-    <label class="wide remember" hidden><input type="checkbox" name="save">使用 Windows 当前账户加密保存</label>
+    <label class="wide remember" hidden><input type="checkbox" name="save">为当前账户在本机加密保存</label>
     <details class="wide">
     <summary>模型与高级设置</summary>
     <div class="profileOptions">

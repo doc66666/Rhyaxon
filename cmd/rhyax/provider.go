@@ -85,7 +85,7 @@ func (p *localProvider) restore() (*rhyax.ChatModel, error) {
 	m, err := q.model()
 	if err == nil {
 		p.setActive(q)
-		p.source = "Windows 加密配置"
+		p.source = "本机加密配置"
 	}
 	return m, err
 }
@@ -242,7 +242,7 @@ func (p *localProvider) handler(e *rhyax.Engine, addr string, next http.Handler)
 				p.source = "仅本次运行"
 				msg = "配置已应用，后续对话和任务将使用新模型。"
 				if p.saved {
-					p.source = "Windows 加密配置"
+					p.source = "本机加密配置"
 				}
 				if q.Action == "clear" {
 					p.source = "未配置"

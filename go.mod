@@ -12,6 +12,7 @@ require (
 	github.com/pion/stun/v4 v4.0.1
 	github.com/quic-go/quic-go v0.61.0
 	golang.org/x/sys v0.47.0
+	golang.org/x/term v0.45.0
 )
 
 require (

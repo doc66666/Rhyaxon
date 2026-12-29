@@ -284,7 +284,7 @@ func (a *networkWizard) do(ctx context.Context, q setupRequest) (any, error) {
 			return nil, err
 		}
 	case "back":
-		if st.Mode != "join" || st.Done || a.b.running != nil {
+		if st.Mode != "join" || st.Done || a.b.running != nil || q.Device != "" && q.Device != st.Profile {
 			return nil, invalid
 		}
 		// A previous claim may already have persisted a partial identity.
