@@ -44,7 +44,15 @@ type admissionWait struct{ node, why string }
 func (w admissionWait) Error() string { return w.why }
 func (w admissionWait) Unwrap() error { return errAwaitPeer }
 
+type actionReceipt struct {
+	Inputs   string
+	Result   string
+	Delivery bridge.Delivery
+}
+
 type continuation struct {
+	Actions             map[string]actionReceipt   `json:"actions,omitempty"`
+	Dialogue            string                     `json:"dialogue,omitempty"`
 	Explicit            bool                       `json:"explicit,omitempty"`
 	WaitNode            string                     `json:"waitNode,omitempty"`
 	WaitPin             string                     `json:"waitPin,omitempty"`

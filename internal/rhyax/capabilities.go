@@ -109,7 +109,7 @@ func (e *Engine) SetTaskDesk(newDesk func(string) CapabilityPort) {
 	e.taskDesk = newDesk
 }
 
-func taskDeskSpecs(amending bool) []any {
+func taskDeskSpecs() []any {
 	var specs []any
 	for _, spec := range []struct{ name, description string }{
 		{"list_network_tasks", "查看当前可见的跨设备任务、各步骤状态、负责设备和结果摘要。"},
@@ -118,9 +118,6 @@ func taskDeskSpecs(amending bool) []any {
 		props := map[string]any{}
 		required := []string{}
 		if spec.name == "guide_network_step" {
-			if !amending {
-				continue
-			}
 			required = append(required, "select")
 			props["select"] = map[string]string{"type": "string"}
 		}

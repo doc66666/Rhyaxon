@@ -120,7 +120,7 @@ func (s *station) profiles(peers []localPeer) []c.Resources {
 	return profiles
 }
 func (s *station) promptDirectory(snapshot localNetwork) string {
-	rows := snapshot.Peers[:min(8, len(snapshot.Peers))]
+	rows := snapshot.Peers
 	peers := make([]c.VisiblePeer, 0, len(rows))
 	for _, r := range rows {
 		peers = append(peers, r.VisiblePeer)

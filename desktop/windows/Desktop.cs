@@ -429,10 +429,13 @@ internal sealed class Desktop : DesktopFrame {
         if(args.Length==1&&args[0]=="--uninstall"){Installer.Remove();return;}
         bool test=args.Length==1&&args[0]=="--self-check";
         bool first;
-        string name=@"Local\Rhyaxon.Desktop."+Environment.UserName+(test?Guid.NewGuid().ToString():"");
+        string profile=args.Length==2 && args[0]=="--profile" ? args[1] : null;
+        if(profile!=null && !System.Text.RegularExpressions.Regex.IsMatch(profile,@"\A[A-Za-z0-9_-]+\z"))return;
+        string name=@"Local\Rhyaxon.Desktop."+Environment.UserName+(test?Guid.NewGuid().ToString():profile==null?"":"."+profile.ToUpperInvariant());
         using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,name,out first)){
             if(!first){signal.Set();return;}
-            string home=test?Path.Combine(Path.GetTempPath(),"Rhyaxon-Check-"+Guid.NewGuid()):PickProfile();
+            string home=test?Path.Combine(Path.GetTempPath(),"Rhyaxon-Check-"+Guid.NewGuid()):profile==null?PickProfile():Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"Rhyaxon","Profiles","profile-"+profile);
+            if(profile!=null)Directory.CreateDirectory(home);
             if(home==null)return;
             if(test)CheckErrors();
             Application.Run(new Desktop(home,test,signal));

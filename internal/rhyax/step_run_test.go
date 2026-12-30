@@ -37,6 +37,29 @@ func TestStepRunEvidence(t *testing.T) {
 	}
 }
 
+func TestCommittedActionCollectsOnlyRealAttachments(t *testing.T) {
+	root := t.TempDir()
+	w, err := workspace.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	run := &StepRun{Kind: "action", Space: w, Checks: []string{"service started"}}
+	name := filepath.Join(root, "unit.service")
+	if err := os.WriteFile(name, []byte("enabled"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	items := []string{name, "~/unit.service (already installed)", "../outside"}
+	files, miss, err := run.CollectDelivery(items)
+	if err != nil || len(miss) != 2 || len(files) != 1 || string(files["unit.service"]) != "enabled" {
+		t.Fatal(files, miss, err)
+	}
+	run.Kind = "files"
+	if _, _, err := run.CollectDelivery(items); err == nil {
+		t.Fatal("mandatory acceptance bypassed")
+	}
+}
+
 func TestStepHandoffBinaryAndTampering(t *testing.T) {
 	w, err := workspace.Open(t.TempDir())
 	if err != nil {

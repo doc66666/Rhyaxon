@@ -143,6 +143,36 @@ func parallelConsumers(steps []c.PlanStep, id string) map[string]string {
 	return out
 }
 
+// Repair feedback is not a new instruction to perform an external action.
+// Match the actual input artifacts (or text-only results) and user revision.
+// Never substitute receipts across destinations, plans or changed inputs.
+func (v *voyage) actionInputsLocked(st c.PlanStep, results map[string]string) string {
+	inputs := make(map[string]string, len(st.Depends))
+	for _, dep := range st.Depends {
+		if digest := v.view.Deliveries[dep].Digest; digest != "" {
+			inputs[dep] = "file:" + digest
+		} else {
+			inputs[dep] = "text:" + results[dep]
+		}
+	}
+	return stampDesk([]any{v.view.ID, st.ID, st.Node, st.Check, v.view.Required[st.ID], inputs})
+}
+func (v *voyage) reuseActionLocked(st c.PlanStep, results map[string]string) bool {
+	a, ok := v.recovery.Actions[st.ID]
+	if !ok || st.Delivery != "action" || a.Result == "" || a.Delivery.Kind != "action" || len(a.Delivery.Checks) == 0 || a.Inputs != v.actionInputsLocked(st, results) {
+		return false
+	}
+	if v.view.Deliveries == nil {
+		v.view.Deliveries = map[string]bridge.Delivery{}
+	}
+	v.view.Deliveries[st.ID] = a.Delivery
+	v.view.Applied[st.ID] = v.view.Required[st.ID]
+	results[st.ID] = a.Result
+	v.view.Partial = maps.Clone(results)
+	v.markLocked(st.ID, st.Node, "completed", "输入未变，沿用已核验的执行回执")
+	return true
+}
+
 func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep, results map[string]string, keep *docRepair, watchReturn func(c.Request)) error {
 	ctx, stop := context.WithCancel(ctx)
 	var workers sync.WaitGroup
@@ -235,9 +265,9 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 		}
 		// The planner owns the assignment, not a paraphrase of the user's
 		// data. Keep isolated lookups and cross-user scopes unchanged.
-		var original string
+		var original, dialogue string
 		if !v.view.Project && !v.view.Swarm && v.view.Parent == "" && !evidenceStep(st) && p.Subject == s.host.Owner && (p.Node == s.host.Node || managedOwner(s.host.Owner) && validManagedNode(p.Node, s.host.Owner)) {
-			original = v.view.Goal
+			original, dialogue = v.view.Goal, v.recovery.Dialogue
 		}
 		v.mu.Unlock()
 		inflight[p.Node]++
@@ -245,7 +275,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			exclusiveOwner[p.Node] = true
 		}
 		occupied[p.Node], running[st.ID] = true, true
-		work := bridge.TextWork{UserRequest: original, Revision: revision, Project: v.view.Project, Instruction: st.Check, Feedback: v.recovery.Fixes[st.ID], Changes: changes, Inputs: map[string]string{}}
+		work := bridge.TextWork{UserRequest: original, Dialogue: dialogue, Revision: revision, Project: v.view.Project, Instruction: st.Check, Feedback: v.recovery.Fixes[st.ID], Changes: changes, Inputs: map[string]string{}}
 		if work.Project {
 			work.Consumers = parallelConsumers(steps, st.ID)
 		} else if !evidenceStep(st) {
@@ -300,6 +330,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			return nil
 		}
 		var ready []int
+		reused := false
 		for i, st := range steps {
 			if editing || running[st.ID] || held[st.ID] || results[st.ID] != "" {
 				continue
@@ -311,8 +342,26 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				continue
 			}
 			if !slices.ContainsFunc(st.Depends, func(dep string) bool { return results[dep] == "" }) {
+				if st.Delivery == "action" {
+					v.mu.Lock()
+					hit := !v.holdForEdit() && v.reuseActionLocked(st, results)
+					if hit {
+						if err := v.saveLocked(); err != nil {
+							v.mu.Unlock()
+							return err
+						}
+					}
+					v.mu.Unlock()
+					if hit {
+						reused = true
+						continue
+					}
+				}
 				ready = append(ready, i)
 			}
+		}
+		if reused {
+			continue
 		}
 		if len(ready) > 0 {
 			if v.view.Project && len(ready) > 1 {
@@ -651,6 +700,12 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			v.mu.Lock()
 			if !errors.Is(d.err, errUncertain) && !errors.Is(d.err, errSource) && !errors.Is(d.err, errRevision) {
 				delete(v.recovery.Pending, id)
+			}
+			if st := steps[d.index]; d.err == nil && st.Delivery == "action" {
+				if v.recovery.Actions == nil {
+					v.recovery.Actions = map[string]actionReceipt{}
+				}
+				v.recovery.Actions[id] = actionReceipt{Inputs: v.actionInputsLocked(st, results), Result: d.result, Delivery: v.view.Deliveries[id]}
 			}
 			if d.err == nil && keep != nil && id == keep.owner {
 				keep.restore(v, results)

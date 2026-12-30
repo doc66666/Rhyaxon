@@ -184,6 +184,43 @@ func (f StepFiles) Pack() ([]byte, string, error) {
 	}
 	return data, fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
+
+// An action receipt is independent of its optional attachments. Validate the
+// action first, then package only actual artifacts inside this invocation.
+// Never guess a path from prose or widen the share to an external directory.
+func (s *StepRun) CollectDelivery(paths []string) (StepFiles, []string, error) {
+	if (s.Kind != "action" && s.Kind != "verify" && s.Kind != "swarm") || len(s.Checks) == 0 || s.failed {
+		f, err := s.Collect(paths)
+		return f, nil, err
+	}
+	root, err := os.OpenRoot(s.Space.Path())
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	var valid, omitted []string
+	for _, name := range paths {
+		p := filepath.Clean(name)
+		if filepath.IsAbs(p) {
+			if rel, e := filepath.Rel(s.Space.Path(), p); e == nil {
+				p = rel
+			}
+		}
+		if filepath.IsLocal(p) && fs.ValidPath(filepath.ToSlash(p)) {
+			if info, e := root.Lstat(p); e == nil && (info.IsDir() || info.Mode().IsRegular()) {
+				valid = append(valid, p)
+				continue
+			}
+		}
+		omitted = append(omitted, workspace.Redact(name))
+	}
+	if len(valid) == 0 {
+		return nil, omitted, nil
+	}
+	f, err := s.Collect(valid)
+	return f, omitted, err
+}
+
 func (s *StepRun) Collect(paths []string) (StepFiles, error) {
 	root, err := os.OpenRoot(s.Space.Path())
 	if err != nil {

@@ -68,13 +68,18 @@ type Usage struct {
 }
 
 type Message struct {
-	WebSearches int          `json:"webSearches,omitempty"`
-	WebReads    int          `json:"webReads,omitempty"`
-	Turn        *turnReceipt `json:"turn,omitempty"`
-	RunID       string       `json:"runId,omitempty"`
-	Work        *WorkOptions `json:"work,omitempty"`
-	ranked      *rankedMemory
-	Rounds      []RoundReceipt `json:"rounds,omitempty"`
+	PlanID        string       `json:"planId,omitempty"`
+	PlanMode      string       `json:"planMode,omitempty"`
+	PlanPhase     string       `json:"planPhase,omitempty"`
+	PlanStamp     int64        `json:"planStamp,omitempty"`
+	PlanRecovered bool         `json:"planRecovered,omitempty"`
+	WebSearches   int          `json:"webSearches,omitempty"`
+	WebReads      int          `json:"webReads,omitempty"`
+	Turn          *turnReceipt `json:"turn,omitempty"`
+	RunID         string       `json:"runId,omitempty"`
+	Work          *WorkOptions `json:"work,omitempty"`
+	ranked        *rankedMemory
+	Rounds        []RoundReceipt `json:"rounds,omitempty"`
 	// Bound to the invocation, never just a reusable worker ID.
 	UpdateFor  string   `json:"updateFor,omitempty"`
 	Candidates []string `json:"candidates,omitempty"`

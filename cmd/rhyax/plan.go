@@ -28,6 +28,7 @@ const plannerShape = `
 const reviewInstruction = `返回 {"answer":"最终结果及必要假设"}。确实无法交付时返回 {"blocked":"缺少的必要信息"}。`
 
 type planInput struct {
+	Dialogue string `json:"dialogue,omitempty"`
 	gate     *coopGate
 	Backup   string `json:"backup,omitempty"`
 	binding  planBinding
@@ -318,7 +319,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 		view: planProgress{planBinding: in.binding, Swarm: in.Swarm, ID: id, Goal: in.Goal, Phase: "planning", Project: in.Project, Revision: 1,
 			Required: map[string]uint64{}, Applied: map[string]uint64{}, State: map[string]string{}, Partial: map[string]string{}},
 	}
-	v.recovery = continuation{Queued: true, AutoText: autoText, Local: s.fingerprint, Pins: pins, Grants: map[string]string{}, Pending: map[string]c.Request{}, Fixes: map[string]string{}}
+	v.recovery = continuation{Dialogue: in.Dialogue, Queued: true, AutoText: autoText, Local: s.fingerprint, Pins: pins, Grants: map[string]string{}, Pending: map[string]c.Request{}, Fixes: map[string]string{}}
 	v.view.Deadline = v.recovery.deadline()
 	if in.Discover && in.Project {
 		v.recovery.Explicit = explicit
@@ -437,7 +438,7 @@ func (s *station) launch(v *voyage) {
 			}
 		}
 		v.view.Answer = answer
-		name := []rune(strings.Join(strings.Fields(v.view.Goal), " "))
+
 		var skills []string
 		if v.view.Phase == "completed" && managedOwner(s.host.Owner) {
 			skills = completedCapabilities(v.view)
@@ -448,20 +449,13 @@ func (s *station) launch(v *voyage) {
 		if !v.view.Project && (!v.view.Resumable || !v.view.Swarm && len(v.view.Steps) == 0) {
 			s.host.CloseLocalPlan(v.view.ID)
 		}
-		label := "司南"
-		if v.view.Swarm {
-			label = "蜂群"
-		}
+		completed := v.view
 		close(v.done)
 		v.mu.Unlock()
 		if len(skills) > 0 {
 			_ = s.rememberCapabilities(skills)
 		}
-		if len(name) > 28 {
-			name = append(name[:28], '…')
-		}
-
-		s.engine.PlanNotice(label + " · " + string(name) + "\n" + answer)
+		s.projectChatTurn(completed, false)
 	}()
 }
 func (s *station) guidePlan(ctx context.Context, id, step, peer, attempt, text string) error {
@@ -622,6 +616,9 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 	}
 	if role == "reconcile" || role == "reschedule" {
 		v.reviewAssignments(data)
+	}
+	if v.recovery.Dialogue != "" && (role == "navigator" || role == "reconcile") {
+		data["dialogue"] = v.recovery.Dialogue
 	}
 	data["stage"], data["replyFormat"] = role, format
 	raw, _ := json.Marshal(data)
@@ -1710,7 +1707,13 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 		}
 		// A repeated repair against unchanged inputs cannot make progress.
 		// A changed result or artifact permits further review without a round quota.
-		repairKey := stampDesk([]any{repairs, results, v.files, v.view.Revision})
+		var targets []string
+		for _, repair := range repairs {
+			targets = append(targets, repair.Step)
+		}
+		slices.Sort(targets)
+		// Free-form feedback changes on each turn even when no input changed.
+		repairKey := stampDesk([]any{targets, results, v.files, v.view.Revision})
 		if repairsSeen[repairKey] || (results[verdict.Redo] == "" && (issue == nil || issue.Step != verdict.Redo)) || strings.TrimSpace(verdict.Feedback) == "" {
 			if v.view.Project && !prev.check.Passed {
 				return "", fmt.Errorf("%w。%s", errNotIntegrated, clipReport(prev.check.Brief))

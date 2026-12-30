@@ -151,15 +151,45 @@ func (s *station) startNativeStep(ctx context.Context, lane *rhyax.PlanLane, pee
 	proof.Kind = work.Delivery
 	proof.Checks = run.Checks
 	var ticket *bridge.Share
-	if len(report.Files) > 0 {
-		files, err := run.Collect(report.Files)
-		if err != nil {
+	// Attachment transfer is not permission to repeat a successful action.
+	// A required file step must still prove the entire delivery.
+	note := func(message string) {
+		if work.Delivery == "swarm" {
+			var obj map[string]any
+			if json.Unmarshal([]byte(report.Result), &obj) == nil && obj != nil {
+				obj["text"] = fmt.Sprint(obj["text"]) + "\n" + message
+				b, _ := json.Marshal(obj)
+				report.Result = string(b)
+			}
+		} else {
+			report.Result += "\n" + message
+		}
+	}
+	attachmentFailure := func(err error) {
+		if work.Delivery != "action" || len(proof.Checks) == 0 {
 			fail(err)
+			return
+		}
+		proof.Digest, proof.Files, proof.Folder = "", nil, ""
+		note("执行已完成，附件未交付：" + workspace.Redact(err.Error()))
+		finish(report.Result, nil, nil)
+	}
+	if len(report.Files) > 0 {
+		files, omitted, err := run.CollectDelivery(report.Files)
+		if len(omitted) > 0 {
+			note(fmt.Sprintf("未附加 %d 个非项目文件或无效条目。", len(omitted)))
+		}
+		if err == nil && len(files) == 0 && len(omitted) > 0 {
+			finish(report.Result, nil, nil)
+			return
+		}
+		if err != nil {
+			attachmentFailure(err)
 			return
 		}
 		data, digest, err := files.Pack()
 		if err != nil {
-			fail(err)
+			attachmentFailure(err)
 			return
 		}
 		proof.Digest, proof.Files = digest, files.Names()
@@ -168,7 +198,7 @@ func (s *station) startNativeStep(ctx context.Context, lane *rhyax.PlanLane, pee
 		} else {
 			f, err := s.host.ShareBranch(ctx, peer, data)
 			if err != nil {
-				fail(err)
+				attachmentFailure(err)
 				return
 			}
 			ticket = &f

@@ -351,6 +351,9 @@ func (s *station) swarmTurn(ctx context.Context, v *voyage, j swarmJob) (string,
 		return "", fmt.Errorf("分支 %s 无进展循环，已冻结，未继续执行", j.id)
 	}
 	w := bridge.TextWork{Swarm: &bridge.SwarmTurn{Kind: j.kind, Peers: peers, Ticket: ticket}, Revision: rev, Instruction: j.task, Feedback: j.note, Requires: j.needs, Changes: j.changes, Inputs: map[string]string{}}
+	if j.kind == "worker" && v.view.Parent == "" && managedOwner(s.host.Owner) {
+		w.Dialogue = v.recovery.Dialogue
+	}
 	w.Swarm.Discover = v.recovery.Swarm.Auto && j.kind == "worker"
 	w.Swarm.FindHints = hints
 	w.Swarm.Missing = j.missing

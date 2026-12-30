@@ -87,16 +87,6 @@ func planUpdate(previous, current string) string {
 	return "继续上轮，以下仅列出本轮变动，未列出的步骤和数据沿用前文。\n" + string(b)
 }
 
-func (e *Engine) PlanNotice(text string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.stopped {
-		return
-	}
-	e.notice(text, nil)
-	_ = e.commit()
-}
-
 // The grant is checked by the transport. Interrupt only the current attempt,
 // leaving its Git turn, transcript and the original operation intact.
 func (l *PlanLane) Guide(text string) error {

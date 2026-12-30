@@ -210,7 +210,14 @@ func digest(ms []*Message, day string, budget int, query string) string {
 			if m.RunID != "" {
 				label = "定时执行结果"
 			}
-			if m.Role == "user" {
+			if m.PlanID != "" {
+				label = m.PlanMode + " · " + m.PlanPhase
+				if m.Role == "user" {
+					label += " · 用户要求"
+				} else {
+					label += " · 答复"
+				}
+			} else if m.Role == "user" {
 				label = "问"
 				if required {
 					label = "用户要求"

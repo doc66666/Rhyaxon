@@ -121,6 +121,12 @@ type Timer = {
   relay?: Relay
 }
 type Msg = {
+  failed?: boolean
+  planId?:string
+  planMode?:string
+  planPhase?:string
+  planStamp?:number
+  planRecovered?:boolean
   webSearches?: number
   webReads?: number
   rounds?: Receipt[]
@@ -574,7 +580,7 @@ function renderMessages(msgs: Msg[]) {
       (m.role === "user" ? state.workspace : "") +
       day +
       "|" +
-      (m.updateFor ?? "") +
+      (m.updateFor ?? "") + (m.planPhase??"") + (m.planStamp??"") + (m.planId?m.text:"") +
       "|" +
       (m.card?.kind === "route"
         ? workItems()
@@ -599,6 +605,8 @@ function renderMessages(msgs: Msg[]) {
       minute: "2-digit",
       hour12: false,
     })
+    const phase:Record<string,string>={syncing:"正在同步",planning:"规划中",running:"执行中",queued:"排队中",review:"核对中",blocked:"受阻",paused:"已暂停",completed:"已完成",cancelled:"已取消",failed:"未完成"}
+    const planLabel=m.planId?`<span class="guided">${esc(m.planMode??"协作")} · ${esc(phase[m.planPhase??""]??"已提交")}${m.planRecovered?" · 已恢复":""}</span>`:""
     if (m.role === "user") {
       const display = m.text
         .split("\n")
@@ -611,7 +619,7 @@ function renderMessages(msgs: Msg[]) {
         .join("\n")
       node.innerHTML =
         divider +
-        `<div class="message mine">${photos ? `<div class="photos">${photos}</div>` : ""}<div class="bubble" title="${when}">${m.updateFor ? `<span class="guided">${icon("steer")}补充</span>` : ""}${display}</div><time>${when}</time></div>`
+        `<div class="message mine">${photos ? `<div class="photos">${photos}</div>` : ""}<div class="bubble" title="${when}">${planLabel}${m.updateFor ? `<span class="guided">${icon("steer")}补充</span>` : ""}${display}</div><time>${when}</time></div>`
     } else {
       const text = m.local ? `<pre>${esc(m.text)}</pre>` : md.render(prose(summary(m.text)))
       const rounds = m.rounds?.length
@@ -619,8 +627,9 @@ function renderMessages(msgs: Msg[]) {
         : ""
       node.innerHTML =
         divider +
-        `<div class="message reply"><div class="sender">${beacons}<b>Rhyax</b><time>${when}</time>${m.webSearches || m.webReads ? `<small title="服务商报告的联网调用次数">${[m.webSearches && "搜索 "+Number(m.webSearches)+" 次",m.webReads && "网页读取 "+Number(m.webReads)+" 次"].filter(Boolean).join(" · ")}</small>` : ""}${m.text ? iconButton("copy", "copy", "复制回复", m.id) : ""}</div>${m.card?.schedule && m.card.kind==="timer" ? "" : `<div class="md">${text}</div>`}${rounds}${inlineCard(m)}</div>`
+        `<div class="message reply"><div class="sender">${beacons}<b>Rhyax</b>${m.planId && m.failed && !["blocked","cancelled","failed"].includes(m.planPhase??"")?"<small>上次受阻记录 · 任务已恢复</small>":""}<time>${when}</time>${m.webSearches || m.webReads ? `<small title="服务商报告的联网调用次数">${[m.webSearches && "搜索 "+Number(m.webSearches)+" 次",m.webReads && "网页读取 "+Number(m.webReads)+" 次"].filter(Boolean).join(" · ")}</small>` : ""}${m.text ? iconButton("copy", "copy", "复制回复", m.id) : ""}</div>${m.card?.schedule && m.card.kind==="timer" ? "" : `<div class="md">${text}</div>`}${rounds}${inlineCard(m)}</div>`
     }
+    if(m.planId)node.dataset.plan=m.planId
     node.dataset.msg = m.id
     if (!entry) host.append(node)
     timeline.set(m.id, { node, key })

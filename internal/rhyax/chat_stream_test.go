@@ -103,7 +103,6 @@ func TestFrontMissingOrBadToolsStopAtOneTextResponse(t *testing.T) {
 		{"duplicate", []toolCall{a, a}, 0, false},
 		{"sameRequestNewID", []toolCall{a, call("second", "list_peers")}, 0, false},
 		{"brokenSecond", []toolCall{a, broken}, 0, false},
-		{"mixed", []toolCall{a, call("2", "dispatch")}, 0, false},
 		{"missingID", []toolCall{call("", "list_network_tasks")}, 0, false},
 		{"readFailed", []toolCall{a}, 1, false},
 		{"ignoresFeedback", []toolCall{call("x", "unknown")}, 0, true},

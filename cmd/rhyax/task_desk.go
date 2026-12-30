@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"strings"
 	"sync"
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
@@ -76,17 +75,6 @@ func (s *station) taskDesk(original string) rhyax.CapabilityPort {
 			t, ok := targets[q.Select]
 			if !ok {
 				return "", c.ErrConflict
-			}
-			if len(targets) > 1 {
-				matches := 0
-				for _, x := range targets {
-					if strings.Contains(original, x.step) && len([]rune(x.step)) >= 2 {
-						matches++
-					}
-				}
-				if matches != 1 || !strings.Contains(original, t.step) || len([]rune(t.step)) < 2 {
-					return "有多个环节在执行，请点选要补充的环节。", nil
-				}
 			}
 			used = true
 			b, _ := json.Marshal(bridge.PlanEdit{ID: rand.Text(), Kind: "guide", Step: t.step, Attempt: t.attempt, Revision: t.version, Text: original})

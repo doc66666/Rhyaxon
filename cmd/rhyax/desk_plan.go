@@ -165,7 +165,27 @@ func (s *station) routePlan(ctx context.Context, in planInput, key string) (stri
 			return "", err
 		}
 	}
-	return s.assignPlan(ctx, choice, in, id, "")
+	// Only the initiating owner may add context. Keep it out of submitted
+	// request identity, network progress, discovery, grants and public views.
+	in.Dialogue = ""
+	if managedOwner(s.host.Owner) && s.engine != nil && in.gate == nil {
+		in.Dialogue = s.engine.PlanContext(in.Goal)
+	}
+	planID, err := s.assignPlan(ctx, choice, in, id, "")
+	if err == nil {
+		for _, p := range s.allPlans() {
+			if p.ID == planID {
+				if p.Detail != "" {
+					// Echo the input as entered, never the shortened control packet.
+					// The full, verified answer will arrive through desk sync.
+					p.Goal, p.Detail, p.Answer, p.Phase = in.Goal, "", "", "syncing"
+				}
+				s.projectChatTurn(p, false)
+				break
+			}
+		}
+	}
+	return planID, err
 }
 func (s *station) assignPlan(ctx context.Context, x deskChoice, in planInput, id, previous string) (string, error) {
 	in.id = id
@@ -213,7 +233,9 @@ func (s *station) issueDeskPlan(in planInput) (string, error) {
 	d := &s.desk
 	d.issue.Lock()
 	defer d.issue.Unlock()
-	digest := stampDesk([]any{in, in.binding.Creator, in.binding.Previous})
+	identity := in
+	identity.Dialogue = "" // replay can see newer chat, still the same operation
+	digest := stampDesk([]any{identity, in.binding.Creator, in.binding.Previous})
 	d.mu.Lock()
 	if old, ok := d.state.Issued[in.id]; ok {
 		d.mu.Unlock()

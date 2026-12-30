@@ -75,7 +75,7 @@ func (s *station) waitForAccess(v *voyage, search *pendingSearch) error {
 	v.mu.Lock()
 	v.recovery.Search = search
 	v.mu.Unlock()
-	return fmt.Errorf("%w。%s。就绪后点击「继续」。", errAwaitAccess, strings.Join(steps, "；"))
+	return fmt.Errorf("%w。%s。设备就绪后自动接续。", errAwaitAccess, strings.Join(steps, "；"))
 }
 
 // The lookup lane gets a static vocabulary, no paired identities, profiles

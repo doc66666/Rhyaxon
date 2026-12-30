@@ -59,7 +59,6 @@ type Input struct {
 	ReportFirst                            bool
 	Capabilities                           CapabilityPort
 	desk                                   CapabilityPort
-	amending                               bool
 	Coordinate                             func(context.Context, functionCall) error
 	ReadyToVerify                          func() bool
 	MultiProject                           bool
@@ -843,8 +842,7 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 			if e.externalTools != nil {
 				in.external = e.externalTools()
 			}
-			if j.message != "" && e.taskDesk != nil && len(in.Images) == 0 {
-				in.amending = correction(in.Goal) && len(in.Targets) == 0 && !anyText(in.Goal, "不要发送", "别发", "不用发", "只问", "先别", "先不要")
+			if j.message != "" && e.taskDesk != nil {
 				in.desk = e.taskDesk(in.Goal)
 			}
 		}

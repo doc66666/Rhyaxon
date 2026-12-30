@@ -41,6 +41,7 @@ type Handoff struct {
 	Ticket *Share   `json:"ticket,omitempty"`
 }
 type TextWork struct {
+	Dialogue string             `json:"dialogue,omitempty"`
 	Delivery string             `json:"delivery,omitempty"`
 	Handoffs map[string]Handoff `json:"handoffs,omitempty"`
 	Proof    *Delivery          `json:"-"`

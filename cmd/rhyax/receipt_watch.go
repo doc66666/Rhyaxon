@@ -30,17 +30,35 @@ func (s *station) canProbeLocked(v *voyage, now time.Time) bool {
 // coordinator term, grants, workspace and original operation before proceeding.
 // A restored queue with no in-flight ticket is safe to resume exactly once.
 func (s *station) queuedRecovery(v *voyage) bool {
-	return (!v.restored || s.resumeCommitted) && (v.restored && v.restartReady || v.recovery.WaitNode != "" && v.recovery.WaitPin != "") && !v.userStopped && v.view.Resumable && v.view.Phase == "blocked" && !v.view.Paused &&
-		!v.view.AwaitingAccess && len(v.recovery.Pending) == 0 && v.recovery.Local == s.fingerprint && v.recovery.active(time.Now()) && v.recovery.Edit == nil
+	return (!v.restored || s.resumeCommitted) && (v.view.AwaitingAccess && v.recovery.Search != nil || !v.view.AwaitingAccess && (v.restored && v.restartReady || v.recovery.WaitNode != "" && v.recovery.WaitPin != "")) && !v.userStopped && v.view.Resumable && v.view.Phase == "blocked" && !v.view.Paused &&
+		len(v.recovery.Pending) == 0 && v.recovery.Local == s.fingerprint && v.recovery.active(time.Now()) && v.recovery.Edit == nil
 }
 func (s *station) readyForResume(ctx context.Context, v *voyage) bool {
 	v.mu.Lock()
+	search := v.recovery.Search
 	id, node, pin, project, swarm := v.view.ID, v.recovery.WaitNode, v.recovery.WaitPin, v.view.Project, v.view.Swarm
 	v.mu.Unlock()
 	if s.engine == nil || ctx.Err() != nil {
 		return false
 	}
 	if free, queue, _ := s.engine.Capacity(); !swarm && free == 0 && !queue {
+		return false
+	}
+	if search != nil {
+		pins := map[string]string{}
+		for target := range search.Targets {
+			if current := s.link.Pin(target); current != "" {
+				pins[target] = current
+			}
+		}
+		if len(pins) == 0 {
+			return false
+		}
+		for _, p := range s.available(ctx, id, pins) {
+			if p.Subject == s.host.Owner && !p.project && p.Fingerprint == pins[p.Node] && (p.Slots > 0 || p.Queueable) && slices.ContainsFunc(search.Targets[p.Node], func(need string) bool { return supportsNeed(p.Resources, need) }) {
+				return true
+			}
+		}
 		return false
 	}
 	if node == "" {

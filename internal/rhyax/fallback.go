@@ -14,7 +14,7 @@ import (
 // reusable Axon, the workspace or the whole device.
 func (e *Engine) warnSingle(task string, err error) string {
 	reason := clip(workspace.Redact(err.Error()), 220)
-	e.notice("**隔离环境不可用，已关闭并行处理**\n\n任务「"+clip(task, 64)+"」会保留现有成果。后续命令将直接在本机运行，执行前会显示命令并请求确认。其他任务不受影响。", nil)
+	e.notice("**隔离环境不可用，已关闭并行处理**\n\n任务「"+clip(task, 64)+"」会保留现有成果。后续命令将直接在本机运行，仍按本机账户的可用权限执行。其他任务不受影响。", nil)
 	return reason
 }
 

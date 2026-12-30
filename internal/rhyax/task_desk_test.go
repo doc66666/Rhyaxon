@@ -60,7 +60,7 @@ func TestFrontDeskWire(t *testing.T) {
 		}
 		return "accepted", nil
 	}
-	got, err := m.Generate(t.Context(), Input{Role: "chat", Goal: "补充跨设备任务，改用新版", desk: port, amending: true, Usage: &Usage{}})
+	got, err := m.Generate(t.Context(), Input{Role: "chat", Goal: "补充跨设备任务，改用新版", desk: port, Usage: &Usage{}})
 	if err != nil || got != "accepted" || count != 2 {
 		t.Fatal(got, err, count)
 	}

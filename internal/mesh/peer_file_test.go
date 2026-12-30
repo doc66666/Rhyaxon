@@ -10,6 +10,57 @@ import (
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
+// Completing an invitation independently schedules a direct QUIC attempt.
+// Reopen the same trusted identities on the same UDP addresses so this test
+// observes only connections created by the relay operation and its two legs.
+func reopenRelayFixture(t *testing.T, nodes ...*Node) []*Node {
+	t.Helper()
+	cfg := make([]Config, len(nodes))
+	for i, n := range nodes {
+		cfg[i] = n.cfg
+		cfg[i].UDPAddr = n.publicNet().candidate.String()
+	}
+	for _, n := range nodes {
+		if err := n.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, c := range cfg {
+		n, err := NewNode(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = n.Close() })
+		if err := n.Start(); err != nil {
+			t.Fatal(err)
+		}
+		nodes[i] = n
+	}
+	return nodes
+}
+
+// Control: demonstrate that a pairing alone, without any peer relay call,
+// can build the direct edge which the isolated relay tests forbid.
+func TestPairingBuildsIndependentDirectEdge(t *testing.T) {
+	tune := func(cfg *Config) { cfg.UDPAddr = "127.0.0.1:0"; cfg.MuxHandler = soakMuxHandler }
+	a := newTestNode(t, t.TempDir(), "A/reader", "A", nil, tune)
+	b := newTestNode(t, t.TempDir(), "A/owner", "A", nil, tune)
+	inv, err := a.CreateInvitation(time.Minute, "own-device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc, err := b.AcceptInvitation(inv, AcceptOptions{InviterAudience: "own-device"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if _, err = a.CompleteInvitation(acc); err != nil {
+		t.Fatal(err)
+	}
+	lightAwait(t, func() bool { return a.HasDirectPath(b.cfg.Node) })
+	t.Logf("paired direct, no relay requested, elapsed %s", time.Since(started))
+}
+
 func TestPeerCallExistingLegsOnly(t *testing.T) {
 	newPeer := func(id string) *Node {
 		return newTestNode(t, t.TempDir(), id, "A", echoMuxExecutor{}, func(cfg *Config) {
@@ -35,6 +86,8 @@ func TestPeerCallExistingLegsOnly(t *testing.T) {
 	pair(a, h)
 	pair(h, b)
 	pair(a, b)
+	reopened := reopenRelayFixture(t, a, h, b)
+	a, h, b = reopened[0], reopened[1], reopened[2]
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	for _, v := range [][2]*Node{{a, h}, {h, b}} {
@@ -96,6 +149,8 @@ func TestPeerFileExistingLegsOnly(t *testing.T) {
 	own(reader, owner)
 	own(reader, helper)
 	own(helper, owner)
+	reopened := reopenRelayFixture(t, reader, helper, owner)
+	reader, helper, owner = reopened[0], reopened[1], reopened[2]
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	establish := func(a, b *Node) {

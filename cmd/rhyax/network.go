@@ -105,6 +105,9 @@ func localStation(e *rhyax.Engine, node string) *station {
 	return s
 }
 func (s *station) watch(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go s.watchPlanChat(ctx)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	var changes <-chan struct{}
