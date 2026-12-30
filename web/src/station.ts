@@ -110,7 +110,7 @@ type Plan = {
   phase: string
   updated: number
   answer: string
-  steps: { id: string; node: string; check: string; depends: string[] | null }[] | null
+  steps: { id: string; node: string; check: string; delivery?: string; depends: string[] | null }[] | null
   partial?: Record<string, string>
   state: Record<string, string>
   events: string[] | null
@@ -148,6 +148,8 @@ const label: Record<string, string> = {
   queued: "排队",
   waiting: "等待",
   approval: "待确认",
+  syncingDetail: "正在同步完整记录",
+  syncingFiles: "正在同步交付文件",
   completed: "已完成",
   paused: "已暂停",
   failed: "未完成",
@@ -277,7 +279,25 @@ export function deviceLabel(node: string) {
 }
 export const flowMode = (v: View) =>
   (v.plan?.parent ? "跨子网分支 · " : "") + (v.plan?.swarm ? "蜂群" : v.plan ? "司南计划" : v.peer ? "共享任务" : "本机任务")
+function syncing(p?:Plan) {
+  if (p?.detailDigest) return "syncingDetail"
+  if (p?.phase === "completed" && p.creator && p.creator === device?.node &&
+      Object.entries(p.deliveries ?? {}).some(([id,d]) => d.digest && !d.folder && p.applied?.[id] === p.required?.[id])) return "syncingFiles"
+  return ""
+}
+const deliveryName = (kind?:string) => {
+  switch(kind) {
+    case "answer": return "答复"
+    case "files": return "文件交付"
+    case "verify": return "执行验收"
+    case "action": return "实际操作"
+    case "swarm": return "蜂群工作"
+    default: return ""
+  }
+}
 export const flowPhase = (v: View) => {
+  const pending = syncing(v.plan)
+  if (pending) return pending
   if (snapshotStale && !["completed","failed","cancelled","blocked"].includes(v.flow.phase)) return "stale"
   return v.plan?.paused ? "paused" : v.flow.phase
 }
@@ -295,7 +315,7 @@ export function flowControls(v:View) {
 export function taskMap(v: View): TaskMap {
   const {flow:f,plan} = v
   const phase = flowPhase(v)
-  const stopped = ["completed","paused","blocked","cancelled","failed","recovering","uncertain","stale"].includes(phase)
+  const stopped = ["syncingDetail","syncingFiles","completed","paused","blocked","cancelled","failed","recovering","uncertain","stale"].includes(phase)
   return {
     id:key(v),
     empty: plan?.swarm && phase==="running" ? "等待首台设备接单" : title(phase),
@@ -378,7 +398,7 @@ function draw() {
     return
   }
   selected = s.stepId
-  const next = JSON.stringify([current, selected, f.revision, v.share?.id, s.attemptId, v.plan?.editable, v.plan?.pendingStep, flowPhase(v),flowControls(v),f.steps])
+  const next = JSON.stringify([current, selected, f.revision, v.share?.id, s.attemptId, v.plan?.editable, v.plan?.pendingStep, v.plan?.detailDigest, v.plan?.deliveries?.[selected], v.plan?.partial?.[selected], flowPhase(v),flowControls(v),f.steps])
   if (next === sig) return
   sig = next
   el("flowTitle").textContent =
@@ -388,7 +408,7 @@ function draw() {
   const point = map.points[f.steps.indexOf(s)]
   el("selection").textContent = point.name + " · " + point.status
   const plan = v.plan
-  const canEdit = !!plan?.editable && (!v.peer || !!v.share?.guide)
+  const canEdit = !!plan?.editable && !syncing(plan) && (!v.peer || !!v.share?.guide)
   const live = !!s.attemptId && s.state === "running"
   const canRedo = !plan?.swarm && (plan?.phase === "blocked" ? s.state === "failed" && plan.resumable : s.state === "queued" || s.state === "completed")
   el("handoff").hidden = !plan
@@ -425,11 +445,12 @@ function draw() {
       info("需求版本", `目标 v${plan.required?.[selected] ?? 1} · ${plan.applied?.[selected] ? "已交付 v" + plan.applied[selected] : title(s.state)}`),
       info("初始分工", step?.check || ""),
       ...deps.map((id) => info("来自 " + taskTitle(id,"前序步骤"), plan.partial?.[id] || title(plan.state[id]))),
-      plan.detailDigest ? info("交接","正在同步完整记录") : "",
+      syncing(plan) ? info("交接",title(syncing(plan))) : "",
+      step?.delivery ? info("交付方式",deliveryName(step.delivery)) : "",
       proof?.files?.length ? info("文件",proof.files.join(" · ")) : "",
       proof?.folder ? info("本机目录",proof.folder) : "",
       proof?.digest ? info("文件包 SHA-256",proof.digest) : "",
-      ...(proof?.checks??[]).map(log=>info("执行记录",log)),
+      ...(proof?.checks??[]).map(log=>`<p><small>执行记录　</small>${esc(log)}</p>`),
       result ? info(s.state === "completed" ? "本步交付" : "上轮交付", result) : "",
       downstream.length ? info("交给", downstream.map((x) => taskTitle(x.id,"后续步骤") + " · " + deviceLabel(x.node) + "（" + title(plan.state[x.id]) + "）").join("、")) : "",
       ...(plan.changes || []).filter((c) => c.affected?.includes(selected)).map((c) => info(`v${c.revision} · ${c.author ? deviceLabel(c.author) : "补充"}`, c.text)),
@@ -1194,10 +1215,11 @@ function drawPlans() {
           (p.project ? p.home===device.node && !!p.term && (p.phase==="running"||p.phase==="review"||p.phase==="blocked")
             : p.creator===device.node && (active || p.phase==="blocked"))
         const waiting = p.awaitingAccess && p.resumable
-        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${waiting ? "等待设备就绪" : esc(title(p.phase))} · ${p.swarm ? "蜂群" : p.project ? "工程" : "文本"} v${Number(p.revision || 1)}</strong>${p.parent ? `<button data-co="job" data-id="${esc(p.parent)}">协作详情</button>` : active ? `${p.paused ? `<button data-resume="${esc(p.id)}">继续</button>` : `<button data-pause="${esc(p.id)}">暂停</button>`}<button data-stop="${esc(p.id)}">终止</button>` : p.resumable ? `<button data-resume="${esc(p.id)}">${waiting ? "继续" : "核对并继续"}</button>` : ""}</div>
-      <small>${p.swarm ? "发起设备" : "司南"} · ${esc(deskName(p.coordinator || device.node))}　${p.creator ? "来自 "+esc(deskName(p.creator)) : ""}${p.former ? "　接管自 "+esc(deskName(p.former)) : ""}</small>${p.coordinator && p.coordinator!==device.node ? `<button data-full="${esc(p.id)}">查看完整结果</button>${transferable ? `<button data-handoff="${esc(p.id)}">${p.project ? "接管工程" : "交给当前司南"}</button>` : ""}` : ""}<p>${esc(p.goal)}</p>${(p.changes ?? []).map((c) => `<p>v${Number(c.revision)} · ${esc(c.text)}<br><small>同步范围　${esc(c.affected?.join("、") || (c.action === "delivery" ? "仅最终汇总" : "未指定步骤"))}</small></p>`).join("")}${planSteps(p)}
+        const pending = syncing(p)
+        return `<article data-plan="${esc(p.id)}"><div class="row"><strong>${pending ? title(pending) : waiting ? "等待设备就绪" : esc(title(p.phase))} · ${p.swarm ? "蜂群" : p.project ? "工程" : "司南计划"} v${Number(p.revision || 1)}</strong>${p.parent ? `<button data-co="job" data-id="${esc(p.parent)}">协作详情</button>` : active ? `${p.paused ? `<button data-resume="${esc(p.id)}">继续</button>` : `<button data-pause="${esc(p.id)}">暂停</button>`}<button data-stop="${esc(p.id)}">终止</button>` : p.resumable ? `<button data-resume="${esc(p.id)}">${waiting ? "继续" : "核对并继续"}</button>` : ""}</div>
+      <small>${p.swarm ? "发起设备" : "司南"} · ${esc(deskName(p.coordinator || device.node))}　${p.creator ? "来自 "+esc(deskName(p.creator)) : ""}${p.former ? "　接管自 "+esc(deskName(p.former)) : ""}</small>${!pending && p.coordinator && p.coordinator!==device.node ? `<button data-full="${esc(p.id)}">查看完整结果</button>${transferable ? `<button data-handoff="${esc(p.id)}">${p.project ? "接管工程" : "交给当前司南"}</button>` : ""}` : ""}<p>${esc(p.goal)}</p>${(p.changes ?? []).map((c) => `<p>v${Number(c.revision)} · ${esc(c.text)}<br><small>同步范围　${esc(c.affected?.join("、") || (c.action === "delivery" ? "仅最终汇总" : "未指定步骤"))}</small></p>`).join("")}${planSteps(p)}
       ${(p.checks ?? []).map((log, i) => `<details><summary>第 ${i + 1} 轮集成 · ${esc(log.split("\n")[0])}</summary><pre>${esc(log)}</pre></details>`).join("")}
-      <small>${(p.events ?? []).map(esc).join("　/　")}</small><p>${esc(prose(summary(p.answer||"")))}</p></article>`
+      <small>${(p.events ?? []).map(esc).join("　/　")}</small><p>${p.detailDigest ? "" : esc(prose(p.answer||""))}</p></article>`
       })
       .join(""),
   )
@@ -1772,12 +1794,12 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
       return
     }
     if(button?.dataset.full && plan){
-      const peer=device.plans?.find(p=>p.id===plan)?.coordinator
-      void call<Plan>("desk.plan",{peer,id:plan}).then(v=>{
-        const pre=document.createElement("pre")
-        pre.textContent=[v.goal,...Object.values(v.partial??{}),v.answer].join("\n\n")
-        button.replaceWith(pre)
-      }).catch(err=>note(String(err)))
+      // The synchronized snapshot contains the verified detail and local paths.
+      const v=device.plans?.find(p=>p.id===plan)
+      if(!v || syncing(v)) return
+      const pre=document.createElement("pre")
+      pre.textContent=[v.goal,...Object.values(v.partial??{}),v.answer].join("\n\n")
+      button.replaceWith(pre)
       return
     }
     if (button?.dataset.pause) {

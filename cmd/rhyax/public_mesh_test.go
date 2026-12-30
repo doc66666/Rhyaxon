@@ -247,19 +247,26 @@ func stationFileCheck(t *testing.T, service string, upgrade bool, restart func(f
 	transfer(b, a, 29)
 	if upgrade {
 		until := time.Now().Add(5 * time.Second)
-		for !a.link.(*meshLink).HasDirectPath(b.host.Node) {
+		for !a.link.(*meshLink).HasDirectPath(b.host.Node) || !b.link.(*meshLink).HasDirectPath(a.host.Node) {
 			if time.Now().After(until) {
 				t.Fatal("no upgrade")
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
+		// The receiver initiates a pull. Each sender pool upgrades on its
+		// next lease, not when the other endpoint opens a stream. Exercise
+		// both directions before observing the pools, without a probe dial.
 		transfer(a, b, 51)
+		transfer(b, a, 73)
 		for _, s := range []*station{a, b} {
 			target := s.link.localPeers().Peers[0]
-			sess, err := s.link.(*meshLink).session(ctx, target.Node)
-			check(err)
-			if sess.Relayed() || target.Route != "direct" {
-				t.Fatal("session pool retained old route")
+			pool := s.link.(*meshLink).pool
+			pool.mu.Lock()
+			conn := pool.peers[target.Node]
+			direct := conn != nil && conn.session != nil && !conn.session.Relayed() && !conn.session.State().Closed
+			pool.mu.Unlock()
+			if !direct || target.Route != "direct" {
+				t.Fatalf("after bidirectional pulls: node=%s route=%s pooledDirect=%t", s.host.Node, target.Route, direct)
 			}
 		}
 	}

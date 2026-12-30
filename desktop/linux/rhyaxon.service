@@ -1,0 +1,13 @@
+[Unit]
+Description=Rhyaxon user node
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/rhyaxon serve
+Restart=on-abnormal
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

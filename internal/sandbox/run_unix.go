@@ -74,6 +74,14 @@ func (v View) run(ctx context.Context, command string) (string, int, error) {
 		args := []string{"--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
 			"--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin", "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev",
 			"--size", "536870912", "--tmpfs", "/tmp", "--ro-bind", v.Root, "/job", "--chdir", start, "--setenv", "PATH", "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"}
+		// Offline engineering jobs need a compatible Node even on distributions
+		// that still ship Node 18/20. Mount only the packaged executable.
+		if exe, e := os.Executable(); e == nil {
+			node := filepath.Join(filepath.Dir(exe), "tools", "node")
+			if st, e := os.Lstat(node); e == nil && st.Mode().IsRegular() && st.Mode()&0111 != 0 {
+				args = append(args, "--ro-bind", node, "/tools/node", "--setenv", "PATH", "/tools:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin")
+			}
+		}
 		if !v.Review {
 			args = append(args, "--bind", v.work(), work)
 		}

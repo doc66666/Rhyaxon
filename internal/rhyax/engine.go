@@ -367,6 +367,18 @@ func (e *Engine) commit() error {
 }
 
 func (e *Engine) Send(c Command) (string, error) {
+	return e.send(c, nil)
+}
+
+// SendTracked keeps a CLI waiter attached to its own turn even if another
+// terminal or the desktop submits an identical message at the same time.
+func (e *Engine) SendTracked(c Command) (string, error) {
+	var request string
+	_, err := e.send(c, &request)
+	return request, err
+}
+
+func (e *Engine) send(c Command, request *string) (string, error) {
 	if len(c.Images) > 0 {
 		if c.Op != "chat" && c.Op != "steer" {
 			return "", errors.New("附件只允许随消息提交")
@@ -399,6 +411,10 @@ func (e *Engine) Send(c Command) (string, error) {
 	}
 	e.prepared = ranked
 	defer func() { e.prepared = nil }()
+	var previous int
+	if request != nil && c.Op == "chat" {
+		previous = len(e.owner().Messages)
+	}
 	id, err := e.command(c, images)
 	if err != nil {
 		e.rollback()
@@ -406,6 +422,14 @@ func (e *Engine) Send(c Command) (string, error) {
 	}
 	if c.Op == "workspace" {
 		return id, nil
+	}
+	if request != nil && c.Op == "chat" {
+		for i, m := range e.owner().Messages {
+			if i >= previous && m.Role == "user" {
+				*request = m.ID
+				break
+			}
+		}
 	}
 	if err = e.schedule(); err != nil {
 		return "", err
