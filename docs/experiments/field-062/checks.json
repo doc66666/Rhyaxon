@@ -1,0 +1,6154 @@
+{
+  "installerSha256": "fe28a809e0905cee5969709d041fa473a25acf2108e7573b353f0e226a2223d4",
+  "go": "1.27.5 windows/amd64",
+  "tags": [
+    "mesh"
+  ],
+  "count": {
+    "PASS": 829,
+    "SKIP": 43
+  },
+  "tests": [
+    {
+      "source": "other-final",
+      "pkg": "cmd/natlab",
+      "name": "TestExistingEntriesFinishWithoutRevoking",
+      "status": "PASS",
+      "s": 5.12
+    },
+    {
+      "source": "other-final",
+      "pkg": "cmd/natlab",
+      "name": "TestFourRoleProof",
+      "status": "PASS",
+      "s": 5.28
+    },
+    {
+      "source": "other-final",
+      "pkg": "cmd/natlab",
+      "name": "TestNoEarlyFinish",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "other-final",
+      "pkg": "cmd/natlab",
+      "name": "TestResumeWithoutResending",
+      "status": "PASS",
+      "s": 0.06
+    },
+    {
+      "source": "recovery-tests",
+      "pkg": "cmd/rhyax",
+      "name": "TestActionReplayAfterRevisionAndRestart",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestAdaptiveCoverage",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestAdaptiveHubReference",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestAdaptiveNegotiation",
+      "status": "PASS",
+      "s": 1.14
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestApprovedExtensions",
+      "status": "PASS",
+      "s": 0.1
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestAssignedCardSurvivesEdits",
+      "status": "PASS",
+      "s": 2.92
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestAutoPlanIntroductionNeedsAuthority",
+      "status": "PASS",
+      "s": 6.14
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestAutoPlanMissingEvidence",
+      "status": "PASS",
+      "s": 2.73
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestAutoPlanNoArbitraryRelay",
+      "status": "PASS",
+      "s": 2.21
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestAxonManySwarmsTogether",
+      "status": "PASS",
+      "s": 5.73
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestAxonPlanSameDeviceParallel",
+      "status": "PASS",
+      "s": 2.02
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestAxonSwarmLocalHandoff",
+      "status": "PASS",
+      "s": 2.7
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestAxonSwarmQueueAndChat",
+      "status": "PASS",
+      "s": 2.05
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestCardRevisionAndScope",
+      "status": "PASS",
+      "s": 1.14
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestCenterDelegatedExtensions",
+      "status": "PASS",
+      "s": 2.48
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestCenterMCPReviewAndRevoke",
+      "status": "PASS",
+      "s": 0.07
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestCenterOwnerBoundary",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestCenterSkillLifecycle",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestChatAttachments",
+      "status": "PASS",
+      "s": 2.72
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestChatHistory",
+      "status": "PASS",
+      "s": 1.73
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestChatMissingLegacyAttachment",
+      "status": "PASS",
+      "s": 2.8
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestChatMultiplePaths",
+      "status": "PASS",
+      "s": 3.48
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestChatOfflineAndReplay",
+      "status": "PASS",
+      "s": 2.01
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestChatOwnerSync",
+      "status": "PASS",
+      "s": 5.59
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestChatPlanProjection",
+      "status": "PASS",
+      "s": 2.5
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestChatRetryAndProjection",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestChatStagedFileResume",
+      "status": "PASS",
+      "s": 1.5
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestChatSyncPages",
+      "status": "PASS",
+      "s": 2.83
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestClientConsole",
+      "status": "PASS",
+      "s": 0.52
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestClientConsoleEndpoint",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestClientLaunchArguments",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestCompletedProjectRestartAndExtension",
+      "status": "PASS",
+      "s": 11.61
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestConsoleImport",
+      "status": "PASS",
+      "s": 0.68
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactAnswer",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactBoard",
+      "status": "PASS",
+      "s": 5.99
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactDelivery",
+      "status": "PASS",
+      "s": 8.03
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactDesktopFixture",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactInvitationClock",
+      "status": "PASS",
+      "s": 0.13
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactLegacyLight",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactOfflineReturn",
+      "status": "PASS",
+      "s": 4.35
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactPendingRestart",
+      "status": "PASS",
+      "s": 1.85
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactReboot",
+      "status": "PASS",
+      "s": 4.96
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactRestartPolling",
+      "status": "PASS",
+      "s": 5.94
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestContactUpgrade",
+      "status": "PASS",
+      "s": 32.77
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopBoundaryDAG",
+      "status": "PASS",
+      "s": 0.12
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopBoundaryStorage",
+      "status": "PASS",
+      "s": 0.14
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopEngineering",
+      "status": "PASS",
+      "s": 16.14
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopInlineCSV",
+      "status": "PASS",
+      "s": 0.07
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopLifecycle",
+      "status": "PASS",
+      "s": 55.44
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopPartitionAfterAcceptance",
+      "status": "PASS",
+      "s": 57.17
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopPolicies",
+      "status": "PASS",
+      "s": 4.43
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopProjectSeedValidation",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopRelay",
+      "status": "PASS",
+      "s": 18.14
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopRelayReceipts",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopRelayRefresh",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopRestartRequiresConsent",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopReuseProvenance",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopRevisionBarrier",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopSelectiveInvalidation",
+      "status": "PASS",
+      "s": 21.48
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopShortWindowsReader",
+      "status": "PASS",
+      "s": 0.1
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoopSwarmProgress",
+      "status": "PASS",
+      "s": 5.95
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestCoverageLab",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestCriticalJoinAndResume",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestCriticalLocalityUsesOnlyMatchingInputs",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestCriticalParallelChoice",
+      "status": "PASS",
+      "s": 4.86
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestDelegationSkillGrant",
+      "status": "PASS",
+      "s": 2.44
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestDependencyTrafficReplay",
+      "status": "PASS",
+      "s": 28.52
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeskHandoff",
+      "status": "PASS",
+      "s": 6.57
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeskIsolation",
+      "status": "PASS",
+      "s": 2.82
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeskLabConcurrentConfirm",
+      "status": "PASS",
+      "s": 1.49
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeskLabReview",
+      "status": "PASS",
+      "s": 1.96
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeskLargeDelivery",
+      "status": "PASS",
+      "s": 1.85
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeskProject",
+      "status": "PASS",
+      "s": 17.07
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeskProjectLocalBackup",
+      "status": "PASS",
+      "s": 24.48
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeskSwitch",
+      "status": "PASS",
+      "s": 7.78
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeskTimer",
+      "status": "PASS",
+      "s": 14.64
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestDesktopUpgradeAddsOnlyBundledToolsToUneditedDefaults",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeviceMeshEvidenceScope",
+      "status": "PASS",
+      "s": 4.36
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeviceMeshLifecycle",
+      "status": "PASS",
+      "s": 3.93
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeviceMeshNavigator",
+      "status": "PASS",
+      "s": 4.98
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeviceNamesAcrossRestart",
+      "status": "PASS",
+      "s": 2.24
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeviceNamesRespectScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestDeviceReview",
+      "status": "PASS",
+      "s": 0.17
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestDirectoryGrantPeripheralChanges",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestDockCompetition",
+      "status": "PASS",
+      "s": 86.57
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestDockDeltaAudit",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestDockLookupMissReturnsToSinan",
+      "status": "PASS",
+      "s": 3.54
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestDockResourceRecovery",
+      "status": "PASS",
+      "s": 71.5
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestDockStaleChoiceAndKeepOwner",
+      "status": "PASS",
+      "s": 12.11
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestDocumentRepair",
+      "status": "PASS",
+      "s": 11.74
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestDraftStandardTag",
+      "status": "PASS",
+      "s": 0.92
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestDurableAdmissionWake",
+      "status": "PASS",
+      "s": 2.65
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestDurableCrashQueue",
+      "status": "PASS",
+      "s": 2.91
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestDurableGuideAndLegacyDeadline",
+      "status": "PASS",
+      "s": 1.26
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestDurableRemote",
+      "status": "PASS",
+      "s": 7.29
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestDurableWall",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestDurableWidePlan",
+      "status": "PASS",
+      "s": 7.1
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestEmbeddingDeviceRecovery",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestEmbeddingGPURealMesh",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestEmbeddingOwnDeviceIsolation",
+      "status": "PASS",
+      "s": 3.74
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestEmbeddingRelevanceMesh",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestEnrollmentScope",
+      "status": "PASS",
+      "s": 1.72
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestFileRelayCooldownFollowsTransport",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestFlashLiveOrdinaryAndSource",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestFloodRecoveryTransport",
+      "status": "PASS",
+      "s": 46.98
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestFourObserverPaths",
+      "status": "PASS",
+      "s": 5.16
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestGPUHardwareMesh",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestGPUHardwarePeer",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestGuideManifestIsLocalAndAtomic",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestHostMuxPoolClose",
+      "status": "PASS",
+      "s": 1.87
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestHostMuxResumeAndGuide",
+      "status": "PASS",
+      "s": 3.64
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestHostMuxRevokeWhileStalled",
+      "status": "PASS",
+      "s": 2.11
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestInstalledClientPaths",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestInvitationPreservesDraft",
+      "status": "PASS",
+      "s": 1.82
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestIssue33Benefit",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestIssue33OptionalMiss",
+      "status": "PASS",
+      "s": 0.67
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestIssue33RealDisconnect",
+      "status": "PASS",
+      "s": 2.54
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestIssue33Routing",
+      "status": "PASS",
+      "s": 22.9
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestIssue33Scope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestIssue33SelectiveTwoHop",
+      "status": "PASS",
+      "s": 5.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestIssue33Timing",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestLeanPlanSearch",
+      "status": "PASS",
+      "s": 4.3
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestLeanSwarmConsult",
+      "status": "PASS",
+      "s": 10.95
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestLegacyTopologyUpgrade",
+      "status": "PASS",
+      "s": 5.05
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestLighthousePoolSwitchWithActiveLease",
+      "status": "PASS",
+      "s": 0.5
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestLighthouseStationFile",
+      "status": "PASS",
+      "s": 2.95
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestLighthouseStrictNATFailover",
+      "status": "PASS",
+      "s": 23.73
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestLighthouseWANFailover",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestLiveNavigator",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestLocalCatalogHandoff",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestLocalConsole",
+      "status": "PASS",
+      "s": 0.61
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestMCPDirectoryWithdrawal",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestMCPPlannerSummaryAndDiscovery",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestMCPRealServers",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestMCPSetupServices",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestMCPWideServices",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestMatchedOwnReferral",
+      "status": "PASS",
+      "s": 3.96
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestMembershipAbandon",
+      "status": "PASS",
+      "s": 2.25
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestMembershipBridge",
+      "status": "PASS",
+      "s": 5.88
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestMembershipExecuting",
+      "status": "PASS",
+      "s": 6.13
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestMembershipHandoff",
+      "status": "PASS",
+      "s": 3.9
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestMembershipOffline",
+      "status": "PASS",
+      "s": 7.49
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestMembershipOfflineRemoval",
+      "status": "PASS",
+      "s": 4.5
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestMembershipRemove",
+      "status": "PASS",
+      "s": 3.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestMembershipRemoveBridgeAndRestart",
+      "status": "PASS",
+      "s": 4.69
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestMembershipSwitch",
+      "status": "PASS",
+      "s": 3.44
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestMeshStreamResumeAndTaskCursor",
+      "status": "PASS",
+      "s": 0.15
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestMethodRemoteCUDA",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestMethodSharingLifecycle",
+      "status": "PASS",
+      "s": 4.34
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestMixedSubnets",
+      "status": "PASS",
+      "s": 15.31
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestMobileCollaboration",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestMobileGateway",
+      "status": "PASS",
+      "s": 3.86
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestMobileGatewayNotAnExecutor",
+      "status": "PASS",
+      "s": 0.69
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestNamedSkillCoverage",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestNavigatorMesh",
+      "status": "PASS",
+      "s": 10.05
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestOfflineRosterLabels",
+      "status": "PASS",
+      "s": 0.44
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestOwnAutomaticAdmission",
+      "status": "PASS",
+      "s": 4.19
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestOwnInvitationReturn",
+      "status": "PASS",
+      "s": 2.2
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestOwnPhonePersistence",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestOwnerSubnetNotice",
+      "status": "PASS",
+      "s": 0.06
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestParallelInterfaceScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestPendingReceiptRecovery",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestPlanBlockedReason",
+      "status": "PASS",
+      "s": 2.67
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestPlanGrantLedger",
+      "status": "PASS",
+      "s": 2.31
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestPlanMatchReadyTogether",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestPlanOfflineSpecialist",
+      "status": "PASS",
+      "s": 5.54
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestPlanRestartAfterLostReceipt",
+      "status": "PASS",
+      "s": 14.35
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestPlanRevisions",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestPlanSparseEvidence",
+      "status": "PASS",
+      "s": 7.91
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestPlanSteerRecovery",
+      "status": "PASS",
+      "s": 4.73
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestPlanUnknownReceipt",
+      "status": "PASS",
+      "s": 12.5
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestProfileScenarioOffline",
+      "status": "PASS",
+      "s": 8.56
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestProfileSuggestionScope",
+      "status": "PASS",
+      "s": 2.09
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectBriefConditionalAndRevoke",
+      "status": "PASS",
+      "s": 1.52
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectCachedReadStillChecksCurrentGrant",
+      "status": "PASS",
+      "s": 1.99
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectCheckLocalOnly",
+      "status": "PASS",
+      "s": 0.68
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectClockBoundToFreshPeer",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectClockOnlyOwnDeviceSync",
+      "status": "PASS",
+      "s": 3.41
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectClockSkew",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectCompletedHandoffCandidate",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectDiagnostic",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectDiscoveryExpiredSnapshot",
+      "status": "PASS",
+      "s": 3.27
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectDiscoveryGrantBoundary",
+      "status": "PASS",
+      "s": 3.26
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectDiscoveryLoadChange",
+      "status": "PASS",
+      "s": 5.16
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectDiscoverySpecialistBeyondBatch",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectEdgeIdentityBoundary",
+      "status": "PASS",
+      "s": 2.85
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectHandoff",
+      "status": "PASS",
+      "s": 7.82
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectInterfaceNoteScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "recovery-tests",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectOnlyMaterializedCreatorTurn",
+      "status": "PASS",
+      "s": 0.43
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectOwnerCannotChangeByRanking",
+      "status": "PASS",
+      "s": 1.77
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectParallelConflictAndGuide",
+      "status": "PASS",
+      "s": 10.6
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectParallelRepairIntegration",
+      "status": "PASS",
+      "s": 6.23
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectReachablePeerRetainsTicket",
+      "status": "PASS",
+      "s": 1.67
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectRepairGraph",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectResumeOwnAdmission",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectRetrySameFile",
+      "status": "PASS",
+      "s": 2.13
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectReworkScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectScopeIncludesAllCompatibleCandidates",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectStageSandboxScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestProjectTakeoverAfterParallelLoss",
+      "status": "PASS",
+      "s": 16.83
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestProviderCatalogDoesNotFollowRedirects",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestProviderKeyReuse",
+      "status": "PASS",
+      "s": 0.25
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestProviderSettingsPrivate",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestPublicStationReturnFile",
+      "status": "PASS",
+      "s": 0.43
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestReceiptAutoRestart",
+      "status": "PASS",
+      "s": 13.62
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestReceiptExpiryAndManualReturn",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestReceiverCrash",
+      "status": "PASS",
+      "s": 0.55
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestRecoveryBoundaries",
+      "status": "PASS",
+      "s": 5.59
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestRemotePlanGraphAndEdits",
+      "status": "PASS",
+      "s": 7.85
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestRemotePlanSameTitleQueuedEdit",
+      "status": "PASS",
+      "s": 7.18
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestRouteColdMissingCapability",
+      "status": "PASS",
+      "s": 2.97
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestRouteConcurrentIntroduction",
+      "status": "PASS",
+      "s": 2.64
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestRouteDecay",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestRouteMemoryConsent",
+      "status": "PASS",
+      "s": 1.7
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestRouteMemoryJourney",
+      "status": "PASS",
+      "s": 10.29
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestRouteMemorySearchCost",
+      "status": "PASS",
+      "s": 3.53
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestRouteMemoryWithdrawal",
+      "status": "PASS",
+      "s": 12.49
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestRouteSimulation",
+      "status": "PASS",
+      "s": 0.22
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestRouteSwitchAfterRevocation",
+      "status": "PASS",
+      "s": 4.52
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestScopedProbeDirectory",
+      "status": "PASS",
+      "s": 0.2
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSelectivePeerRead",
+      "status": "PASS",
+      "s": 34.16
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSensorRegistry",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestSensorScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSensorWithdrawDuringRead",
+      "status": "PASS",
+      "s": 1.82
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSkillIndexPrivacyAndScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseBackboneReplacement",
+      "status": "PASS",
+      "s": 3.09
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseBusyStreamThenColdRedial",
+      "status": "PASS",
+      "s": 1.49
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseIntroduction",
+      "status": "PASS",
+      "s": 2.87
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseNativeReservation",
+      "status": "PASS",
+      "s": 1.59
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparsePressureAndProtection",
+      "status": "PASS",
+      "s": 5.74
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseProfileScenario",
+      "status": "PASS",
+      "s": 12.81
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseReapConcurrentLease",
+      "status": "PASS",
+      "s": 1.44
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseRefillDeadline",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseRetention",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseReturnedPeer",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseScale",
+      "status": "PASS",
+      "s": 52.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseSettlement",
+      "status": "PASS",
+      "s": 16.32
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseSnapshotChangedRoute",
+      "status": "PASS",
+      "s": 2.05
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseThreeHopAccess",
+      "status": "PASS",
+      "s": 9.26
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseThreeHopLimit",
+      "status": "PASS",
+      "s": 3.18
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseTopologyShift",
+      "status": "PASS",
+      "s": 13.85
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseTwoPathsOneAuthorized",
+      "status": "PASS",
+      "s": 3.07
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseWallBurst",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSparseWallClock",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestStationDiscoveryAfterPortChange",
+      "status": "PASS",
+      "s": 2.21
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestStepBlockedAmendment",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestStrictIPv4UpgradeOverIPv6",
+      "status": "PASS",
+      "s": 2.19
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestSubnetMapExpiryAndEpoch",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSubnetMapPairedOnly",
+      "status": "PASS",
+      "s": 5.18
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmBestEffortRevoked",
+      "status": "PASS",
+      "s": 4.19
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmCollectTerminalAfterDeadline",
+      "status": "PASS",
+      "s": 1.18
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmDiscoverRelatedDocument",
+      "status": "PASS",
+      "s": 4.59
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmDiscoverSensor",
+      "status": "PASS",
+      "s": 5.83
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmFirstRecovery",
+      "status": "PASS",
+      "s": 13.17
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmFirstValid",
+      "status": "PASS",
+      "s": 4.32
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmFreezeMesh",
+      "status": "PASS",
+      "s": 4.5
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmGallery",
+      "status": "PASS",
+      "s": 16.99
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmHealthCheckDuringOffer",
+      "status": "PASS",
+      "s": 0.69
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmKeepComplementary",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmLocalResourceAndGuide",
+      "status": "PASS",
+      "s": 2.77
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmRepeatedLookup",
+      "status": "PASS",
+      "s": 29.12
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmResumeHandoff",
+      "status": "PASS",
+      "s": 10.27
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmRetryUnaccepted",
+      "status": "PASS",
+      "s": 3.92
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmSameDeviceJoin",
+      "status": "PASS",
+      "s": 4.3
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmScope",
+      "status": "PASS",
+      "s": 2.04
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmSharedDocument",
+      "status": "PASS",
+      "s": 8.31
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestSwarmSharedReadRecovery",
+      "status": "PASS",
+      "s": 17.0
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestTakeoverCheckpointAndReview",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestTaskDeskSteering",
+      "status": "PASS",
+      "s": 2.27
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestTextBlockNeedsWorkerReceipt",
+      "status": "PASS",
+      "s": 7.83
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestTopologyFrame",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestTopologyFrameBounds",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-0",
+      "pkg": "cmd/rhyax",
+      "name": "TestTopologyLostAcknowledgment",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestTopologyNegotiation",
+      "status": "PASS",
+      "s": 1.5
+    },
+    {
+      "source": "recovery-tests",
+      "pkg": "cmd/rhyax",
+      "name": "TestWakePlanOnlyOnEligibleCandidate",
+      "status": "PASS",
+      "s": 1.17
+    },
+    {
+      "source": "final-1",
+      "pkg": "cmd/rhyax",
+      "name": "TestWebCompatibilityProbe",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "final-3",
+      "pkg": "cmd/rhyax",
+      "name": "TestWindowRequestRequiresCurrentPairAndLocalSelection",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "final-2",
+      "pkg": "cmd/rhyax",
+      "name": "TestWorkbenchNavigation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestAdmissionIsNotExecutionLifetime",
+      "status": "PASS",
+      "s": 0.5
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestApprovedInboxRecoversLostAck",
+      "status": "PASS",
+      "s": 0.09
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestBossGates",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestCapabilityIDsAndScopes",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestDelegatedDeviceWithdrawal",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestEvidenceDelegationScopedReader",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestExternalBoundary",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestLocalEvidenceIsBoundToReceipt",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestOwnWorkAdmissionAfterIdle",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestPrivateBranchGrant",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestProjectHandoffLease",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestProjectLeaseCannotResurrect",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestProjectReadScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestProjectReaderDelegationLifetime",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestProjectReuseScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestReadCatalogGrants",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestReadCatalogRejectsSensitiveResults",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestReadCatalogRevokeDuringCall",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestResourcesRequireLiveScopeAndAllDependencies",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestScreenScopeAndRevoke",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestStageStreamRejectsGapsAndRecoversPrefix",
+      "status": "PASS",
+      "s": 0.2
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestStoredReplyReconnect",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestStreamCancelDuringReadAndDigestMismatch",
+      "status": "PASS",
+      "s": 0.06
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestSwarmCountsConfirmedEdges",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge",
+      "name": "TestSwarmNoForeignReaderOrSource",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge/synapse",
+      "name": "TestLearningRankerScopeRevisionAndRevocation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge/synapse",
+      "name": "TestMemoryGrantRenewal",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge/synapse",
+      "name": "TestMemoryRevocationAndStaleResults",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/bridge/synapse",
+      "name": "TestMemoryS5S7",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/contracts",
+      "name": "TestStreamScopeAndContiguousApply",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/contracts/contracttest",
+      "name": "TestConcurrentOperationsAndReplays",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/contracts/contracttest",
+      "name": "TestDeviceViewsAndRevocation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/contracts/contracttest",
+      "name": "TestHandoff",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/contracts/contracttest",
+      "name": "TestLearningEvidenceAndExport",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/contracts/contracttest",
+      "name": "TestReceiptStagesAndCancellation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestCUDADevice",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestCUDAFreshInstall",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestCUDAProfileParity",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestDeviceSelection",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestPackageIntegrity",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestPeerBoundAndShutdown",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestRejectStaleAndMismatchedBatch",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestReleasePackages",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestRepairOfflineDedupRestartAndPruning",
+      "status": "PASS",
+      "s": 0.07
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestStrictPlacement",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestVRAMWatchUUIDAndLoss",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/embedding",
+      "name": "TestVectorProtocol",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices",
+      "name": "TestCanceledRefreshKeepsLastObservation",
+      "status": "PASS",
+      "s": 0.16
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices",
+      "name": "TestP4JointHandoff",
+      "status": "PASS",
+      "s": 1.25
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices",
+      "name": "TestProbeCatalogAndRevocation",
+      "status": "PASS",
+      "s": 0.15
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices",
+      "name": "TestProbeChecksBeforeDriver",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices",
+      "name": "TestRevokeWhileListingTools",
+      "status": "PASS",
+      "s": 0.09
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices",
+      "name": "TestSampleIDSchemaLength",
+      "status": "PASS",
+      "s": 0.47
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices",
+      "name": "TestSimulatorDiscoveryAndResults",
+      "status": "PASS",
+      "s": 0.5
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices",
+      "name": "TestSimulatorProcess",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices/gpu",
+      "name": "TestBusyAndCanceledRead",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices/gpu",
+      "name": "TestLocalGPU",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices/gpu",
+      "name": "TestMissingExecutableReturnsNoObservation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices/gpu",
+      "name": "TestReadingsAndReconnect",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices/gpu",
+      "name": "TestRejectUnboundDevice",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/devices/gpu",
+      "name": "TestVendorExitCodes",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/mcp",
+      "name": "TestHTTPVersionAndGrant",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/mcp",
+      "name": "TestOfflineServiceRejoinsAndCancellation",
+      "status": "PASS",
+      "s": 6.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/extensions/mcp",
+      "name": "TestRejectUnsafeDefinitions",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestBlockingEvaluationJSON",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestCitationResolutionRechecks",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestCrossEndLab07Acceptance",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestEvidenceKeepsRulePrecision",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExcerptIncludesOnlyRequestedAdjacentFacts",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07ConfirmationAndCorrectionValidation",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07CorrectionAcceptedKeepsTwoVersions",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07ImmutabilityAndSerialization",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07IntervalsGapsMissingAndConsecutive",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07LabG1StrictThreshold",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07LabG2AndBasis",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07ManualCorrectionAndSecondRevision",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07RefusalAndExpiryKeepReport",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07RuleAndInputValidation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07StateRoundTrip",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07UnitConflictAndBlocking",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExperiment07ZeroCorrectionAccepted",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExportAfterProbeRevisionKeepsOriginal",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExportMatchesApprovedArtifact",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExportOnlySelectedRowsAndColumns",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExportRejectsPrivateAndInvalid",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestExportRejectsRemovedRevision",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestImportOrderDoesNotChangeActiveVersion",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestIndexValidation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestLab07Helpers",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestLab07TeachingEvidence",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestLongSynonymExcerpt",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestManifestRecordsProvenanceAndHidesPaths",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMatchedPassagePricing",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryAliasGeneralWordingOnly",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryAliasVocabulary",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryLexicalRelevance",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryProjectTagsCarryBusinessAliases",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryRankAllowedOrderIndependent",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryRankCancellationAndTimeout",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryRankConcurrent",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryRankDoesNotMutateAllowed",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryRankLimitDuplicatesAndInvalidIDs",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryRankOrdering",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryRankSamplesS1ToS11",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryRankTagsForProjectAliases",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMemoryRankUsesTagsForAliases",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMissingCurrentGuideReportsGap",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestMobileLab07Samples",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestNormalSearchAndZeroHit",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestPropertyMemoryRank",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestPropertyParseGuide",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestPropertySplitSentences",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestPropertyTokenize",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestPropertyWindowExcerpt",
+      "status": "PASS",
+      "s": 0.72
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestProviderAccessAndErrors",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRealQuerySamples",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRemovedCSVSelectionCannotChangeSource",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestReplaceGuideArchivesOldCitation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestReviewPR15CSV",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestReviewPR15Citation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestReviewPR15DuplicateLocators",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestReviewPR15HeadingEvidence",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRevokeGuideLeavesOnlyCurrent",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3CSVVariantParsingAndFallbackIDs",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3CollectionAndState",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3CompareDedupeAndSkips",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3ContextCancellation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3ExportEdgeCases",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3IndexValidationExtra",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3KindInferenceFromFiles",
+      "status": "PASS",
+      "s": 0.05
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3NormalScoresOrder",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3NormalTieAndCap",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3ProviderNilAndRouting",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3RemoveThenReindex",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3ResolveEdgeCases",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3SearchValidationAndPunctuation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3SetCurrentAuthorization",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestRound3TokenizePercentAndDegree",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSearchEvidenceViaCatalog",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSearchPassageCurrentAndCompare",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSearchPassageThroughProvider",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewAllEmptyHeadings",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewAllHitsResolve",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewCaseInsensitiveLongExcerpt",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewCompareCapOrder",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewDisabledStore",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewExcerptBoundaries",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewExportDefenseWithoutMarking",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewExportMultiFieldRoundTrip",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewLongHeadingEvidence",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewManifestIsolation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewNumbersAndUnitsQuery",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewProviderStrictArguments",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestSelfReviewThreeRepeatedSections",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/learning",
+      "name": "TestTokenizeKeepsNumbersUnitsAndSynonyms",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestAddressRecordRejectsTamperExpiryFutureAndStrangers",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestCanceledResumeCanRetryOnce",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestCanceledSendPreservesCreditAndSequence",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestCertificateRenewsBeforeExpiryKeepingPinnedIdentity",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestCloseIdleRacesStartingOpenWithoutClosingAcceptedStream",
+      "status": "PASS",
+      "s": 0.24
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestConcurrentHandshakesShareOneCertificateRenewal",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestConcurrentIndependentTasksDoNotCollapse",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestContactSimultaneousIPv6",
+      "status": "PASS",
+      "s": 0.08
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestDirectRendezvousWAN",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestDirectionalObservation",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestDroppedReplyNeverCausesBlindResend",
+      "status": "PASS",
+      "s": 0.05
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestICEClassification",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestICEPeerReflexiveAdmission",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestIPv6CandidateScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestIdentityFileRejectsMismatchedAlias",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestInvalidLocalSendIsRejectedBeforeDial",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestInvitationRejectsTamperExpiryAndWrongUse",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLANDiscoveryUpdatesOnlyPairedPeersAndReconnectAfterRestart",
+      "status": "PASS",
+      "s": 0.12
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLANUpgradeScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLateCheckIsEvidenceOnly",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseAdmission",
+      "status": "PASS",
+      "s": 0.06
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseEntry",
+      "status": "PASS",
+      "s": 0.22
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseLostRegistrationReply",
+      "status": "PASS",
+      "s": 0.08
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseObserverSource",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseOwnObservation",
+      "status": "PASS",
+      "s": 0.08
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthousePolicyBlockedDirectAndRelayLoss",
+      "status": "PASS",
+      "s": 0.53
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthousePolicyNoFallbackOnBadPin",
+      "status": "PASS",
+      "s": 0.07
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthousePoolAlternateUDPObservation",
+      "status": "PASS",
+      "s": 0.28
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthousePoolAutoSwitchAndStickyRecovery",
+      "status": "PASS",
+      "s": 1.27
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthousePoolCommonBackupAndRevocation",
+      "status": "PASS",
+      "s": 0.71
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthousePoolDelayedRenewal",
+      "status": "PASS",
+      "s": 5.27
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthousePoolDuplicateConfiguration",
+      "status": "PASS",
+      "s": 0.05
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseProjectRelayOnly",
+      "status": "PASS",
+      "s": 0.16
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseRefreshPublicEndpoint",
+      "status": "PASS",
+      "s": 0.14
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseRegistrationDuringFirstRequest",
+      "status": "PASS",
+      "s": 0.22
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseRelayAndRevoke",
+      "status": "PASS",
+      "s": 0.28
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseSilentLossAndRecovery",
+      "status": "PASS",
+      "s": 3.23
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseSilentRPCRecovery",
+      "status": "PASS",
+      "s": 5.09
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLighthouseUpgradeAndServiceLoss",
+      "status": "PASS",
+      "s": 0.26
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestLostReplyQueryAcrossCertificateRenewal",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMappingDelta",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMeshHelperProcess",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMeshWallClockSoak",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMuxArtifactTransferOrderingAndFlowControl",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMuxCancelledPendingOpenDoesNotCloseOtherStreams",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMuxControlRemainsResponsiveWhileArtifactWindowIsFull",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMuxEventStreamUsesExistingEventCursor",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMuxLifecycleDuringHandshake",
+      "status": "PASS",
+      "s": 0.06
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMuxRejectsInvalidLocalOpenAndStreamDirection",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMuxWireRejectsMalformedFrames",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestMuxWithoutHandlerIsDisabled",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestNetworkOfferRestartAndLostAck",
+      "status": "PASS",
+      "s": 0.12
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestNodeSnapshotEventsAndCloseIdleGuard",
+      "status": "PASS",
+      "s": 0.07
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestOfferUsesAuthenticatedPrincipalAndNeverCreatesGrant",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPairedCheckLearnsRemappedPort",
+      "status": "PASS",
+      "s": 0.09
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPairingBuildsIndependentDirectEdge",
+      "status": "PASS",
+      "s": 0.18
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPairingPinsIdentityAndPersistsTrust",
+      "status": "PASS",
+      "s": 0.07
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPathHysteresis",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPathRecoveryLab",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPeerCallExistingLegsOnly",
+      "status": "PASS",
+      "s": 0.15
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPeerFileBlocksOtherAudience",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPeerFileExistingLegsOnly",
+      "status": "PASS",
+      "s": 0.15
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPinnedServerKeyRejectsRogueListener",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPionIPv6ChangedCandidate",
+      "status": "PASS",
+      "s": 0.07
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPionNoPairAcrossDisjointFamilies",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPionRetryKeepsSelectedPort",
+      "status": "PASS",
+      "s": 0.65
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPionSharedSocketPromotesQUIC",
+      "status": "PASS",
+      "s": 0.63
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestProviderListsOnlyLocalOwnerAndReportsObservedRoute",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestProviderRejectsBadRequestsAndUnpairedPeersStayInvisible",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPublicAdvertisedPortDefaultsToFixedBind",
+      "status": "PASS",
+      "s": 0.05
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPublicDrainingMuxKeepsOpenTransfer",
+      "status": "PASS",
+      "s": 2.04
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPublicPolicyCooldownAndFreshAddress",
+      "status": "PASS",
+      "s": 0.68
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPublicPolicyMemoryAndConcurrentReuse",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPublicQUICFallback",
+      "status": "PASS",
+      "s": 0.53
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPublicQUICReverseAndRevocation",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPublicReturnAfterRestart",
+      "status": "PASS",
+      "s": 1.2
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPublicSTUNBinding",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPublicSTUNUnavailable",
+      "status": "PASS",
+      "s": 4.06
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPublicStaleDialCanBeWonByNewAddressOrReverse",
+      "status": "PASS",
+      "s": 0.05
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestPunchFailureBackoff",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestReceiptStatusesArePreserved",
+      "status": "PASS",
+      "s": 0.12
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestReceiverWithoutExecutorIsDisabled",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestRevokePeerClosesMuxSessionsAndBlocksStaleRepair",
+      "status": "PASS",
+      "s": 0.07
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestSendAuthenticatesPeerAndIsIdempotentByOperation",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestSessionRPCAmbiguousWrite",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestSessionRPCFragmentAndCancel",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestSharedCodesConcurrentAndLegacy",
+      "status": "PASS",
+      "s": 0.3
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestSignedAddressRecordMonotonicPersistenceAndReconnect",
+      "status": "PASS",
+      "s": 0.12
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestSilentWatchKeepsSlowButAcknowledgedPath",
+      "status": "PASS",
+      "s": 0.68
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestSourcePreferredBeforeTruncation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestStableWireErrorCodesDoNotLeakRawText",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestStageStreamRejectsResumeAfterRevocation",
+      "status": "PASS",
+      "s": 0.07
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestStageStreamResumesMuxTransferAfterDisconnectWithoutRepublishing",
+      "status": "PASS",
+      "s": 0.23
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestStalledAddressLeavesTimeForPairedPeer",
+      "status": "PASS",
+      "s": 0.74
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestStrangerAndForgedEnvelopeCannotReachExecutor",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestTrialCannotRelayToNormalDevice",
+      "status": "PASS",
+      "s": 0.47
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestTrialRoster",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestTrustStoreRefusesIdentityRebinding",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestTwoProcessBoundedResendRecoversDroppedReply",
+      "status": "PASS",
+      "s": 0.07
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestTwoProcessQueryAfterDroppedReply",
+      "status": "PASS",
+      "s": 0.17
+    },
+    {
+      "source": "mesh-final",
+      "pkg": "internal/mesh",
+      "name": "TestWireFrameRoundTripAndStrictDecode",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/mesh/memorysync",
+      "name": "TestFixtureSignaturesAndMinimalIndexBoundary",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/mesh/memorysync",
+      "name": "TestIndexPageAtomicityReplayAndFreshness",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/mesh/memorysync",
+      "name": "TestOnDemandFetchBoundToRequestDigestAndFreshness",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/mesh/memorysync",
+      "name": "TestReconnectAppliesRevocationsBeforeIndex",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/mesh/memorysync",
+      "name": "TestRevocationHidesPreviouslyAcceptedEntry",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/mesh/memorysync",
+      "name": "TestRevocationRollbackEquivocationAndMonotonicity",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/mesh/memorysync",
+      "name": "TestScopeAndVersionValidation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/pool",
+      "name": "TestCleanupProtectsMergedParentsAndRestoresAliases",
+      "status": "PASS",
+      "s": 2.18
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/pool",
+      "name": "TestForkMergeCompressAndReload",
+      "status": "PASS",
+      "s": 3.09
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/pool",
+      "name": "TestGitNullConfigAndHooks",
+      "status": "PASS",
+      "s": 0.47
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/pool",
+      "name": "TestIndexSelectsOneTipPerLabel",
+      "status": "PASS",
+      "s": 2.04
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/pool",
+      "name": "TestManagedSummaryExcludesFrozenGoal",
+      "status": "PASS",
+      "s": 0.63
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/pool",
+      "name": "TestReworkImportsReceiptsAndLazyEvidenceOnce",
+      "status": "PASS",
+      "s": 4.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/pool",
+      "name": "TestToolEvidenceAndSummaryFilteredBeforeCommit",
+      "status": "PASS",
+      "s": 1.76
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/redact",
+      "name": "TestCredentialShapesAndOrdinaryData",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAcceptanceGate",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAcceptanceTargetAndTestIntegrity",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAggregateRepairIsSingleAndTextOnly",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestApprovalReleasesCapacityAndBindsAttempt",
+      "status": "PASS",
+      "s": 1.69
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestApprovalSupersededBySteering",
+      "status": "PASS",
+      "s": 0.58
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAuditBisectsRepeatedTruncationWithoutLosingScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAuditContradictoryVerdictCannotPass",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAuditDraftFallback",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAuditLocalCorrectionIsAtomic",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAuditRevisionRetainsPartitionButNoVerdicts",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAuditSplitBalancesSourceAndPreservesNestedScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAutonomousRejectsInvalidPlanAndStops",
+      "status": "PASS",
+      "s": 0.23
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAxonLimitLive",
+      "status": "PASS",
+      "s": 7.06
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestAxonLimitSharedAndDurable",
+      "status": "PASS",
+      "s": 1.21
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestBudgetBeforeFirstMergedRequestAndUnknown",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCacheCountersAndStableTools",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCacheReadAliasAndCurrentFile",
+      "status": "PASS",
+      "s": 0.76
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCacheWarmPrefixAndEffort",
+      "status": "PASS",
+      "s": 0.05
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCalendarAndReminders",
+      "status": "PASS",
+      "s": 0.21
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCapabilityPortLocalLanes",
+      "status": "PASS",
+      "s": 0.55
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCapabilityToolRoundTrip",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCaseAuditNoPriorVerdictOrImplementation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCaseAuditWireFormat",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestChallengeNamesNormalizedBeforeWritingAndCheckedForCollisions",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestChangingResultsOnIdenticalRequestsGetOneWarning",
+      "status": "PASS",
+      "s": 0.13
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCheckpointRetriesShortWindowsReader",
+      "status": "PASS",
+      "s": 0.13
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCleanupLevelsAndColdFallback",
+      "status": "PASS",
+      "s": 0.28
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestColdDebugReplay",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestColdFaultSelectorDry",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestColdRecheckIncidents",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCommittedActionCollectsOnlyRealAttachments",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCompactionReceiptSurvivesTranscriptReset",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCompleteProbeGoesToLeadWithoutInventingCases",
+      "status": "PASS",
+      "s": 0.29
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCompletedEffectPreservedAcrossGuidance",
+      "status": "PASS",
+      "s": 0.63
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCompletionScopeRejectsStaleCallbacks",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestConflictPauseResumeAndStaleApproval",
+      "status": "PASS",
+      "s": 0.92
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestConsoleDoesNotRewriteSource",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestConsoleRemoteGuide",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestContextDiscoveryAndOverrides",
+      "status": "PASS",
+      "s": 0.59
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestContextDiscoveryFallbacks",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestContextHistoryMetadata",
+      "status": "PASS",
+      "s": 1.84
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestContextLimitRecoveryDoesNotRepeatOperations",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestCoordinationPreferenceBoundary",
+      "status": "PASS",
+      "s": 0.81
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDailyFailureIsolatesArchivesFromTimers",
+      "status": "PASS",
+      "s": 1.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDailyReviewIgnoresPeerAndAsksOwner",
+      "status": "PASS",
+      "s": 0.21
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDeepSeekHostedStreamFinalChunkAndFailure",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDeepSeekWireAndLocalTool",
+      "status": "PASS",
+      "s": 0.98
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDelayedScheduleKeepsRequestAndStartsAtConfirmation",
+      "status": "PASS",
+      "s": 0.25
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDelegationSaturationSteerCancelAndIsolate",
+      "status": "PASS",
+      "s": 1.03
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDesignConcurrentChatSteerPauseAndCancel",
+      "status": "PASS",
+      "s": 0.19
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDesignCoverageFollowsRequirements",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDesignPersistenceAndBaselineDispatch",
+      "status": "PASS",
+      "s": 0.16
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDesignRejectsPlaceholderAssertionsAndScopeEscape",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDesignSurvivesIdleUntilCancelled",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDeskRunArchive",
+      "status": "PASS",
+      "s": 0.58
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDialogDayBoundariesInWorkerRequest",
+      "status": "PASS",
+      "s": 0.44
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDialogDiagnosisLinksRequest",
+      "status": "PASS",
+      "s": 0.2
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDialogDraftIsolationAndLegacyReview",
+      "status": "PASS",
+      "s": 0.22
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDialogMultiTurnSchedule",
+      "status": "PASS",
+      "s": 0.32
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDialogPreferenceProposal",
+      "status": "PASS",
+      "s": 0.22
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDialogRemovalBoundToVisibleRevision",
+      "status": "PASS",
+      "s": 0.21
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDialogScheduleSafety",
+      "status": "PASS",
+      "s": 0.19
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDialogWorkerHandoff",
+      "status": "PASS",
+      "s": 0.46
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDoctorQuarantinesOrphanWithoutReplay",
+      "status": "PASS",
+      "s": 0.19
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDraftCompletesOnlyMissingFunctions",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDraftContractReplanStillRequiresNewAudit",
+      "status": "PASS",
+      "s": 7.21
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDraftRepairFromChangedExpectations",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestDraftRepairPreservesOtherTestsAndRejectsUnsafeScopes",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestEvidencePressurePreservesNewestBatchAndReferences",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestExistingProjectKeepsMemberFilesSeparate",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestExplicitReportBeforeDecision",
+      "status": "PASS",
+      "s": 0.92
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestFastWriterOnlyForInitialCodeGeneration",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestFirstWriteBatchChecksImmediatelyAndDoesNotReplay",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestFlashOptionalWebRecovery",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestFocusedFollowupRequiresDecreasingBlindSpots",
+      "status": "PASS",
+      "s": 0.24
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestForegroundAndDispatch",
+      "status": "PASS",
+      "s": 1.42
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestForegroundFollowupAndHistoricalSelection",
+      "status": "PASS",
+      "s": 1.29
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestFrontCanChangeStrategyAfterMultipleFailedReads",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestFrontChatBatches",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestFrontDeskWire",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestFrontDirectAndInspect",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestFrontMissingOrBadToolsStopAtOneTextResponse",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestFrontReadToolsWire",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestGitCleanupRetryAfterRestart",
+      "status": "PASS",
+      "s": 1.44
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestGraphScopeAndSteering",
+      "status": "PASS",
+      "s": 0.92
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestGreenBuildCannotReleaseUncheckedChallenge",
+      "status": "PASS",
+      "s": 0.25
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestGroupedOwnerDependencyWait",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestHighProjectLimit",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestHistoryArchivalDoesNotRequestASummary",
+      "status": "PASS",
+      "s": 1.57
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestImporterWaitsWithoutOccupyingWorker",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestIncompleteReplyIsResumable",
+      "status": "PASS",
+      "s": 1.45
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestIncrementRequiresIndependentCoverage",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestInitialDecisionSharedBeforeFirstTool",
+      "status": "PASS",
+      "s": 0.9
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestInitialMatrixRemapsOnlyUnknownClause",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestInputMeterIgnoresCacheRatio",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestKeepConflictingSources",
+      "status": "PASS",
+      "s": 2.34
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLateDeliveryReviewCannotReleaseOrDesignAgainstStaleAPI",
+      "status": "PASS",
+      "s": 0.21
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLateRulingRequiresSameLeadToRecheck",
+      "status": "PASS",
+      "s": 2.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLateSandboxLossDrainsBeforeLeadResumes",
+      "status": "PASS",
+      "s": 1.09
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLeadReasoningWire",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLiveColdChain",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLiveColdFaults",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLiveMesh",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLivePrefixProbe",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLiveRailRecovery",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLiveRecheckPaused",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLiveSimple",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLiveStrictPair",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLocalInputCopiesAndCorrections",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLocalOutcomeReservationAndReadback",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestLongRequirementsKeepTheirExecutionEvidence",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMCPLocalAndDelegatedSurface",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMCPProgressiveBatch",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMCPProgressiveRoundTrip",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMCPReceiptRetention",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMCPServiceBundle",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMCPSessionIsolationExpiryAndCompaction",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMCPStableResponsesPrefix",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMCPSteerDuringLoad",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMCPSteerSharedVerb",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMalformedProgressRetriesOnlyJudgement",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestManagerSceneAffinity",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestModelHTTP",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestModelOfflinePauseAndResume",
+      "status": "PASS",
+      "s": 0.81
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestModelReconnectContinuesOnlyPendingRequest",
+      "status": "PASS",
+      "s": 0.55
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestModelSteerDuringBackoff",
+      "status": "PASS",
+      "s": 0.61
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestModelStreamReconnectAndPermanentFailure",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestModelSubmissionRedactsWithoutMutatingCall",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestModuleNudgedOnceIfItReportsWithoutRunningPrivateCases",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestMountedDirectoriesKeepNamesAndDuplicateInputs",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestNamedUsageAndOutputProtocol",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestNativeCheckResultsInvalidateStaleFinish",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestNativeStage",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestNativeWebAndLocalTurn",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestNativeWebProtocols",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestNativeWebScope",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestOldHistoryKept",
+      "status": "PASS",
+      "s": 0.22
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestOnlyBrokenContractIsReissued",
+      "status": "PASS",
+      "s": 2.78
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestOpenAIWebRejectionKeepsFunctions",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestOrderSensitiveEvidenceStopsOnlyUnchangedFailures",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestOrderSensitiveReviewAllowsRepairButNotFalseRelease",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestParallelAuditRequiresAllFunctionsAndAllVerdicts",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestParallelDraftDeterministicAndMetered",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPasteAndImageFormat",
+      "status": "PASS",
+      "s": 0.23
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPatrolIntervention",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPatrolLongTaskSteering",
+      "status": "PASS",
+      "s": 1.12
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPatrolReadOnlyBatches",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPatrolRepeatedScansAcrossCheckpoints",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPausedTimerCannotBlockAnotherPlan",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPlainChatAndWorkspace",
+      "status": "PASS",
+      "s": 0.27
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPlanContextRecovery",
+      "status": "PASS",
+      "s": 2.2
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPlanDeliveryCurrentEvidence",
+      "status": "PASS",
+      "s": 2.35
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPlanGuideThenRework",
+      "status": "PASS",
+      "s": 2.19
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPlanTurnRecoveryAndForeground",
+      "status": "PASS",
+      "s": 0.51
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPlanWireContinuity",
+      "status": "PASS",
+      "s": 6.8
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPreferenceSystemMessageIsSeparate",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPriorityRetrievalFallbackAndScope",
+      "status": "PASS",
+      "s": 1.25
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProbeUpgradeRetargetsOnceWithoutSubstitutingEvidence",
+      "status": "PASS",
+      "s": 0.2
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProductiveModuleCanContinuePastOldToolCeiling",
+      "status": "PASS",
+      "s": 0.29
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProgressQuestionDoesNotReplaceTask",
+      "status": "PASS",
+      "s": 0.63
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProgressReceiptIsBounded",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProjectCheckpointDefersPartialAndFailingDebug",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProjectLocalEdit",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProjectPatrolPausesTightLoopAcrossBatches",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProjectPreparationAndCheckpoint",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProjectReadFailureDoesNotPopulateCache",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProjectSelfCheckReuse",
+      "status": "PASS",
+      "s": 1.54
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProjectStagesReachableFilesOnly",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProjectTurnOwnership",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProjectWorkerGetsOnePathAndOnlyDeliveryFailures",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProviderCountersOnlyAtRiskAndSameOrigin",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestProviderWait",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPurgeBeforeFailedCommitPreservesArchive",
+      "status": "PASS",
+      "s": 0.29
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestPurgePreflightLeavesEverythingOnDisk",
+      "status": "PASS",
+      "s": 0.59
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestQueuedCorrectionsPersistAndCoalesce",
+      "status": "PASS",
+      "s": 1.21
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestQueuedMembersDoNotTriggerEarlyReview",
+      "status": "PASS",
+      "s": 1.07
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestQuotedImageExchangeOnWire",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReadEvidenceAfterCompactionAndRestart",
+      "status": "PASS",
+      "s": 1.59
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReadOnlyRecoveryDoesNotReplayActions",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReasoningOverflowRecovery",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReceiptCalibrationAndInvalidation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRecoveryConcurrentAssertionsAcrossDeliveries",
+      "status": "PASS",
+      "s": 40.95
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRecoveryEvidenceNeverValidatesATruncatedName",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRecoveryFindingsSurviveRestartAndFailedBuild",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRecoveryMissingPackageAttribution",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRecoveryProbesRequirePositiveDetection",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRecoveryProgressIncludesPrivateTests",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRecoveryRepairsOnlyOriginalOwners",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRecoverySupplementSeesOnlyApprovedDeclarations",
+      "status": "PASS",
+      "s": 5.2
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRecoverySupplierDriftAndLeadRetry",
+      "status": "PASS",
+      "s": 0.29
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRecoveryTransitiveRetestAndIsolation",
+      "status": "PASS",
+      "s": 7.91
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRelayBoundaries",
+      "status": "PASS",
+      "s": 0.56
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRelayClockChatSteerRestartAndHandoff",
+      "status": "PASS",
+      "s": 1.27
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRelayCorrectionDuringGitCommitReachesReview",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRelayPausedDoesNotStarveReminders",
+      "status": "PASS",
+      "s": 0.65
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRelayRestartDuringPostWorkReviewKeepsDeadline",
+      "status": "PASS",
+      "s": 0.72
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRelayRestartWhileWorkingRequiresResume",
+      "status": "PASS",
+      "s": 0.95
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRelayReviewCancellationAndNoProgress",
+      "status": "PASS",
+      "s": 0.51
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRelayScopedFilesAndPendingApproval",
+      "status": "PASS",
+      "s": 0.91
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRelayTwoProjectsWhileChatAndBothWorkerSlotsBusy",
+      "status": "PASS",
+      "s": 1.03
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRelayWorkspaceSwitchPauses",
+      "status": "PASS",
+      "s": 0.82
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRemapCaseIDsOnlyTouchesInvalidLinks",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRepeatedAssertionReviewNeverOverridesLock",
+      "status": "PASS",
+      "s": 0.18
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRepeatedReasoningOverflowStaysLocal",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReplayAutonomy",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReplayContextReceipts",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRequestBodyIsNotContextOverflow",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResidentRolloverRecallIsolation",
+      "status": "PASS",
+      "s": 0.39
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResponsesDraftCacheBoundary",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResponsesFrontAndModelSelection",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResponsesInputLimit",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResponsesInterrupted",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResponsesMultilineFrames",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResponsesProviderCaching",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResponsesRejectBrokenFrame",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResponsesReplay",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResponsesStrictStages",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResponsesSummaryRecountsOnlyBeforeSplit",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRestartAndResume",
+      "status": "PASS",
+      "s": 0.85
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRestartKeepsDisputeAndMembershipUntilResume",
+      "status": "PASS",
+      "s": 1.47
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResumeAndCompactRebasesTranscript",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestResumedSummaryUsesSingleCopyOfToolEvidence",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReuseDoesNotBorrowOldTaskHome",
+      "status": "PASS",
+      "s": 0.98
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReuseVersionsAndIsolation",
+      "status": "PASS",
+      "s": 2.45
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReviewUsesOnlyOwnerAndConfirmedPreference",
+      "status": "PASS",
+      "s": 0.83
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReworkPreservesReadToWriteWindow",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestReworkSelectsOnlyCompletedDirectImports",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestRootSourceDoesNotSelectOutput",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSamplingRateInSeparateSentence",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSandboxPreflightFallsBackOnlyForThisTask",
+      "status": "PASS",
+      "s": 2.18
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestScheduleConfirmationAcrossWallClock",
+      "status": "PASS",
+      "s": 0.21
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSemanticBoundary",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestServiceLearnedLimitFromExplicitError",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSharedReadsPrivateWritesBarrierAndTargetedCorrection",
+      "status": "PASS",
+      "s": 1.25
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSimpleClockSkipsInitialPlan",
+      "status": "PASS",
+      "s": 0.61
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSimpleDirectSteering",
+      "status": "PASS",
+      "s": 1.32
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSimplePairedRequests",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSimpleParallelIsPermission",
+      "status": "PASS",
+      "s": 1.46
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSimpleProgressAndManualCheckpoint",
+      "status": "PASS",
+      "s": 0.06
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSimpleStreamAssembly",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSingleAxonUsesSandbox",
+      "status": "PASS",
+      "s": 0.66
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSingleWorkerCannotReplayCommandAfterRealStagingFailure",
+      "status": "PASS",
+      "s": 0.75
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSmallDesignRetriesCasesWithoutRedesigningAPI",
+      "status": "PASS",
+      "s": 2.83
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSteerChecksBeforeSendingAndPreservesRequirements",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSteerIndexesLatestConstraint",
+      "status": "PASS",
+      "s": 0.52
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSteerNonBlockingAndNoLateDelivery",
+      "status": "PASS",
+      "s": 0.91
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSteeringAmbiguousAndPaused",
+      "status": "PASS",
+      "s": 1.12
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestStepHandoffBinaryAndTampering",
+      "status": "PASS",
+      "s": 0.25
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestStepRunEvidence",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestStreamParallelCallsAndDamagedBatches",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestStreamedRouteUsesOnlyOriginalMessage",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestStreamingDelegation",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestStreamingOpenAIUsage",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestStrictMeterGuard",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSummaryCountsDoNotPauseWork",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSummaryLargeMiddleAndAtomicFailure",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestSupplementSeparatesPlanningWritingAndAudit",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestTaskConflictInterruptArbitrateBroadcastAndResume",
+      "status": "PASS",
+      "s": 1.26
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestTaskShellWritesAndReviewGate",
+      "status": "PASS",
+      "s": 2.26
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestTimerDescriptionAndCommand",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestTimerFollowUpHasContextWithoutCommandOutput",
+      "status": "PASS",
+      "s": 0.21
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestTimerIntentMidnightAndDST",
+      "status": "PASS",
+      "s": 0.81
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestTimersRegistrationRestartNoSharedContext",
+      "status": "PASS",
+      "s": 0.97
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestToolBatchCompletesPastOldLimitAndReturnsEvidence",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestTruncatedAuditNeedsEveryBatch",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestTruncatedDispatchRetriesReasoningWithoutTools",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestTruncatedSummaryRetriesOnlyReadOnlyRequest",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestTruncatedTestWriterRetriesWithReasoning",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestUnknownWindowSplitsRejectedSummaryOnlyOnce",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestUnsolicitedManualCallDoesNotCompact",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestUrgentSplitAndControl",
+      "status": "PASS",
+      "s": 2.88
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestUserChangeToMemberOutputRequiresApproval",
+      "status": "PASS",
+      "s": 0.83
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestVerbatimWholeReply",
+      "status": "PASS",
+      "s": 1.12
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestVisibleTruncationDoesNotChangeEffort",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestWindowUsesActualReceiptsAcrossLongTranscript",
+      "status": "PASS",
+      "s": 0.32
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestWireGuidanceContinuesOriginalToolTranscript",
+      "status": "PASS",
+      "s": 0.66
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestWorkOptionsAreIndependent",
+      "status": "PASS",
+      "s": 1.7
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/rhyax",
+      "name": "TestWorkspacePersistsWithoutMovingPool",
+      "status": "PASS",
+      "s": 1.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/sandbox",
+      "name": "TestBootstrapDiagnostic",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/sandbox",
+      "name": "TestFindToolSkipsWindowsAliases",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/sandbox",
+      "name": "TestGoInAppContainer",
+      "status": "PASS",
+      "s": 19.99
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/sandbox",
+      "name": "TestNative",
+      "status": "PASS",
+      "s": 0.17
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/sandbox",
+      "name": "TestNodeProjectDoesNotStageGo",
+      "status": "PASS",
+      "s": 2.1
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/sandbox",
+      "name": "TestReadOnlyReviewAndPrivateTemp",
+      "status": "PASS",
+      "s": 0.22
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/sandbox",
+      "name": "TestStopProcessTree",
+      "status": "PASS",
+      "s": 1.27
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestAssemblePreservesOwnersAndForeignChanges",
+      "status": "PASS",
+      "s": 0.36
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestBinaryBaselineRejectsStaleAxon",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestChallengeDistinguishesGreenSuiteFromEffectiveSuite",
+      "status": "PASS",
+      "s": 10.98
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestCheckBatchCancelsAndJoins",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestDeliveryDetectsOrderSensitivityWithoutOverridingFailure",
+      "status": "PASS",
+      "s": 3.3
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestDeliveryOnlyExactVersion",
+      "status": "PASS",
+      "s": 0.04
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestDuplicateWriteIsReadOnly",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestEditBackupAndRollbackBoundary",
+      "status": "PASS",
+      "s": 0.05
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestGeneratedWorkspaceIntegrity",
+      "status": "PASS",
+      "s": 0.16
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestGoEvidence",
+      "status": "PASS",
+      "s": 10.51
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestIndexedKeyIsChallengedWithInversion",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestModuleCountFollowsProjectSize",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestMutationsAreSinglePredicateChanges",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestNativeProjectTools",
+      "status": "PASS",
+      "s": 16.5
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestNativeRestrictions",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestOrderingProbeNeedsBothDirectionsAndSameTotalKey",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestOwnRevisionRetainsProtection",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestOwnerExternalDocuments",
+      "status": "PASS",
+      "s": 0.05
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestProbeControls",
+      "status": "SKIP",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestProjectBinaryRoundTrip",
+      "status": "PASS",
+      "s": 0.03
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestProjectFeedback",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestProjectFeedbackRepeatedAssertion",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestProjectFiles",
+      "status": "PASS",
+      "s": 0.82
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestProjectMultilingualAssets",
+      "status": "PASS",
+      "s": 0.21
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestRedactWorkspaceTools",
+      "status": "PASS",
+      "s": 0.02
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestSearchCannotLoseTailOrReportUnreadAsAbsent",
+      "status": "PASS",
+      "s": 0.05
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestSlicePrefixChallengeUsesRealNegativeCases",
+      "status": "PASS",
+      "s": 4.77
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestSlicePrefixOnlyChangesMatchingConstantPredicates",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestStringPredicateLabelsPreserveConvertedIdentifiers",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestStringPredicatesIdentifyFieldsWithoutDisclosingLiterals",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestSupplementContractOnlyReusesNamedPublicSlices",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestSupplementContractResolvesOnlyFrozenScalarTypes",
+      "status": "PASS",
+      "s": 0.0
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestWorkspaceGuard",
+      "status": "PASS",
+      "s": 0.01
+    },
+    {
+      "source": "packages-final",
+      "pkg": "internal/workspace",
+      "name": "TestWriteAndEditReportDocumentLength",
+      "status": "PASS",
+      "s": 0.02
+    }
+  ],
+  "baselineFailure": "TestPeerFileExistingLegsOnly (0.23s) side effect on sparse graph",
+  "controls": {
+    "peer-stress": {
+      "PASS": 40
+    },
+    "relay-repeat": {
+      "PASS": 60
+    },
+    "old-delay": {
+      "FAIL": 5
+    },
+    "new-delay": {
+      "PASS": 5
+    }
+  },
+  "automaticPairingMilliseconds": [
+    156.9733,
+    158.527,
+    157.1967,
+    158.1151,
+    157.8358,
+    160.0192,
+    156.2363,
+    155.3462,
+    158.5284,
+    158.1573,
+    157.8322,
+    158.107,
+    160.3361,
+    156.2268,
+    162.6189,
+    156.9557,
+    158.6911,
+    158.2088,
+    158.1654,
+    158.1807
+  ]
+}
