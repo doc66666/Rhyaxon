@@ -3,12 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"github.com/doc66666/Rhyaxon/internal/bridge"
-	c "github.com/doc66666/Rhyaxon/internal/contracts"
-	"github.com/doc66666/Rhyaxon/internal/rhyax"
 	"strings"
 	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/bridge"
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
 // The desk channel never grants access to a caller-supplied filesystem path.
@@ -59,7 +58,7 @@ func (s *station) fetchPlanOutput(ctx context.Context, peer string, q deskReques
 // Never publish an inaccessible producer path or a transport placeholder.
 // Keep the stored remote snapshot unchanged until every file is verified.
 func presentedPlan(p planProgress, node string) planProgress {
-	if p.Phase == "completed" && p.Creator == node && (p.Detail != "" || pendingFiles(p, node)) {
+	if p.Phase == "completed" && receivesFiles(p, node) && (p.Detail != "" || pendingFiles(p, node)) {
 		p.Phase = "receiving"
 		p.Answer = ""
 		p.Editable = false
@@ -73,8 +72,13 @@ func presentedPlan(p planProgress, node string) planProgress {
 	return p
 }
 
+func receivesFiles(p planProgress, node string) bool {
+	owner, _, _ := strings.Cut(node, "/")
+	return p.Creator == node || (p.Parent == "" && validDeskPlanID(p.ID) && managedOwner(owner) && validManagedNode(p.Creator, owner))
+}
+
 func pendingFiles(p planProgress, node string) bool {
-	if p.Creator != node || p.Phase != "completed" {
+	if !receivesFiles(p, node) || p.Phase != "completed" {
 		return false
 	}
 	for id, d := range p.Deliveries {
@@ -94,12 +98,20 @@ func (s *station) fetchPending(ctx context.Context, peer, epoch string) {
 		return
 	}
 	for _, p := range d.state.Remote {
-		if p.Coordinator != peer || p.Detail == "" && !pendingFiles(p, s.host.Node) {
+		m, signed := d.state.Copies[p.ID]
+		from := p.Coordinator
+		if signed {
+			from = m.via()
+			if m.Epoch != epoch || !s.visibleCopyLocked(p, s.ownerEpochs()) {
+				continue
+			}
+		}
+		if from != peer || p.Detail == "" && !pendingFiles(p, s.host.Node) {
 			continue
 		}
 		d.sending[key] = true
 		go func() {
-			err := s.materialize(ctx, p, peer, epoch)
+			err := s.materialize(ctx, p, peer, epoch, signed)
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			delete(d.sending, key)
@@ -110,16 +122,20 @@ func (s *station) fetchPending(ctx context.Context, peer, epoch string) {
 		break
 	}
 }
-func (s *station) materialize(ctx context.Context, p planProgress, peer, epoch string) error {
+func (s *station) materialize(ctx context.Context, p planProgress, peer, epoch string, signed bool) error {
+	prefix := "plan."
+	if signed {
+		prefix = "plan.copy."
+	}
 	d := &s.desk
 	previous := p.Detail
 	if previous != "" {
-		data, err := s.fetchPlanOutput(ctx, peer, deskRequest{Action: "plan.detail", ID: p.ID, Worker: previous})
+		data, err := s.fetchPlanOutput(ctx, peer, deskRequest{Action: prefix + "detail", ID: p.ID, Worker: previous})
 		if err != nil {
 			return err
 		}
 		var full planProgress
-		if json.Unmarshal(data, &full) != nil || stampDesk(full) != previous || full.ID != p.ID || full.Coordinator != peer || full.CoordinatorPin != p.CoordinatorPin || full.Updated != p.Updated || full.Revision != p.Revision || full.Term != p.Term || full.Creator != p.Creator {
+		if json.Unmarshal(data, &full) != nil || stampDesk(full) != previous || full.ID != p.ID || full.Coordinator != p.Coordinator || full.CoordinatorPin != p.CoordinatorPin || full.Updated != p.Updated || full.Revision != p.Revision || full.Term != p.Term || full.Creator != p.Creator {
 			return c.ErrConflict
 		}
 		p = portablePlan(full)
@@ -130,7 +146,13 @@ func (s *station) materialize(ctx context.Context, p planProgress, peer, epoch s
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		old, ok := d.state.Remote[p.ID]
-		if !ok || old.Detail != previous || old.Coordinator != peer || old.Updated != p.Updated || old.Revision != p.Revision || old.Term != p.Term || !s.grantedLocked(peer) || d.state.Allow[peer] != epoch {
+		if signed {
+			m := d.state.Copies[p.ID]
+			if m.via() != peer || m.Epoch != epoch || !s.visibleCopyLocked(old, s.ownerEpochs()) {
+				return c.ErrConflict
+			}
+		}
+		if !ok || old.Detail != previous || old.Coordinator != p.Coordinator || old.Updated != p.Updated || old.Revision != p.Revision || old.Term != p.Term || !s.grantedLocked(peer) || d.state.Allow[peer] != epoch {
 			return c.ErrConflict
 		}
 		localDeliveryPaths(&p)
@@ -152,26 +174,22 @@ func (s *station) materialize(ctx context.Context, p planProgress, peer, epoch s
 		if v.Digest == "" || p.Applied[id] != p.Required[id] || v.Folder != "" {
 			continue
 		}
-		data, err := s.fetchPlanOutput(ctx, peer, deskRequest{Action: "plan.output", ID: p.ID, Step: id, Worker: v.Digest})
+		data, err := s.fetchPlanOutput(ctx, peer, deskRequest{Action: prefix + "output", ID: p.ID, Step: id, Worker: v.Digest})
 		if err != nil {
 			return err
 		}
-		run, err := s.engine.NewStepRun(v.Kind)
+		d.mu.Lock()
+		old, exists := d.state.Remote[p.ID]
+		fresh := exists && old.Coordinator == p.Coordinator && old.Term == p.Term && old.Revision == p.Revision && old.Deliveries[id].Digest == v.Digest && old.Deliveries[id].Folder == "" && s.grantedLocked(peer) && d.state.Allow[peer] == epoch
+		if signed && d.state.Copies[p.ID].via() != peer {
+			fresh = false
+		}
+		d.mu.Unlock()
+		if !fresh {
+			return c.ErrConflict
+		}
+		v.Folder, v.Files, err = s.engine.ImportStepCopy(p.ID, data, v.Digest)
 		if err != nil {
-			return err
-		}
-		err = run.Import("", data, v.Digest)
-		v.Folder = run.Space.Path()
-		run.Space.Close()
-		if err != nil {
-			return err
-		}
-		var files rhyax.StepFiles
-		if json.Unmarshal(data, &files) != nil {
-			return errors.New("交接无效")
-		}
-		v.Files = files.Names()
-		if err = s.engine.RecordStepFiles(p.ID, v.Folder, v.Files, v.Digest); err != nil {
 			return err
 		}
 		p.Deliveries[id] = v

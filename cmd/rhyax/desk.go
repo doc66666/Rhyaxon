@@ -32,6 +32,7 @@ type deskNotice struct {
 	Source string `json:"source"`
 }
 type deskState struct {
+	Copies       map[string]planCopy     `json:",omitempty"`
 	Departed     map[string]string       `json:",omitempty"`
 	Interrupted  map[string]planProgress `json:",omitempty"`
 	RemovedBy    string                  `json:",omitempty"`
@@ -56,6 +57,8 @@ type deskState struct {
 	Issued       map[string]deskSubmission
 }
 type deskBook struct {
+	copyAck     map[string]map[string]string
+	sealed      map[string]planCopy
 	windows     map[string]windowRequest
 	methods     map[string]*methodInbox
 	hints       map[string]routeHints
@@ -72,6 +75,8 @@ func (s *station) openDesk(dir string) error {
 	d := &s.desk
 	d.file = filepath.Join(dir, "owner-desk.json")
 	d.sending = map[string]bool{}
+	d.copyAck = map[string]map[string]string{}
+	d.sealed = map[string]planCopy{}
 	d.retry = map[string]time.Time{}
 	d.state = deskState{Local: s.fingerprint, Choice: deskChoice{s.host.Node, s.fingerprint, 1, s.host.Node}, Allow: map[string]string{}, Inbox: map[string][]deskNotice{}, Remote: map[string]planProgress{}, Ack: map[string]map[string]string{}, Retired: map[string]string{}, Submitted: map[string]deskSubmission{}}
 	raw, err := os.ReadFile(d.file)
@@ -160,9 +165,11 @@ func (s *station) grantDesk(id string, yes bool) error {
 			delete(st.DeviceNames, id)
 			delete(st.Inbox, id)
 			delete(st.Ack, id)
+			delete(d.copyAck, id)
 			for k, p := range st.Remote {
-				if p.Coordinator == id {
+				if p.Coordinator == id || st.Copies[k].via() == id {
 					delete(st.Remote, k)
+					delete(st.Copies, k)
 				}
 			}
 		}
@@ -436,6 +443,10 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 			return nil, c.ErrInvalid
 		}
 		return s.engine.SubmitDevice(actor, input)
+	case "plan.copy":
+		return true, s.receivePlanCopy(actor, q.Data)
+	case "plan.copy.detail", "plan.copy.output":
+		return s.servePlanCopy(ctx, actor, q)
 	case "plan.detail", "plan.output":
 		return s.planOutput(ctx, actor, q)
 	case "plan":

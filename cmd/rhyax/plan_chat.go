@@ -5,7 +5,6 @@ import (
 	"context"
 	"log"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
@@ -59,8 +58,10 @@ func (s *station) watchPlanChat(ctx context.Context) {
 			return
 		}
 		var rows []planProgress
+		latest := map[string]uint64{}
 		collect := func(p planProgress) {
 			if p.Creator == s.host.Node && p.Parent == "" && p.Detail == "" && p.Goal != "" {
+				latest[p.ID] = max(latest[p.ID], p.Term)
 				rows = append(rows, p)
 			}
 		}
@@ -77,7 +78,7 @@ func (s *station) watchPlanChat(ctx context.Context) {
 		}
 		epochs := s.ownerEpochs()
 		for _, p := range s.desk.state.Remote {
-			if epoch := epochs[p.Coordinator]; epoch != "" && epoch == s.desk.state.Allow[p.Coordinator] && strings.HasPrefix(epoch, p.CoordinatorPin+"@") {
+			if s.visibleCopyLocked(p, epochs) {
 				collect(p)
 			}
 		}
@@ -85,6 +86,9 @@ func (s *station) watchPlanChat(ctx context.Context) {
 		slices.SortStableFunc(rows, func(a, b planProgress) int { return cmp.Compare(a.Updated, b.Updated) })
 		next := make(map[string]version, len(rows))
 		for _, p := range rows {
+			if p.Term < latest[p.ID] {
+				continue
+			}
 			key := version{p.Phase, p.Answer, p.Paused, p.Term, p.Updated}
 			if pendingFiles(p, s.host.Node) {
 				key.phase = "receiving"

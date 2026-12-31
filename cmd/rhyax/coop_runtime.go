@@ -91,13 +91,18 @@ func (g *coopGate) barrier(ctx context.Context, v *voyage, steps []c.PlanStep) e
 }
 
 func (s *station) coopAsk(ctx context.Context, role, prompt string, body any) (string, error) {
+	return s.coopAskWithDocuments(ctx, role, prompt, body, nil)
+}
+func (s *station) coopAskWithDocuments(ctx context.Context, role, prompt string, body any, docs *reconciliation) (string, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return "", err
 	}
 	lane := s.engine.NewPlanLane()
 	defer lane.Close()
-	if role == "profile" || role == "reconcile" {
+	if docs != nil && len(docs.Documents) > 1 {
+		prompt += ` 返回 JSON {"answer":"正文","versions":[]}。versions 为二维数组，每组是不同分支交付的同一文档的等价版本 ID，首项为主版本。互补成果和用户要求的不同版本保留独立。`
+	} else if role == "profile" || role == "reconcile" {
 		prompt += " 返回 JSON {\"answer\":\"正文\"}。"
 	}
 	ch, err := lane.Start(ctx, role, prompt, string(data))
@@ -113,9 +118,18 @@ func (s *station) coopAsk(ctx context.Context, role, prompt string, body any) (s
 		}
 		answer := strings.TrimSpace(result.Text)
 		if role == "profile" || role == "reconcile" {
-			var v struct{ Answer string }
+			var v struct {
+				Answer   string
+				Versions json.RawMessage
+			}
 			if json.Unmarshal([]byte(answer), &v) == nil && v.Answer != "" {
 				answer = v.Answer
+				if docs != nil {
+					var groups [][]int
+					if json.Unmarshal(v.Versions, &groups) == nil {
+						docs.Versions = groups
+					}
+				}
 			}
 		}
 		if answer == "" || !cleanCoop(answer, 32<<10) {
@@ -367,6 +381,18 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 		task += "\n" + input
 	}
 	if nested != nil {
+		incoming, err := s.coopDependencies(ctx, spec.ID, idx)
+		if err != nil {
+			_ = s.plans.stop(child)
+			failure = err
+			return
+		}
+		if len(incoming) > 0 {
+			v := s.plans.get(child)
+			v.mu.Lock()
+			v.upstream = incoming
+			v.mu.Unlock()
+		}
 		nested.start <- input
 	}
 	if simple {
@@ -476,6 +502,17 @@ func (s *station) reviseCoop(ctx context.Context, spec coopSpec, idx int, previo
 		}
 	}
 	data["previousFolders"] = dirs
+	incoming, err := s.coopDependencies(ctx, spec.ID, idx)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(incoming) > 0 {
+		paths := map[string]string{}
+		for k, d := range incoming {
+			paths[k] = d.Folder
+		}
+		data["dependencyFolders"] = paths
+	}
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return "", nil, err

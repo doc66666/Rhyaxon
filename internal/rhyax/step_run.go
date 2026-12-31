@@ -57,8 +57,11 @@ func (e *Engine) CanRunSteps() bool {
 	return e.localFiles && e.space != nil && !e.stopped
 }
 func (e *Engine) NewStepRun(kind string) (*StepRun, error) {
+	return e.stepDirectory(kind, false)
+}
+func (e *Engine) stepDirectory(kind string, replica bool) (*StepRun, error) {
 	e.mu.Lock()
-	if e.space == nil || !e.localFiles || e.stopped {
+	if e.space == nil || (!replica && !e.localFiles) || e.stopped {
 		e.mu.Unlock()
 		return nil, errors.New("当前设备没有工作目录")
 	}
@@ -157,7 +160,7 @@ func (s *StepRun) Report(text string) (StepReport, error) {
 
 func (e *Engine) ReadStepFiles(dir string, names []string, want string) ([]byte, error) {
 	e.mu.Lock()
-	ok := e.space != nil && filepath.Dir(dir) == e.space.Path() && strings.HasPrefix(filepath.Base(dir), "axon-")
+	ok := e.space != nil && filepath.Dir(dir) == e.space.Path() && (strings.HasPrefix(filepath.Base(dir), "axon-") || strings.HasPrefix(filepath.Base(dir), "sinan-"))
 	e.mu.Unlock()
 	if !ok {
 		return nil, errors.New("交付目录无效")
@@ -378,4 +381,50 @@ func (e *Engine) RecordStepFiles(task, dir string, names []string, digest string
 		e.rollback()
 	}
 	return err
+}
+
+// ImportStepCopy only installs inert, digest-bound artifacts in a fresh
+// directory. Receiving a project must not require a local execution lane.
+func (e *Engine) ImportStepCopy(task string, data []byte, digest string) (string, []string, error) {
+	if len(data) > workspace.MaxBundle || fmt.Sprintf("%x", sha256.Sum256(data)) != digest {
+		return "", nil, errors.New("文件交接摘要不一致")
+	}
+	var files StepFiles
+	if json.Unmarshal(data, &files) != nil || len(files) == 0 {
+		return "", nil, errors.New("文件交接内容无效")
+	}
+	names := files.Names()
+	// A crash can occur after recording the files but before the desk journal
+	// is committed. Reuse only an exact, still readable copy from this task.
+	e.mu.Lock()
+	var dirs []string
+	for _, d := range e.state.Deliveries {
+		if d.Task != task || d.Root != e.state.Workspace {
+			continue
+		}
+		prefix, rel, ok := strings.Cut(filepath.ToSlash(d.Path), "/")
+		if ok && rel == names[0] && strings.HasPrefix(prefix, "axon-") {
+			dirs = append(dirs, filepath.Join(d.Root, prefix))
+		}
+	}
+	e.mu.Unlock()
+	for _, dir := range dirs {
+		if _, err := e.ReadStepFiles(dir, names, digest); err == nil {
+			return dir, names, nil
+		}
+	}
+	run, err := e.stepDirectory("", true)
+	if err != nil {
+		return "", nil, err
+	}
+	dir := run.Space.Path()
+	err = run.Import("", data, digest)
+	run.Space.Close()
+	if err != nil {
+		return "", nil, err
+	}
+	if err = e.RecordStepFiles(task, dir, names, digest); err != nil {
+		return "", nil, err
+	}
+	return dir, names, nil
 }

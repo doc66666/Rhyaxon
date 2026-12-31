@@ -146,6 +146,7 @@ func (s *station) stageProject(actor, id string, data json.RawMessage, publish b
 			st.remember(compactPlan(p))
 		} else {
 			delete(st.Remote, id)
+			delete(st.Copies, id)
 		}
 	})
 }

@@ -133,6 +133,10 @@ func (s *station) acceptDelta(peer string, m *deskDelta) error {
 }
 func (st *deskState) remember(p planProgress) {
 	old := st.Remote[p.ID]
+	// An older start RPC or journal write may race the signed snapshot.
+	if m, ok := st.Copies[p.ID]; ok && m.View.Term == p.Term && m.View.Revision == p.Revision && m.View.Updated == p.Updated {
+		return
+	}
 	if old.Term > p.Term || old.Term == p.Term && (old.Updated > p.Updated || old.Revision > p.Revision) {
 		return
 	}
@@ -146,6 +150,7 @@ func (st *deskState) remember(p planProgress) {
 	}
 	localDeliveryPaths(&p)
 	delete(st.Interrupted, p.ID)
+	delete(st.Copies, p.ID)
 	st.Remote[p.ID] = p
 	if len(st.Remote) > 128 {
 		var evict string
@@ -155,6 +160,7 @@ func (st *deskState) remember(p planProgress) {
 			}
 		}
 		delete(st.Remote, evict)
+		delete(st.Copies, evict)
 	}
 }
 
@@ -225,15 +231,33 @@ func (s *station) wakeDesk(ctx context.Context) {
 		return
 	}
 	runs, plans := s.engine.TimerRuns(), s.plans.list()
+	// Gossip must not warm up a full mesh. The routing algorithm chooses
+	// the live neighbours; publication only consumes existing sessions.
+	var live map[string]bool
+	if s.networkSetup {
+		live = map[string]bool{}
+		for _, p := range s.link.localPeers().Peers {
+			if p.Connected {
+				live[p.Node] = true
+			}
+		}
+	}
 	epochs := s.ownerEpochs()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	legacy, copies := s.planCopiesLocked(plans, epochs)
 	for peer, epoch := range d.state.Allow {
-		if d.sending[peer] || time.Now().Before(d.retry[peer]) || epochs[peer] != epoch {
+		if epochs[peer] != epoch {
+			continue
+		}
+		if live == nil || live[peer] {
+			s.sendPlanCopiesLocked(ctx, peer, epoch, copies)
+		}
+		if d.sending[peer] || time.Now().Before(d.retry[peer]) {
 			continue
 		}
 		s.fetchPending(ctx, peer, epoch)
-		m, cursor, dirty := s.deltaLocked(peer, runs, plans)
+		m, cursor, dirty := s.deltaLocked(peer, runs, legacy)
 		if !dirty {
 			continue
 		}

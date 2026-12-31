@@ -207,6 +207,7 @@ func (l *meshLink) retireMember(id, pin string) error {
 			}
 			st.Interrupted[key] = retiredPlan(p)
 			delete(st.Remote, key)
+			delete(st.Copies, key)
 		}
 	})
 	if err == nil {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -113,6 +114,8 @@ type voyage struct {
 	swarmReads   map[string]*swarmRead
 	active       map[string]*guideRoute
 	mu           sync.Mutex
+	upstream     map[string]bridge.Delivery
+	archived     bool
 	view         planProgress
 	cancel       context.CancelFunc
 	done         chan struct{}
@@ -128,8 +131,10 @@ func (v *voyage) snapshot() planProgress {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	p := v.view
-	p.Assignments = v.labelsLocked()
-	p.Editable = p.Parent == "" && (p.Phase == "running" || !p.Swarm && p.Phase == "completed" || p.canAmendBlock()) && v.recovery.active(time.Now()) && v.recovery.Edit == nil
+	if !v.archived {
+		p.Assignments = v.labelsLocked()
+	}
+	p.Editable = !v.archived && p.Parent == "" && (p.Phase == "running" || !p.Swarm && p.Phase == "completed" || p.canAmendBlock()) && v.recovery.active(time.Now()) && v.recovery.Edit == nil
 	p.Resumable = p.Resumable && v.recovery.active(time.Now())
 	p.Applied = maps.Clone(p.Applied)
 	p.Required = maps.Clone(p.Required)
@@ -144,6 +149,9 @@ func (v *voyage) snapshot() planProgress {
 	p.State = maps.Clone(p.State)
 	p.Partial = maps.Clone(p.Partial)
 	p.Deliveries = maps.Clone(p.Deliveries)
+	if p.Phase != "completed" {
+		delete(p.Deliveries, "")
+	}
 	if p.Swarm {
 		for id, raw := range p.Partial {
 			var d swarmDecision
@@ -179,7 +187,8 @@ func (b *planBook) stop(id string) error {
 			if v.view.Phase == "blocked" && v.view.Resumable {
 				v.view.Phase, v.view.Answer = "cancelled", "已取消计划"
 				v.view.Resumable, v.view.Paused = false, false
-				err := v.forget()
+				v.view.Updated = time.Now().UnixMilli()
+				err := v.archiveLocked()
 				v.mu.Unlock()
 				return err
 			}
@@ -434,8 +443,8 @@ func (s *station) launch(v *voyage) {
 			if v.userStopped && v.view.Phase == "cancelled" && v.view.Home != "" && v.view.Round > 0 {
 				_ = v.syncProjectLocked(false)
 			}
-			if v.forget() != nil {
-				answer += " 本机恢复记录清理失败。"
+			if v.archiveLocked() != nil {
+				answer += " 本机终态记录写入失败。"
 			}
 		}
 		v.view.Answer = answer
@@ -1218,7 +1227,7 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				v.mark(step.ID, p.Node, "queued", fmt.Sprintf("提供 %d 个依赖文件的目录 · 需求 v%d", len(src), work.Revision))
 			}
 		}
-		if step.Delivery != "" && !work.Project && !work.Requires.Evidence() {
+		if (step.Delivery != "" || len(v.upstream) > 0) && !work.Project && !work.Requires.Evidence() {
 			if err := s.sendDependencies(ctx, v, p.Node, step, &work); err != nil {
 				return "", err
 			}
@@ -1714,6 +1723,16 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 				if err := ctx.Err(); err != nil {
 					return "", err
 				}
+				// The integrated, tested tree is the deliverable. Unmerged branch
+				// trees are never advertised as a substitute.
+				tree := rhyax.StepFiles{}
+				for name, body := range prev.files {
+					tree[name] = []byte(body)
+				}
+				_, digest, packErr := tree.Pack()
+				if packErr != nil {
+					return "", packErr
+				}
 				// A restart cannot publish a second copy of a completed project.
 				v.mu.Lock()
 				err = v.syncProjectLocked(true)
@@ -1730,6 +1749,13 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 				}
 				v.mu.Lock()
 				v.view.Folder = folder
+				if v.view.Parent == "" {
+					if v.view.Deliveries == nil {
+						v.view.Deliveries = map[string]bridge.Delivery{}
+					}
+					// An empty step ID is reserved for a whole-plan result.
+					v.view.Deliveries[""] = bridge.Delivery{Kind: "project", Folder: filepath.Join(v.root, folder), Digest: digest, Files: tree.Names()}
+				}
 				v.mu.Unlock()
 			}
 			return verdict.Answer, nil

@@ -335,7 +335,7 @@ func (s *station) openWithSkills(snapshot skillSet, handles []mc.Handle) bridge.
 					policy += "\n查找协作者用 " + `{"action":"find","text":"工作摘要","needs":["标准标识"],"question":"要咨询的问题"}` + "。question 可省略，填写时仅查一项能力，唯一匹配时直接咨询。swarm.findHints 是近期线索。查询词表" + string(catalog)
 				}
 			}
-			if work.Delivery != "" {
+			if work.Delivery != "" || len(work.Handoffs) > 0 {
 				go s.startNativeStep(ctx, lane, peer, work, tools, policy, bind(raw), finish)
 				return nil
 			}

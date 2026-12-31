@@ -42,7 +42,8 @@ type projectWire struct {
 	loseTransferAck atomic.Bool
 }
 
-func (w *projectWire) ownerEpochs() map[string]string { return w.link.(deskLink).ownerEpochs() }
+func (w *projectWire) SealPlan(d [32]byte) ([]byte, []byte) { return w.link.(planSealer).SealPlan(d) }
+func (w *projectWire) ownerEpochs() map[string]string       { return w.link.(deskLink).ownerEpochs() }
 func (w *projectWire) Send(ctx context.Context, p c.Principal, r c.Request) (c.Receipt, error) {
 	if r.Capability == bridge.ProjectCapability {
 		round := w.coordinator.plans.get(r.TaskID).snapshot().Round
@@ -318,9 +319,28 @@ func deskProjectScenario(t *testing.T, model func(string) rhyax.Model, localBack
 		t.Fatal("second publication allowed", err)
 	}
 	for _, d := range []*station{returned, b, client} {
+		// The peer must finish downloading the integrated tree before it
+		// can report completion. Exercise the same receiver tick as production.
+		if d != b {
+			drainDesk(t, d)
+		}
 		visible := d.allPlans()
 		if len(visible) != 1 || visible[0].Term != 2 || visible[0].Coordinator != b.host.Node || visible[0].Phase != "completed" {
 			t.Errorf("ownership not converged: %+v", visible)
+		} else if d != b {
+			tree := visible[0].Deliveries[""]
+			if tree.Digest == "" || tree.Folder == "" || tree.Folder == p.Deliveries[""].Folder || tree.Digest != p.Deliveries[""].Digest {
+				t.Fatal("no verified local tree")
+			}
+			for _, path := range tree.Files {
+				data, er := os.ReadFile(filepath.Join(tree.Folder, path))
+				mustPlan(t, er)
+				expected, er := os.ReadFile(filepath.Join(out, p.Folder, path))
+				mustPlan(t, er)
+				if string(data) != string(expected) {
+					t.Fatal("wrong tree", path)
+				}
+			}
 		}
 	}
 	old.mu.Lock()

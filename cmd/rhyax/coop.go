@@ -70,13 +70,15 @@ type coopJob struct {
 	Child                           string
 	Updated                         int64
 	Files                           []coopFile
+	Versions                        []coopFile `json:",omitempty"`
 	Attachments                     []coopAttachment
 	// Private, not included in the network projection.
-	Pins      []string
-	OriginPin string
-	Bound     bool
-	Inputs    []string
-	Gathering bool `json:",omitempty"`
+	Pins         []string
+	OriginPin    string
+	Bound        bool
+	Inputs       []string
+	Dependencies map[int][]string `json:",omitempty"`
+	Gathering    bool             `json:",omitempty"`
 }
 type coopState struct {
 	Local, Topology string
@@ -124,12 +126,13 @@ type coopWire struct {
 	Want          codeTree  `json:",omitempty"`
 	Work          *codeWork `json:",omitempty"`
 	ID, Action    string
-	Previous      string       `json:",omitempty"`
-	Known         string       `json:",omitempty"`
-	SameNotes     bool         `json:",omitempty"`
-	Spec          *coopSpec    `json:",omitempty"`
-	Graphs        [][]coopStep `json:",omitempty"`
-	Inputs, Notes []string     `json:",omitempty"`
+	Previous      string           `json:",omitempty"`
+	Known         string           `json:",omitempty"`
+	SameNotes     bool             `json:",omitempty"`
+	Spec          *coopSpec        `json:",omitempty"`
+	Graphs        [][]coopStep     `json:",omitempty"`
+	Dependencies  map[int][]string `json:",omitempty"`
+	Inputs, Notes []string         `json:",omitempty"`
 	Pause         bool
 }
 type coopContact struct {
@@ -393,6 +396,7 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 			j.Pins = nil
 			j.OriginPin = ""
 			j.Inputs = nil
+			j.Dependencies = nil
 			j.Gathering = false
 			if j.Build != nil {
 				j.Build.Root = ""

@@ -163,6 +163,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 					} else if input, ok := snap.depends(i); ok && rp.State == "bound" {
 						m.Action = "run"
 						m.Inputs = input
+						m.Dependencies = snap.dependencyFiles(i)
 					}
 				}
 			}
@@ -172,6 +173,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 				if updated, ready := snap.depends(i); ready && !snap.Paused {
 					m.Action = "revise"
 					m.Inputs = updated
+					m.Dependencies = snap.dependencyFiles(i)
 				} else {
 					m.SameNotes = true
 				}
@@ -399,13 +401,21 @@ func (s *station) coopFinish(ctx context.Context, snap *coopJob) {
 		return
 	}
 	answer := snap.Reports[0].Text
+	var docs reconciliation
 	var err error
 	if snap.Spec.Mode == "joint" {
 		answers := map[string]string{}
 		for i, part := range snap.Spec.Parties {
 			answers[fmt.Sprintf("分支 %d · %s", i+1, part.Role)] = snap.Reports[i].Text
 		}
-		answer, err = s.coopAsk(ctx, "reconcile", "据各方交付和用户补充合并为最终成果。", map[string]any{"goal": snap.Spec.Goal, "changes": snap.Notes, "results": answers})
+		docs, err = s.reconcileDocuments(snap)
+		if err == nil {
+			body := map[string]any{"goal": snap.Spec.Goal, "changes": snap.Notes, "results": answers}
+			if len(docs.Documents) > 1 {
+				body["documents"] = docs.Documents
+			}
+			answer, err = s.coopAskWithDocuments(ctx, "reconcile", "据各方交付和用户补充合并为最终成果。", body, &docs)
+		}
 	}
 	b := &s.coop
 	for {
@@ -439,6 +449,7 @@ func (s *station) coopFinish(ctx context.Context, snap *coopJob) {
 			b.Unlock()
 			return
 		}
+		docs.apply(j)
 		j.Answer = answer
 		j.Phase = "done"
 		s.coopDeliverLocked(j)

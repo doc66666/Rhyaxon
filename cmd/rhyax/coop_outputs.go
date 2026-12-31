@@ -13,10 +13,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
+	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
 // Only committed files from this exact child revision can become cross-user
@@ -159,16 +161,38 @@ func (s *station) pullOutputs(ctx context.Context, j *coopJob, index int, r coop
 // Publish a multi-directory tree intact, and keep standalone filenames
 // unchanged. Keep distinct versions if two parties supplied the same name.
 func (s *station) publishOutputs(j *coopJob) error {
-	var staged []coopFile
+	var staged, versions []coopFile
+	// A declared consumer returning the same flat path publishes a revision
+	// of its input. Preserve earlier bytes separately and never collapse
+	// unrelated peers with colliding names, or paths inside a project.
+	revised := map[int]map[string]bool{}
 	seen := map[string]string{}
+	hashes := map[string]bool{}
 	var root *os.Root
 	defer func() {
 		if root != nil {
 			root.Close()
 		}
 	}()
-	write := func(name string, body []byte) error {
+	write := func(i int, name string, body []byte, shape outputShape) error {
+		standalone := shape == singleOutput
+		key := strings.ToLower(name)
+		older := shape != treeOutput && revised[i][key]
+		if shape != treeOutput && j.Reports[i].State == "done" && j.Reports[i].Version == len(j.Notes) {
+			for dep := range j.dependencyFiles(i) {
+				if revised[dep] == nil {
+					revised[dep] = map[string]bool{}
+				}
+				revised[dep][key] = true
+			}
+		}
 		sum := fmt.Sprintf("%x", sha256.Sum256(body))
+		if standalone && hashes[sum] {
+			return nil
+		}
+		if standalone {
+			hashes[sum] = true
+		}
 		original := name
 		for n := 2; seen[strings.ToLower(name)] != ""; n++ {
 			if seen[strings.ToLower(name)] == sum {
@@ -206,10 +230,89 @@ func (s *station) publishOutputs(j *coopJob) error {
 			return c.ErrConflict
 		}
 		seen[strings.ToLower(name)] = sum
-		staged = append(staged, coopFile{name, sum, len(body)})
+		entry := coopFile{name, sum, len(body)}
+		if older {
+			versions = append(versions, entry)
+		} else {
+			staged = append(staged, entry)
+		}
 		return nil
 	}
-	for i, r := range j.Reports {
+	if err := s.walkOutputs(j, write); err != nil {
+		return err
+	}
+	if len(staged) > 0 {
+		j.Files = staged
+		j.Versions = versions
+	}
+	return nil
+}
+
+type outputShape int
+
+const (
+	singleOutput outputShape = iota
+	flatOutputs
+	treeOutput
+)
+
+// Visit consumers before the inputs they supersede, even when party
+// indices are not in dependency order. Keep parallel peers in stable order.
+func (j *coopJob) publicationOrder() []int {
+	order := make([]int, len(j.Reports))
+	depth := make(map[int]int)
+	var height func(int) int
+	height = func(i int) int {
+		if h, ok := depth[i]; ok {
+			return h
+		}
+		depth[i] = 0
+		for parent := range j.dependencyFiles(i) {
+			depth[i] = max(depth[i], 1+height(parent))
+		}
+		return depth[i]
+	}
+	for i := range order {
+		order[i] = i
+		height(i)
+	}
+	slices.SortStableFunc(order, func(i, k int) int { return depth[k] - depth[i] })
+	return order
+}
+
+// A reviewer may explicitly return an unchanged input alongside its report.
+// Omit only the staging copy whose original is already in this same export.
+// Never mutate signed bundles, or strip a changed or unproven input.
+func (s *station) omitReturnedInputs(j *coopJob, i int, files rhyax.StepFiles) error {
+	if j.Spec.Origin != s.host.Node || !slices.ContainsFunc(files.Names(), func(n string) bool { _, ok := rhyax.StagedInputPath(n); return ok }) {
+		return nil
+	}
+	for _, hashes := range j.dependencyFiles(i) {
+		for _, hash := range hashes {
+			raw, err := s.output(j.Spec.ID, hash)
+			if err != nil {
+				return err
+			}
+			up, err := checkOutput(raw, hash)
+			if err != nil {
+				return err
+			}
+			for name, data := range files {
+				rel, staged := rhyax.StagedInputPath(name)
+				if original, ok := up[rel]; ok && staged && bytes.Equal(original, data) {
+					delete(files, name)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// Visit the committed bundles in a deterministic order. A directory or a
+// multi-file project has path semantics, even for byte-identical assets.
+func (s *station) walkOutputs(j *coopJob, write func(int, string, []byte, outputShape) error) error {
+	for _, i := range j.publicationOrder() {
+		r := j.Reports[i]
 		if j.Spec.Origin != s.host.Node && i != j.Index {
 			continue
 		}
@@ -220,6 +323,9 @@ func (s *station) publishOutputs(j *coopJob) error {
 			}
 			files, err := checkOutput(raw, h)
 			if err != nil {
+				return err
+			}
+			if err := s.omitReturnedInputs(j, i, files); err != nil {
 				return err
 			}
 			names := files.Names()
@@ -238,20 +344,99 @@ func (s *station) publishOutputs(j *coopJob) error {
 				if e := z.Close(); e != nil {
 					return e
 				}
-				if e := write("交付文件.zip", buf.Bytes()); e != nil {
+				if e := write(i, "交付文件.zip", buf.Bytes(), treeOutput); e != nil {
 					return e
 				}
 			} else {
+				shape := flatOutputs
+				if len(names) == 1 {
+					shape = singleOutput
+				}
 				for _, n := range names {
-					if e := write(n, files[n]); e != nil {
+					if e := write(i, n, files[n], shape); e != nil {
 						return e
 					}
 				}
 			}
 		}
 	}
-	if len(staged) > 0 {
-		j.Files = staged
-	}
 	return nil
+}
+
+type outputCandidate struct {
+	ID, Branch    int
+	Name, Excerpt string
+	hash          string
+}
+type reconciliation struct {
+	Documents []outputCandidate
+	Versions  [][]int
+}
+
+// Reuse the normal reconciliation call. File identities and bytes come only
+// from verified reports. A model can suggest groups, never perform deletes.
+func (s *station) reconcileDocuments(j *coopJob) (reconciliation, error) {
+	var v reconciliation
+	seen := map[string]bool{}
+	err := s.walkOutputs(j, func(i int, name string, b []byte, shape outputShape) error {
+		if shape != singleOutput || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+			return nil
+		}
+		sum := fmt.Sprintf("%x", sha256.Sum256(b))
+		if seen[sum] {
+			return nil
+		}
+		seen[sum] = true
+		v.Documents = append(v.Documents, outputCandidate{len(v.Documents) + 1, i + 1, workspace.Redact(name), workspace.Redact(deskClip(string(b), 560)), sum})
+		return nil
+	})
+	return v, err
+}
+
+func (v reconciliation) apply(j *coopJob) {
+	// Only group unambiguous standalone files from different branches.
+	// A missing file, overlap, or ambiguous choice preserves the full list.
+	version := map[string]bool{}
+	used := map[int]bool{}
+	for _, group := range v.Versions {
+		if len(group) < 2 {
+			return
+		}
+		branches := map[int]bool{}
+		for pos, id := range group {
+			if id < 1 || id > len(v.Documents) || used[id] {
+				return
+			}
+			doc := v.Documents[id-1]
+			if branches[doc.Branch] || !strings.EqualFold(filepath.Ext(doc.Name), filepath.Ext(v.Documents[group[0]-1].Name)) {
+				return
+			}
+			count := 0
+			for _, f := range j.Files {
+				if f.Hash == doc.hash {
+					count++
+				}
+			}
+			if count != 1 {
+				return
+			}
+			branches[doc.Branch] = true
+			used[id] = true
+			if pos > 0 {
+				version[doc.hash] = true
+			}
+		}
+	}
+	if len(version) == 0 {
+		return
+	}
+	var main []coopFile
+	for _, f := range j.Files {
+		if version[f.Hash] {
+			j.Versions = append(j.Versions, f)
+		} else {
+			main = append(main, f)
+		}
+	}
+	j.Files = main
 }

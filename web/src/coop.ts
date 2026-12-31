@@ -51,6 +51,7 @@ type Job = {
   Notes: string[] | null
   Reports: Report[]
   Files: { Name: string; Size: number }[] | null
+  Versions?: { Name: string; Size: number }[]
   Attachments: { Name: string; Local: string; Share: { id: string; expires: string } }[] | null
 }
 type Snapshot = {
@@ -207,6 +208,7 @@ function content(html: string) {
   signature = ""
   notice("")
 }
+let versionsOf = ""
 function showJob(j: Job) {
   const owner = j.Spec.Origin === data?.Self
   const vacancies =
@@ -246,9 +248,7 @@ function showJob(j: Job) {
    ${r.Graph?.length ? `<ol>${r.Graph.map((g) => `<li>${esc(g.Name)}${g.Needs?.length ? "　← " + g.Needs.map((k) => esc(r.Graph?.[k]?.Name)).join("、") : ""}</li>`).join("")}</ol>` : ""}
    ${r.Text && j.Spec.Mode === "joint" ? `<details><summary>分项成果</summary><pre>${esc(summary(r.Text))}</pre></details>` : ""}</div>`
   }).join("")
-  const files =
-    (j.Files || [])
-      .map((f) => {
+  const renderFiles = (items: NonNullable<Job["Files"]>) => items.map((f) => {
         const href = esc(url(j.Spec.ID, f.Name))
         const title = j.Attachments?.find((a) => a.Local === f.Name)?.Name || f.Name
         const image = /\.(png|jpe?g|gif|webp)$/i.test(f.Name)
@@ -256,7 +256,10 @@ function showJob(j: Job) {
           : ""
         return `<div class="co-file">${image}<span>${esc(title)}　${f.Size} B</span>${f.Name.endsWith(".zip") ? "" : btn("preview", "预览", f.Name)}<a href="${href}" download>保存</a>${btn("folder", "所在文件夹", f.Name)}</div>`
       })
-      .join("") +
+      .join("")
+  const files = renderFiles(j.Files || []) +
+    (j.Versions?.length ? btn("versions", versionsOf === j.Spec.ID ? "收起其他版本" : `其他版本（${j.Versions.length}）`,j.Spec.ID) +
+      (versionsOf === j.Spec.ID ? renderFiles(j.Versions) : "") : "") +
     (j.Attachments || [])
       .filter((a) => !a.Local)
       .map(
@@ -610,6 +613,11 @@ export function setupCoop(studio: Studio) {
       await sync()
       if (selected !== job) return
       op = "preview"
+    }
+    if (op === "versions") {
+      versionsOf = versionsOf === selected ? "" : selected
+      if (data?.Jobs[selected]) showJob(data.Jobs[selected])
+      return
     }
     if (op === "preview") {
       const res = await fetch(url(selected, id))

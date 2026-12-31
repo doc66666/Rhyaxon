@@ -22,21 +22,23 @@ import (
 func deliveryPair(t *testing.T) (*station, *station) {
 	t.Helper()
 	owner := freshID("u-") + "/"
-	open := func() *station {
-		w, err := workspace.Open(t.TempDir())
-		mustPlan(t, err)
-		t.Cleanup(func() { w.Close() })
-		e, err := rhyax.NewLocalAt("", offline{}, w, true)
-		mustPlan(t, err)
-		t.Cleanup(e.Close)
-		s := localStation(e, owner+freshID("d-"))
-		mustPlan(t, s.connect(t.TempDir(), "127.0.0.1:0"))
-		t.Cleanup(func() { s.link.Close() })
-		return s
-	}
-	a, b := open(), open()
+	a, b := deliveryStation(t, owner), deliveryStation(t, owner)
 	deskPair(t, a, b)
 	return a, b
+}
+func deliveryStation(t *testing.T, owner string) *station {
+	t.Helper()
+
+	w, err := workspace.Open(t.TempDir())
+	mustPlan(t, err)
+	t.Cleanup(func() { w.Close() })
+	e, err := rhyax.NewLocalAt("", offline{}, w, true)
+	mustPlan(t, err)
+	t.Cleanup(e.Close)
+	s := localStation(e, owner+freshID("d-"))
+	mustPlan(t, s.connect(t.TempDir(), "127.0.0.1:0"))
+	t.Cleanup(func() { s.link.Close() })
+	return s
 }
 
 // Exercise real desk deltas, branch transfers and import into a separate workspace.

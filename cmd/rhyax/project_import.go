@@ -180,6 +180,7 @@ func (s *station) importProject(ctx context.Context, j projectJournal, check boo
 	d.mu.Lock()
 	err := d.update(func(st *deskState) {
 		delete(st.Remote, p.ID)
+		delete(st.Copies, p.ID)
 		if st.Issued == nil {
 			st.Issued = map[string]deskSubmission{}
 		}

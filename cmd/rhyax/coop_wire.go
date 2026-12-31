@@ -40,6 +40,9 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 		return nil, c.ErrInvalid
 	}
 	if r.Capability == "collab.bundle" {
+		if m.Action == "dependency" {
+			return s.offerDependency(ctx, p.Node, pin, m)
+		}
 		if m.Action == "outputs" {
 			return s.offerOutputs(ctx, p.Node, pin, m)
 		}
@@ -270,6 +273,9 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 		return coopReport{}, c.ErrDenied
 	}
 	if m.Action == "run" || m.Action == "revise" {
+		if !validDependencies(j.Spec.Parties[j.Index].Depends, m.Dependencies) {
+			return coopReport{}, c.ErrInvalid
+		}
 		n := len(j.Spec.Parties[j.Index].Depends)
 		if len(m.Inputs) < n || len(m.Inputs) > n+1 {
 			return coopReport{}, c.ErrInvalid
@@ -372,11 +378,13 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 		case "revise":
 			if j.Bound && (r.State == "running" || r.State == "done") && r.Version < len(j.Notes) {
 				j.Inputs = m.Inputs
+				j.Dependencies = m.Dependencies
 				changed = true
 			}
 		case "run":
 			if r.State == "bound" && j.Bound {
 				j.Inputs = m.Inputs
+				j.Dependencies = m.Dependencies
 				r.State = "running"
 				r.Version = len(j.Notes)
 				j.Phase = "running"

@@ -68,6 +68,9 @@ func (s *station) sendDependencies(ctx context.Context, v *voyage, node string, 
 	w.Delivery = st.Delivery
 	v.mu.Lock()
 	var inputs = map[string]bridge.Delivery{}
+	for key, d := range v.upstream {
+		inputs[key] = d
+	}
 	for _, id := range st.Depends {
 		if d := v.view.Deliveries[id]; d.Digest != "" && v.view.Applied[id] == v.view.Required[id] {
 			inputs[id] = d

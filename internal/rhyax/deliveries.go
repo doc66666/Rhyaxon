@@ -49,6 +49,14 @@ func (e *Engine) recordVerified(a *Axon, path, digest string) {
 	}
 }
 
+// StagedInputPath returns the original relative path inside a StepRun input.
+// Callers must also prove the original belongs to this task and matches its bytes.
+func StagedInputPath(path string) (string, bool) {
+	dir, rel, _ := strings.Cut(path, "/")
+	id, ok := strings.CutPrefix(dir, "input-")
+	return rel, ok && len(id) == 26 && strings.Trim(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") == "" && rel != ""
+}
+
 // Keep the full audit trail, including inputs explicitly re-exported by a
 // reviewer. Collapse only byte-identical copies under the runtime's own
 // staging directories, never user folders with coincidentally equal bytes.
@@ -69,7 +77,7 @@ func (e *Engine) visibleDeliveries() []Delivery {
 		key := artifact{v.Task, p, v.Digest}
 		switch {
 		case strings.HasPrefix(dir, "axon-") && len(dir) > 5 && strings.Trim(dir[5:], "0123456789") == "" && tail != "" && v.Task != "":
-			if strings.HasPrefix(sub, "input-") && len(sub) == len("input-")+26 && rel != "" {
+			if rel, ok := StagedInputPath(tail); ok {
 				key.name = rel
 				copies[v.ID] = key
 			} else {

@@ -1775,8 +1775,11 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
       return
     }
     if(button?.dataset.full && plan){
-      const peer=device.plans?.find(p=>p.id===plan)?.coordinator
-      void call<Plan>("desk.plan",{peer,id:plan}).then(v=>{
+      // A verified local replica remains readable with the coordinator offline.
+      const replica=device.plans?.find(p=>p.id===plan)
+      const full=replica && replica.phase!=="receiving" && !("detailDigest" in replica)
+        ? Promise.resolve(replica) : call<Plan>("desk.plan",{peer:replica?.coordinator,id:plan})
+      void full.then(v=>{
         const pre=document.createElement("pre")
         pre.textContent=[v.goal,...Object.values(v.partial??{}),v.answer].join("\n\n")
         button.replaceWith(pre)

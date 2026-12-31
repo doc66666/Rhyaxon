@@ -118,11 +118,12 @@ func (s *station) coopPath(id, name string) (string, coopFile, error) {
 	if j == nil || !filepath.IsLocal(id) || filepath.Base(id) != id || !filepath.IsLocal(name) || filepath.Base(name) != name {
 		return "", coopFile{}, c.ErrDenied
 	}
-	idx := slices.IndexFunc(j.Files, func(f coopFile) bool { return f.Name == name })
+	files := slices.Concat(j.Files, j.Versions)
+	idx := slices.IndexFunc(files, func(f coopFile) bool { return f.Name == name })
 	if idx < 0 {
 		return "", coopFile{}, c.ErrDenied
 	}
-	return filepath.Join(s.coop.dir, "deliveries", id), j.Files[idx], nil
+	return filepath.Join(s.coop.dir, "deliveries", id), files[idx], nil
 }
 func (s *station) coopDownload(w http.ResponseWriter, r *http.Request) {
 	dir, f, err := s.coopPath(r.URL.Query().Get("id"), r.URL.Query().Get("name"))

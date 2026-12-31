@@ -117,6 +117,22 @@ func (v *voyage) saveLocked() error {
 	return nil
 }
 func (v *voyage) saveLocalLocked() error {
+	return v.writeRecordLocked(planRecord{1, v.recovery, v.view, v.root, v.files})
+}
+
+// Terminal views are receipts, not runnable checkpoints. Do not keep model
+// context, private grants, pending RPCs or worker sessions just to serve them.
+func (v *voyage) archiveLocked() error {
+	p := v.view
+	if p.Parent != "" || !validDeskPlanID(p.ID) || p.CoordinatorPin == "" || p.Resumable || (p.Phase != "completed" && p.Phase != "cancelled" && p.Phase != "failed" && p.Phase != "blocked") {
+		return v.forget()
+	}
+	p.Assignments = v.labelsLocked()
+	p.Editable = false
+	return v.writeRecordLocked(planRecord{Version: 2, View: p, Root: v.root, Resume: continuation{Local: v.recovery.Local}})
+}
+
+func (v *voyage) writeRecordLocked(record planRecord) error {
 	if v.path == "" {
 		return nil
 	}
@@ -125,7 +141,7 @@ func (v *voyage) saveLocalLocked() error {
 		return errCheckpoint
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(planRecord{1, v.recovery, v.view, v.root, v.files})
+	err = json.NewEncoder(f).Encode(record)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -170,7 +186,17 @@ func (s *station) restorePlans(dir string) error {
 		}
 		raw, err := os.ReadFile(name)
 		var d planRecord
-		if err != nil || json.Unmarshal(raw, &d) != nil || d.Version != 1 || d.View.ID+".json" != entry.Name() || d.Resume.Local != s.fingerprint {
+		if err != nil || json.Unmarshal(raw, &d) != nil || (d.Version != 1 && d.Version != 2) || d.View.ID+".json" != entry.Name() || d.Resume.Local != s.fingerprint {
+			continue
+		}
+		if d.Version == 2 {
+			p := d.View
+			if !validDeskPlanID(p.ID) || p.Parent != "" || p.Coordinator != s.host.Node || p.CoordinatorPin != s.fingerprint || p.Resumable || p.Project && p.Phase == "completed" || (p.Phase != "completed" && p.Phase != "cancelled" && p.Phase != "failed" && p.Phase != "blocked") || s.engine == nil || d.Root != s.engine.PlanRoot() {
+				continue
+			}
+			v := &voyage{station: s, view: p, path: name, root: d.Root, archived: true, done: make(chan struct{}), cancel: func() {}}
+			close(v.done)
+			s.plans.items = append(s.plans.items, v)
 			continue
 		}
 		// Cross-user plans recover through a fresh consent round. Replaying

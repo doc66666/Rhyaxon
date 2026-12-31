@@ -75,7 +75,7 @@ func (s *station) allPlans() []planProgress {
 	}
 	epochs := s.ownerEpochs()
 	for _, p := range d.state.Remote {
-		if epoch := epochs[p.Coordinator]; epoch != "" && epoch == d.state.Allow[p.Coordinator] && strings.HasPrefix(epoch, p.CoordinatorPin+"@") {
+		if s.visibleCopyLocked(p, epochs) {
 			p = presentedPlan(p, s.host.Node)
 			if p.Deadline != 0 && time.Now().UnixMilli() >= p.Deadline {
 				p.Resumable = false
@@ -421,6 +421,9 @@ func (s *station) retirePlan(ctx context.Context, v *voyage, next string) (planP
 	v.view.Phase = "cancelled"
 	v.view.Answer = "已停止派发，移交至 " + next
 	v.view.Updated = time.Now().UnixMilli()
+	if err := v.archiveLocked(); err != nil {
+		return planProgress{}, err
+	}
 	return v.view, nil
 }
 

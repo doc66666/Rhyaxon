@@ -34,11 +34,13 @@ func (s *station) syncOwnDevices() error {
 					st.Methods.Records[k] = r
 				}
 				delete(st.Ack, id)
+				delete(d.copyAck, id)
 				delete(st.Inbox, id)
 				delete(d.retry, id)
 				for k, r := range st.Remote {
-					if r.Coordinator == id {
+					if r.Coordinator == id || st.Copies[k].via() == id {
 						delete(st.Remote, k)
+						delete(st.Copies, k)
 					}
 				}
 			}
