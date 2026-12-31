@@ -290,6 +290,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			}
 		}
 		if !j.Paused && (j.Reason == "" || j.Spec.Project && j.Bound && j.Phase == "running") {
+			s.wakeCoopChildLocked(j, run)
 			last := j.Phase
 			switch last {
 			case "asking":
@@ -338,10 +339,18 @@ func (s *station) driveCoop(id string, run *coopRun) {
 					if input, ok := j.depends(j.Index); ok && r.State == "bound" {
 						r.Version = len(j.Notes)
 						r.State = "running"
+						if b.change(j) != nil {
+							b.Unlock()
+							return
+						}
 						run.gate.start <- coopContext(j.Notes, input)
 					}
 					if _, ready := j.depends(j.Index); ready && r.State == "done" && r.Version < len(j.Notes) {
 						r.State = "running"
+						if b.change(j) != nil {
+							b.Unlock()
+							return
+						}
 						prev, v := r.Text, r.Version
 						b.spawn(func() { s.coopAmend(ctx, id, prev, v) })
 					}

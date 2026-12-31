@@ -67,7 +67,7 @@ func (v *voyage) awaitResume(ctx context.Context) error {
 
 // The planner has finished, but no work may start until the origin has
 // distributed the approved graph and released this branch's dependencies.
-func (g *coopGate) barrier(ctx context.Context, v *voyage, steps []c.PlanStep) error {
+func coopGraph(steps []c.PlanStep) []coopStep {
 	graph := make([]coopStep, len(steps))
 	for i, st := range steps {
 		graph[i].Name = st.ID
@@ -75,17 +75,33 @@ func (g *coopGate) barrier(ctx context.Context, v *voyage, steps []c.PlanStep) e
 			graph[i].Needs = append(graph[i].Needs, slices.IndexFunc(steps, func(k c.PlanStep) bool { return key == k.ID }))
 		}
 	}
+	return graph
+}
+
+func (g *coopGate) barrier(ctx context.Context, v *voyage, steps []c.PlanStep) error {
+	// The parent must never advertise a graph it cannot reattach after a crash.
+	v.mu.Lock()
+	v.view.Round = 1
+	v.view.Phase = "running"
+	v.recovery.AwaitCoop = true
+	err := v.saveLocked()
+	v.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case g.ready <- graph:
+	case g.ready <- coopGraph(steps):
 	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case input := <-g.start:
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		v.recovery.AwaitCoop = false
 		if input != "" {
-			v.mu.Lock()
 			v.view.Goal += "\n" + input
 			for i := range steps {
 				if len(steps[i].Depends) == 0 && !evidenceStep(steps[i]) {
@@ -93,7 +109,6 @@ func (g *coopGate) barrier(ctx context.Context, v *voyage, steps []c.PlanStep) e
 					v.view.Steps[i].Check = steps[i].Check
 				}
 			}
-			v.mu.Unlock()
 		}
 	}
 	return nil
@@ -273,11 +288,16 @@ func (s *station) waitChild(ctx context.Context, id string) (planProgress, error
 }
 
 func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
+	s.coopWorkerFrom(ctx, id, gate, nil)
+}
+
+func (s *station) coopWorkerFrom(ctx context.Context, id string, gate *coopGate, saved *voyage) {
 	b := &s.coop
 	b.Lock()
 	j := b.state.Jobs[id]
 	spec := coopCopy(j.Spec)
 	idx := j.Index
+	preparing := j.Reports[idx].State == "preparing"
 	b.Unlock()
 	simple := spec.Mode == "simple"
 	task := spec.Goal
@@ -309,7 +329,10 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 		}
 		return
 	}
-	ids := s.internalPeers(ctx, simple)
+	var ids []string
+	if saved == nil {
+		ids = s.internalPeers(ctx, simple)
+	}
 	if len(ids) == 0 {
 		ids = []string{s.host.Node}
 	}
@@ -321,7 +344,6 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 		in := planInput{Goal: goal, Peers: ids, Swarm: simple, gate: g}
 		if simple {
 			in.Entry = ids[0]
-			in.gate = gate // released before a swarm is started, retains its parent ID
 		}
 		var err error
 		child, err = s.startPlan(in)
@@ -330,6 +352,11 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 		}
 		b.Lock()
 		j.Child = child
+		if err := b.change(j); err != nil {
+			b.Unlock()
+			_ = s.plans.stop(child)
+			return err
+		}
 		if j.Paused {
 			s.pauseChild(j)
 		}
@@ -345,9 +372,19 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 		graph[0].Name = "子网协作"
 	}
 	var nested *coopGate
-	if !simple {
+	if saved != nil && !preparing {
+		child = saved.view.ID
+	} else if !simple {
 		nested = &coopGate{id, gate.ready, make(chan string, 1)}
-		if failure = launch(task, nested); failure != nil {
+		if saved != nil {
+			child = saved.view.ID
+			saved.gate = nested
+			failure = s.launchSavedChild(ctx, j, saved)
+			saved = nil
+		} else {
+			failure = launch(task, nested)
+		}
+		if failure != nil {
 			return
 		}
 		v := s.plans.get(child)
@@ -371,7 +408,7 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 	}
 	r := &j.Reports[idx]
 	// A restarted receiver may already have agreed to this graph.
-	if !j.Bound {
+	if !j.Bound && saved == nil {
 		r.Graph = graph
 		r.State = "ready"
 		_ = b.change(j)
@@ -389,23 +426,42 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 	if input != "" {
 		task += "\n" + input
 	}
-	if nested != nil {
+	if nested != nil || saved != nil && !simple && !saved.archived {
 		incoming, err := s.coopDependencies(ctx, spec.ID, idx)
 		if err != nil {
 			_ = s.plans.stop(child)
 			failure = err
 			return
 		}
-		if len(incoming) > 0 {
+		if saved != nil {
+			saved.upstream = incoming
+			if saved.recovery.AwaitCoop {
+				nested = &coopGate{id, gate.ready, make(chan string, 1)}
+				saved.gate = nested
+			}
+		} else if len(incoming) > 0 {
 			v := s.plans.get(child)
 			v.mu.Lock()
 			v.upstream = incoming
 			v.mu.Unlock()
 		}
-		nested.start <- input
+		if nested != nil {
+			nested.start <- input
+		}
 	}
-	if simple {
-		if failure = launch(task, nil); failure != nil {
+	if saved != nil && saved.archived {
+		s.plans.mu.Lock()
+		s.plans.items = append(s.plans.items, saved)
+		s.plans.mu.Unlock()
+	} else if saved != nil {
+		if failure = s.recoverChildReceipts(ctx, saved); failure != nil {
+			return
+		}
+		if failure = s.launchSavedChild(ctx, j, saved); failure != nil {
+			return
+		}
+	} else if simple {
+		if failure = launch(task, gate); failure != nil {
 			return
 		}
 	}
@@ -438,7 +494,11 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 			r.Outputs = outputs
 			r.State = "done"
 			r.Version = version
-			_ = b.change(j)
+			if b.change(j) == nil {
+				if v := s.plans.get(child); v != nil {
+					_ = v.forget()
+				}
+			}
 			b.Unlock()
 			return
 		}
@@ -564,4 +624,37 @@ func (s *station) reviseCoop(ctx context.Context, spec coopSpec, idx int, previo
 		return "", nil, c.ErrInvalid
 	}
 	return p.Answer, outputs, nil
+}
+
+func (s *station) launchSavedChild(ctx context.Context, j *coopJob, saved *voyage) error {
+	b := &s.coop
+	// Model configuration can follow transport startup. Wait without
+	// minting a new plan or discarding the accepted work.
+	for {
+		free, queue, _ := s.engine.Capacity()
+		if free > 0 || queue {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(350 * time.Millisecond):
+		}
+	}
+	b.Lock()
+	if ctx.Err() != nil || j.terminal() {
+		b.Unlock()
+		return c.ErrConflict
+	}
+	saved.view.Paused = j.Paused
+	if j.Paused {
+		saved.pause = make(chan struct{})
+	}
+	s.plans.mu.Lock()
+	s.plans.items = append(s.plans.items, saved)
+	s.launch(saved)
+	s.plans.mu.Unlock()
+	b.Unlock()
+
+	return nil
 }

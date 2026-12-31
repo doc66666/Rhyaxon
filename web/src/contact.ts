@@ -14,3 +14,12 @@ export function renameContact(me:string,id:string,name:string){
   fallback.delete(k)
  }catch{fallback.set(k,label)}
 }
+
+// Directory labels are ephemeral. A private alias always wins.
+let directory = new Map<string,string>()
+export function setContactLabels(me:string,labels:Record<string,string>) {
+ directory = new Map(Object.entries(labels).map(([node,name])=>[key(me,node),name]))
+}
+export function contactLabel(me:string,node:string) {
+ return contactName(me,node) || directory.get(key(me,node)) || ""
+}

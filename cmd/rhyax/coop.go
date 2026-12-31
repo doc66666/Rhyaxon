@@ -69,6 +69,7 @@ type coopJob struct {
 	Paused                          bool
 	Child                           string
 	Updated                         int64
+	Created                         int64 `json:",omitempty"`
 	Files                           []coopFile
 	Versions                        []coopFile `json:",omitempty"`
 	Attachments                     []coopAttachment
@@ -101,6 +102,7 @@ type coopBook struct {
 	wg         sync.WaitGroup
 }
 type coopRun struct {
+	child   *voyage // saved participant waits for a fresh message from this origin
 	contact time.Time
 	parked  bool
 	ctx     context.Context
@@ -155,6 +157,13 @@ func (s *station) openCoop(dir string) error {
 	b := &s.coop
 	b.Lock()
 	defer b.Unlock()
+	defer func() {
+		// Unclaimed children cannot be run independently.
+		for _, v := range s.plans.children {
+			_ = v.forget()
+		}
+		s.plans.children = nil
+	}()
 	b.dir = dir
 	b.state = coopState{Local: s.fingerprint, Jobs: map[string]*coopJob{}}
 	changed := false
@@ -208,7 +217,12 @@ func (s *station) openCoop(dir string) error {
 	for _, j := range b.state.Jobs {
 		if s.resumeCollaboration(j) {
 			r := b.run(j)
+			if j.Child != "" && j.Index >= 0 && j.Reports[j.Index].State != "done" {
+				r.child = s.plans.children[j.Child]
+				delete(s.plans.children, j.Child)
+			}
 			if j.Spec.Origin == s.host.Node {
+				s.wakeCoopChildLocked(j, r)
 				if j.Phase == "review" {
 					j.Phase = "running"
 				}
@@ -268,7 +282,13 @@ func (b *coopBook) invitationWatch() <-chan struct{} {
 }
 
 func (b *coopBook) change(j *coopJob) error {
+	if j.Created == 0 {
+		j.Created = j.Updated
+	}
 	j.Updated = max(j.Updated+1, time.Now().UnixMilli())
+	if j.Created == 0 {
+		j.Created = j.Updated
+	}
 	notify := false
 	if j.terminal() {
 		if r := b.runs[j.Spec.ID]; r != nil {
@@ -638,11 +658,11 @@ func coopNotesFit(notes []string, extra string) bool {
 // Restore the polling origin, or an accepted but not yet started recipient.
 // Never replay an indeterminate local invocation.
 func (s *station) resumeSimple(j *coopJob) bool {
-	if !s.resumeCommitted || j.Spec.Mode != "simple" || j.Spec.Project || j.terminal() || len(j.Spec.Parties) != 1 || len(j.Reports) != 1 || j.Child != "" && (j.Index != 0 || j.Reports[0].State != "done") {
+	if !s.resumeCommitted || j.Spec.Mode != "simple" || j.Spec.Project || j.terminal() || len(j.Spec.Parties) != 1 || len(j.Reports) != 1 || j.Child != "" && (j.Index != 0 || j.Reports[0].State != "done" && !s.canAttachChild(j)) {
 		return false
 	}
 	if j.Spec.Origin == s.host.Node {
 		return j.Index == -1 && len(j.Pins) == 1 && j.Pins[0] != "" && s.coopEpoch(j.Spec.Parties[0].Peer) == j.Pins[0] && (j.Phase == "asking" || j.Phase == "preparing" || j.Phase == "binding" || j.Phase == "running" || j.Phase == "review")
 	}
-	return j.Index == 0 && j.OriginPin != "" && j.OriginPin == s.coopEpoch(j.Spec.Origin) && slices.Contains([]string{"accepted", "preparing", "ready", "bound", "done"}, j.Reports[0].State)
+	return j.Index == 0 && j.OriginPin != "" && j.OriginPin == s.coopEpoch(j.Spec.Origin) && (slices.Contains([]string{"accepted", "preparing", "ready", "bound", "done"}, j.Reports[0].State) || j.Reports[0].State == "running" && j.Child != "")
 }

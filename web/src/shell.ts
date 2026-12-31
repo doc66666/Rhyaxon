@@ -1,5 +1,5 @@
 import {setupPeople} from "./people"
-import {contactName} from "./contact"
+import {contactLabel} from "./contact"
 import { receivedFile, receivedName } from "./received-file"
 import { taskTitle, actionTitle, summary, prose } from "./presentation"
 import { ask } from "./confirm"
@@ -137,7 +137,7 @@ export function createShell(actions: {
   const desk = createDesk(label,peer=>select(peer?{kind:"device",peer}:{kind:"local"}),render,actions.notify)
   const own = (p: Peer) => !!p.subject && p.subject === stationView().device?.resources.subject
   const available = (x: string) => stationView().peers.find((p) => p.node === x) ?? stationView().chatMirrors.find(p=>p.node===x)
-  const personName = (p:Peer) => contactName(localName(),p.node) || (p.subject?.startsWith("u-") ? "用户 "+p.subject.slice(-6) : p.subject || "已配对用户")
+  const personName = (p:Peer) => contactLabel(localName(),p.node) || (p.subject?.startsWith("u-") ? "用户 "+p.subject.slice(-6) : p.subject || "已配对用户")
   const allowedPeers = (group: string) => {
     const { peers, device } = stationView()
     return peers.filter(p => (!!p.subject && p.subject === device?.resources.subject) === (group === "own"))
@@ -293,7 +293,8 @@ export function createShell(actions: {
       else await port.older(target)
     }
   }
-  function messages(kind: "direct" | "nodes", peer: string, cardCount=0) {
+  function messages(kind: "direct" | "nodes", peer: string, cards: ReturnType<typeof coopCards>=[]) {
+    const cardCount=cards.length
     const history = port.history({kind,peer})
     const list = kind === "nodes" ? exchanges(peer) : entries(kind, peer).filter(m=>!chatQuery ||
       [m.text,...(m.attachments??[]).map(f=>f.name)].some(s=>s.toLocaleLowerCase().includes(chatQuery)))
@@ -310,9 +311,7 @@ export function createShell(actions: {
     const tasks = kind==="nodes" ? views() : []
     const jobs = kind==="nodes" ? coopTasks() : []
     const searchStatus=chatQuery&&kind==="direct" ? `<small class="dmMatches">${list.length + cardCount} 条匹配${history.before&&!history.error?" · 正在检索更早的记录":""}</small>` : ""
-    return searchStatus + more + (
-      groups
-        .map((group) => {
+    const rows = groups.map((group) => {
           const m = group[0]
           const flow = tasks.find(
             v => v.flow.taskId === m.task && (flowKey(v) === m.id || v.peer === peer || !v.peer && v.plan),
@@ -346,17 +345,22 @@ export function createShell(actions: {
               `<li><time>${new Date(event.at).toTimeString().slice(0,8)}</time><span class="chatText">${esc(prose(event.text))}</span></li>`
             ).join("")}</ol>`
           const sender = kind==="direct" ? (m.mine ? "我" : personName(available(peer)!)) : (m.from===peer || m.from===localName()) ? label(m.from) : m.from
-          return `<div class="exchange ${m.mine ? "sent" : ""}">${kind === "nodes" ? avatar(m.mine ? localName() : peer, m.mine || !!available(peer)?.online) : tag(sender)}<div><small>${esc(sender)}　${when(m.at)}${status ? `　<span data-delivery="${m.state}">${status}</span>` : ""}</small><div class="bubble">${ref}${content}${files}</div>${kind==="direct" ? `<div class="chatOps">${btn("dmQuote",JSON.stringify([m.id,m.mine]),"引用")}${m.state==="failed" && port.retry ? btn("dmRetry",m.id,"重新发送"):""}</div>` : ""}</div></div>`
+          const html = `<div class="exchange ${m.mine ? "sent" : ""}">${kind === "nodes" ? avatar(m.mine ? localName() : peer, m.mine || !!available(peer)?.online) : tag(sender)}<div><small>${esc(sender)}　${when(m.at)}${status ? `　<span data-delivery="${m.state}">${status}</span>` : ""}</small><div class="bubble">${ref}${content}${files}</div>${kind==="direct" ? `<div class="chatOps">${btn("dmQuote",JSON.stringify([m.id,m.mine]),"引用")}${m.state==="failed" && port.retry ? btn("dmRetry",m.id,"重新发送"):""}</div>` : ""}</div></div>`
 
+          return {at:m.at,html}
         })
-        .join("") ||
-      (cardCount ? "" : empty(
+    // Preserve the message order around each accepted request. New invitations
+    // stay reachable at the bottom even in a long private conversation.
+    if (cards.length) rows.push(...cards)
+    if (cards.length) rows.sort((a,b)=>a.at-b.at)
+    return searchStatus + more + (rows.map(row=>row.html).join("") ||
+      empty(
         kind === "nodes"
           ? "暂无可见交接。任务委托、结果和批注会显示在这里。"
           : history.loading ? "正在获取消息…" : chatQuery?"未找到匹配的消息、附件或委托":"还没有消息",
 
         kind === "nodes" ? "sync" : "people",
-      ))
+      )
     )
   }
   function conversations(): void {
@@ -460,7 +464,7 @@ export function createShell(actions: {
       const routes=contactRoutes(id)
       const peers=routes.filter(p=>p.route!=="synced").map(p=>p.node)
       const cards=coopCards(peers,chatQuery)
-      if (patch("privateMessages", messages("direct", id, cards.count) + cards.html) && follow)
+      if (patch("privateMessages", messages("direct", id, cards)) && follow)
         box.scrollTop = box.scrollHeight
       const history=port.history({kind:"direct",peer:id})
       if (!chatQuery && routes.some(unread) && follow && !document.hidden && !studio.visible && !shell.classList.contains("expanded") &&

@@ -174,3 +174,36 @@ func TestInterruptedAdmissionScope(t *testing.T) {
 		t.Fatal("rearmed executed operation")
 	}
 }
+
+func TestLocalInterruptedAdmission(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *Host {
+		h := &Host{Node: "lab/desk", Owner: "lab"}
+		if err := h.OpenReceipts(dir, "fingerprint"); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	h := open()
+	p := h.OwnerFor("S-work")
+	op := c.Operation{To: h.Node, OperationID: PlanPrefix + "local"}
+	barrier, err := h.recordAdmission(p, h.receiptEpoch(p), op.OperationID, 8)
+	if err != nil || barrier == nil {
+		t.Fatal(err)
+	}
+	next := open()
+	rec, err := next.lookupTurn(t.Context(), p, op)
+	if err != nil || rec.Code != InterruptedBeforeTools || rec.Status != c.Cancelled {
+		t.Fatal(err, rec)
+	}
+	if err = barrier(); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = next.lookupTurn(t.Context(), p, op)
+	if err != nil || rec.Code != InterruptedDuringTools || rec.Status != c.Uncertain {
+		t.Fatal("a possible side effect became retryable", rec, err)
+	}
+	if _, err = next.lookupTurn(t.Context(), h.OwnerFor("S-other"), op); err == nil {
+		t.Fatal("crossed task boundary")
+	}
+}

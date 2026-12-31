@@ -44,6 +44,11 @@ func (s *station) deliverFinal(id string) {
 	pending := slices.Clone(b.state.Unconfirmed[id])
 	b.Unlock()
 	message := coopWire{ID: id, Action: "stop"}
+	// Known is otherwise unused on stop. Older peers reject unknown fields
+	// and still need a valid stop to retire their branch.
+	if last.Phase == "hung" {
+		message.Known = last.Phase
+	}
 	if last.Phase == "done" {
 		message.Action = "finish"
 		message.Notes = last.Notes

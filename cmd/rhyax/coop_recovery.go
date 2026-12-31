@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
 
+	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
@@ -233,7 +236,105 @@ func (s *station) resumeCollaboration(j *coopJob) bool {
 		}
 		return j.Phase == "accepted" && r.State == "accepted"
 	}
+	if !j.Spec.Project && s.canAttachChild(j) {
+		return true
+	}
 	// Already completed our branch. Only exchange receipts and assemble
 	// outstanding results. Project jobs have their own journal and recovery.
 	return !j.Spec.Project && j.Bound && r.State == "done" && (j.Phase == "running" || origin && j.Phase == "review")
+}
+
+func (v *voyage) validChildRecord(node string) bool {
+	if v.archived {
+		return v.view.Phase == "completed" && !v.view.Resumable && v.view.Answer != "" && !v.view.Project && v.view.Coordinator == node
+	}
+	return v.validRecord(node)
+}
+
+// A graph and a child checkpoint are a pair. A task name or a phase alone
+// never grants authority to start a replacement invocation.
+func (s *station) canAttachChild(j *coopJob) bool {
+	v := s.plans.children[j.Child]
+	if v == nil || j.Child == "" || j.Spec.Project || s.engine == nil || v.root != s.engine.PlanRoot() ||
+		j.Index < 0 || j.Index >= len(j.Reports) || !validStoredSpec(j.Spec) || !validCoopID.MatchString(j.Spec.ID) {
+		return false
+	}
+	p, r := v.view, v.recovery
+	local := j.Reports[j.Index]
+	if p.ID != j.Child || p.Parent != j.Spec.ID || p.Coordinator != s.host.Node || p.Project ||
+		p.Swarm != (j.Spec.Mode == "simple") || r.Local != s.fingerprint || !r.active(time.Now()) ||
+		local.Reused || local.Version < 0 || local.Version > len(j.Notes) || !v.validChildRecord(s.host.Node) {
+		return false
+	}
+	for node, pin := range r.Pins {
+		if pin == "" || s.planPin(node) != pin {
+			return false
+		}
+	}
+	if v.archived && local.State != "running" {
+		return false
+	}
+	if local.State == "preparing" && !j.Bound && !p.Swarm && j.Phase == "preparing" {
+		// No graph was sent, and this checkpoint precedes all tool dispatch.
+		return len(local.Graph) == 0 && len(r.Pending)+len(p.Partial) == 0 && (r.Queued || r.AwaitCoop)
+	}
+	if !p.Swarm && (len(local.Graph) == 0 || coopSum(coopGraph(p.Steps)) != coopSum(local.Graph)) {
+		return false
+	}
+	if r.AwaitCoop && (p.Swarm || len(r.Pending)+len(p.Partial) != 0) {
+		return false
+	}
+	switch local.State {
+	case "ready":
+		return !j.Bound && r.AwaitCoop && j.Phase == "preparing"
+	case "bound":
+		return r.AwaitCoop && (j.Bound && (j.Phase == "bound" || j.Phase == "running") || !j.Bound && j.Phase == "binding")
+	case "running":
+		return j.Bound && j.Phase == "running" && (p.Phase == "running" || p.Phase == "review" || p.Swarm && r.Queued || v.archived)
+	}
+	return false
+}
+
+// The exchange resumes exactly once. A returning participant stays parked
+// until the authenticated origin confirms the job is still live.
+func (s *station) wakeCoopChildLocked(j *coopJob, run *coopRun) {
+	if run.child == nil || j.Paused || j.terminal() {
+		return
+	}
+	v := run.child
+	run.child = nil
+	r := j.Reports[j.Index]
+	if r.State == "running" {
+		input := j.Inputs
+		if j.OriginPin == "" {
+			input, _ = j.depends(j.Index)
+		}
+		run.gate.start <- coopContext(j.Notes[:r.Version], input)
+	}
+	id := j.Spec.ID
+	s.coop.spawn(func() { s.coopWorkerFrom(run.ctx, id, run.gate, v) })
+}
+
+// Re-arm only with a durable, same-attempt pre-effect receipt. A missing
+// response, expired transport, or an executing marker is never sufficient.
+func (s *station) recoverChildReceipts(ctx context.Context, v *voyage) error {
+	for step, req := range v.recovery.Pending {
+		if req.To != s.host.Node || req.Capability != bridge.PlanCapability || v.recovery.Pins[req.To] != s.fingerprint || req.PlanVersion != v.view.Required[step] {
+			continue
+		}
+		rec, err := s.queryPlan(ctx, s.host.OwnerFor(req.TaskID), req.Operation())
+		var info bridge.WorkResult
+		if err != nil || rec.Operation != req.Operation() || rec.TaskID != req.TaskID || rec.Result == nil || json.Unmarshal(rec.Result.Data, &info) != nil || info.Revision != req.PlanVersion {
+			continue
+		}
+		if rec.Status == c.Uncertain && rec.Code == bridge.InterruptedDuringTools {
+			return fmt.Errorf("「%s」执行期间设备重启，写入或命令可能已执行，请核对原成果。未重复派发", step)
+		}
+		if rec.Status == c.Cancelled && rec.Code == bridge.InterruptedBeforeTools {
+			delete(v.recovery.Pending, step)
+			v.view.State[step] = "queued"
+			v.view.Events = append(v.view.Events, step+" 已核实重启前尚未写入或执行命令，接续原分工")
+		}
+	}
+	return nil
 }

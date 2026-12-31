@@ -73,9 +73,10 @@ type planProgress struct {
 	Answer         string                     `json:"answer"`
 }
 type planBook struct {
-	dir   string
-	mu    sync.Mutex
-	items []*voyage
+	children map[string]*voyage // startup only, inert until adopted by the exact parent
+	dir      string
+	mu       sync.Mutex
+	items    []*voyage
 }
 type guideRoute struct {
 	localGuide func(string) error
@@ -333,10 +334,8 @@ func (s *station) startPlan(in planInput) (string, error) {
 	v.station = s
 	// Durably accept before publishing an ID or waiting for an Axon.
 	v.view.Updated = time.Now().UnixMilli()
-	if v.view.Parent == "" {
-		if err := v.saveLocalLocked(); err != nil {
-			return "", err
-		}
+	if err := v.saveLocalLocked(); err != nil {
+		return "", err
 	}
 	b.items = append(b.items, v)
 	s.launch(v)
@@ -451,7 +450,7 @@ func (s *station) launch(v *voyage) {
 			if saveErr != nil {
 				answer += " 恢复记录写入失败，本次仅可在本机进程内继续。"
 			}
-		} else if !keepTicket {
+		} else if !keepTicket && !(v.view.Parent != "" && v.view.Phase == "cancelled") {
 			// A settled blocker must not look like an orphaned running
 			// task to the standby when the user closes the client later.
 			if v.view.Home != "" && v.view.Round > 0 && (v.userStopped && v.view.Phase == "cancelled" || v.view.Phase == "blocked" && v.recovery.Discover && !v.recovery.Explicit) {

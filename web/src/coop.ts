@@ -1,4 +1,4 @@
-import {contactName, renameContact} from "./contact"
+import {contactName, contactLabel, setContactLabels, renameContact} from "./contact"
 import { summary,identity,userNotice } from "./presentation"
 import { ask } from "./confirm"
 import { call, esc, stationView, showStation } from "./station"
@@ -45,6 +45,7 @@ type Job = {
   Phase: string
   Reason: string
   Answer: string
+  Created?: number
   Updated: number
   Paused: boolean
   Child: string
@@ -82,10 +83,14 @@ const labels: Record<string, string> = {
 const mode = (j: Job) => (j.Spec.Mode === "simple" ? "直接委托" : j.Spec.Project ? "联合工程" : "联合计划")
 const state = (j: Job) => {
   if (stale && !terminal(j)) return "等待同步"
+  if (j.Paused && !terminal(j) && j.Phase !== "recovering") return "已暂停"
   if (j.Phase === "asking" && j.Spec.Origin===data?.Self)
     return j.Reports.some(r=>!r.State) ? "正在发送邀请" : "邀请已送达，等待回复"
   if (j.Phase === "recovering") return "待恢复"
-  if (j.Paused && !terminal(j)) return "已暂停"
+  if (j.Phase === "running" && j.Spec.Origin!==data?.Self) {
+    const local = j.Spec.Parties.findIndex(p=>p.Peer===data?.Self)
+    if (local>=0 && j.Reports[local]?.State==="done") return "本方已交付，等待发起方汇总"
+  }
   if (j.Spec.Project && j.Phase === "running" && j.Reports.some((r) => r.State === "left"))
     return "待选接手方"
   return labels[j.Phase] || "等待"
@@ -104,7 +109,7 @@ const short = (s: string) => (s.length > 30 ? s.slice(0, 22) + "…" + s.slice(-
 const input = (id: string) => el(id) as HTMLInputElement
 const who = (id: string) => {
   if (data?.Self===id) return "我的子网"
-  const alias=contactName(data?.Self || "",id)
+  const alias=contactLabel(data?.Self || "",id)
   if(alias)return alias
   const owner = id.split("/")[0]
   return /^u-[a-f0-9]{32}$/.test(owner) ? "用户 "+owner.slice(-6) : short(owner)
@@ -184,8 +189,7 @@ export function coopCards(routes: string[], query: string) {
     .filter(j => !query || [j.Spec.Goal, mode(j), state(j), j.Answer, ...(j.Notes || []), ...(j.Files || []).map(f=>f.Name)]
       .some(text=>text?.toLocaleLowerCase().includes(query)))
     .reverse().sort((a,b)=>Number(a.Phase==="invited")-Number(b.Phase==="invited"))
-  if(!cards.length)return {count:0, html:""}
-  return {count:cards.length, html:`<div class="co-thread">${cards.map(j => {
+  return cards.map(j => {
     const peer = j.Spec.Origin
     const invite = peers.has(peer) && j.Phase==="invited" && peer!==data?.Self
     const part = j.Spec.Parties.find(p=>p.Peer===data?.Self)
@@ -193,8 +197,12 @@ export function coopCards(routes: string[], query: string) {
       <p>${esc(part?.Role || "协助完成此任务")} · ${j.Spec.Project?"在沙箱内执行工程，回传源码和结果":"由自己的子网执行，回传结果"}</p>
       ${(j.Notes||[]).map(n=>`<p>补充 · ${esc(n)}</p>`).join("")}
       <div class="co-reply">${btn("chatAccept","同意",j.Spec.ID)}${btn("chatDecline","拒绝",j.Spec.ID)}${btn("job","查看分工",j.Spec.ID)}</div><small role="status"></small></div>` : ""
-    return `<article><small>${mode(j)} · ${state(j)} · ${when(j.Updated)}</small><p>${esc(j.Spec.Goal)}</p>${j.Answer ? `<p>${esc(summary(j.Answer).slice(0,180))}</p>` : ""}${actions || btn("job",j.Files?.length || j.Answer?"查看成果":"查看分工",j.Spec.ID)}</article>`
-  }).join("")}</div>`}
+    const direction = peer===data?.Self ? "我发起" : "对方发起"
+    const reason = j.Reason && j.Phase!=="done" ? `<p>${esc(displayReason(j.Reason))}</p>` : ""
+    const label = j.Files?.length || j.Answer ? (peer===data?.Self?"查看成果":"查看我的交付") : "查看分工"
+    const html = `<div class="co-thread"><article><small>${direction} · ${mode(j)} · ${state(j)} · ${when(j.Updated)}</small><p>${esc(j.Spec.Goal)}</p>${reason}${j.Answer ? `<p>${esc(summary(j.Answer).slice(0,180))}</p>` : ""}${actions || btn("job",label,j.Spec.ID)}</article></div>`
+    return {at:invite?Infinity:j.Created||j.Updated,html}
+  })
 }
 function notice(text: string) {
   el("coNotice").textContent = text
@@ -271,7 +279,7 @@ function showJob(j: Job) {
   el("coMain").innerHTML =
     meta +
     (j.Reason ? `<p class="co-warn">${esc(displayReason(j.Reason))}</p>` : "") +
-    (j.Answer || files ? `<h3>交付成果</h3>${files}${j.Answer ? `<pre>${esc(summary(j.Answer))}</pre>` : ""}` : "") +
+    (j.Answer || files ? `<h3>${owner?"交付成果":j.Spec.Mode==="joint"?"我的分支交付 · 汇总成果由发起方接收":"我的交付"}</h3>${files}${j.Answer ? `<pre>${esc(summary(j.Answer))}</pre>` : ""}` : "") +
     (j.Spec.Contract
       ? `<details><summary>模块衔接</summary><pre>${esc(j.Spec.Contract)}</pre></details>`
       : "") +
@@ -406,6 +414,23 @@ export function setupCoop(studio: Studio) {
   const dialog = el("coop") as HTMLDialogElement
   const station = el("station") as HTMLDialogElement
   let pending: Promise<void> | undefined
+  let directoryKey = ""
+  function resolveContacts(next:Snapshot) {
+    if (!stationView().device?.networkSetup) return
+    const peers=(next.Peers||[]).filter(p=>!contactName(next.Self,p.Peer))
+    const key=JSON.stringify([next.Self,peers.map(p=>p.Peer).sort()])
+    if (directoryKey===key) return
+    directoryKey=key
+    setContactLabels(next.Self,{})
+    if (!peers.length) return
+    void call<Record<string,string>>("contacts.labels",{id:next.Self}).then(labels=>{
+      if (directoryKey!==key || data?.Self!==next.Self) return
+      setContactLabels(next.Self,labels)
+      signature=""
+      document.dispatchEvent(new Event("cooprefresh"))
+      if(dialog.open)history()
+    }).catch(()=>{if(directoryKey===key)directoryKey=""})
+  }
   async function sync() {
     if (pending) return pending
     pending = call<Snapshot | false>("coop.list", { payload: { Text: data?.Key || "" } })
@@ -418,6 +443,7 @@ export function setupCoop(studio: Studio) {
           return
         }
         data = next
+        resolveContacts(next)
         el("coopOpen").hidden = false
         el("coopOpen").querySelector("i")!.hidden = !list().some((j) => j.Phase === "invited")
         const key = list()

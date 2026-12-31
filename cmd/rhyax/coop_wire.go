@@ -255,6 +255,10 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 	if m.Action == "stop" {
 		j.Paused = false
 		j.Phase = "stopped"
+		if m.Known == "hung" {
+			j.Phase = "hung"
+			j.Reason = "发起方的本轮协作已挂起，等待对方重新安排。"
+		}
 		s.cancelCoopLocked(j)
 		return *r, b.change(j)
 	}
@@ -312,6 +316,7 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 	if run == nil {
 		run = b.run(j)
 	}
+	s.wakeCoopChildLocked(j, run)
 	if j.Spec.Project && j.Bound && (m.Action == "poll" || m.Action == "code") {
 		if err := s.wakeProjectLocked(j, run); err != nil {
 			return coopReport{}, err
@@ -388,7 +393,9 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 				r.State = "running"
 				r.Version = len(j.Notes)
 				j.Phase = "running"
-				changed = true
+				if err := b.change(j); err != nil {
+					return coopReport{}, err
+				}
 				run.gate.start <- coopContext(j.Notes, j.Inputs)
 			}
 		case "finish":

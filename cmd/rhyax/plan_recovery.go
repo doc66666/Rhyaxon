@@ -52,6 +52,7 @@ type actionReceipt struct {
 }
 
 type continuation struct {
+	AwaitCoop           bool                       `json:"awaitCoop,omitempty"`
 	Publication         *projectPublication        `json:"publication,omitempty"`
 	Actions             map[string]actionReceipt   `json:"actions,omitempty"`
 	Dialogue            string                     `json:"dialogue,omitempty"`
@@ -126,6 +127,12 @@ func (v *voyage) saveLocalLocked() error {
 // context, private grants, pending RPCs or worker sessions just to serve them.
 func (v *voyage) archiveLocked() error {
 	p := v.view
+	// Bridge the interval between a child completing and its parent durably
+	// recording the staged outputs. This receipt can only be collected, never run.
+	if p.Parent != "" && p.Phase == "completed" && !p.Project && !p.Resumable {
+		p.Assignments = v.labelsLocked()
+		return v.writeRecordLocked(planRecord{Version: 2, View: p, Root: v.root, Resume: continuation{Local: v.recovery.Local}})
+	}
 	if p.Parent != "" || !validDeskPlanID(p.ID) || p.CoordinatorPin == "" || p.Resumable || (p.Phase != "completed" && p.Phase != "cancelled" && p.Phase != "failed" && p.Phase != "blocked") {
 		return v.forget()
 	}
@@ -191,7 +198,7 @@ func (s *station) restorePlans(dir string) error {
 		if err != nil || json.Unmarshal(raw, &d) != nil || (d.Version != 1 && d.Version != 2) || d.View.ID+".json" != entry.Name() || d.Resume.Local != s.fingerprint {
 			continue
 		}
-		if d.Version == 2 {
+		if d.Version == 2 && d.View.Parent == "" {
 			p := d.View
 			if !validDeskPlanID(p.ID) || p.Parent != "" || p.Coordinator != s.host.Node || p.CoordinatorPin != s.fingerprint || p.Resumable || p.Project && p.Phase == "completed" || (p.Phase != "completed" && p.Phase != "cancelled" && p.Phase != "failed" && p.Phase != "blocked") || s.engine == nil || d.Root != s.engine.PlanRoot() {
 				continue
@@ -201,9 +208,7 @@ func (s *station) restorePlans(dir string) error {
 			s.plans.items = append(s.plans.items, v)
 			continue
 		}
-		// Cross-user plans recover through a fresh consent round. Replaying
-		// a detached child would bypass the parent graph and its approvals.
-		if d.View.Parent != "" || !d.Resume.active(time.Now()) {
+		if !d.Resume.active(time.Now()) {
 			_ = os.Remove(name)
 			continue
 		}
@@ -214,7 +219,24 @@ func (s *station) restorePlans(dir string) error {
 		if v.view.Partial == nil {
 			v.view.Partial = map[string]string{}
 		}
-		if !v.validRecord(s.host.Node) {
+		if d.View.Parent != "" {
+			if d.Version == 2 {
+				v.archived = true
+				close(v.done)
+			}
+			if !validCoopID.MatchString(d.View.Parent) || !v.validChildRecord(s.host.Node) {
+				_ = v.forget()
+				continue
+			}
+			// Keep detached children out of the normal scheduler and receipt
+			// watcher. Only openCoop can attach them to a saved agreement.
+			if s.plans.children == nil {
+				s.plans.children = map[string]*voyage{}
+			}
+			s.plans.children[d.View.ID] = v
+			continue
+		}
+		if d.Resume.AwaitCoop || !v.validRecord(s.host.Node) {
 			continue
 		}
 		if v.view.Phase == "completed" {

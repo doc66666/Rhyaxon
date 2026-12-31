@@ -351,8 +351,12 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		}
 		work.Cache = v.cache
 	}
-	if work.Durable && v.Automatic && work.Proof != nil && work.Delivery != "" && work.Swarm == nil && !work.Requires.Evidence() && p.Node != h.Node {
-		barrier, e := h.recordAdmission(p, epoch, r.OperationID, work.Revision)
+	scope := epoch
+	if v.Peer == h.Node {
+		scope = "local"
+	}
+	if work.Durable && (v.Automatic || v.Peer == h.Node) && work.Proof != nil && work.Delivery != "" && (work.Swarm == nil || v.Peer == h.Node) && !work.Requires.Evidence() {
+		barrier, e := h.recordAdmission(p, scope, r.OperationID, work.Revision)
 		if e != nil {
 			cancel()
 			if !existing {
@@ -364,7 +368,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	}
 	cleanup := func() {
 		if work.BeforeTool != nil && work.BeforeTool() == nil {
-			_ = os.Remove(h.receiptPath(p, epoch, r.OperationID) + ".start.executing")
+			_ = os.Remove(h.receiptPath(p, scope, r.OperationID) + ".start.executing")
 		}
 	}
 	// Only admission runs under the grant lock. Completion is asynchronous.
@@ -439,10 +443,6 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		t.receipt.Result = &c.Result{Summary: out, Data: data}
 		if work.Durable {
 			if info.Retained {
-				scope := epoch
-				if v.Peer == h.Node {
-					scope = "local"
-				}
 				if !h.retain(t, v.ID, scope) {
 					info.Retained = false
 					t.receipt.Result.Data, _ = json.Marshal(info)

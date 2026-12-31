@@ -75,11 +75,22 @@ func TestContactBoard(t *testing.T) {
 	if contactReq(t, b, "add", "", other.Cards[0]) != true || a.coopEpoch(b.host.Node) == "" {
 		t.Fatal("pair failed")
 	}
+	if contactReq(t, b, "labels", "", nil).(map[string]string)[a.host.Node] != "山岚" || len(contactReq(t, c, "labels", "", nil).(map[string]string)) != 0 {
+		t.Fatal("labels are limited to matched contacts")
+	}
+	peers := b.link.(*meshLink).TrustedPeers()
+	peers[0].PublicKey = nil
+	if len(contactLabels(peers, other.Cards)) != 0 {
+		t.Fatal("name followed a different key")
+	}
 	priv := get(a, "code", "小山")
 	if priv.Private == nil || priv.Private.Code == "" || get(a, "code", "小山").Private.Code != priv.Private.Code {
 		t.Fatal("private code lost")
 	}
 	get(a, "hide", "")
+	if len(contactReq(t, b, "labels", "", nil).(map[string]string)) != 0 {
+		t.Fatal("hidden or private card still visible")
+	}
 	if len(get(c, "list", "").Cards) > 0 || a.link.(*meshLink).OwnInvitationPending(other.Cards[0].Invite.ID) {
 		t.Fatal("hide did not revoke")
 	}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -199,17 +200,17 @@ func (s *station) listenWithTransport(dir, addr string, advertise []string, deco
 		return err
 	}
 	l.unmount = unmount
-	if err = s.openCoop(dir); err != nil {
-		s.link.Close()
-		s.link = nil
-		return err
-	}
 	if err = h.OpenReceipts(dir, s.fingerprint); err != nil {
 		s.link.Close()
 		s.link = nil
 		return err
 	}
 	if err = s.restorePlans(filepath.Join(dir, "plans")); err != nil {
+		s.link.Close()
+		s.link = nil
+		return err
+	}
+	if err = s.openCoop(dir); err != nil {
 		s.link.Close()
 		s.link = nil
 		return err
@@ -369,6 +370,14 @@ func (l *meshLink) contacts(ctx context.Context, a request) (any, error) {
 		return nil, c.ErrDenied
 	}
 	switch op {
+	case "labels":
+		// Resolve only public cards matching an existing contact, never an
+		// untrusted display-name claim or a hidden/private invitation.
+		board, err := l.Contacts(ctx, s.lighthouseFile, "list", "")
+		if err != nil {
+			return nil, err
+		}
+		return contactLabels(l.TrustedPeers(), board.Cards), nil
 	case "list", "code", "revoke", "show", "hide":
 		return l.Contacts(ctx, s.lighthouseFile, op, strings.TrimSpace(a.Material))
 	case "lookup":
@@ -397,4 +406,22 @@ func (l *meshLink) contacts(ctx context.Context, a request) (any, error) {
 		return s.action(ctx, request{Op: "acceptContact", Payload: raw})
 	}
 	return nil, c.ErrInvalid
+}
+
+// Contacts already checks the signatures and validity intervals of cards.
+func contactLabels(peers []mesh.TrustedPeer, cards []mesh.ContactCard) map[string]string {
+	members := make(map[string]mesh.TrustedPeer)
+	for _, p := range peers {
+		if p.Audience == "member" {
+			members[p.Node] = p
+		}
+	}
+	names := make(map[string]string)
+	for _, card := range cards {
+		p := card.Invite.Inviter
+		if old, ok := members[p.Node]; ok && old.Subject == p.Subject && len(old.PublicKey) > 0 && bytes.Equal(old.PublicKey, p.PublicKey) {
+			names[p.Node] = card.Name
+		}
+	}
+	return names
 }

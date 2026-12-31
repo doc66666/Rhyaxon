@@ -3,11 +3,17 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/doc66666/Rhyaxon/internal/bridge"
+	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
 
 func TestCoopResumeDecisions(t *testing.T) {
@@ -87,5 +93,89 @@ func TestCoopFinalCheckpoint(t *testing.T) {
 	j.Phase = "running"
 	if b.queueFinal(j) {
 		t.Fatal("stopped a live job")
+	}
+}
+
+func TestCoopReconnectBoundGraph(t *testing.T) {
+	s := coopNode(t, "team/desk", offline{})
+	s.resumeCommitted = true
+	dir := t.TempDir()
+	id, child, node := "C-"+rand.Text(), "S-"+rand.Text(), s.host.Node
+	spec := coopSpec{ID: id, Mode: "joint", Origin: node, Round: 1, Goal: "清点", Until: time.Now().Add(-time.Hour).UnixMilli(), Parties: []coopParty{{Peer: node, Role: "统计"}, {Peer: "shop/desk", Role: "复核"}}}
+	steps := []c.PlanStep{{ID: "count", Node: node, Capability: bridge.PlanCapability, Check: "统计"}}
+	j := &coopJob{Spec: spec, Child: child, Bound: true, Phase: "running", Reports: []coopReport{{State: "bound", Graph: coopGraph(steps)}, {State: "bound"}}}
+	v := &voyage{station: s, root: s.engine.PlanRoot(), path: filepath.Join(dir, child+".json"), files: map[string]rhyax.ProjectFiles{}, view: planProgress{
+		ID: child, Parent: id, Goal: "清点", planBinding: planBinding{Coordinator: node}, Revision: 1, Steps: steps, State: map[string]string{"count": "queued"}, Required: map[string]uint64{"count": 1}, Applied: map[string]uint64{}, Partial: map[string]string{}},
+		recovery: continuation{Local: s.fingerprint, Pins: map[string]string{node: s.fingerprint}, Grants: map[string]string{node: "local"}, Fixes: map[string]string{}, Pending: map[string]c.Request{}}}
+	g := &coopGate{id, make(chan []coopStep, 1), make(chan string, 1)}
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { done <- g.barrier(ctx, v, steps) }()
+	select {
+	case <-g.ready:
+	case err := <-done:
+		t.Fatal(err)
+	case <-time.After(4 * time.Second):
+		t.Fatal("no checkpoint")
+	}
+	cancel()
+	<-done
+	mustPlan(t, s.restorePlans(dir))
+	if len(s.plans.items) != 0 || !s.canAttachChild(j) {
+		t.Fatal("bound child did not remain inert for its original parent", v.validRecord(node))
+	}
+	r := s.plans.children[child]
+	r.recovery.Pins[node] = "different-key"
+	if s.canAttachChild(j) {
+		t.Fatal("identity changed")
+	}
+	r.recovery.Pins[node] = s.fingerprint
+	j.Reports[0].Graph[0].Name = "unapproved"
+	if s.canAttachChild(j) {
+		t.Fatal("graph changed")
+	}
+	j.Reports[0].Graph = coopGraph(steps)
+	r.view.Parent = "C-" + rand.Text()
+	if s.canAttachChild(j) {
+		t.Fatal("wrong parent")
+	}
+	r.view.Parent = id
+	r.recovery.AwaitCoop = false
+	if s.canAttachChild(j) {
+		t.Fatal("bound parent adopted a post-dispatch child")
+	}
+	j.Reports[0].State = "running"
+	if !s.canAttachChild(j) {
+		t.Fatal("matching active child")
+	}
+	v.view.Phase = "completed"
+	v.view.Answer = "counted"
+	mustPlan(t, v.archiveLocked())
+	mustPlan(t, s.restorePlans(dir))
+	if !s.canAttachChild(j) || !s.plans.children[child].archived || len(s.plans.items) != 0 {
+		t.Fatal("lost completion between staging and parent checkpoint")
+	}
+	select {
+	case <-s.plans.children[child].done:
+	default:
+		t.Fatal("terminal child is runnable")
+	}
+}
+
+func TestCoopHaltDoesNotLeakOriginErrors(t *testing.T) {
+	s := coopNode(t, "team/desk", offline{})
+	b := &s.coop
+	b.Lock()
+	defer b.Unlock()
+	for _, state := range []string{"hung", "stopped"} {
+		j := &coopJob{Spec: coopSpec{ID: "C-" + rand.Text()}, Phase: "running", Reports: []coopReport{{State: "bound"}}}
+		b.state.Jobs[j.Spec.ID] = j
+		b.run(j)
+		_, err := s.coopControlLocked(j, coopWire{Action: "stop", Known: state})
+		mustPlan(t, err)
+		if j.Phase != state || !j.terminal() {
+			t.Fatal("phase mismatch", j.Phase)
+		}
 	}
 }
