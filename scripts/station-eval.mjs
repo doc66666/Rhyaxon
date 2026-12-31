@@ -43,7 +43,7 @@ const fake = createServer(async (req, res) => {
   if (data.includes("将本子网可承接的工作"))
     return answer(JSON.stringify({ answer: "归档" }))
   if (data.includes("你在同一用户的蜂群中负责"))
-    return answer(JSON.stringify({ action: "complete", text: "展馆已交班" }))
+    return answer(JSON.stringify({ action: "complete", text: data.includes("帮我整理展馆交班摘要") ? "展馆已交班，交接清单已整理" : "展馆已交班" }))
   if (data.includes("本次是离线 Node.js 工程")) {
     const msgs = JSON.parse(data).messages
     if (msgs.at(-1).content.includes("integration"))
@@ -97,7 +97,7 @@ const fake = createServer(async (req, res) => {
   const { messages: msgs, tools } = JSON.parse(data)
   const latest = msgs?.findLast(m => m.role === "user")?.content
   if (typeof latest === "string" && latest.includes('"replyFormat"') && latest.includes('"stage"')) {
-    const last = JSON.parse(latest.slice(latest.indexOf("{")))
+    const last = JSON.parse(latest.slice(latest.indexOf("{")).split("\n\n",1)[0])
     if (last.goal === "整理存档清单" || last.goal === "整理上周存档清单") {
       if (last.stage === "reconcile") return answer(JSON.stringify({answer:"清单已整理"}))
       let devices = last.devices
@@ -113,7 +113,7 @@ const fake = createServer(async (req, res) => {
       }
       const assigned = devices?.find(d => d.capabilityIds?.includes("document.archive"))
       if (!assigned) return answer(JSON.stringify({blocked:"未找到归档能力"}))
-      return answer(JSON.stringify({steps:[{id:"整理",node:assigned.node,check:"ARCHIVE-SAMPLE"}]}))
+      return answer(JSON.stringify({steps:[{id:"整理",node:assigned.node,delivery:"answer",check:"ARCHIVE-SAMPLE"}]}))
     }
     if (last.goal === "RESTART-ONLY") {
       if (last.stage === "reconcile") {
@@ -144,7 +144,7 @@ const fake = createServer(async (req, res) => {
       }),
     )
   }
-  if (data.includes("ARCHIVE-SAMPLE")) return answer("整理完毕")
+  if (data.includes("ARCHIVE-SAMPLE")) return answer(JSON.stringify({status:"done",result:"整理完毕"}))
   if (data.includes("WAIT-RESTART")) {
     restartCalls++
     finishRemote = () => answer("remote-once")
@@ -219,10 +219,10 @@ async function node(id, owner = "lab") {
     extra.push("-extensions", config)
   }
   const proc = spawn(
-    resolve(process.argv.includes("--client")
+    resolve(process.env.RHYAX_EVAL_BINARY || (process.argv.includes("--client")
       ? ".local/clients/" + (process.platform === "win32" ? "windows-amd64/rhyaxon.exe" :
         "linux-" + (process.arch === "arm64" ? "arm64" : "amd64") + "/rhyaxon")
-       : process.env.RHYAX_EVAL_BINARY || ".local/rhyax-mesh.exe"),
+       : ".local/rhyax-mesh.exe")),
     [
       "-state",
       resolve(dir, "node.json"),
@@ -1095,7 +1095,7 @@ async function exerciseStation() {
   await remote.locator("#privateRoom .sharedFile").last().click()
   await remote.locator("#studio img").waitFor()
   await remote.click("[data-preview=close]")
-  const query=remote.getByRole("searchbox",{name:"查找消息或附件"})
+  const query=remote.getByRole("searchbox",{name:"查找消息、附件或委托"})
   await query.fill("没有这样的消息")
   assert.equal(await remote.locator("#privateMessages .chatText").count(),0)
   await query.fill("交接清单")
@@ -1143,6 +1143,8 @@ async function exerciseStation() {
   await left.click("#coMain [data-co=fetch]")
   await left.locator("#studio img").first().waitFor()
   await left.click("[data-preview=close]")
+  await left.locator("#coop[open] #coMain").filter({hasText:"展馆已交班"}).waitFor()
+  await left.click("#coop [data-co=close]")
   await remote.click("#coop [data-co=profile]")
   await remote.fill("#coManual", "展馆值班")
   assert.equal(await remote.locator("#coAllow").count(),0)
@@ -1179,7 +1181,10 @@ async function exerciseStation() {
       Phase:"running",Updated:++updates,Reports:[{State:"bound"},{State:swap?"invited":"left"},{State:"running"}],
       Build:{Moves:swap?[{From:"old/desk",To:"new/desk",Slot:1,Files:1}]:[]}
     }
-    return route.fulfill({json:{Self:"lab/pc",Key:String(updates),Jobs:{demo:j},
+    const previous={Spec:{...j.Spec,ID:"prior",Project:false,Goal:"上次结算"},Phase:"done",Updated:0,
+      Reports:[{State:"done"},{State:"done"},{State:"done"}],Files:[{Name:"单据.csv",Size:32}],Versions:[{Name:"旧稿.csv",Size:16}],
+      Requested:[{Peer:"busy/desk",Preference:"核算"}]}
+    return route.fulfill({json:{Self:"lab/pc",Key:String(updates),Jobs:{demo:j,prior:previous},
       Peers:["old/tablet","busy/desk","new/desk"].map(Peer=>({Peer,Owner:Peer.split("/")[0]}))}})
   })
   await relay.goto(a.url)
@@ -1197,7 +1202,19 @@ async function exerciseStation() {
   assert.deepEqual(swap.payload,{Text:"old/desk",Parties:[{Peer:"new/desk"}]})
   assert.equal(await relay.inputValue("#coNote"),"保留追加草稿")
   assert.ok(await relay.locator("#coop").evaluate(e=>e.scrollWidth<=e.clientWidth+1))
+  await relay.click('#coHistory [data-id=prior]')
+  await relay.click('#coMain [data-co=versions]')
+  assert.equal(await relay.locator("#coMain a[download]").count(),2)
+  await relay.click('#coMain [data-co=versions]')
+  assert.equal(await relay.locator("#coMain a[download]").count(),1)
+  await relay.click('#coActions [data-co=reselect]')
+  assert.equal(await relay.inputValue('#coPeople [data-own=yes] select'),"auto")
+  assert.equal(await relay.inputValue('#coPeople [data-peer="busy/desk"] select'),"prefer")
+  assert.equal(await relay.inputValue('#coPeople [data-peer="busy/desk"] input[type=text]'),"核算")
+  await relay.click('#coHistory [data-id=demo]')
+  assert.equal(await relay.inputValue("#coNote"),"保留追加草稿")
   await relay.close()
+  console.log("OK revision toggle, original assignment choice and independent drafts")
   console.log("OK replacement selection, owner filtering, handoff, retained draft")
   const receipt = (await c.flows()).shares.find(s => s.kind === "file" && s.peer === "lab/pc")
   await c.post({ op: "revoke", id: receipt.id })

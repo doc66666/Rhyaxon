@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	"github.com/doc66666/Rhyaxon/internal/checkpoint"
@@ -298,11 +298,92 @@ func (s *station) pullCode(ctx context.Context, id, peer, pin string, tree codeT
 	return s.codeObjects(id, tree)
 }
 
+// Changed scope needs a fresh assignment, not a fresh empty repository.
+// Reuse verified sources only. No prior completion, command or acceptance
+// survives replanning. Unassigned files stay with their owner or the origin.
+func (s *station) replanCode(j, prev *coopJob) error {
+	if j.Index < 0 || j.Index >= len(j.Spec.Parties) || len(prev.Build.Seeds) != len(prev.Spec.Parties) || len(prev.Reports) != len(prev.Spec.Parties) {
+		return c.ErrConflict
+	}
+	seen := map[string]bool{}
+	for i, p := range prev.Spec.Parties {
+		tree := prev.Build.Seeds[i]
+		if code := prev.Reports[i].Code; code != nil {
+			tree = code.Tree
+		}
+		if len(tree) == 0 {
+			continue
+		}
+		files, err := s.codeObjects(prev.Spec.ID, tree)
+		if err != nil {
+			return errHandoff
+		}
+		slot := slices.IndexFunc(j.Spec.Parties, func(x coopParty) bool { return x.Peer == p.Peer })
+		if slot < 0 {
+			slot = j.Index
+		}
+		for _, name := range files.Names() {
+			key := strings.ToLower(name)
+			if seen[key] {
+				return c.ErrConflict
+			}
+			seen[key] = true
+			j.HandoffNames = append(j.HandoffNames, name)
+		}
+		seed, err := s.storeCode(j.Spec.ID, files)
+		if err != nil {
+			return err
+		}
+		if j.Build.Seeds[slot] == nil {
+			j.Build.Seeds[slot] = codeTree{}
+		}
+		maps.Copy(j.Build.Seeds[slot], seed)
+	}
+	slices.Sort(j.HandoffNames)
+	return nil
+}
+
+// Apply a fresh plan's declared path ownership once, before invitations.
+func (j *coopJob) assignSeeds() {
+	if j.Build == nil || j.Build.Frozen || len(j.HandoffNames) == 0 {
+		return
+	}
+	owners := map[string]int{}
+	for i, p := range j.Spec.Parties {
+		for _, path := range p.Outputs {
+			owners[strings.ToLower(path)] = i
+		}
+	}
+	next := make([]codeTree, len(j.Spec.Parties))
+	for i, tree := range j.Build.Seeds {
+		for path, digest := range tree {
+			slot, ok := owners[strings.ToLower(path)]
+			if !ok {
+				slot = i
+			}
+			if next[slot] == nil {
+				next[slot] = codeTree{}
+			}
+			next[slot][path] = digest
+		}
+	}
+	j.Build.Seeds = next
+}
+
 // Keep the approved DAG and path ownership stable across a replacement.
 // Infer only a single unambiguous substitution. A changed scope needs a new plan.
 func (s *station) inheritCode(j, prev *coopJob) error {
-	if prev.Build == nil || prev.Spec.Goal != j.Spec.Goal || len(prev.Spec.Parties) != len(j.Spec.Parties) || !prev.Bound {
-		return errors.New("工程职责或目标变化，请取消继承后重新规划")
+	if prev.Build == nil || j.Build == nil || len(prev.Pins) != len(prev.Spec.Parties) || len(j.Pins) != len(j.Spec.Parties) {
+		return c.ErrConflict
+	}
+	for i, old := range prev.Spec.Parties {
+		k := slices.IndexFunc(j.Spec.Parties, func(p coopParty) bool { return p.Peer == old.Peer })
+		if k >= 0 && j.Pins[k] != prev.Pins[i] {
+			return c.ErrDenied
+		}
+	}
+	if prev.Spec.Goal != j.Spec.Goal || len(prev.Spec.Parties) != len(j.Spec.Parties) || !prev.Bound {
+		return s.replanCode(j, prev)
 	}
 	pending := -1
 	replacements := []coopParty{}
@@ -312,13 +393,10 @@ func (s *station) inheritCode(j, prev *coopJob) error {
 		k := slices.IndexFunc(j.Spec.Parties, func(p coopParty) bool { return p.Peer == old.Peer })
 		if k < 0 {
 			if pending != -1 {
-				return errors.New("一次仅能继承一个替补岗位")
+				return s.replanCode(j, prev)
 			}
 			pending = i
 			continue
-		}
-		if j.Pins[k] != prev.Pins[i] {
-			return c.ErrDenied
 		}
 		mapped[i] = j.Spec.Parties[k]
 		pins[i] = j.Pins[k]
@@ -338,8 +416,11 @@ func (s *station) inheritCode(j, prev *coopJob) error {
 	for i, p := range mapped {
 		old := prev.Spec.Parties[i]
 		if p.Role != "" && p.Role != old.Role || p.Preference != "" && p.Preference != old.Preference {
-			return errors.New("继承工程时需保留原职责")
+			return s.replanCode(j, prev)
 		}
+	}
+	for i, p := range mapped {
+		old := prev.Spec.Parties[i]
 		mapped[i] = old
 		mapped[i].Peer = p.Peer
 		r := prev.Reports[i]
@@ -352,7 +433,7 @@ func (s *station) inheritCode(j, prev *coopJob) error {
 		}
 		files, err := s.codeObjects(prev.Spec.ID, tree)
 		if err != nil {
-			return errors.New("旧工程文件缺失或校验失败")
+			return errHandoff
 		}
 		j.Build.Seeds[i], err = s.storeCode(j.Spec.ID, files)
 		if err != nil {

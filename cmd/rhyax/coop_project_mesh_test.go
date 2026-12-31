@@ -264,3 +264,37 @@ func TestCoopProjectSeedValidation(t *testing.T) {
 		t.Fatal("skipped consent")
 	}
 }
+
+func TestCoopHandoffProjectAssignment(t *testing.T) {
+	s := &station{}
+	s.coop.dir = t.TempDir()
+	old := &coopJob{Spec: coopSpec{ID: "C-abcdefghijklmnop", Project: true, Mode: "joint", Goal: "报价", Parties: []coopParty{{Peer: "east/desk", Role: "桌面"}, {Peer: "west/desk", Role: "核算"}}}, Bound: true, Pins: []string{"e", "w"}, Build: newCoopBuild(2)}
+	for _, files := range []rhyax.ProjectFiles{{"README.md": "shop 71325", "main.js": "run()"}, {"quote.js": "return 18*n"}} {
+		tree, err := s.storeCode(old.Spec.ID, files)
+		mustPlan(t, err)
+		old.Reports = append(old.Reports, coopReport{State: "done", Code: &coopCode{Tree: tree}})
+	}
+	next := &coopJob{Spec: coopSpec{ID: "C-ponmlkjihgfedcba", Project: true, Mode: "joint", Goal: "五册优惠", Parties: []coopParty{{Peer: "east/desk"}, {Peer: "north/desk"}, {Peer: "south/desk"}}}, Pins: []string{"e", "n", "s"}, Reports: make([]coopReport, 3), Build: newCoopBuild(3)}
+	bad := coopCopy(next)
+	bad.Pins[0] = "replaced"
+	if s.inheritCode(bad, old) == nil {
+		t.Fatal("unverified contact")
+	}
+	mustPlan(t, s.inheritCode(next, old))
+	if next.Build.Frozen || len(next.HandoffNames) != 3 || len(next.Build.Seeds[0]) != 3 {
+		t.Fatal("old decisions reused or original files lost")
+	}
+	next.Spec.Parties[1].Outputs = []string{"quote.js"}
+	next.Spec.Parties[2].Outputs = []string{"main.js", "test.js"}
+	next.assignSeeds()
+	for i, name := range []string{"README.md", "quote.js", "main.js"} {
+		f, err := s.codeObjects(next.Spec.ID, next.Build.Seeds[i])
+		mustPlan(t, err)
+		if next.Reports[i].Reused || len(f) != 1 || f[name] == "" {
+			t.Fatal("incorrect seed", i, f)
+		}
+	}
+	if next.Build.Seeds[1]["quote.js"] != old.Reports[1].Code.Tree["quote.js"] {
+		t.Fatal("regenerated source")
+	}
+}

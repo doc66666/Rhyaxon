@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,7 +21,10 @@ import (
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
+
+var errHandoff = errors.New("上轮成果缺失、已变更或无法校验，请恢复原件或取消继承后重新发起")
 
 type coopFile struct {
 	Name, Hash string
@@ -125,20 +129,74 @@ func (s *station) coopPath(id, name string) (string, coopFile, error) {
 	}
 	return filepath.Join(s.coop.dir, "deliveries", id), files[idx], nil
 }
+func readCoopFile(dir string, f coopFile) ([]byte, error) {
+	if !filepath.IsLocal(f.Name) || filepath.Base(f.Name) != f.Name {
+		return nil, c.ErrDenied
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	raw, err := root.ReadFile(f.Name)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != f.Hash {
+		return nil, c.ErrConflict
+	}
+	return raw, nil
+}
+
+// A new round gets only the published result, never hidden versions, peer
+// attachments, paths in prose or an entire task directory. Freeze the bytes in
+// the new job so a retry cannot silently pick up a different local file.
+func (s *station) inheritOutputs(j, prev *coopJob) error {
+	if prev.Phase != "done" {
+		// An interrupted round may be reassigned before producing any files.
+		for _, h := range prev.Inherited {
+			raw, err := s.output(prev.Spec.ID, h)
+			if err != nil {
+				return err
+			}
+			if err := s.cacheOutput(j.Spec.ID, h, raw); err != nil {
+				return err
+			}
+		}
+		j.Inherited = slices.Clone(prev.Inherited)
+		j.HandoffNames = slices.Clone(prev.HandoffNames)
+		return nil
+	}
+	if !validCoopID.MatchString(prev.Spec.ID) {
+		return c.ErrDenied
+	}
+	dir := filepath.Join(s.coop.dir, "deliveries", prev.Spec.ID)
+	for _, f := range prev.Files {
+		if slices.ContainsFunc(prev.Attachments, func(a coopAttachment) bool { return a.Local == f.Name }) {
+			continue
+		}
+		body, err := readCoopFile(dir, f)
+		if err != nil {
+			return errHandoff
+		}
+		raw, h, err := (rhyax.StepFiles{f.Name: body}).Pack()
+		if err != nil {
+			return errHandoff
+		}
+		if err := s.cacheOutput(j.Spec.ID, h, raw); err != nil {
+			return err
+		}
+		j.Inherited = append(j.Inherited, h)
+		j.HandoffNames = append(j.HandoffNames, f.Name)
+	}
+	return nil
+}
+
 func (s *station) coopDownload(w http.ResponseWriter, r *http.Request) {
 	dir, f, err := s.coopPath(r.URL.Query().Get("id"), r.URL.Query().Get("name"))
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	root, err := os.OpenRoot(dir)
+	raw, err := readCoopFile(dir, f)
 	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	defer root.Close()
-	raw, err := root.ReadFile(f.Name)
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != f.Hash {
 		http.NotFound(w, r)
 		return
 	}

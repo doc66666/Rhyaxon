@@ -305,13 +305,14 @@ func (s *station) coopWorkerFrom(ctx context.Context, id string, gate *coopGate,
 		task = "本次负责：" + spec.Parties[idx].Role + "\n全局背景：" + task
 	}
 	var failure error
+	reason := "子任务执行失败"
 	defer func() {
 		b.Lock()
 		defer b.Unlock()
 		if failure != nil && ctx.Err() == nil && !j.terminal() {
 			r := &j.Reports[idx]
 			r.State = "failed"
-			r.Reason = "子任务执行失败"
+			r.Reason = reason
 			j.Reason = failure.Error()
 			_ = b.change(j)
 		}
@@ -337,11 +338,12 @@ func (s *station) coopWorkerFrom(ctx context.Context, id string, gate *coopGate,
 		ids = []string{s.host.Node}
 	}
 	var child string
+	var upstream map[string]bridge.Delivery
 	launch := func(goal string, g *coopGate) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		in := planInput{Goal: goal, Peers: ids, Swarm: simple, gate: g}
+		in := planInput{Goal: goal, Peers: ids, Swarm: simple, gate: g, upstream: upstream}
 		if simple {
 			in.Entry = ids[0]
 		}
@@ -426,10 +428,13 @@ func (s *station) coopWorkerFrom(ctx context.Context, id string, gate *coopGate,
 	if input != "" {
 		task += "\n" + input
 	}
-	if nested != nil || saved != nil && !simple && !saved.archived {
+	if saved == nil || !saved.archived {
 		incoming, err := s.coopDependencies(ctx, spec.ID, idx)
 		if err != nil {
-			_ = s.plans.stop(child)
+			if child != "" {
+				_ = s.plans.stop(child)
+			}
+			reason = "交接文件未能接收或校验，未开始执行"
 			failure = err
 			return
 		}
@@ -439,6 +444,8 @@ func (s *station) coopWorkerFrom(ctx context.Context, id string, gate *coopGate,
 				nested = &coopGate{id, gate.ready, make(chan string, 1)}
 				saved.gate = nested
 			}
+		} else if simple {
+			upstream = incoming
 		} else if len(incoming) > 0 {
 			v := s.plans.get(child)
 			v.mu.Lock()
@@ -461,12 +468,26 @@ func (s *station) coopWorkerFrom(ctx context.Context, id string, gate *coopGate,
 			return
 		}
 	} else if simple {
+		// Only a receipt written before any child dispatch may restart the
+		// transfer. Clear it durably before allowing a model or tool to run.
+		b.Lock()
+		if j.Receiving && !j.terminal() && ctx.Err() == nil {
+			j.Receiving = false
+			failure = b.change(j)
+		}
+		b.Unlock()
+		if failure != nil {
+			return
+		}
 		if failure = launch(task, gate); failure != nil {
 			return
 		}
 	}
 	p, err := s.waitChild(ctx, child)
 	if err != nil {
+		if p.Phase == "blocked" {
+			reason = "执行受阻，协作者可在本机查看详情"
+		}
 		failure = err
 		return
 	}

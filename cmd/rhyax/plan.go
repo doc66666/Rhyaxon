@@ -30,6 +30,7 @@ const reviewInstruction = `返回 {"answer":"最终结果及必要假设"}。确
 type planInput struct {
 	Dialogue string `json:"dialogue,omitempty"`
 	gate     *coopGate
+	upstream map[string]bridge.Delivery
 	Backup   string `json:"backup,omitempty"`
 	binding  planBinding
 	id       string
@@ -327,6 +328,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 	v.path = b.checkpointPath(id)
 	if in.gate != nil {
 		v.view.Parent = in.gate.parent
+		v.upstream = in.upstream
 		if !in.Swarm {
 			v.gate = in.gate
 		}

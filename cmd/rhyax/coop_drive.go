@@ -41,6 +41,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			return
 		}
 		j.Spec = initial.Spec
+		j.assignSeeds()
 		j.Phase = "asking"
 		if j.Index >= 0 && !j.Reports[j.Index].Reused {
 			j.Reports[j.Index].State = "accepted"
@@ -254,7 +255,11 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			}
 			if next.State == "failed" {
 				j.Reports[i] = next
-				s.hangLocked(j, part.Peer+" 已退出或受阻 "+next.Reason)
+				reason := part.Peer + " · " + next.Reason
+				if i == j.Index && j.Reason != "" {
+					reason = j.Reason
+				}
+				s.hangLocked(j, reason)
 				b.Unlock()
 				return
 			}

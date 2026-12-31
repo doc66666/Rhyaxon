@@ -73,11 +73,15 @@ type coopJob struct {
 	Files                           []coopFile
 	Versions                        []coopFile `json:",omitempty"`
 	Attachments                     []coopAttachment
+	Requested                       []coopParty `json:",omitempty"`
+	HandoffNames                    []string    `json:",omitempty"`
 	// Private, not included in the network projection.
 	Pins         []string
 	OriginPin    string
 	Bound        bool
 	Inputs       []string
+	Receiving    bool             `json:",omitempty"`
+	Inherited    []string         `json:",omitempty"`
 	Dependencies map[int][]string `json:",omitempty"`
 	Gathering    bool             `json:",omitempty"`
 }
@@ -102,13 +106,14 @@ type coopBook struct {
 	wg         sync.WaitGroup
 }
 type coopRun struct {
-	child   *voyage // saved participant waits for a fresh message from this origin
-	contact time.Time
-	parked  bool
-	ctx     context.Context
-	cancel  context.CancelFunc
-	gate    *coopGate
-	grants  map[string]string
+	child          *voyage // saved participant waits for a fresh message from this origin
+	contact        time.Time
+	resumeTransfer bool
+	parked         bool
+	ctx            context.Context
+	cancel         context.CancelFunc
+	gate           *coopGate
+	grants         map[string]string
 }
 type coopGate struct {
 	parent string
@@ -133,6 +138,7 @@ type coopWire struct {
 	SameNotes     bool             `json:",omitempty"`
 	Spec          *coopSpec        `json:",omitempty"`
 	Graphs        [][]coopStep     `json:",omitempty"`
+	Inherited     []string         `json:",omitempty"`
 	Dependencies  map[int][]string `json:",omitempty"`
 	Inputs, Notes []string         `json:",omitempty"`
 	Pause         bool
@@ -217,6 +223,7 @@ func (s *station) openCoop(dir string) error {
 	for _, j := range b.state.Jobs {
 		if s.resumeCollaboration(j) {
 			r := b.run(j)
+			r.resumeTransfer = j.Receiving
 			if j.Child != "" && j.Index >= 0 && j.Reports[j.Index].State != "done" {
 				r.child = s.plans.children[j.Child]
 				delete(s.plans.children, j.Child)
@@ -417,6 +424,8 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 			j.OriginPin = ""
 			j.Inputs = nil
 			j.Dependencies = nil
+			j.Inherited = nil
+			j.Receiving = false
 			j.Gathering = false
 			if j.Build != nil {
 				j.Build.Root = ""
@@ -598,6 +607,11 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 			return "", c.ErrDenied
 		}
 		owners[owner] = true
+		// The planner will populate Role. Preserve only the user's original
+		// selections, so an automatic assignment does not become a directive.
+		if q.Mode == "joint" && (p.Role != "" || p.Preference != "") {
+			j.Requested = append(j.Requested, coopParty{Peer: p.Peer, Role: p.Role, Preference: p.Preference})
+		}
 		if p.Peer == self {
 			j.Index = i
 		}
@@ -616,11 +630,7 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 		j.Spec.Round = prev.Spec.Round + 1
 		if q.Inherit {
 			j.Notes = slices.Clone(prev.Notes)
-			if q.Project {
-				if err := s.inheritCode(j, prev); err != nil {
-					return "", err
-				}
-			} else if q.Mode == "joint" && prev.Spec.Goal == q.Goal {
+			if !q.Project && q.Mode == "joint" && prev.Spec.Goal == q.Goal {
 				for i, p := range q.Parties {
 					for k, old := range prev.Spec.Parties {
 						rp := prev.Reports[k]
@@ -632,8 +642,33 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 					}
 				}
 			}
-			if !q.Project && prev.Answer != "" {
-				j.Inputs = []string{prev.Answer}
+			if !q.Project {
+				if prev.Answer != "" {
+					j.Inputs = []string{prev.Answer}
+				} else if prev.Phase != "done" {
+					j.Inputs = slices.Clone(prev.Inputs)
+				}
+			}
+			// File I/O must not stall other chats or the collaboration poller.
+			snapshot := coopCopy(prev)
+			b.Unlock()
+			var err error
+			if q.Project {
+				err = s.inheritCode(j, snapshot)
+			} else {
+				err = s.inheritOutputs(j, snapshot)
+			}
+			b.Lock()
+			if err != nil {
+				return "", err
+			}
+			if b.state.Jobs[q.Previous] != prev || !prev.terminal() {
+				return "", c.ErrConflict
+			}
+			for i, p := range j.Spec.Parties {
+				if s.coopEpoch(p.Peer) != j.Pins[i] {
+					return "", c.ErrDenied
+				}
 			}
 		}
 	}
@@ -664,5 +699,14 @@ func (s *station) resumeSimple(j *coopJob) bool {
 	if j.Spec.Origin == s.host.Node {
 		return j.Index == -1 && len(j.Pins) == 1 && j.Pins[0] != "" && s.coopEpoch(j.Spec.Parties[0].Peer) == j.Pins[0] && (j.Phase == "asking" || j.Phase == "preparing" || j.Phase == "binding" || j.Phase == "running" || j.Phase == "review")
 	}
-	return j.Index == 0 && j.OriginPin != "" && j.OriginPin == s.coopEpoch(j.Spec.Origin) && (slices.Contains([]string{"accepted", "preparing", "ready", "bound", "done"}, j.Reports[0].State) || j.Reports[0].State == "running" && j.Child != "")
+	if j.Index != 0 || j.OriginPin == "" || j.OriginPin != s.coopEpoch(j.Spec.Origin) {
+		return false
+	}
+	r := j.Reports[0]
+	if j.Receiving {
+		return j.Child == "" && j.Bound && j.Phase == "running" && r.State == "running" &&
+			r.Version >= 0 && r.Version <= len(j.Notes) && validStoredSpec(j.Spec) &&
+			j.Spec.Parties[0].Peer == s.host.Node && len(j.Inherited) != 0 && validInheritance(j.Spec, j.Inherited)
+	}
+	return slices.Contains([]string{"accepted", "preparing", "ready", "bound", "done"}, r.State) || r.State == "running" && j.Child != ""
 }

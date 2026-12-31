@@ -298,11 +298,12 @@ func (s *station) canAttachChild(j *coopJob) bool {
 // The exchange resumes exactly once. A returning participant stays parked
 // until the authenticated origin confirms the job is still live.
 func (s *station) wakeCoopChildLocked(j *coopJob, run *coopRun) {
-	if run.child == nil || j.Paused || j.terminal() {
+	if (run.child == nil && !run.resumeTransfer) || j.Paused || j.terminal() {
 		return
 	}
 	v := run.child
 	run.child = nil
+	run.resumeTransfer = false
 	r := j.Reports[j.Index]
 	if r.State == "running" {
 		input := j.Inputs

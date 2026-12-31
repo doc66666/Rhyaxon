@@ -179,3 +179,36 @@ func TestCoopHaltDoesNotLeakOriginErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestCoopHandoffRestart(t *testing.T) {
+	a, b := coopNode(t, "east/main", offline{}), coopNode(t, "west/main", offline{})
+	pairPlan(t, a, b)
+	b.resumeCommitted = true
+	_, h, err := (rhyax.StepFiles{"复核.csv": []byte("abc")}).Pack()
+	mustPlan(t, err)
+	j := &coopJob{Spec: coopSpec{ID: "C-" + rand.Text(), Mode: "simple", Origin: a.host.Node, Round: 2, Goal: "复核", Until: time.Now().Add(-time.Second).UnixMilli(), Parties: []coopParty{{Peer: b.host.Node, Role: "复核"}}}, Phase: "running", OriginPin: b.coopEpoch(a.host.Node), Bound: true, Reports: []coopReport{{State: "running"}}, Receiving: true, Inherited: []string{h}}
+	if !b.resumeCollaboration(j) {
+		t.Fatal("file transfer aborted after a restart")
+	}
+	for _, bad := range []func(*coopJob){
+		func(x *coopJob) { x.Bound = false }, func(x *coopJob) { x.Receiving = false },
+		func(x *coopJob) { x.OriginPin += "changed" }, func(x *coopJob) { x.Reports[0].Version = 1 },
+		func(x *coopJob) { x.Inherited = nil }, func(x *coopJob) { x.Child = "unknown" },
+		func(x *coopJob) { x.Spec.Round = 1 }, func(x *coopJob) { x.Spec.Parties[0].Peer = "elsewhere/desk" },
+	} {
+		x := coopCopy(j)
+		bad(x)
+		if b.resumeCollaboration(x) {
+			t.Fatal("unsafe replay", x)
+		}
+	}
+	j.Reports[0].State = "failed"
+	j.Reason = "本地执行详情"
+	b.coop.Lock()
+	defer b.coop.Unlock()
+	_, err = b.coopControlLocked(j, coopWire{Action: "stop", Known: "hung"})
+	mustPlan(t, err)
+	if j.Reason != "本地执行详情" || j.Phase != "hung" {
+		t.Fatal("lost local failure reason", j)
+	}
+}

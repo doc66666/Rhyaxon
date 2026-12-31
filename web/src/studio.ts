@@ -60,7 +60,7 @@ export async function outputAction(output:Output,open:boolean) {
   else await navigator.clipboard.writeText(output.path)
 }
 export class Studio {
-  onExit?:()=>void
+  onExit?: { label: string; restore: () => void }
   private locations=new WeakMap<File,Output>()
   private tabs:Draft[]=[]
   private files: File[]=[]
@@ -184,7 +184,7 @@ export class Studio {
   get visible() {
     return !this.root.hidden
   }
-  async close() {
+  async close(navigating = false) {
     this.remember()
     const dirty=this.tabs.filter(t=>t.writable&&t.source!==t.initial)
     if (dirty.length && !await ask("以下副本有未保存的修改，退出预览将丢弃修改。\\n"+dirty.map(t=>t.file.name).join("、"),"放弃修改并退出"))
@@ -201,7 +201,7 @@ export class Studio {
     this.returnFocus?.focus({ preventScroll: true })
     const exit=this.onExit
     this.onExit=undefined
-    exit?.()
+    if (!navigating) exit?.restore()
     return true
   }
   async open(file: File, writable = true, location?:Output) {
@@ -251,7 +251,7 @@ export class Studio {
       `<button data-preview="${op}" aria-pressed="${this.mode === op}" title="${title}" aria-label="${title}">${icon(glyph)}<span>${title}</span></button>`
     const code = this.mode === "source" || this.mode === "both"
     const web = this.mode === "web" || this.mode === "both"
-    this.root.innerHTML = `<div class="studioTop">${icon("file")}<b>${esc(baseName(f.name))}</b><span class="edited" ${this.source === this.initial ? "hidden" : ""}>已修改</span><small>${bytes(f.size)}</small><div class="spacer"></div>${output ? (desktopFiles()?ctrl("openOutput","打开方式","file")+ctrl("locateOutput","打开所在目录","folder"):ctrl("locateOutput","复制路径","copy")):ctrl("add","选择文件","file")+ctrl("folder","选择文件夹","attach")}${ctrl("save", "另存为", "fetch")}${ctrl("close", this.onExit?"返回任务成果":"返回对话", "close")}</div>
+    this.root.innerHTML = `<div class="studioTop">${icon("file")}<b>${esc(baseName(f.name))}</b><span class="edited" ${this.source === this.initial ? "hidden" : ""}>已修改</span><small>${bytes(f.size)}</small><div class="spacer"></div>${output ? (desktopFiles()?ctrl("openOutput","打开方式","file")+ctrl("locateOutput","打开所在目录","folder"):ctrl("locateOutput","复制路径","copy")):ctrl("add","选择文件","file")+ctrl("folder","选择文件夹","attach")}${ctrl("save", "另存为", "fetch")}${ctrl("close", this.onExit?.label ?? "返回对话", "close")}</div>
     <div class="studioTabs">${ctrl("tree","文件列表","view")}${this.tabs.map((t,i)=>`<div class="docTab"><button data-preview="tab-${i}" aria-pressed="${t.file===f}" title="${esc(t.file.webkitRelativePath||t.file.name)}">${esc(t.file.name)}${t.initial!==t.source?" •":""}</button><button aria-label="关闭 ${esc(t.file.name)}" data-preview="remove-${i}">${icon("close")}</button></div>`).join("")}</div>
     ${this.tree?`<nav class="studioTree" aria-label="本次打开的文件">${this.treeView()}</nav>`:""}
     ${syntax&&code?`<button class="syntaxView" data-preview="syntax">语法高亮</button>`:""}

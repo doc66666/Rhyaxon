@@ -192,6 +192,9 @@ func respond(w http.ResponseWriter, result any, err error) {
 				break
 			}
 		}
+		if errors.Is(err, errHandoff) {
+			code = errHandoff.Error()
+		}
 		if diagnostic := projectDiagnostic(err); diagnostic != "" {
 			code = diagnostic
 		}

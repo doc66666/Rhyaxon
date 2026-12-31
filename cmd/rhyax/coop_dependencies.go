@@ -46,6 +46,23 @@ func validDependencies(allowed []int, entries map[int][]string) bool {
 	}
 	return true
 }
+func validInheritance(spec coopSpec, keys []string) bool {
+	if len(keys) == 0 {
+		return true
+	}
+	if spec.Round < 2 || spec.Project {
+		return false
+	}
+	seen := make(map[string]bool, len(keys))
+	for _, h := range keys {
+		if !validOutputKey(h) || seen[h] {
+			return false
+		}
+		seen[h] = true
+	}
+	return true
+}
+
 func (j *coopJob) canReceiveDependency(peer, pin, hash string) bool {
 	if j.terminal() || !j.Bound || j.Spec.Project || j.OriginPin != "" || !validOutputKey(hash) {
 		return false
@@ -53,6 +70,9 @@ func (j *coopJob) canReceiveDependency(peer, pin, hash string) bool {
 	i := slices.IndexFunc(j.Spec.Parties, func(p coopParty) bool { return p.Peer == peer })
 	if i < 0 || i >= len(j.Pins) || i >= len(j.Reports) || !j.currentWriter(i, peer, pin) {
 		return false
+	}
+	if j.Spec.Round > 1 && slices.Contains(j.Inherited, hash) {
+		return true
 	}
 	for _, hs := range j.dependencyFiles(i) {
 		if slices.Contains(hs, hash) {
@@ -116,13 +136,23 @@ func (s *station) coopDependencies(ctx context.Context, id string, index int) (m
 		items = j.dependencyFiles(index)
 	}
 	deps := j.Spec.Parties[index].Depends
+	inherited := j.Inherited
+	valid := validInheritance(j.Spec, inherited) && validDependencies(deps, items)
 	b.Unlock()
-	if !validDependencies(deps, items) {
+	if !valid {
 		return nil, c.ErrDenied
 	}
 	var staged map[string]bridge.Delivery
+	type group struct {
+		prefix string
+		keys   []string
+	}
+	groups := []group{{"previous", inherited}}
 	for _, k := range deps {
-		for n, h := range items[k] {
+		groups = append(groups, group{fmt.Sprintf("branch-%d", k+1), items[k]})
+	}
+	for _, bundle := range groups {
+		for n, h := range bundle.keys {
 			var raw []byte
 			var err error
 			if peer == s.host.Node {
@@ -172,7 +202,7 @@ func (s *station) coopDependencies(ctx context.Context, id string, index int) (m
 			if staged == nil {
 				staged = map[string]bridge.Delivery{}
 			}
-			staged[fmt.Sprintf("branch-%d-%d", k+1, n+1)] = bridge.Delivery{Kind: "files", Folder: dir, Digest: h, Files: files.Names()}
+			staged[fmt.Sprintf("%s-%d", bundle.prefix, n+1)] = bridge.Delivery{Kind: "files", Folder: dir, Digest: h, Files: files.Names()}
 		}
 	}
 	return staged, nil

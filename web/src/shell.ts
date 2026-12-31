@@ -1060,7 +1060,7 @@ export function createShell(actions: {
     el("veil").hidden = true
   }
   async function select(next: Room) {
-    if (studio.visible && !await studio.close()) return false
+    if (studio.visible && !await studio.close(true)) return false
     if (next.kind !== "local" && !available(next.peer)) return false
     room = next
     second = ""
@@ -1150,7 +1150,7 @@ export function createShell(actions: {
       case "mobile":
         dismiss()
         if (id === "chat") {
-          if (studio.visible && !await studio.close()) return
+          if (studio.visible && !await studio.close(true)) return
           returnToChat()
           dock()
         } else {
@@ -1382,7 +1382,7 @@ export function createShell(actions: {
         const file = new File([await r.blob()], baseName(item.path))
         const scroll=body.scrollTop
         returnToChat()
-        studio.onExit=op==="chatOutput"?undefined:()=>{chooseTab("results");body.scrollTop=scroll}
+        studio.onExit=op==="chatOutput"?undefined:{label:"返回任务成果",restore:()=>{chooseTab("results");body.scrollTop=scroll}}
         await studio.open(file,true,location)
         return
       }

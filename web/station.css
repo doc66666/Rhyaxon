@@ -604,6 +604,12 @@ task-scene.condensed .taskZoom { display:none; }
 #coop h3{font-size:14px;margin:24px 0 8px}
 #coop p,.co-thread p,#coop pre{font:inherit;font-size:14px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;color:#c9cbd0}
 #coop pre{padding:16px;background:#131519;border-radius:10px}
+#coop .co-result{margin:16px 0;overflow-wrap:anywhere;line-height:1.7;font-size:14px}
+#coop .co-result p{white-space:normal}
+#coop .co-result table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse}
+#coop .co-result th,#coop .co-result td{border-bottom:1px solid #2d3035;padding:8px 12px;white-space:nowrap}
+#coop .co-result th{color:#f2f3f4;font-weight:600}
+#coop .co-result a{font:inherit;padding:0;border:0;background:none;text-decoration:underline;text-underline-offset:3px}
 #coop small,.co-thread small{color:#999fa9;font-size: 13px}
 #coop button,.co-thread button,#coop a{padding:8px 12px;font:inherit;font-size:13px;background:#191b1e;border:1px solid #33363a;border-radius:8px;color:#d9dce1;cursor:pointer;text-decoration:none}
 #coop button:hover,.co-thread button:hover,#coop a:hover{background:#292b2f}

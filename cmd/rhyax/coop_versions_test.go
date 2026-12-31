@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"fmt"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/doc66666/Rhyaxon/internal/bridge"
@@ -259,5 +262,70 @@ func TestCoopDependencyDisconnect(t *testing.T) {
 	}
 	if err = awaitDependency(t.Context(), func() error { return c.ErrDenied }); err != c.ErrDenied {
 		t.Fatal(err)
+	}
+}
+
+func TestCoopHandoffPublishedOnly(t *testing.T) {
+	s := &station{}
+	s.coop.dir = t.TempDir()
+	old := &coopJob{Spec: coopSpec{ID: "C-" + rand.Text()}, Phase: "done"}
+	dir := filepath.Join(s.coop.dir, "deliveries", old.Spec.ID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	add := func(name string, data []byte) coopFile {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return coopFile{name, fmt.Sprintf("%x", sha256.Sum256(data)), len(data)}
+	}
+	old.Files = []coopFile{add("确认单.csv", []byte("item,total\n甲,124")), add("凭证.bin", []byte{0xff, 0, 1, 2}), add("私发材料", []byte("attachment"))}
+	old.Attachments = []coopAttachment{{Local: "私发材料"}}
+	old.Versions = []coopFile{add("确认单 (2).csv", []byte("other"))}
+	add("临时笔记", []byte("draft"))
+	next := &coopJob{Spec: coopSpec{ID: "C-" + rand.Text(), Round: 2, Mode: "simple", Parties: []coopParty{{Peer: "west/desk"}}}, Pins: []string{"peer"}, Reports: []coopReport{{State: "running"}}, Bound: true, Phase: "running"}
+	if err := s.inheritOutputs(next, old); err != nil {
+		t.Fatal(err)
+	}
+	if len(next.Inherited) != 2 || !slices.Equal(next.HandoffNames, []string{"确认单.csv", "凭证.bin"}) {
+		t.Fatal(next)
+	}
+	h := next.Inherited[0]
+	if !next.canReceiveDependency("west/desk", "peer", h) || next.canReceiveDependency("west/desk", "old", h) || next.canReceiveDependency("north/desk", "peer", h) || next.canReceiveDependency("west/desk", "peer", old.Versions[0].Hash) {
+		t.Fatal("wrong audience")
+	}
+	if !validInheritance(next.Spec, next.Inherited) || validInheritance(old.Spec, next.Inherited) || validInheritance(next.Spec, []string{h, h}) || validInheritance(next.Spec, []string{"invalid"}) {
+		t.Fatal("bad manifest check")
+	}
+	next.Bound = false
+	if next.canReceiveDependency("west/desk", "peer", h) {
+		t.Fatal("not bound")
+	}
+	next.Bound = true
+	next.Phase = "hung"
+	if next.canReceiveDependency("west/desk", "peer", h) {
+		t.Fatal("grant outlived task")
+	}
+	add("确认单.csv", []byte("changed"))
+	retry := &coopJob{Spec: coopSpec{ID: "C-" + rand.Text(), Round: 3}}
+	if s.inheritOutputs(retry, old) == nil {
+		t.Fatal("exported modified file")
+	}
+	if err := s.inheritOutputs(retry, next); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(retry.Inherited, next.Inherited) {
+		t.Fatal("retry dropped files")
+	}
+	for i, key := range retry.Inherited {
+		data, err := s.output(retry.Spec.ID, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := checkOutput(data, key)
+		if err != nil || len(files) != 1 || fmt.Sprintf("%x", sha256.Sum256(files[old.Files[i].Name])) != old.Files[i].Hash {
+			t.Fatal(err, "mismatched inherited content")
+		}
 	}
 }

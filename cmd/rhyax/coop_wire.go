@@ -257,7 +257,9 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 		j.Phase = "stopped"
 		if m.Known == "hung" {
 			j.Phase = "hung"
-			j.Reason = "发起方的本轮协作已挂起，等待对方重新安排。"
+			if r.State != "failed" || j.Reason == "" {
+				j.Reason = "发起方的本轮协作已挂起，等待对方重新安排。"
+			}
 		}
 		s.cancelCoopLocked(j)
 		return *r, b.change(j)
@@ -277,7 +279,8 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 		return coopReport{}, c.ErrDenied
 	}
 	if m.Action == "run" || m.Action == "revise" {
-		if !validDependencies(j.Spec.Parties[j.Index].Depends, m.Dependencies) {
+		if !validDependencies(j.Spec.Parties[j.Index].Depends, m.Dependencies) ||
+			!validInheritance(j.Spec, m.Inherited) || (m.Action == "revise" && !slices.Equal(j.Inherited, m.Inherited)) {
 			return coopReport{}, c.ErrInvalid
 		}
 		n := len(j.Spec.Parties[j.Index].Depends)
@@ -390,6 +393,8 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 			if r.State == "bound" && j.Bound {
 				j.Inputs = m.Inputs
 				j.Dependencies = m.Dependencies
+				j.Inherited = slices.Clone(m.Inherited)
+				j.Receiving = j.Spec.Mode == "simple" && len(j.Inherited) > 0
 				r.State = "running"
 				r.Version = len(j.Notes)
 				j.Phase = "running"
@@ -481,6 +486,9 @@ func (s *station) coopSend(ctx context.Context, j *coopJob, i int, m coopWire) (
 	}
 	if !m.SameNotes {
 		m.Notes = j.Notes
+	}
+	if m.Action == "run" || m.Action == "revise" {
+		m.Inherited = j.Inherited
 	}
 	m.Pause = j.Paused
 	var r coopReport
@@ -628,6 +636,12 @@ func (s *station) coopPropose(ctx context.Context, j *coopJob) error {
 		return nil
 	}
 	data := map[string]any{"goal": t.Goal, "changes": j.Notes, "members": t.Parties, "profiles": profiles}
+	if len(j.HandoffNames) > 0 {
+		data["inheritedFiles"] = j.HandoffNames
+	}
+	if len(j.Inputs) > 0 {
+		data["priorResults"] = j.Inputs
+	}
 	prompt := `为各子网分工。按 members 原顺序返回 JSON {"parts":[{"role":"交付内容","depends":[0]}]}，依赖填上游下标（从0开始），无依赖填 []。保留指定职责，优先满足偏好，避免环路。`
 	if t.Project {
 		prompt += "这是共享工程，隔离环境仅支持 " + projectLanguage(t.Goal) + " 标准库。每项以 outputs 字符串数组列出该方负责提交的相对文件路径，含测试，路径归属唯一。顶层 contract 字段用简短字符串约定路径和调用方式。depends 只列需要读取其文件的分支。"
