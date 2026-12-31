@@ -55,6 +55,9 @@ func (e *Engine) recordVerified(a *Axon, path, digest string) {
 func (e *Engine) visibleDeliveries() []Delivery {
 	type artifact struct{ task, name, digest string }
 	original := make(map[artifact]bool)
+	// A downstream node may return an unchanged upstream file at the root
+	// of its own output bundle. Compare the full path within each bundle.
+	staged := make(map[artifact]bool)
 	copies := make(map[string]artifact)
 	for _, v := range e.state.Deliveries {
 		if v.Root != e.state.Workspace || v.Digest == "" || filepath.IsAbs(v.Path) {
@@ -65,12 +68,16 @@ func (e *Engine) visibleDeliveries() []Delivery {
 		sub, rel, _ := strings.Cut(tail, "/")
 		key := artifact{v.Task, p, v.Digest}
 		switch {
-		case strings.HasPrefix(dir, "axon-"):
+		case strings.HasPrefix(dir, "axon-") && len(dir) > 5 && strings.Trim(dir[5:], "0123456789") == "" && tail != "" && v.Task != "":
 			if strings.HasPrefix(sub, "input-") && len(sub) == len("input-")+26 && rel != "" {
 				key.name = rel
 				copies[v.ID] = key
 			} else {
 				key.name = tail
+				if staged[key] {
+					copies[v.ID] = key
+				}
+				staged[key] = true
 				original[key] = true
 			}
 		case actorPath.MatchString(dir) && sub == v.Task && strings.HasPrefix(rel, dir+"/"+sub+"/"):

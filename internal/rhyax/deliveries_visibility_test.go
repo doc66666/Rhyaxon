@@ -42,3 +42,27 @@ func TestVisibleDeliveriesKeepSourcesAndDistinctOutputs(t *testing.T) {
 		t.Fatal("modified the original receipts")
 	}
 }
+
+func TestVisibleDeliveriesCoalesceReviewerExport(t *testing.T) {
+	e := new(Engine)
+	e.state.Workspace = "here"
+	for _, f := range []Delivery{
+		{ID: "source", Path: "axon-123/assets/result.xlsx", Task: "one", Digest: "same"},
+		{ID: "copy", Path: "axon-456/assets/result.xlsx", Task: "one", Digest: "same"},
+		{ID: "edit", Path: "axon-789/assets/result.xlsx", Task: "one", Digest: "changed"},
+		{ID: "separate", Path: "axon-912/assets/result.xlsx", Task: "two", Digest: "same"},
+		{ID: "ordinary", Path: "axon-design/assets/result.xlsx", Task: "one", Digest: "same"},
+		{ID: "raw", Path: "assets/result.xlsx", Task: "one", Digest: "same"},
+		{ID: "different directory", Path: "axon-123/other/result.xlsx", Task: "one", Digest: "same"},
+	} {
+		f.Root = e.state.Workspace
+		e.state.Deliveries = append(e.state.Deliveries, f)
+	}
+	var ids []string
+	for _, d := range e.visibleDeliveries() {
+		ids = append(ids, d.ID)
+	}
+	if !slices.Equal(ids, []string{"source", "edit", "separate", "ordinary", "raw", "different directory"}) || len(e.state.Deliveries) != 7 {
+		t.Fatal(ids)
+	}
+}
