@@ -409,7 +409,7 @@ function devices(p:Panel){
  const peers=map.scope==="own"?own:machines.filter(n=>!n.own)
  const profiles=new Map(peers.map(n=>[n.node,{...n.profile,displayName:status.devices[identities.get(n.node)||""]?.name||n.profile.displayName}]))
  const station={node:p.local,resources:p.profile,enabled:true,desk:{choice:{node:p.leader}}} as Device
- return topology({device:station,localName:nameOf(),peers,profiles,ownCount:1+own.length,navigation:map,canUse:n=>identities.has(n)})
+ return topology({handset:true,device:station,localName:nameOf(),peers,profiles,ownCount:1+own.length,navigation:map,canUse:n=>identities.has(n)})
 }
 function person(p:Machine){
  return status.devices[identities.get(p.node)||""]?.name||p.profile.displayName||"已连接设备"
@@ -462,13 +462,8 @@ function render(){
   status.view&&!hasStudio()?nothing("lock","工作台暂不可用","请更新接入站和电脑客户端后重新配对。"):
   data?panel(data):"<p>正在同步…</p>"
  last=stamp
- host.innerHTML=html
- if(page==="devices"&&data){
-  host.querySelector(".netPair")?.remove()
-  const profileLink=host.querySelector<HTMLElement>('[data-ui="profile"]')
-  if(profileLink)profileLink.textContent="设备详情"
-  const rights=host.querySelector<HTMLElement>('[data-ui="rights"]')
-  if(rights)rights.textContent="连接信息"
+ if(page!=="devices"||!graph.update(html))host.innerHTML=html
+ if(page==="devices"){
   const details=host.querySelector<HTMLDetailsElement>("details.netInfo")
   if(details&&info===details.dataset.node)details.open=true
   graph.sync()

@@ -263,10 +263,10 @@ async function checkLargeMap(page, root) {
     if (i === 2) share.boundTask = "private"
     return {node, subject:"lab", online:i%7 !== 6, connected:i%7 < 2, route:i%7 === 6 ? "stale" : "available", shares:[share]}
   })
-  let peers = items
+  let peers = items, topology = []
   await page.route("**/api/station", route => {
     if (route.request().postDataJSON()?.op !== "network") return route.continue()
-    return route.fulfill({json:{peers}})
+    return route.fulfill({json:{peers, topology}})
   })
   await page.setViewportSize({ width: 1366, height: 850 })
   await page.click('#dockTabs [data-value="network"]')
@@ -334,6 +334,43 @@ async function checkLargeMap(page, root) {
   await check(2)
   peers[0].connected=true
   await check(3)
+  // An undirected edge can be reported by either endpoint on each poll.
+  // A timestamp, ordering or reporter change must not discard live painters.
+  const [a,b] = peers
+  a.mapId = "a"
+  b.mapId = "b"
+  const report = (from, to, age, route) => [
+    {id:"local"}, {id:from, age, links:[{to,route}]}, {id:to},
+  ]
+  topology = report("a","b",1000,"direct")
+  const link = map.locator(".netWires > path.reported")
+  await link.locator("title").filter({hasText:"1 秒前"}).waitFor({state:"attached"})
+  await map.locator('[data-cam="in"]').click()
+  const handles = await map.evaluateHandle(m => {
+    const curve = m.querySelector("path.reported")
+    const plane = m.querySelector(".netPlane")
+    return {
+      curve, d:curve.getAttribute("d"), plane, transform:plane.style.transform,
+      stable:[...m.querySelectorAll(".netVertex, .orb canvas, .netWires > path, .wireMotion")],
+      slots:[...m.querySelectorAll(".netVertex")].map(v=>[v,v.style.left,v.style.top]),
+    }
+  })
+  peers = peers.slice().reverse()
+  topology = report("b","a",3000,"direct")
+  await link.locator("title").filter({hasText:"3 秒前"}).waitFor({state:"attached"})
+  const stable = () => handles.evaluate(({curve,d,plane,transform,stable,slots}) =>
+    !!d && curve.getAttribute("d") === d && plane.style.transform === transform &&
+    stable.some(el=>el.tagName==="CANVAS") && stable.every(el=>el.isConnected) &&
+    slots.every(([v,x,y])=>v.style.left===x && v.style.top===y))
+  assert.ok(await stable(), "A newer report replaced a portrait, moved a device or flipped its wire")
+  topology = report("a","b",4000,"relay")
+  await map.locator("path.reported.relay").waitFor({state:"attached"})
+  assert.ok(await stable(), "Route change discarded the camera or painters")
+  topology = report("b","a",5000,"offline")
+  await link.waitFor({state:"detached"})
+  await handles.dispose()
+  await map.locator('[data-cam="reset"]').click()
+  console.log("OK live portraits and arcs, stable positions and camera, reversed reports, relay and withdrawal")
   peers.push(...["reef","bay"].map((subject,i)=>({node:subject+"/home",subject,online:true,connected:i===0,route:"available",shares:[]})))
   await map.locator('[data-ui="map"][data-value="people"]').click()
   await map.locator(".netSubnets path.available").waitFor({state:"attached"})

@@ -1,3 +1,4 @@
+import { updateMap } from "./map-update"
 import { LinkMotion } from "./link-motion"
 
 // World positions stay independent of the camera. No coordinates are sent to
@@ -66,7 +67,10 @@ export function mapCanvas(host: HTMLElement) {
     }
     const byKey=new Map(vertices.map(v=>[v.key,v]))
     plane?.querySelectorAll<SVGPathElement>(".netWires path[data-from]").forEach(path=>{
-      const a=byKey.get(path.dataset.from!), b=byKey.get(path.dataset.to!)
+      // Both endpoints may report this undirected link. A newer report
+      // from the opposite endpoint must not flip the bend of the curve.
+      const [from,to]=[path.dataset.from!,path.dataset.to!].sort()
+      const a=byKey.get(from), b=byKey.get(to)
       if(!a||!b)return
       const midX=(a.x+b.x)/2,midY=(a.y+b.y)/2
       const bend=Math.hypot(midX-center.x,midY-center.y)<unit ? .4:.12
@@ -166,6 +170,14 @@ export function mapCanvas(host: HTMLElement) {
     const saved = prior ?? fresh()
     if (!prior) cameras.set(key, saved)
     if (!sameSpace) camera = surface.dataset.query ? fresh() : saved
+    reindex()
+    watcher.observe(surface)
+  }
+  function update(html: string) {
+    return !!surface && host.contains(surface) && updateMap(surface, html, reindex)
+  }
+  function reindex() {
+    if (!plane) return
     const wires = new Map(Array.from(plane.querySelectorAll<SVGPathElement>(".netWires > path[data-peer]"), wire => [wire.dataset.peer,wire]))
     const nodes = plane.querySelectorAll<HTMLElement>(".netVertex")
     vertices = Array.from(nodes, el => {
@@ -178,7 +190,6 @@ export function mapCanvas(host: HTMLElement) {
       if (!active.node) active = undefined
     }
     resize(true)
-    watcher.observe(surface)
   }
   function locate(id: string) {
     const v = vertices.find(v => v.key === id)
@@ -302,5 +313,5 @@ export function mapCanvas(host: HTMLElement) {
     else return
     e.preventDefault()
   })
-  return {sync, locate}
+  return {sync, update, locate}
 }

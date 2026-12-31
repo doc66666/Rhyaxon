@@ -2,10 +2,10 @@ import { icon } from "./art"
 import { esc } from "./station"
 export const el = (id: string) => document.getElementById(id)!
 const rendered = new WeakMap<HTMLElement, string>()
-export function patch(id: string, html: string) {
+export function patch(id: string, html: string, update?: (html: string) => boolean) {
   const host = el(id)
   if (rendered.get(host) === html) return false
-  host.innerHTML = html
+  if (!update?.(html)) host.innerHTML = html
   rendered.set(host, html)
   return true
 }

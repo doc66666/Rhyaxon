@@ -31,6 +31,7 @@ export function mapState(scope = "own", subnet = "", node = ""): MapState {
 }
 
 type MapInput = {
+  handset?: boolean
   rows?:MapRow[]
   device?: Device
   peers: Peer[]
@@ -252,7 +253,7 @@ function inspector(input: MapInput, selected?: Entry) {
     ? btn("direct",node,icon("chat")+" 发消息","enterDevice")
     : selected ? btn("nodes", node, "查看交接", "netLink") +
       (canUse(node) ? btn("desk", node, "进入设备" + icon("arrow"), "enterDevice") : "")
-    : (device?.enabled ? btn("rights", "", "设备互通", "netLink") : "") +
+    : (device?.enabled ? btn("rights", "", input.handset ? "连接信息" : "设备互通", "netLink") : "") +
       btn("local", "", "本机对话" + icon("arrow"), "enterDevice")
   return `<div class="netFoot">
       <details class="netInfo" data-node="${esc(node)}">
@@ -260,7 +261,7 @@ function inspector(input: MapInput, selected?: Entry) {
           ${icon(deviceGlyph(card?.os, card?.role))}<span><b>${esc(name)}</b><small>${esc(details)}</small></span>${icon("right")}
         </summary>
         <div><strong>${esc(name)}</strong><p>${esc(details)}</p>${peripherals(card)}${description}
-          ${btn("profile", node, "共享设置" + icon("right"), "netLink")}
+          ${btn("profile", node, input.handset ? "设备详情" : "共享设置" + icon("right"), "netLink")}
         </div>
       </details>
       ${comparison||`<dl>${metrics}</dl>`}
@@ -355,10 +356,10 @@ export function topology(input: MapInput) {
     ? `<div class="empty">没有匹配项${btn("clearMap", "", "清除搜索", "netLink")}</div>`
     : index && visible.length ? overview(visible, filtered, upper, home)
     : `<div class="networkLines${upper ? " netSubnets" : ""}" data-space="${esc(own ? "own" : nav.subnet || "people")}"
-        data-query="${esc(q)}" data-count="${visible.length}" tabindex="0" role="group" aria-label="网络画布，拖动平移，滚轮或双指缩放，按 0 适应画布">
+        data-local="${esc(local)}" data-query="${esc(q)}" data-count="${visible.length}" tabindex="0" role="group" aria-label="网络画布，拖动平移，滚轮或双指缩放，按 0 适应画布">
       <div class="netPlane">${deviceSymbols}${links(visible,reported)}${machine()}${visible.map(machine).join("")}</div>
     </div>`
-  const pair = device?.enabled ? btn(!own&&device.networkSetup?"people":"pair", "", icon("plus") + (own ? "接入设备" : "添加联系人"), "netPair") : ""
+  const pair = device?.enabled && !input.handset ? btn(!own&&device.networkSetup?"people":"pair", "", icon("plus") + (own ? "接入设备" : "添加联系人"), "netPair") : ""
   return `<section class="netMap" data-page="${nav.page}" aria-label="${esc(heading)}">
     <div class="netTop"><div><div class="netScope">${tabs}</div><small>${info}</small></div>${search}${pair}</div>
     ${body}

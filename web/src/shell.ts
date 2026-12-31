@@ -979,7 +979,7 @@ export function createShell(actions: {
     const scrollTop = lastIndex?.parentElement?.dataset.page === String(map.page) && !search ? lastIndex.scrollTop : 0
     const guide = centers.shared ? body.querySelector(".guideSearch") : null
     const listOffset = body.querySelector(".hubLog, .hubList:not(:has(.hubLog))")?.scrollTop
-    if (patch("dockBody", html)) {
+    if (patch("dockBody", html, mapOpen ? canvas.update : undefined)) {
       if (listOffset) body.querySelector(".hubLog, .hubList:not(:has(.hubLog))")?.scrollTo(0,listOffset)
       body.querySelectorAll<HTMLButtonElement>('.hub[aria-busy=true] .hubAction[data-ui^=hub],.hub[aria-busy=true] .hubReload')
         .forEach(b=>{b.disabled=true})
@@ -1004,14 +1004,14 @@ export function createShell(actions: {
       const details = el("dockBody").querySelector<HTMLDetailsElement>(".netInfo")
       if (previous && details && previous.dataset.node === details.dataset.node) details.open = true
       graphSig = ""
-      if (search) {
+      if (search && !search.isConnected) {
         const field = el("mapSearch") as HTMLInputElement | null
         field?.focus({ preventScroll: true })
         field?.setSelectionRange(caret, caret)
       }
-      if (mapOpen && focus instanceof HTMLButtonElement && focus.closest(".netMap")) {
+      if (mapOpen && focus instanceof HTMLButtonElement && !focus.isConnected && focus.closest(".netMap")) {
         const next = Array.from(el("dockBody").querySelectorAll<HTMLButtonElement>("button"))
-          .find(b => b.dataset.ui === focus.dataset.ui && b.dataset.value === focus.dataset.value)
+          .find(b => b.dataset.ui === focus.dataset.ui && b.dataset.value === focus.dataset.value && b.dataset.cam === focus.dataset.cam)
         next?.focus({ preventScroll: true })
       }
     }
