@@ -887,14 +887,14 @@ func (s *station) design(ctx context.Context, v *voyage, peers []candidate, exte
 	for _, p := range peers {
 		if v.view.Project && !slices.Contains(p.Tools, projectLanguage(v.view.Goal)) {
 			if extension == nil {
-				v.mark("", "", "planning", p.Node+" 缺少 "+projectLanguage(v.view.Goal)+"，跳过")
+				v.mark("", "", "planning", v.nodeLabel(p.Node)+" 缺少 "+projectLanguage(v.view.Goal)+"，跳过")
 			}
 			continue
 		}
 		_, named := v.targets[p.Node]
 		if p.Slots <= 0 && (!p.Queueable || !named && v.minNodes <= 1 && slices.ContainsFunc(peers, func(other candidate) bool { return other.Slots > 0 })) {
 			if extension == nil {
-				v.mark("", "", "planning", p.Node+" 忙碌，跳过")
+				v.mark("", "", "planning", v.nodeLabel(p.Node)+" 忙碌，跳过")
 			}
 			continue
 		}
@@ -1590,7 +1590,16 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 		}
 		err := s.executePlan(ctx, v, steps, results, keep, watchReturn)
 		keep = nil
+		// A paused plan may drain already admitted steps. Admit review (and
+		// project integration) under the same lock as pause and pending edits.
 		v.mu.Lock()
+		for v.pause != nil {
+			v.mu.Unlock()
+			if waitErr := v.awaitResume(ctx); waitErr != nil {
+				return "", waitErr
+			}
+			v.mu.Lock()
+		}
 		change := v.recovery.Edit
 		var collision *pathConflict
 		var issue *projectBlock

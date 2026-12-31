@@ -540,6 +540,9 @@ func (v *voyage) integrate(ctx context.Context, last integration) (integration, 
 		cur.repeated = true
 		report = "文件与上轮失败版本相同，未重复执行。\n" + last.check.Brief
 	} else {
+		if err := v.awaitResume(ctx); err != nil {
+			return integration{}, err
+		}
 		start := time.Now()
 		output, code, err := files.Run(ctx, cur.command)
 		if err != nil && !errors.Is(err, workspace.ErrProjectTimeout) {

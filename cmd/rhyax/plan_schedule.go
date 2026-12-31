@@ -217,7 +217,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 			}
 			note := "准备派发"
 			if p.Node != st.Node {
-				note = "替代 " + st.Node
+				note = "替代 " + v.nodeLabelLocked(st.Node)
 			}
 			if replacing {
 				d, ok := approved[st.ID]

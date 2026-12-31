@@ -185,7 +185,7 @@ func (s *station) observeReturn(ctx context.Context, v *voyage, old c.Request) {
 				m := &v.view.Takeovers[i]
 				if m.Step == old.StepID && m.From == old.To && m.Returned == 0 {
 					m.Returned = time.Now().UnixMilli()
-					v.view.Events = append(v.view.Events, old.StepID+" "+old.To+" 已重连，旧执行权已失效，保留当前分工")
+					v.view.Events = append(v.view.Events, old.StepID+" "+v.nodeLabelLocked(old.To)+" 已重连，旧执行权已失效，保留当前分工")
 					v.view.Updated = m.Returned
 				}
 			}

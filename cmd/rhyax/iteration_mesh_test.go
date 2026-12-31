@@ -3,6 +3,8 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
@@ -10,7 +12,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSparseBridgeComponents(t *testing.T) {
@@ -125,5 +129,59 @@ func TestLocalProjectWithoutRemoteOffer(t *testing.T) {
 	}
 	if _, _, err = s.projectScope(nil, "python"); err == nil {
 		t.Fatal("selected missing tool")
+	}
+}
+
+func TestPauseDrainsWorkerBeforeReview(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var reviews atomic.Int32
+	a := planNode(t, "home", modelFunc(func(ctx context.Context, in rhyax.Input) (string, error) {
+		switch in.Role {
+		case "navigator":
+			return `{"steps":[{"id":"work","node":"lab/home","check":"verify"}]}`, nil
+		case "delegate":
+			close(started)
+			select {
+			case <-release:
+				return "done", nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		case "reconcile":
+			reviews.Add(1)
+			return `{"answer":"ok"}`, nil
+		}
+		return "", fmt.Errorf("unexpected role %s", in.Role)
+	}))
+	id, err := a.startPlan(planInput{Goal: "verify", Peers: []string{a.host.Node}})
+	mustPlan(t, err)
+	v := a.plans.get(id)
+	limit := time.After(10 * time.Second)
+	select {
+	case <-started:
+	case <-limit:
+		t.Fatal(v.snapshot())
+	}
+	mustPlan(t, a.setPaused(id, true))
+	close(release)
+	for v.snapshot().State["work"] != "completed" {
+		select {
+		case <-limit:
+			t.Fatal(v.snapshot())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	p := v.snapshot()
+	if !p.Paused || p.Phase != "running" || reviews.Load() != 0 || strings.Contains(strings.Join(p.Events, " "), "核对结果") {
+		t.Fatalf("advanced during pause: %+v", p)
+	}
+	mustPlan(t, a.resumePlan(id))
+	select {
+	case <-v.done:
+	case <-limit:
+		t.Fatal(v.snapshot())
+	}
+	if v.snapshot().Phase != "completed" || reviews.Load() != 1 {
+		t.Fatal(v.snapshot(), reviews.Load())
 	}
 }

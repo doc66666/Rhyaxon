@@ -397,7 +397,7 @@ func (s *station) resumeChecked(id string, expected *voyage, tickets string, int
 	}
 	for _, p := range refresh {
 		if ownerDevices[p.Node] != "" && v.refreshOwnAdmission(s.host.Owner, p) {
-			v.view.Events = append(v.view.Events, p.Node+" 已重新确认本机工程执行能力")
+			v.view.Events = append(v.view.Events, v.nodeLabelLocked(p.Node)+" 已重新确认本机工程执行能力")
 		}
 	}
 	if v.view.Paused {
