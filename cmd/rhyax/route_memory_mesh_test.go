@@ -29,10 +29,20 @@ func memoryModel() rhyax.Model {
 		case 1:
 			return `{"action":"find","text":"找测温","needs":["sensor.temperature"]}`, nil
 		case 2:
-			if len(w.Swarm.Peers) != 1 {
+			// The roster also includes the coordinator and other execution peers.
+			var node string
+			for _, peer := range w.Swarm.Peers {
+				if slices.Contains(peer.Samples, "lab07.S5") {
+					if node != "" {
+						return "", c.ErrInvalid
+					}
+					node = peer.Node
+				}
+			}
+			if node == "" {
 				return "", c.ErrInvalid
 			}
-			return fmt.Sprintf(`{"action":"gather","text":"取值","requests":[{"kind":"consult","node":"%s","question":"S5","requires":{"sample":"lab07.S5"}}]}`, w.Swarm.Peers[0].Node), nil
+			return fmt.Sprintf(`{"action":"gather","text":"取值","requests":[{"kind":"consult","node":"%s","question":"S5","requires":{"sample":"lab07.S5"}}]}`, node), nil
 		default:
 			if !strings.Contains(in.Goal, "31.4") {
 				return "", c.ErrInvalid

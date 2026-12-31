@@ -53,7 +53,7 @@ func (s *station) projectScope(selected []string, tool string) ([]string, map[st
 	seen := 0
 	if (len(selected) == 0 || slices.Contains(selected, s.host.Node)) && s.engine != nil && s.engine.PlanRoot() != "" && s.host.Profile != nil && !s.ownWorkPaused() {
 		local := s.host.Profile()
-		if slices.Contains(local.Tools, tool) {
+		if !local.CommunicationOnly() && slices.Contains(local.Tools, tool) {
 			workers = append(workers, worker{s.host.Node, localProjectGrant(s.fingerprint), local.Slots})
 			seen++
 		}
@@ -64,7 +64,7 @@ func (s *station) projectScope(selected []string, tool string) ([]string, map[st
 		}
 		hasOffer := false
 		for _, g := range peer.Shares {
-			if g.Kind != "plan" || !g.Project || g.Profile == nil || g.ID == "" || g.Peer != s.host.Node || g.BoundTask != "" || !g.Expires.After(time.Now()) || !supportsProjects(g.Profile.Tools) {
+			if g.Kind != "plan" || !g.Project || g.Profile == nil || g.Profile.CommunicationOnly() || g.ID == "" || g.Peer != s.host.Node || g.BoundTask != "" || !g.Expires.After(time.Now()) || !supportsProjects(g.Profile.Tools) {
 				continue
 			}
 			hasOffer = true

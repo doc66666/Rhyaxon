@@ -130,8 +130,9 @@ func (e *Engine) Console() []byte {
 	timers := consoleTimers(s.Timers)
 	usage := x.Usage
 	usage.Reuse = reuseStats{}
+	e.consoleFiles = e.visibleDeliveries()
 	b, _ := json.Marshal(map[string]any{"version": s.Version, "model": s.Model, "provider": s.Provider, "workspace": s.Workspace, "axonLimit": s.AxonLimit, "contextWindow": e.contextSettings(),
-		"deliveries": e.visibleDeliveries(), "messages": visible, "tasks": consoleTasks(x), "usage": usage, "day": s.Day, "days": days, "timers": timers, "preferences": s.Preferences, "used": e.used(), "limit": s.Limit})
+		"deliveries": e.consoleFiles, "messages": visible, "tasks": consoleTasks(x), "usage": usage, "day": s.Day, "days": days, "timers": timers, "preferences": s.Preferences, "used": e.used(), "limit": s.Limit})
 	e.console = b
 	return e.console
 }

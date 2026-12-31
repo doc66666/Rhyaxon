@@ -169,6 +169,7 @@ type Engine struct {
 	state           State
 	view            []byte
 	console         []byte
+	consoleFiles    []Delivery
 	changed         chan struct{}
 	path            string
 	modelMu         sync.RWMutex
@@ -361,6 +362,7 @@ func (e *Engine) commit() error {
 	e.view = data
 	e.pruneTranscripts(time.Now())
 	e.console = nil
+	e.consoleFiles = nil
 	close(e.changed)
 	e.changed = make(chan struct{})
 	e.drainCleanup()

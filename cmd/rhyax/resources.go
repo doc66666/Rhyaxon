@@ -31,6 +31,12 @@ func (s *station) localResources() c.Resources {
 	// projection never changes how many jobs the local scheduler admits.
 	r := c.Resources{Queueable: queueable, Unlimited: unlimited, Material: material, PeerReads: true, Devices: s.peripherals.snapshot(), Node: h.Node, Subject: h.Owner, Fingerprint: s.fingerprint, OS: runtime.GOOS, Arch: runtime.GOARCH, CPU: runtime.NumCPU(), Slots: min(free, maxSlotHint), Tools: s.tools, Online: true, Route: "local"}
 	s.card.apply(&r)
+	if r.CommunicationOnly() {
+		r.Slots = 0
+		r.Queueable = false
+		r.Unlimited = false
+		r.PeerReads = false
+	}
 	r.CapabilityIDs = bridge.CapabilityIDs(r)
 	return r
 }

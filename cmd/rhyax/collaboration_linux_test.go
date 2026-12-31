@@ -18,6 +18,43 @@ type linuxTestHTTP func(*http.Request) (*http.Response, error)
 
 func (h linuxTestHTTP) RoundTrip(r *http.Request) (*http.Response, error) { return h(r) }
 
+func TestLinuxProjectBackupChoice(t *testing.T) {
+	var received []planInput
+	cli := &terminal{out: io.Discard, localClient: &localClient{http: &http.Client{Transport: linuxTestHTTP(func(r *http.Request) (*http.Response, error) {
+		result := `{"node":"test/a"}`
+		switch r.URL.Path {
+		case "/api/console/status":
+		case "/api/station":
+			var sent struct {
+				Op      string
+				Payload planInput
+			}
+			if err := json.NewDecoder(r.Body).Decode(&sent); err != nil || sent.Op != "plan" {
+				t.Fatal(sent.Op, err)
+			}
+			received = append(received, sent.Payload)
+			result = `"project-id"`
+		default:
+			t.Fatal(r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(result))}, nil
+	})}}}
+	for _, test := range []struct{ arg, want string }{{"生成报告", ""}, {"--backup=local 生成报告", "test/a"}, {"--backup=test/b 生成报告", "test/b"}} {
+		if err := cli.execute([]string{"project", test.arg}); err != nil {
+			t.Fatal(err)
+		}
+		q := received[len(received)-1]
+		if !q.Project || !q.Discover || q.Goal != "生成报告" || q.Backup != test.want {
+			t.Fatal(q)
+		}
+	}
+	for _, arg := range []string{"--backup= 生成报告", "--backup=test/b"} {
+		if err := cli.execute([]string{"project", arg}); err == nil || len(received) != 3 {
+			t.Fatal(arg)
+		}
+	}
+}
+
 func TestLinuxJointRoundAndActions(t *testing.T) {
 	var out strings.Builder
 	j := &coopJob{Phase: "working", Spec: coopSpec{ID: "j", Mode: "joint", Origin: "local", Project: true, Round: 1, Parties: []coopParty{{Peer: "peer-abcdef"}}}, Notes: []string{"调整"}, NoteBy: map[int]string{0: "peer-abcdef"}}

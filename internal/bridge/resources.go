@@ -125,6 +125,9 @@ func (h *Host) publishFor(ctx context.Context, peer string, tags []string, kind 
 	}
 	r.Material = material
 	execution := kind == "plan" || kind == "swarm"
+	if execution && r.CommunicationOnly() {
+		return Share{}, c.ErrDisabled
+	}
 	r.PeerReads = direct && execution && !project && r.PeerReads
 	if kind == "swarm" && !r.PeerReads {
 		return Share{}, c.ErrDisabled
@@ -289,7 +292,7 @@ func Match(profiles []c.Resources, n c.Needs, now time.Time) ([]c.Resources, err
 	}
 	out := []c.Resources{}
 	for _, r := range profiles {
-		if r.Node == "" || r.Subject == "" || r.Fingerprint == "" || !r.Online || !r.Expires.After(now) || r.Slots < 1 || r.CPU < n.CPU || n.OS != "" && n.OS != r.OS || n.Arch != "" && n.Arch != r.Arch || !HasCapabilities(r, tags) || !covers(r.Tools, tools) {
+		if r.CommunicationOnly() || r.Node == "" || r.Subject == "" || r.Fingerprint == "" || !r.Online || !r.Expires.After(now) || r.Slots < 1 || r.CPU < n.CPU || n.OS != "" && n.OS != r.OS || n.Arch != "" && n.Arch != r.Arch || !HasCapabilities(r, tags) || !covers(r.Tools, tools) {
 			continue
 		}
 		var ids []string

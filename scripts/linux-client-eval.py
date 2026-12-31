@@ -108,6 +108,10 @@ class NativePlan:
         return cmd("cd "+source+" && (timeout 120s python3 -m http.server "+str(self.port)+" --bind 127.0.0.1 </dev/null >../server.log 2>&1 & echo $! >../server.pid) && echo started")
 
     def verify(self):
+        def eligible():
+            peers = read("a","coordinator")["peers"] or []
+            return any(x["node"]==self.devices["b"] and x.get("allowed") and x.get("executable") for x in peers)
+        await_state("verified coordinator",eligible)
         client("a","coordinator",self.devices["b"])
         assert read("a","coordinator")["node"]==self.devices["b"]
         goal="节点a制作站点，节点c评审，节点b部署。"
@@ -128,7 +132,7 @@ class NativePlan:
         if "--mixed" in sys.argv:
             assert p["state"]["review"]=="failed" and p["state"]["serve"]=="blocked"
             assert ("b","action") not in self.requested
-            print("PASS 0.6.0 reviewer cannot satisfy 0.8.0 proof, no deployment")
+            print("PASS 0.6.0 reviewer cannot satisfy 0.8.1 proof, no deployment")
             return
         assert p["editable"] and p["resumable"] and p["state"]["review"]=="failed"
         before=p["deliveries"]["make"]["digest"]
@@ -150,6 +154,16 @@ class NativePlan:
                     and a.get("replyTo")==u["id"] and a.get("text")==p["answer"]
                     and a.get("planPhase")=="completed" and not a.get("pending"))
         await_state("plan conversation",paired)
+        print("roles",json.dumps({k:v[-8:] for k,v in self.devices.items()}),"plan",pid)
+        for label in self.devices:
+            def on_peer():
+                return next((x for x in read(label,"flow").get("plans") or [] if x.get("id")==pid),{})
+            await_state("delivery converged on "+label, lambda: on_peer().get("phase")=="completed")
+            view=on_peer()
+            assert (view["revision"],view["state"])==(p["revision"],p["state"])
+            digest=view["deliveries"]["make"]["digest"]
+            assert digest==before
+            print("observed",label,view["phase"],view["revision"],view["state"],"digest",digest)
         print("PASS plan identity, replay and final reply",pid)
         assert p["coordinator"]==self.devices["b"] and p["creator"]==self.devices["a"]
         assert self.requested==[("a","files"),("c","verify"),("c","verify"),("b","action")],self.requested
@@ -209,7 +223,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
 
 def client(name, *args, data="", check=True):
-    exe = sys.argv[sys.argv.index("--mixed")+1] if "--mixed" in sys.argv and name=="c" else binary
+    flag = next((f for f in ("--mixed","--previous") if f in sys.argv),None)
+    exe = sys.argv[sys.argv.index(flag)+1] if flag and name=="c" else binary
     p = sp.run([exe, *args], capture_output=True, input=data, text=True, env=env(name), timeout=40)
     if check and p.returncode:
         raise RuntimeError((name, args, p.stderr, p.stdout[-220:]))
@@ -470,6 +485,9 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError("paired links did not converge")
         print("PASS network", [(p.get("displayName"),p["route"]) for p in net["peers"]])
         if "--delivery" in sys.argv:
+            if "--previous" in sys.argv:
+                assert client("c","--version").strip()=="rhyaxon 0.8.0-1"
+                print("PASS previous reviewer C 0.8.0-1, A and B 0.8.1-1")
             if "--mixed" in sys.argv:
                 assert client("c","--version").strip()=="rhyaxon 0.6.0-1"
             # The planner runs on B. A can see B and C before B has learned
@@ -480,7 +498,7 @@ with tempfile.TemporaryDirectory() as tmp:
             sys.exit(0)
         check_gui("a", "workbench")
         assert client('a', 'serve', check=False).returncode != 0
-        assert client("a", "--version").strip() == "rhyaxon 0.8.0-1"
+        assert client("a", "--version").strip() == "rhyaxon 0.8.1-1"
         assert read("a", "limit")["axonLimit"] == 0
         assert "不限" in client("a", "status") and read("a", "status")["unlimited"]
         assert client("a", "limit", "-1", check=False).returncode

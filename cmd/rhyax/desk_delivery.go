@@ -32,7 +32,7 @@ func (s *station) planOutput(ctx context.Context, actor string, q deskRequest) (
 		return s.host.ShareBranch(ctx, actor, raw)
 	}
 	d, ok := p.Deliveries[q.Step]
-	if !ok || actor != p.Creator || p.Phase != "completed" || d.Digest == "" || q.Worker != d.Digest || p.Applied[q.Step] != p.Required[q.Step] {
+	if !ok || p.missingSource(q.Step) || actor != p.Creator || p.Phase != "completed" || d.Digest == "" || q.Worker != d.Digest || p.Applied[q.Step] != p.Required[q.Step] {
 		return nil, c.ErrDenied
 	}
 	raw, err := s.engine.ReadStepFiles(d.Folder, d.Files, d.Digest)
@@ -64,10 +64,22 @@ func presentedPlan(p planProgress, node string) planProgress {
 		p.Editable = false
 		return p
 	}
-	for _, d := range p.Deliveries {
+	missing := false
+	for step, d := range p.Deliveries {
+		if p.missingSource(step) {
+			missing = true
+			if d.Folder != "" && p.Coordinator == node {
+				p.Answer = strings.ReplaceAll(p.Answer, d.Folder, "原交付目录")
+			}
+			p.Answer = strings.ReplaceAll(p.Answer, deliveryRef(d.Digest), "原交付目录")
+			continue
+		}
 		if d.Digest != "" && d.Folder == "" {
 			p.Answer = strings.ReplaceAll(p.Answer, deliveryRef(d.Digest), "交付目录")
 		}
+	}
+	if missing && !strings.HasSuffix(p.Answer, "部分源文件已移除，已停止接收这些文件。已有副本保留。") {
+		p.Answer += "\n\n部分源文件已移除，已停止接收这些文件。已有副本保留。"
 	}
 	return p
 }
@@ -82,7 +94,7 @@ func pendingFiles(p planProgress, node string) bool {
 		return false
 	}
 	for id, d := range p.Deliveries {
-		if d.Digest != "" && p.Applied[id] == p.Required[id] && d.Folder == "" {
+		if !p.missingSource(id) && d.Digest != "" && p.Applied[id] == p.Required[id] && d.Folder == "" {
 			return true
 		}
 	}
@@ -171,7 +183,7 @@ func (s *station) materialize(ctx context.Context, p planProgress, peer, epoch s
 		return nil
 	}
 	for id, v := range p.Deliveries {
-		if v.Digest == "" || p.Applied[id] != p.Required[id] || v.Folder != "" {
+		if p.missingSource(id) || v.Digest == "" || p.Applied[id] != p.Required[id] || v.Folder != "" {
 			continue
 		}
 		data, err := s.fetchPlanOutput(ctx, peer, deskRequest{Action: prefix + "output", ID: p.ID, Step: id, Worker: v.Digest})
@@ -180,7 +192,7 @@ func (s *station) materialize(ctx context.Context, p planProgress, peer, epoch s
 		}
 		d.mu.Lock()
 		old, exists := d.state.Remote[p.ID]
-		fresh := exists && old.Coordinator == p.Coordinator && old.Term == p.Term && old.Revision == p.Revision && old.Deliveries[id].Digest == v.Digest && old.Deliveries[id].Folder == "" && s.grantedLocked(peer) && d.state.Allow[peer] == epoch
+		fresh := exists && !old.missingSource(id) && old.Updated == p.Updated && old.Coordinator == p.Coordinator && old.Term == p.Term && old.Revision == p.Revision && old.Deliveries[id].Digest == v.Digest && old.Deliveries[id].Folder == "" && s.grantedLocked(peer) && d.state.Allow[peer] == epoch
 		if signed && d.state.Copies[p.ID].via() != peer {
 			fresh = false
 		}

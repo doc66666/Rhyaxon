@@ -20,7 +20,7 @@ type PlanTurn struct {
 func (e *Engine) PlanContext(goal string) string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return workspace.Redact(e.foregroundContext(e.owner(), &Message{Text: goal}))
+	return workspace.Redact(e.planHistory(goal))
 }
 
 // Merge an authenticated progress snapshot into the creator's conversation.
@@ -67,6 +67,9 @@ func (e *Engine) SyncPlanTurn(t PlanTurn) error {
 	if user == nil {
 		user = e.state.message(x, "user", t.Goal)
 		user.PlanID, user.PlanMode, user.PlanRecovered = t.ID, t.Mode, t.Recovered
+		if t.Recovered && t.Updated > 0 {
+			user.At = t.Updated
+		}
 	} else {
 		oldUser = *user
 	}
@@ -78,6 +81,10 @@ func (e *Engine) SyncPlanTurn(t PlanTurn) error {
 	if terminal && t.Answer != "" {
 		if reply == nil {
 			reply = e.state.message(x, "assistant", t.Answer)
+			if t.Recovered && t.Updated > 0 {
+				reply.At = t.Updated
+				reply.PlanRecovered = true
+			}
 		}
 		reply.Text = t.Answer
 		reply.PlanID, reply.PlanMode, reply.PlanPhase, reply.PlanStamp = t.ID, t.Mode, t.Phase, t.Updated

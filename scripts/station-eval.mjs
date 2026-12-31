@@ -11,6 +11,10 @@ import { resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import assert from "node:assert/strict"
 
+const launchStationBrowser = () => chromium.launch({
+  ...(process.env.RHYAX_CHROMIUM ? {executablePath:process.env.RHYAX_CHROMIUM} : {channel:"chrome"}),
+  headless:true
+})
 const env = { ...process.env }
 const gpu = env.RHYAX_GPU_SMI && env.RHYAX_GPU_UUID
 let sensorDir
@@ -212,7 +216,101 @@ async function composePlan(page, mode, goal, extra={}) {
   assert.ok(!await page.isVisible("#station"))
   return response.json()
 }
-async function node(id, owner = "lab") {
+// Real clients and their UI projections. No network snapshot substitution.
+async function checkLiveTopology(browser) {
+  const ids=["alpha","bravo","charlie","delta"]
+  const peers=[], pages=[], samples=[]
+  const nodes=[], ports=[]
+  for (const id of ids) {
+    const sock=createServer(), port=await listen(sock)
+    await new Promise(done=>sock.close(done))
+    ports.push(port)
+    const host=await node(id,"auto",port)
+    const enrollment=peers.length ? {mode:"join", invitation:await peers[0].post({op:"inviteOwn"})} : {mode:"create"}
+    await host.post(enrollment,"/api/enroll")
+    const {scan,draft}=await host.post({op:"profile.review"})
+    await host.post({op:"profile.save",payload:{scan,draft:{...draft,name:id,role:"工作站"}}})
+    for (const [i,other] of peers.entries()) {
+      if (!(await host.post({op:"network"})).peers.some(x=>x.node===nodes[i])) {
+        const key=await host.post({op:"inviteOwn"})
+        const payload=await other.post({op:"accept",payload:key})
+        await host.post({op:"complete",payload})
+      }
+      await host.post({op:"list",peer:nodes[i]})
+    }
+    nodes.push((await host.flows()).node)
+    peers.push(host)
+  }
+  const watch=async host=>{
+    const p=await browser.newPage({viewport:{width:1366,height:850}})
+    p.on("pageerror",err=>errors.push(err.message))
+    await p.goto(host.url)
+    await p.click('#dockTabs [data-value="network"]')
+    await p.locator(".netMachine.local canvas").waitFor()
+    return p
+  }
+  for (const host of peers) pages.push(await watch(host))
+  const counts=async () => Promise.all(peers.map(async (p,i)=>[
+    (await p.post({op:"network"})).peers.filter(t=>t.connected).length,
+    await pages[i].locator(".netWires path.connected[data-peer]").count()
+  ]))
+  const capture=async (tag,n)=>{
+    let found
+    try {
+      await wait(async()=> (found=await counts()).every(([actual,drawn])=>actual===n && drawn===n))
+    } finally { console.log(tag,JSON.stringify(found)) }
+    for(const [i,page] of pages.entries()){
+      await page.screenshot({path:resolve(root,tag+"-"+ids[i]+".png")})
+    }
+  }
+  await capture("online",3)
+  for(const page of pages.slice(0,3)){
+    const map=page.locator(".netMap")
+    await map.locator('.netMachine[data-value="'+nodes[3]+'"]').click()
+    await map.locator(".netIdentity").filter({hasText:"delta"}).waitFor()
+    await map.locator('[data-cam="in"]').click()
+    await map.locator('[data-cam="fit"]').filter({hasText:"125%"}).waitFor()
+  }
+  const refs=await Promise.all(pages.map(p=>p.locator(".netMap").evaluateHandle(m=>
+    [...m.querySelectorAll(".netVertex")].map(el=>[el,el.style.left,el.style.top,el.querySelector("canvas")]))))
+  const since=Date.now()
+  do {
+    await delay(1000)
+    const sample=await counts()
+    assert.ok(sample.every(([a,b])=>a===3 && b===3))
+    for(const ref of refs) assert.ok(await ref.evaluate(slots=>slots.length===4 && slots.every(([el,x,y,c])=>
+      el.isConnected && el.style.left===x && el.style.top===y && c && c.isConnected)), "portrait or slot changed")
+    samples.push({ms:Date.now()-since,counts:sample})
+  } while(Date.now()-since<30000)
+  console.log("OK stable slots and canvases",samples.length,samples.at(-1).ms)
+  await capture("selected",3)
+  await pages.pop().close()
+  const d=peers.pop(), exited=once(d.proc,"exit")
+  d.proc.kill()
+  await exited
+  await capture("offline",2)
+  // The directory may still report a recently reachable peer. Observe
+  // beyond the 30 s directory TTL before bringing it back.
+  await delay(31000)
+  for(const host of peers) {
+    const former=(await host.post({op:"network"})).peers.find(p=>p.node===nodes[3])
+    assert.ok(former && !former.connected && !former.online, "stopped device still online after TTL")
+  }
+  await capture("settled",2)
+  peers.push(await node(ids[3],"auto",ports[3]))
+  for(const peer of nodes.slice(0,3)) await peers[3].post({op:"list",peer})
+  pages.push(await watch(peers[3]))
+  await capture("rejoined",3)
+  for(const p of pages.slice(0,3)){
+    assert.equal(await p.locator('.netMap [data-cam="fit"]').innerText(),"125%")
+    await p.locator(".netIdentity").filter({hasText:"delta"}).waitFor()
+  }
+  assert.deepEqual(errors,[])
+  await writeFile(resolve(root,"samples.json"),JSON.stringify(samples))
+  console.log("OK four live clients, D restart, preserved selection and zoom",root)
+}
+
+async function node(id, owner = "lab", meshPort) {
   const tmp = createServer(),
     port = await listen(tmp)
   await new Promise((done) => tmp.close(done))
@@ -242,6 +340,7 @@ async function node(id, owner = "lab") {
       dir,
       ...(id === "pc" ? ["-guides", resolve("docs/plan/lab/guides.json")] : []),
       ...(process.argv.includes("--lan") ? ["-mesh-listen","lan","-mesh-udp","0.0.0.0:0"] : []),
+      ...(meshPort ? ["-mesh-listen","127.0.0.1:"+meshPort,"-mesh-udp","127.0.0.1:"+meshPort] : []),
       ...extra,
     ],
     {
@@ -582,6 +681,7 @@ async function checkEnrollment(browser) {
   await first.locator("#deskPermissions").filter({hasText:"冷备"}).waitFor()
   assert.ok((await first.locator(`#leader option[value="${r.node}"]`).textContent()).includes("冷备"))
   await first.selectOption("#leader",r.node)
+  await first.waitForFunction(id=>document.querySelector("#leader option:checked")?.disabled===false && document.querySelector("#leader").value===id,r.node)
   await first.click("#saveLeader")
   await wait(async()=> (await primary.flows()).desk.choice.node===r.node)
   await wait(async()=> (await joiner.flows()).desk.choice.node===r.node)
@@ -595,7 +695,35 @@ async function checkEnrollment(browser) {
   await first.selectOption("#projectBackup",r.node)
   assert.equal(await first.inputValue("#projectBackup"),r.node)
   assert.ok((await first.locator("#projectBackup option:checked").textContent()).includes("冷备"))
-  assert.equal(await first.locator("#projectBackup option").count(),3)
+  // Wait for both eligible computers. A discovery update may arrive between
+  // the peer connection and the corresponding execution profile.
+  await first.waitForFunction(()=>document.querySelectorAll("#projectBackup option:not(:disabled)").length===4)
+  const captureBackup=async () => first.locator("#projectBackup").evaluate(el=>({
+    selected:el.value, options:Array.from(el.options,o=>({id:o.value,disabled:o.disabled}))
+  }))
+  const before=await captureBackup()
+  assert.equal(before.selected,r.node)
+  assert.ok(before.options.some(o=>o.id===l.node))
+  let observed
+  const hold=async route=>{
+    const response=await route.fetch()
+    const body=await response.json()
+    const peer=body.desk.peers.find(p=>p.node===r.node)
+    peer.executable=false
+    observed={version:body.desk.choice.version,allowed:peer.allowed,executable:peer.executable}
+    await route.fulfill({response,json:body})
+  }
+  await first.route("**/api/flows",hold)
+  await first.waitForFunction(id=>document.querySelector("#projectBackup option:checked")?.disabled &&
+    document.querySelector("#projectBackup").value===id,r.node)
+  const cold=await captureBackup()
+  assert.equal(cold.selected,r.node)
+  await first.unroute("**/api/flows",hold)
+  await first.waitForFunction(id=>document.querySelector("#projectBackup option:checked")?.disabled===false &&
+    document.querySelector("#projectBackup").value===id,r.node)
+  const restored=await captureBackup()
+  assert.equal(restored.selected,r.node)
+  console.log("OK standby retained",JSON.stringify({before,cold,observed,restored}))
   await first.click("#closeStation")
   await first.click('[data-ui="local"]')
   // Fail this submission at the HTTP boundary to inspect the backup choice
@@ -611,6 +739,7 @@ async function checkEnrollment(browser) {
   const failed=await submitted
   assert.equal(failed.status(),409)
   assert.deepEqual(failed.request().postDataJSON().payload,{goal,discover:true,project:true,backup:r.node})
+  console.log("OK standby payload",failed.request().postDataJSON().payload.backup)
   await first.unroute("**/api/station",intercept)
   await first.locator("#send:enabled").waitFor()
   assert.equal(await first.inputValue("#input"),goal)
@@ -832,7 +961,7 @@ async function exerciseStation() {
   assert.deepEqual(await b.post({ op: "receive", peer, share: file }), data)
   await a.post({ op: "revoke", id: file.id })
   console.log("OK multi-chunk file and duplicate receipt")
-  browser = await chromium.launch({ channel: "chrome", headless: true })
+  browser = await launchStationBrowser()
   const pages = []
   for (const [node, width] of [
     [a, 1210],
@@ -1394,39 +1523,42 @@ async function exerciseStation() {
 }
 try {
   if(process.argv.includes("--gpu-switch")){
-    browser=await chromium.launch({channel:"chrome",headless:true})
+    browser=await launchStationBrowser()
     await checkDeviceChange(browser)
   } else if(process.argv.includes("--windows")){
-    browser=await chromium.launch({channel:"chrome",headless:true})
+    browser=await launchStationBrowser()
     await checkWindows(browser)
   } else if(process.argv.includes("--files")){
-    browser=await chromium.launch({channel:"chrome",headless:true})
+    browser=await launchStationBrowser()
     await checkDesktopFiles(browser)
   } else if (process.argv.includes("--own-work")) {
     await checkAutomaticWork()
   } else if (process.argv.includes("--knowledge")) {
     const { checkKnowledge } = await import("./knowledge-eval.mjs")
-    browser = await chromium.launch({channel:"chrome",headless:true})
+    browser = await launchStationBrowser()
     await checkKnowledge(browser,node,root)
   } else if (process.argv.includes("--lab")) {
     const { pairLab,checkLab } = await import("./lab-resume-eval.mjs")
-    browser = await chromium.launch({channel:"chrome",headless:true})
+    browser = await launchStationBrowser()
     const a=await node("pc","auto"), b=await node("reviewer","auto")
     await pairLab(a,b)
     await checkLab(browser,a,b,root)
     console.log("OK lab continuation",root)
   } else if (process.argv.includes("--enrollment")) {
-    browser = await chromium.launch({channel:"chrome",headless:true})
+    browser = await launchStationBrowser()
     await checkEnrollment(browser)
     assert.deepEqual(errors,[])
     console.log("OK owner sync and enrollment",root)
   } else if (process.argv.includes("--task-map")) {
     const { checkTaskMap } = await import("./task-map-eval.mjs")
-    browser = await chromium.launch({ channel: "chrome", headless: true })
+    browser = await launchStationBrowser()
     await checkTaskMap(browser, node, root)
+  } else if (process.argv.includes("--live-topology")) {
+    browser = await launchStationBrowser()
+    await checkLiveTopology(browser)
   } else if (process.argv.includes("--topology")) {
     const { checkTopology } = await import("./topology-eval.mjs")
-    browser = await chromium.launch({ channel: "chrome", headless: true })
+    browser = await launchStationBrowser()
     await checkTopology(browser, node, root)
   } else await exerciseStation()
 } finally {

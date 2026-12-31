@@ -48,6 +48,7 @@ const linuxHelp = `潮生  RHYAXON  ▂▅█▆▃▁▃▆
   chat 需求 · send 需求   等待回复 · 提交到后台
   history · results       最近对话 · 按任务查看成果路径
   coordinator [设备或local] 查看或更换默认司南
+  project --backup=设备ID  指定工程备份，local 仅保存在本机，省略则自动选择
   plan · project · swarm   司南计划 · 工程协作 · 蜂群协作，命令后填写需求
   limit [数量]            后台 Axon 并行数，0 表示不限
   guide 计划ID/步骤ID 内容  运行中补充、修改排队要求或纠正失败
@@ -183,7 +184,19 @@ func (t *terminal) execute(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := t.call("/api/station", map[string]any{"op": "plan", "id": key, "payload": planInput{Goal: goal, Discover: true, Swarm: op == "swarm", Project: op == "project"}}, &id); err != nil {
+		q := planInput{Goal: goal, Discover: true, Swarm: op == "swarm", Project: op == "project"}
+		if q.Project && strings.HasPrefix(goal, "--backup=") {
+			backup, text, ok := strings.Cut(strings.TrimPrefix(goal, "--backup="), " ")
+			q.Goal = strings.TrimSpace(text)
+			if !ok || backup == "" || q.Goal == "" {
+				return errors.New("用法  project --backup=设备ID或local 需求")
+			}
+			if backup == "local" {
+				backup = s.Node
+			}
+			q.Backup = backup
+		}
+		if err := t.call("/api/station", map[string]any{"op": "plan", "id": key, "payload": q}, &id); err != nil {
 			return fmt.Errorf("%w（如需重试同一请求，沿用 %s --key=%s 和原文）", err, op, key)
 		}
 		t.print("  已提交计划  %s\n", terminalText(id))
@@ -428,16 +441,16 @@ func (t *terminal) network(op string, raw bool) error {
 
 func (t *terminal) flow(id string, raw bool) error {
 	var data struct {
-		Node  string         `json:"node"`
-		Flows []c.Flow       `json:"flows"`
-		Plans []planProgress `json:"plans"`
+		Node  string        `json:"node"`
+		Flows []c.Flow      `json:"flows"`
+		Plans []desktopPlan `json:"plans"`
 	}
 	if err := t.call("/api/flows", nil, &data); err != nil {
 		return err
 	}
 	if id != "" {
 		data.Flows = slices.DeleteFunc(data.Flows, func(f c.Flow) bool { return id != f.TaskID })
-		data.Plans = slices.DeleteFunc(data.Plans, func(p planProgress) bool { return id != p.ID })
+		data.Plans = slices.DeleteFunc(data.Plans, func(p desktopPlan) bool { return id != p.ID })
 	}
 	if raw {
 		return json.NewEncoder(t.out).Encode(data)

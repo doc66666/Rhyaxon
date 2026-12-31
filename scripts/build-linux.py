@@ -9,7 +9,7 @@ import subprocess as sp
 import tarfile
 import tempfile
 
-VERSION = "0.8.0-1"
+VERSION = "0.8.1-1"
 NODE = "24.12.0"
 NODE_ARCHIVES = {
     "amd64": ("x64", "0312687a29c9503f8c17a7892e8e5e7c46e8971c14130d787b3e828187e3ffe7"),

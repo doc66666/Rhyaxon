@@ -88,3 +88,29 @@ func (v *voyage) currentOffer(p candidate) bool {
 	v.view.Events = append(v.view.Events, v.nodeLabelLocked(p.Node)+" 已重新核验自有设备接单资格")
 	return true
 }
+
+// Locality is relative to the author, independent of the current holder or
+// leader. Carry it as turn data even when there is no history to retrieve.
+// Caller holds v.mu. No cross-user task inherits the private device map.
+func (v *voyage) deviceDialogueLocked(worker string) string {
+	d := v.recovery.Dialogue
+	if v.view.Parent != "" {
+		return ""
+	}
+	owner, _, _ := strings.Cut(v.view.Creator, "/")
+	if !managedOwner(owner) || !validManagedNode(v.view.Creator, owner) || !validManagedNode(worker, owner) {
+		return d
+	}
+	label := func(id string) string {
+		name := v.recovery.Profiles[id].Name
+		if name != "" {
+			return name + " · " + id
+		}
+		return id
+	}
+	relation := "远端"
+	if worker == v.view.Creator {
+		relation = "发起端"
+	}
+	return "用户原话中的本机（发起设备） · " + label(v.view.Creator) + "\n当前执行设备（相对用户为" + relation + "） · " + label(worker) + "\n" + d
+}

@@ -152,12 +152,17 @@ func (l *PlanLane) SupportsPlanTools() bool {
 	return ok
 }
 
-func (l *PlanLane) StartNavigator(ctx context.Context, system, body string, search ExternalTool) (<-chan PlanReply, error) {
-	if search.Name != "find_nodes" || search.Run == nil {
+func (l *PlanLane) StartNavigator(ctx context.Context, system, body string, searches ...ExternalTool) (<-chan PlanReply, error) {
+	if len(searches) == 0 {
 		return nil, c.ErrInvalid
 	}
+	for _, search := range searches {
+		if (search.Name != "find_nodes" && search.Name != "list_network_tasks") || search.Run == nil {
+			return nil, c.ErrInvalid
+		}
+	}
 	return l.startWithTools(ctx, "navigator", system, body, nil, &DelegatedTools{
-		External: []ExternalTool{search},
+		External: searches,
 		Call:     func(context.Context, string, json.RawMessage) (string, error) { return "", c.ErrDenied },
 	})
 }
@@ -220,6 +225,11 @@ func (l *PlanLane) launchLocked(q *delegation) error {
 		in.mcpSession = &l.mcp
 		in.Capabilities = q.tools.Call
 		in.external = q.tools.External
+		// An owner lookup can be the only granted capability. Keep its
+		// schema and dispatch live even without a skill or peripheral.
+		if in.Capabilities == nil && len(in.external) > 0 {
+			in.Capabilities = func(context.Context, string, json.RawMessage) (string, error) { return "", c.ErrDenied }
+		}
 	}
 	// Only the local coordinator uses confirmed planning preferences.
 	// Never attach them to peer instructions or evidence operations.

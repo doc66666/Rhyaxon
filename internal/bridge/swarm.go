@@ -22,15 +22,17 @@ func (h *Host) AllowSwarm(ctx context.Context, peer string, tags []string, mater
 }
 
 type SwarmPeer struct {
-	MCP      []c.ToolHint  `json:"mcp,omitempty"`
-	Skills   []c.SkillHint `json:"skills,omitempty"`
-	Role     string        `json:"role,omitempty"`
-	Node     string        `json:"node"`
-	Tags     []string      `json:"tags,omitempty"`
-	Slots    int           `json:"slots"`
-	CPU      int           `json:"cpu"`
-	Samples  []string      `json:"samples,omitempty"`
-	Material string        `json:"material,omitempty"`
+	DisplayName string        `json:"displayName,omitempty"`
+	OS          string        `json:"os,omitempty"`
+	MCP         []c.ToolHint  `json:"mcp,omitempty"`
+	Skills      []c.SkillHint `json:"skills,omitempty"`
+	Role        string        `json:"role,omitempty"`
+	Node        string        `json:"node"`
+	Tags        []string      `json:"tags,omitempty"`
+	Slots       int           `json:"slots"`
+	CPU         int           `json:"cpu"`
+	Samples     []string      `json:"samples,omitempty"`
+	Material    string        `json:"material,omitempty"`
 }
 type SwarmTurn struct {
 	FindHints []string    `json:"findHints,omitempty"`

@@ -181,3 +181,114 @@ func TestCoopDependencyAxonImport(t *testing.T) {
 		t.Fatal("artifact was regenerated")
 	}
 }
+
+// A relay already has the copy while a new subscriber has only received
+// metadata. Removal must not resurrect the file or create a direct link.
+func TestDeskSourceRemovalChain(t *testing.T) {
+	a, b := deliveryPair(t)
+	z := deliveryStation(t, a.host.Owner+"/")
+	deskPair(t, b, z)
+	run, err := a.engine.NewStepRun("files")
+	mustPlan(t, err)
+	dir := run.Space.Path()
+	run.Space.Close()
+	name := "只读回执.md"
+	file := filepath.Join(dir, name)
+	body := []byte("immutable")
+	mustPlan(t, os.WriteFile(file, body, 0600))
+	_, h, err := (rhyax.StepFiles{name: body}).Pack()
+	mustPlan(t, err)
+	p := planProgress{ID: "S-889988998899889988998899", Goal: "站点交付", Answer: "核验完成 " + dir, Phase: "completed", Updated: time.Now().UnixMilli(), Revision: 1,
+		Required: map[string]uint64{"a": 1}, Applied: map[string]uint64{"a": 1},
+		Deliveries: map[string]bridge.Delivery{"a": {Kind: "files", Digest: h, Folder: dir, Files: []string{name}}}}
+	p.Creator, p.Coordinator, p.CoordinatorPin = a.host.Node, a.host.Node, a.fingerprint
+	v := &voyage{station: a, view: p}
+	a.plans.items = append(a.plans.items, v)
+	drainDesk(t, a)
+	drainDesk(t, b)
+	drainDesk(t, b) // forward after the relay has verified its own copy
+	before := b.desk.state.Copies[p.ID]
+	local := b.allPlans()[0].Deliveries["a"].Folder
+	if local == "" || len(z.allPlans()) != 1 || z.allPlans()[0].Phase != "receiving" {
+		t.Fatal("invalid fixture")
+	}
+	mustPlan(t, os.Remove(file))
+	a.checkPlanFiles(v, a.engine.PlanRoot())
+	drainDesk(t, a)
+	drainDesk(t, b)
+	drainDesk(t, z)
+	for _, recipient := range []*station{a, b, z} {
+		view := recipient.allPlans()[0]
+		if !view.missingSource("a") || view.Phase != "completed" || !strings.Contains(view.Answer, "已移除") || !strings.Contains(view.Answer, "核验完成") {
+			t.Fatalf("inconsistent projection %+v", view)
+		}
+	}
+	old, err := json.Marshal(before)
+	mustPlan(t, err)
+	mustPlan(t, b.receivePlanCopy(a.host.Node, old))
+	if !b.allPlans()[0].missingSource("a") || z.allPlans()[0].Deliveries["a"].Folder != "" {
+		t.Fatal("stale copy revived")
+	}
+	if _, err := os.Stat(filepath.Join(local, name)); err != nil {
+		t.Fatal("lost previously delivered copy")
+	}
+	mustPlan(t, os.WriteFile(file, []byte("changed"), 0600))
+	a.checkPlanFiles(v, a.engine.PlanRoot())
+	if !v.snapshot().missingSource("a") {
+		t.Fatal("wrong digest revived")
+	}
+	mustPlan(t, os.WriteFile(file, body, 0600))
+	a.checkPlanFiles(v, a.engine.PlanRoot())
+	drainDesk(t, a)
+	drainDesk(t, b)
+	drainDesk(t, z)
+	drainDesk(t, b)
+	drainDesk(t, z)
+	if z.allPlans()[0].Deliveries["a"].Folder == "" || z.link.Pin(a.host.Node) != "" {
+		t.Fatal("restore or sparsity")
+	}
+	mustPlan(t, os.Remove(filepath.Join(local, name)))
+	drainDesk(t, b)
+	drainDesk(t, z)
+	if !b.desktopPlans()[0].LocalMissing["a"] || a.desktopPlans()[0].LocalMissing["a"] || z.desktopPlans()[0].LocalMissing["a"] || b.allPlans()[0].missingSource("a") {
+		t.Fatal("local cleanup lost or mistaken for global removal")
+	}
+	bodyJSON, err := json.Marshal(b.desktopPlans()[0])
+	mustPlan(t, err)
+	if !strings.Contains(string(bodyJSON), p.ID) || !strings.Contains(string(bodyJSON), `"localMissing":{"a":true}`) {
+		t.Fatal("flow view incomplete")
+	}
+
+}
+
+func TestOriginalStepCopyReuse(t *testing.T) {
+	a, _ := deliveryPair(t)
+	run, err := a.engine.NewStepRun("files")
+	mustPlan(t, err)
+	dir := run.Space.Path()
+	run.Space.Close()
+	name := "index.html"
+	body := []byte("not a duplicate")
+	mustPlan(t, os.WriteFile(filepath.Join(dir, name), body, 0600))
+	raw, digest, err := (rhyax.StepFiles{name: body}).Pack()
+	mustPlan(t, err)
+	mustPlan(t, a.engine.RememberStepOrigin("one", dir, digest))
+	other, _, err := a.engine.ImportStepCopy("other", raw, digest)
+	mustPlan(t, err)
+	if other == dir {
+		t.Fatal("cross-task reuse")
+	}
+	for range 2 {
+		dst, _, err := a.engine.ImportStepCopy("one", raw, digest)
+		mustPlan(t, err)
+		if dst != dir {
+			t.Fatal("own original duplicated")
+		}
+	}
+	mustPlan(t, os.WriteFile(filepath.Join(dir, name), []byte("modified"), 0600))
+	dst, _, err := a.engine.ImportStepCopy("one", raw, digest)
+	mustPlan(t, err)
+	if dst == dir {
+		t.Fatal("mutated source reused")
+	}
+}

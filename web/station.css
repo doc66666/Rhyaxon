@@ -814,6 +814,9 @@ dialog.decision{color:#eceef1;background:#141619;border:1px solid #393e45;border
  .enrollment .enrollIntro p { margin:0 0 28px; font-size:14px; }
 }
 .chatResults{display:grid;gap:6px;min-width:0;max-width:min(100%,540px);margin-top:10px}
+.chatResults>button[data-files-toggle]{background:#1b1d20;border-radius:12px;width:100%}
+.chatResults>button[data-files-toggle] span{margin-left:auto;color:#bdc6d1}
+.chatResults>button[aria-expanded=false]~div{display:none}
 .chatResults>div{display:flex;align-items:center;background:#191b1e;border:1px solid #303236;border-radius:12px}
 .chatResults button,.chatResults a{display:flex;align-items:center;gap:8px;padding:10px 12px;font-size:14px;color:#dee0e3;text-decoration:none;background:transparent;border:none;cursor:pointer}
 .chatResults button{min-width:0;flex:1;text-align:left}

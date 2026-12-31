@@ -1,4 +1,4 @@
-# 潮生 Linux 0.8.0
+# 潮生 Linux 0.8.1
 
 服务器和桌面是同一种子网节点。桌面版包含终端命令。灯塔由管理员另行部署，客户端不会自动架设灯塔。
 
@@ -8,13 +8,13 @@ Debian 及兼容发行版从下载目录选择一个包。桌面版已经包含�
 
 ```sh
 # x86_64 桌面
-sudo apt install ./rhyaxon-desktop_0.8.0-1_amd64.deb
+sudo apt install ./rhyaxon-desktop_0.8.1-1_amd64.deb
 rhyaxon gui
 ```
 
 ```sh
 # x86_64 服务器。ARM64 服务器将 amd64 换成 arm64
-sudo apt install ./rhyaxon-cli_0.8.0-1_amd64.deb
+sudo apt install ./rhyaxon-cli_0.8.1-1_amd64.deb
 rhyaxon
 ```
 
@@ -102,7 +102,17 @@ rhyaxon transfers
 - `share 节点ID 文件路径` 共享文件。接收方用 `inbox 发送方节点ID` 查文件编号，`fetch 发送方节点ID 文件ID 保存路径` 保存到本机。已存在的目标文件会保留。路径含空格时在系统 shell 中加引号。
 - `workspace 路径` 切换已有工作目录。`model` 更新模型。多终端与桌面共用会话，`chat` 等待本次请求的回复，`send` 立即返回消息编号。超过 90 秒可用 `history` 查看进度，任务仍在后台执行。
 
-## 0.8.0 跨网任务与验收
+## 0.8.1 升级与执行资格
+
+从 0.8.0 升级时沿用原灯塔、身份、模型、工作区和配对。先导出 `rhyaxon flow --json` 与 `rhyaxon history --json`，等运行中的任务结束或暂停。停服务后备份配置和工作区，再安装同架构的新包。先升级可接管任务的司南，再升级执行端和发起端。需要回退时，停止新版程序，使用旧版程序和同一时刻的备份恢复。不要让两个版本同时写入同一个目录。
+
+`rhyaxon coordinator` 区分已授权、可执行和暂不可用的设备。`coordinator --json` 输出 allowed 与 executable。移动端可以通信、查看进度和发起请求，不能执行、担任司南或接管。目录同步期间等执行资格恢复后再指定司南。
+
+本机作为司南时，`rhyaxon project --backup=设备完整ID 需求` 指定工程进度备份，`--backup=local` 仅保存在本机，省略该选项时自动选择。备份选项不改变其他参与设备的执行与交付权限。桌面保留暂不可用的手动选择，重新验证通过后可提交。
+
+`flow 计划ID` 分别标注交付源缺失和本机副本缺失。只清理本机副本不会删除其他设备的文件。只读查询历史、蜂群接力与汇总容错和桌面共用同一套运行时。
+
+## 跨网任务与验收
 
 桌面工作台和终端共用一个节点。先从 contacts 取得联系人 ID。joint 会自动加入自己。下面的 ID、任务编号和保存路径都需替换为本机的实际值。
 
@@ -175,10 +185,11 @@ go build -o .local/linux/lighthouse ./cmd/lighthouse
 xvfb-run -a dbus-run-session -- python3 scripts/linux-client-eval.py "$CLIENT" .local/linux/lighthouse --desktop --files
 ```
 
-在隔离的测试环境中复现评审受阻、补充、部署和离线回传。执行端需要 Python 3 和 GNU timeout。以下测试用回环模型发出工具调用，在临时目录实际执行文件和命令。最后一条只用于与上一版对照，OLD 指向解压的 0.6.0-1 终端程序。
+在隔离的测试环境中复现评审受阻、补充、部署和离线回传。执行端需要 Python 3 和 GNU timeout。以下测试用回环模型发出工具调用，在临时目录实际执行文件和命令。PREVIOUS 指向 0.8.0-1 终端程序，OLD 指向缺少执行凭据的 0.6.0-1 终端程序。
 
 ```sh
 python3 scripts/linux-client-eval.py "$CLIENT" .local/linux/lighthouse --delivery
 python3 scripts/linux-client-eval.py "$CLIENT" .local/linux/lighthouse --delivery --disconnect
+python3 scripts/linux-client-eval.py "$CLIENT" .local/linux/lighthouse --delivery --previous "$PREVIOUS"
 python3 scripts/linux-client-eval.py "$CLIENT" .local/linux/lighthouse --delivery --mixed "$OLD"
 ```

@@ -47,9 +47,10 @@ func (s *station) workEpoch(p c.Principal) string {
 func (s *station) ownWorkPaused() bool {
 	s.desk.mu.Lock()
 	defer s.desk.mu.Unlock()
-	return s.desk.state.PauseOwnWork
+	return s.communicationOnly() || s.desk.state.PauseOwnWork
 }
 func (s *station) pauseOwnWork(pause bool) error {
+	pause = pause || s.communicationOnly()
 	g := &s.workGate
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -67,7 +68,7 @@ func (s *station) pauseOwnWork(pause bool) error {
 // A slow Docker/AppContainer probe must not hold the P2P directory open.
 // Only advertise engineering once our own sandbox actually started.
 func (s *station) ensureOwnWork(ctx context.Context, p c.Principal) {
-	if s.workEpoch(p) == "" {
+	if s.communicationOnly() || s.workEpoch(p) == "" {
 		return
 	}
 	g := &s.workGate

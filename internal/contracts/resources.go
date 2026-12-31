@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -63,6 +64,16 @@ type Resources struct {
 	Route          string       `json:"route"`
 	Expires        time.Time    `json:"expires"`
 }
+
+// Communication-only platforms never accept executable work.
+func (r Resources) CommunicationOnly() bool {
+	switch strings.ToLower(strings.TrimSpace(r.OS)) {
+	case "android", "ios", "ipados":
+		return true
+	}
+	return false
+}
+
 type Needs struct {
 	Material string   `json:"material,omitempty"`
 	Sample   string   `json:"sample,omitempty"`

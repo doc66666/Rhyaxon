@@ -198,6 +198,16 @@ func (s *station) leaderPin(id string) string {
 func (s *station) chooseLeader(id string, version uint64) error {
 	d := &s.desk
 	d.mu.Lock()
+	allowed := s.leaderPin(id) != ""
+	stale := d.state.Choice.Version != version
+	d.mu.Unlock()
+	if stale {
+		return c.ErrConflict
+	}
+	if !allowed || !s.eligibleLeader(id) {
+		return c.ErrDenied
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.state.Choice.Version != version {
 		return c.ErrConflict
@@ -210,17 +220,18 @@ func (s *station) chooseLeader(id string, version uint64) error {
 }
 
 type deskPeer struct {
-	Window    string   `json:"window,omitempty"`
-	LabReview bool     `json:"labReview,omitempty"`
-	Chat      bool     `json:"chat,omitempty"`
-	Routes    bool     `json:"routes,omitempty"`
-	Hints     []string `json:"hints,omitempty"`
-	Embedding bool     `json:"embedding,omitempty"`
-	Node      string   `json:"node"`
-	Allowed   bool     `json:"allowed"`
-	Online    bool     `json:"online"`
-	Name      string   `json:"name,omitempty"`
-	Slots     int      `json:"slots"`
+	Executable bool     `json:"executable"`
+	Window     string   `json:"window,omitempty"`
+	LabReview  bool     `json:"labReview,omitempty"`
+	Chat       bool     `json:"chat,omitempty"`
+	Routes     bool     `json:"routes,omitempty"`
+	Hints      []string `json:"hints,omitempty"`
+	Embedding  bool     `json:"embedding,omitempty"`
+	Node       string   `json:"node"`
+	Allowed    bool     `json:"allowed"`
+	Online     bool     `json:"online"`
+	Name       string   `json:"name,omitempty"`
+	Slots      int      `json:"slots"`
 }
 type deskIndex struct {
 	Methods    []methodCard     `json:"methods,omitempty"`
@@ -264,7 +275,7 @@ func (s *station) deskIndex() deskIndex {
 		if epochs[p.Node] == "" {
 			continue
 		}
-		item := deskPeer{Node: p.Node, Name: p.DisplayName, Online: p.Online || p.Connected, Allowed: epochs[p.Node] == d.state.Allow[p.Node]}
+		item := deskPeer{Executable: s.offersExecution(p, "plan"), Node: p.Node, Name: p.DisplayName, Online: p.Online || p.Connected, Allowed: epochs[p.Node] == d.state.Allow[p.Node]}
 		if req, ok := d.windows[p.Node]; ok {
 			if item.Allowed && req.epoch == epochs[p.Node] && now.Before(req.until) {
 				item.Window = req.id
@@ -452,6 +463,9 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 		}
 		return r, err
 	case "send":
+		if s.communicationOnly() {
+			return nil, c.ErrDisabled
+		}
 		var input rhyax.DeviceInput
 		if decodeLocal(q.Data, &input) != nil {
 			return nil, c.ErrInvalid
@@ -470,6 +484,9 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 		}
 		return v.snapshot(), nil
 	case "plan.available":
+		if s.communicationOnly() || s.ownWorkPaused() {
+			return false, nil
+		}
 		free, queueable, _ := s.engine.Capacity()
 		return free > 0 || queueable, nil
 	case "offers":

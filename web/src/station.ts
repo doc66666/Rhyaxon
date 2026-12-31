@@ -76,9 +76,11 @@ type Share = {
 export type DeskNotice = { source: string; id: string; timer: string; title: string; at: number; read?: boolean; failed?: boolean }
 type GPUDevice = { uuid:string; index:number; name:string; total:number; free:number; busy:number }
 type VectorStatus = { enabled:boolean; gpu:boolean; sharing:boolean; supported:boolean; selected?:string; installing?:boolean; free?:number; batch?:number; device?:string; providers:number; indexed:number; pending:number; total:number; info?:string }
-export type DeskIndex = { methods?: import("./work-methods").Method[]; knowledge?: Omit<import("./partners").Knowledge,"adoptedBy">[]; experience?:string[]; vectors?:VectorStatus; node: string; peers: { node: string; name?: string; window?:string; online: boolean; allowed: boolean; labReview?: boolean; chat?:boolean; routes?:boolean; hints?:string[]; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
+export type DeskIndex = { methods?: import("./work-methods").Method[]; knowledge?: Omit<import("./partners").Knowledge,"adoptedBy">[]; experience?:string[]; vectors?:VectorStatus; node: string; peers: { node: string; name?: string; window?:string; online: boolean; allowed: boolean; executable?: boolean; labReview?: boolean; chat?:boolean; routes?:boolean; hints?:string[]; embedding?:boolean; slots: number }[] | null; choice: { node:string; version:number }; notices: DeskNotice[] | null }
 type Plan = {
   detailDigest?: string
+  localMissing?: Record<string,boolean>
+  unavailable?: Record<string,string>
   deliveries?: Record<string,{kind:string;folder?:string;files?:string[];digest?:string;checks?:string[]}>
   paused?: boolean
   parent?: string
@@ -284,7 +286,7 @@ function syncing(p?:Plan) {
   if (p?.detailDigest) return "syncingDetail"
   if (p?.phase === "receiving") return "syncingFiles"
   if (p?.phase === "completed" && p.creator && p.creator === device?.node &&
-      Object.entries(p.deliveries ?? {}).some(([id,d]) => d.digest && !d.folder && p.applied?.[id] === p.required?.[id])) return "syncingFiles"
+      Object.entries(p.deliveries ?? {}).some(([id,d]) => d.digest && !d.folder && p.unavailable?.[id] !== d.digest && !p.localMissing?.[id] && p.applied?.[id] === p.required?.[id])) return "syncingFiles"
   return ""
 }
 const deliveryName = (kind?:string) => {
@@ -400,7 +402,7 @@ function draw() {
     return
   }
   selected = s.stepId
-  const next = JSON.stringify([current, selected, f.revision, v.share?.id, s.attemptId, v.plan?.editable, v.plan?.pendingStep, v.plan?.detailDigest, v.plan?.deliveries?.[selected], v.plan?.partial?.[selected], flowPhase(v),flowControls(v),f.steps])
+  const next = JSON.stringify([current, selected, f.revision, v.share?.id, s.attemptId, v.plan?.editable, v.plan?.pendingStep, v.plan?.detailDigest, v.plan?.deliveries?.[selected], v.plan?.localMissing?.[selected], v.plan?.unavailable?.[selected], v.plan?.partial?.[selected], flowPhase(v),flowControls(v),f.steps])
   if (next === sig) return
   sig = next
   el("flowTitle").textContent =
@@ -450,7 +452,8 @@ function draw() {
       syncing(plan) ? info("交接",title(syncing(plan))) : "",
       step?.delivery ? info("交付方式",deliveryName(step.delivery)) : "",
       proof?.files?.length ? info("文件",proof.files.join(" · ")) : "",
-      proof?.folder ? info("本机目录",proof.folder) : "",
+      proof?.digest && plan.unavailable?.[selected] === proof.digest ? info("来源","交付源文件已移除，保留历史记录") : "",
+      plan.localMissing?.[selected] ? info("本机文件","文件已移除或不完整，保留交付记录") : proof?.folder ? info("本机目录",proof.folder) : "",
       proof?.digest ? info("文件包 SHA-256",proof.digest) : "",
       ...(proof?.checks??[]).map(log=>`<p><small>执行记录　</small>${esc(log)}</p>`),
       result ? info(s.state === "completed" ? "本步交付" : "上轮交付", result) : "",
@@ -1149,14 +1152,16 @@ function deskSettings(){
     const suffix = name.endsWith(code) ? "" : `<small>${esc(code)}</small>`
     return `<div class="row"><b>${esc(name)}</b>${suffix}<span class="spacer"></span><small>${p.online ? "在线" : "暂离"}</small></div>`
   }).join(""))
-  const options = [device.node,...list.filter(p=>p.allowed).map(p=>p.node)]
-  const leader=sel("leader"), prev=leader.value
-  replace("leader",options.map(n=>`<option value="${esc(n)}">${esc(deskName(n))}</option>`).join(""))
-  if(leader.dataset.version!==String(d.choice.version)||!options.includes(prev)){
-    leader.value=d.choice.node
-    leader.dataset.version=String(d.choice.version)
-  } else leader.value=prev
-  const candidate=list.filter(p=>p.allowed&&p.online&&p.slots>0).sort((a,b)=>b.slots-a.slots)[0]
+  const options = [device.node,...list.filter(p=>p.allowed&&p.executable).map(p=>p.node)]
+  const leader=sel("leader")
+  const version=device.node+"/"+d.choice.version
+  const selected=leader.dataset.version===version && leader.value ? leader.value : d.choice.node
+  const entries=options.map(n=>`<option value="${esc(n)}">${esc(deskName(n))}</option>`)
+  if(selected && !options.includes(selected)) entries.push(`<option disabled value="${esc(selected)}">${esc(deskName(selected))} · 暂不可用</option>`)
+  replace("leader",entries.join(""))
+  leader.dataset.version=version
+  leader.value=selected
+  const candidate=list.filter(p=>p.allowed&&p.executable&&p.online&&p.slots>0).sort((a,b)=>b.slots-a.slots)[0]
   el("leaderHint").textContent = "当前司南 · " + deskName(d.choice.node) + "　更换只影响新计划，已有任务仍由原设备负责。" + (candidate && candidate.node!==d.choice.node ? " 可选空闲设备 · "+deskName(candidate.node) : "")
 }
 // All plan starts go through the composer. The existing coordinator chooses
@@ -1168,8 +1173,12 @@ export async function submitPlan(goal: string, mode: string, id: string, preferr
     swarm?: boolean; peers?: string[]; entry?: string } = { goal, discover: true }
   if (mode === "project") {
     payload.project = true
-    const backup = sel("projectBackup").value
-    if (backup && !el("backupRow").hidden && !el("deskSettings").hidden) payload.backup = backup
+    const backup = sel("projectBackup")
+    if (backup.value && backup.dataset.owner === device.node && device.desk?.choice.node === device.node) {
+      if (backup.value !== device.node && !device.desk.peers?.some(p => p.node === backup.value && p.allowed && p.executable))
+        throw Error("所选工程备份设备暂不可用，请等待设备恢复或重新选择")
+      payload.backup = backup.value
+    }
   }
   if (mode === "swarm") {
     payload.swarm = true
@@ -1201,11 +1210,22 @@ function planSteps(p: Plan) {
 function drawPlans() {
   el("planBoard").hidden = !device.plans?.length
   const backup = sel("projectBackup")
-  const prior = backup.value
-  const backups = device.desk?.peers?.filter(x=>x.allowed && x.node!==device.node) ?? []
-  replace("projectBackup", '<option value="">仅保存在本机</option>' + backups.map(x=>`<option value="${esc(x.node)}">${esc(deskName(x.node))}</option>`).join(""))
-  if (backups.some(x=>x.node===prior)) backup.value = prior
-  el("backupRow").hidden = !backups.length || device.desk?.choice.node !== device.node
+  const local = device.managed && device.desk?.choice.node === device.node
+  const prior = local && backup.dataset.owner === device.node ? backup.value : ""
+  const backups = device.desk?.peers?.filter(x=>x.allowed && x.executable && x.node!==device.node) ?? []
+  // Keep an explicit choice across transient directory gaps. A disabled
+  // placeholder records intent, never permission to submit to that peer.
+  const pending = prior && prior !== device.node && !backups.some(x=>x.node===prior)
+  const choices = [
+    '<option value="">自动选择备用设备</option>',
+    `<option value="${esc(device.node)}">仅保存在本机</option>`,
+    ...backups.map(x=>`<option value="${esc(x.node)}">${esc(deskName(x.node))}</option>`),
+    pending ? `<option value="${esc(prior)}" disabled>${esc(deskName(prior))} · 暂不可用</option>` : ""
+  ]
+  replace("projectBackup", choices.join(""))
+  backup.dataset.owner = local ? device.node : ""
+  backup.value = prior
+  el("backupRow").hidden = !local || (!backups.length && !prior)
   replace(
     "planHistory",
     [...(device.plans ?? [])]
@@ -1660,6 +1680,11 @@ export function setupStation(networkOnly: () => boolean, modelSettings: () => vo
   el("saveLeader").onclick=async()=>{
     const peer=sel("leader").value
     if(!peer||!device.desk)return
+    if(sel("leader").selectedOptions[0]?.disabled){
+      refreshStation()
+      note("所选司南暂不可用，请稍后重试或选择其他设备")
+      return
+    }
     try{
       await chooseLeader(peer,device)
       note("已指定司南，仅对新计划生效")

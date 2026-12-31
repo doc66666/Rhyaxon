@@ -247,7 +247,7 @@ func linuxCommand(args []string) (bool, error) {
 	}
 	name := args[0]
 	if name == "--version" || name == "version" {
-		fmt.Println("rhyaxon 0.8.0-1")
+		fmt.Println("rhyaxon 0.8.1-1")
 		return true, nil
 	}
 	if name == "--help" || name == "help" || name == "-h" {

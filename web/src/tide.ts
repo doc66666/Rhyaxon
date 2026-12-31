@@ -132,6 +132,14 @@ export function drawTide(ctx: Ctx, seed: number, time: number, small: boolean) {
 }
 
 class TideMark extends HTMLElement {
+  static observedAttributes = ["data-off"]
+  attributeChangedCallback() {
+    // A live portrait can go offline and come back without losing its canvas.
+    if (this.isConnected && this.unobserve) {
+      this.unobserve()
+      this.unobserve = observeMotion(this, this)
+    }
+  }
   private ctx?: Ctx
   private seed = 0
   private unobserve?: () => void
@@ -141,6 +149,7 @@ class TideMark extends HTMLElement {
   }
   disconnectedCallback() {
     this.unobserve?.()
+    this.unobserve = undefined
   }
   draw(time: number) {
     if (!this.ctx) {

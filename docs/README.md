@@ -2,6 +2,8 @@
 
 [首页](../README.md) · [公开进度与分工](https://github.com/doc66666/Rhyaxon/blob/main/docs/README.md) · [接口交接](plan/handoff.md) · [源码快照](https://github.com/doc66666/Rhyaxon/tree/source)
 
+客户端 0.8.1 本地交接　[从 0.8.0 迁移、字段变更与逐端验收](client-migration-0.8.0-to-0.8.1.md)
+
 客户端 0.8.0 本地交接　[多节点实测与改动索引](client-0.8.0-index.md) · [从 0.6.2 迁移与逐端复测](client-migration-0.6.2-to-0.8.0.md)
 
 先看[开发指南](development.md)选择模型和工作目录，再看[工作台联调](frontend-integration.md)与[司南操作](sinan-plan.md)。前端规范见[界面与动效](visual-design.md)。以下报告按研究问题归类，保留原文件路径。各次实验的节点数、模型、版本与验收范围不同，不能直接合并为成功率。

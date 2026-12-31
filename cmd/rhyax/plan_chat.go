@@ -46,6 +46,7 @@ func (s *station) watchPlanChat(ctx context.Context) {
 		updated        int64
 	}
 	seen := map[string]version{}
+	var nextFiles time.Time
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -68,6 +69,16 @@ func (s *station) watchPlanChat(ctx context.Context) {
 		s.plans.mu.Lock()
 		items := slices.Clone(s.plans.items)
 		s.plans.mu.Unlock()
+		if !time.Now().Before(nextFiles) && s.engine != nil {
+			root := s.engine.PlanRoot()
+			for _, v := range items {
+				s.checkPlanFiles(v, root)
+			}
+			if err := s.engine.RefreshDeliveries(); err != nil {
+				log.Printf("refresh delivery view: %v", err)
+			}
+			nextFiles = time.Now().Add(5 * time.Second)
+		}
 		for _, v := range items {
 			v.mu.Lock()
 			collect(v.view)

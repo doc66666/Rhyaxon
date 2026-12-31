@@ -34,8 +34,10 @@ func (t *terminal) coordinator(arg string, raw bool) error {
 			status := "暂不可达"
 			if !p.Allowed {
 				status = "未授权"
-			} else if p.Online {
-				status = "在线"
+			} else if p.Online && !p.Executable {
+				status = "在线 · 暂无执行资格"
+			} else if p.Executable {
+				status = "可担任司南"
 			}
 			t.print("  %s   %s   %s\n", terminalText(p.Name), terminalText(p.Node), status)
 		}
@@ -52,6 +54,11 @@ func (t *terminal) coordinator(arg string, raw bool) error {
 			return err
 		}
 		id = p.Node
+		for _, candidate := range d.Peers {
+			if candidate.Node == id && (!candidate.Allowed || !candidate.Executable) {
+				return errors.New("所选设备暂无执行资格，请检查授权和最新设备档案")
+			}
+		}
 	}
 	if err := t.call("/api/station", map[string]any{"op": "desk.choose", "peer": id, "afterSeq": d.Choice.Version}, nil); err != nil {
 		return err
@@ -122,7 +129,8 @@ func planPhase(p planProgress, node string) string {
 	}
 	return p.Phase
 }
-func (t *terminal) printPlan(p planProgress, node string, full bool) {
+func (t *terminal) printPlan(view desktopPlan, node string, full bool) {
+	p := view.planProgress
 	t.heading(fmt.Sprintf("%s  %s  v%d   %s", p.ID, planPhase(p, node), p.Revision, p.Goal))
 	if full {
 		t.print("  任期 %d · 第 %d 轮", p.Term, p.Round)
@@ -181,9 +189,14 @@ func (t *terminal) printPlan(p planProgress, node string, full bool) {
 		}
 		if proof.Digest != "" {
 			t.print("     文件包 SHA-256  %s\n", terminalText(proof.Digest))
-			if proof.Folder != "" {
+			if p.missingSource(s.ID) {
+				t.print("     交付源文件已移除，保留历史回执\n")
+			}
+			if view.LocalMissing[s.ID] {
+				t.print("     本机副本已移除或不完整\n")
+			} else if proof.Folder != "" {
 				t.print("     本机目录  %s\n", terminalText(proof.Folder))
-			} else if (p.Phase == "receiving" || pendingFiles(p, node)) && p.Applied[s.ID] == p.Required[s.ID] {
+			} else if !p.missingSource(s.ID) && (p.Phase == "receiving" || pendingFiles(p, node)) && p.Applied[s.ID] == p.Required[s.ID] {
 				t.print("     正在同步至本机\n")
 			}
 		}

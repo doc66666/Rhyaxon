@@ -49,7 +49,7 @@ func TestLinuxDeliveryStatus(t *testing.T) {
 	}
 	var out strings.Builder
 	cli := &terminal{out: &out}
-	cli.printPlan(p, "a", true)
+	cli.printPlan(desktopPlan{planProgress: p}, "a", true)
 	if !strings.Contains(out.String(), "正在同步完整记录") || strings.Contains(out.String(), p.Answer) {
 		t.Fatal(out.String())
 	}
@@ -62,7 +62,7 @@ func TestLinuxDeliveryStatus(t *testing.T) {
 	p.Deliveries["make"] = d
 	p.Answer = strings.Repeat("完整", 6000) + "\nlast line"
 	out.Reset()
-	cli.printPlan(p, "a", true)
+	cli.printPlan(desktopPlan{planProgress: p}, "a", true)
 	if planPhase(p, "a") != "completed" || !strings.Contains(out.String(), d.Folder) || !strings.HasSuffix(out.String(), "last line\n") {
 		t.Fatal("incomplete handoff view")
 	}
@@ -139,5 +139,31 @@ func TestLinuxMapReplay(t *testing.T) {
 			t.Fatal(i, s)
 		}
 		t.Logf("observer %d%s", i, s)
+	}
+}
+
+func TestLinuxSourceAndLocalAvailability(t *testing.T) {
+	var out strings.Builder
+	cli := &terminal{out: &out}
+	var p desktopPlan
+	if err := json.Unmarshal([]byte(`{"id":"S-one","phase":"completed","creator":"here","steps":[{"id":"s"}],"state":{"s":"completed"},"deliveries":{"s":{"folder":"/tmp/stale","digest":"v2","files":["out.md"]}},"unavailable":{"s":"v2"},"localMissing":{"s":true},"answer":"结果仍可查看"}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	cli.printPlan(p, "here", true)
+	got := out.String()
+	if strings.Contains(got, "/tmp/stale") || strings.Contains(got, "正在同步") || !strings.Contains(got, "本机副本已移除") || !strings.Contains(got, "交付源文件已移除") || !strings.Contains(got, "结果仍可查看") {
+		t.Fatal(got)
+	}
+	p.LocalMissing = nil
+	out.Reset()
+	cli.printPlan(p, "here", true)
+	if !strings.Contains(out.String(), "/tmp/stale") || !strings.Contains(out.String(), "交付源文件已移除") {
+		t.Fatal(out.String())
+	}
+	p.Unavailable["s"] = "v1"
+	out.Reset()
+	cli.printPlan(p, "here", true)
+	if strings.Contains(out.String(), "已移除") {
+		t.Fatal(out.String())
 	}
 }

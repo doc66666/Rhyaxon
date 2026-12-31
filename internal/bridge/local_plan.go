@@ -25,7 +25,7 @@ func (h *Host) localWork(ctx context.Context, task, kind string) (Share, error) 
 		return Share{}, err
 	}
 	r := h.Profile()
-	if r.Node != h.Node || r.Subject != h.Owner || r.Fingerprint == "" {
+	if r.CommunicationOnly() || r.Node != h.Node || r.Subject != h.Owner || r.Fingerprint == "" {
 		return Share{}, c.ErrDenied
 	}
 	key := localPlanID(task)

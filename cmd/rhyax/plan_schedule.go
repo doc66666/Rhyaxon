@@ -267,7 +267,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 		// data. Keep isolated lookups and cross-user scopes unchanged.
 		var original, dialogue string
 		if !v.view.Project && !v.view.Swarm && v.view.Parent == "" && !evidenceStep(st) && p.Subject == s.host.Owner && (p.Node == s.host.Node || managedOwner(s.host.Owner) && validManagedNode(p.Node, s.host.Owner)) {
-			original, dialogue = v.view.Goal, v.recovery.Dialogue
+			original, dialogue = v.view.Goal, v.deviceDialogueLocked(p.Node)
 		}
 		v.mu.Unlock()
 		inflight[p.Node]++
