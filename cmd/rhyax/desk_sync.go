@@ -245,6 +245,8 @@ func (s *station) wakeDesk(ctx context.Context) {
 	epochs := s.ownerEpochs()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	s.watchProjectsLocked(ctx, live)
+	plans = s.handoffViewsLocked(plans)
 	legacy, copies := s.planCopiesLocked(plans, epochs)
 	for peer, epoch := range d.state.Allow {
 		if epochs[peer] != epoch {

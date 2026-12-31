@@ -30,6 +30,15 @@ func (s *station) setPaused(id string, on bool) error {
 	if err := v.persistPause(on); err != nil {
 		return err
 	}
+	if p := v.view; p.Project && p.Home != "" && p.Parent == "" && v.recovery.Serial > 0 && v.recovery.Discover && !v.recovery.Explicit && managedOwner(s.host.Owner) {
+		data, _ := json.Marshal(struct {
+			Term   uint64
+			Paused bool
+		}{p.Term, on})
+		if _, err := s.callDesk(context.Background(), p.Home, deskRequest{Action: "project.pause", ID: p.ID, Data: data}); err != nil {
+			return errors.Join(errProjectFence, err, v.persistPause(!on))
+		}
+	}
 	if on {
 		v.pause = make(chan struct{})
 	} else {

@@ -440,7 +440,9 @@ func (s *station) launch(v *voyage) {
 				answer += " 恢复记录写入失败，本次仅可在本机进程内继续。"
 			}
 		} else if !keepTicket {
-			if v.userStopped && v.view.Phase == "cancelled" && v.view.Home != "" && v.view.Round > 0 {
+			// A settled blocker must not look like an orphaned running
+			// task to the standby when the user closes the client later.
+			if v.view.Home != "" && v.view.Round > 0 && (v.userStopped && v.view.Phase == "cancelled" || v.view.Phase == "blocked" && v.recovery.Discover && !v.recovery.Explicit) {
 				_ = v.syncProjectLocked(false)
 			}
 			if v.archiveLocked() != nil {
@@ -1221,6 +1223,16 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				return "", err
 			}
 			work.Index = idx
+			if v.recovery.Discover && !v.recovery.Explicit && v.view.Home != "" && v.view.Home != s.host.Node && v.view.Parent == "" && managedOwner(s.host.Owner) {
+				work.Standby = v.view.Home
+				// Establish a verified route before any worker can accept.
+				// Never spend its execution lease on introductions.
+				if work.Standby != p.Node {
+					if _, err := s.callDesk(ctx, work.Standby, deskRequest{Action: "project.prepare", ID: v.view.ID, Worker: p.Node, Step: p.Fingerprint}); err != nil {
+						return "", fmt.Errorf("%w: %w", errProjectFence, err)
+					}
+				}
+			}
 			issued = time.Now()
 			work.LeaseUntil = issued.Add(bridge.ProjectLease - leaseLag).UnixMilli()
 			if len(src) > 0 {
@@ -1256,6 +1268,11 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 		}
 		ticket := request
 		ticket.Arguments = nil
+		if work.Standby != "" {
+			// A late packet cannot pass armLease past this instant. The
+			// directory grant's lifetime is unrelated to initial admission.
+			ticket.ExpiresAt = time.UnixMilli(work.LeaseUntil)
+		}
 		v.recovery.Pending[step.ID] = ticket
 		saveErr := v.saveLocked()
 		v.mu.Unlock()
@@ -1329,7 +1346,7 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				if unreachable == lost && request.CapabilityVersion == bridge.LeasedProject && s.offlineProjectPeer(ctx, v, request) {
 					// A lost renewal ACK could still have extended the old lease.
 					// Wait out every deadline issued, including the clock margin.
-					if wait := time.Until(issued.Add(bridge.ProjectLease + bridge.ClockMargin)); wait > 0 {
+					if wait := time.Until(issued.Add(bridge.ProjectHorizon(v.view.Home != "" && v.view.Home != s.host.Node) + bridge.ClockMargin)); wait > 0 {
 						select {
 						case <-ctx.Done():
 							return "", errUncertain

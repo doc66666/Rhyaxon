@@ -287,6 +287,10 @@ func (l *PlanLane) launchLocked(q *delegation) error {
 		}
 		a.LastActive = time.Now().UnixMilli()
 		x.Usage.merge(r.Usage)
+		// PlanLane sessions are transient and never enter State.Sessions.
+		// Charge only the local inference delta, not the cumulative lane
+		// counter or an imported result from another device.
+		e.owner().Usage.merge(r.Usage)
 		l.active = nil
 		l.reading = false
 		e.releaseDelegate(a.ID, r.Err)

@@ -75,6 +75,11 @@ func (s *station) projectIndex(ctx context.Context, v *voyage, step, peer, attem
 		idx.Parts[path] = bridge.ProjectPart{Bytes: len(text), Digest: projectDigest(text)}
 	}
 	for _, src := range sources {
+		if src.share.ID == "" && v.view.Term > 1 && v.view.Home == s.host.Node && s.link.Pin(src.node) == "" {
+			// Verified mirror from an indirect producer. Do not create a
+			// new relationship just to delegate a redundant source.
+			continue
+		}
 		if s.link.Pin(src.node) != v.recovery.Pins[src.node] {
 			return nil, c.ErrDenied
 		}
@@ -134,7 +139,14 @@ func (s *station) projectGoal(ctx context.Context, leader string, idx *bridge.Pr
 		query = bridge.GoalCheck{Attempt: idx.Attempt, Have: projectDigest(prior)}
 	}
 	for i := 0; ; i++ {
-		err := s.host.Call(ctx, s.link, leader, bridge.Share{ID: idx.Backup, Task: idx.Task}, "project.goal", query, &goal)
+		call, stop := context.WithTimeout(ctx, s.directoryWait(leader))
+		err := s.host.Call(call, s.link, leader, bridge.Share{ID: idx.Backup, Task: idx.Task}, "project.goal", query, &goal)
+		stop()
+		if unavailable(err) && idx.Standby != "" && ctx.Err() == nil {
+			if buf, e := s.readMirror(ctx, leader, idx, bridge.ProjectChunk{Attempt: idx.Attempt}); e == nil {
+				goal, err = string(buf), nil
+			}
+		}
 		if err == nil {
 			if goal == "" && idx.ConditionalGoal && prior != "" {
 				return prior, nil
@@ -195,6 +207,11 @@ func (s *station) pullProject(ctx context.Context, leader string, idx *bridge.Pr
 		}
 		err := s.host.Call(t, s.link, node, bridge.Share{ID: token, Task: idx.Task}, "project.chunk", q, &chunk)
 		stop()
+		if unavailable(err) && node == leader && idx.Standby != "" && ctx.Err() == nil {
+			if b, e := s.readMirror(ctx, leader, idx, q); e == nil {
+				chunk, err = b, nil
+			}
+		}
 		if unavailable(err) && ctx.Err() == nil {
 			if node != leader && idx.Backup != "" {
 				node, token = leader, idx.Backup

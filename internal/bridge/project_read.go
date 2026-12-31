@@ -151,6 +151,7 @@ type ProjectPart struct {
 	Node, Pin, Token string `json:",omitempty"`
 }
 type ProjectIndex struct {
+	Standby               string                  `json:"-"` // set only by the receiver for an owned leased operation
 	Routes                map[string]ProjectRoute `json:",omitempty"`
 	ConditionalGoal       bool                    `json:",omitempty"`
 	Task, Attempt, Backup string

@@ -17,6 +17,16 @@ const (
 	ClockMargin     = time.Second
 )
 
+// An authorized standby needs one renewal window to detect the failure
+// and reconcile existing tickets. Both the issuer's replacement fence and
+// the worker use this same horizon. Admission itself is never extended.
+func ProjectHorizon(standby bool) time.Duration {
+	if standby {
+		return 2 * ProjectLease
+	}
+	return ProjectLease
+}
+
 // All turn state, including timer callbacks, is serialized by Host.mu.
 // A late timer after Reset must check the current deadline again.
 func (t *turn) stopLease() {
@@ -39,7 +49,7 @@ func (h *Host) armLease(t *turn, until time.Time) bool {
 	}
 	// Convert the issuer's absolute deadline to a local monotonic timer.
 	// A delayed or repeated packet never buys another full lease.
-	end := now.Add(remaining)
+	end := now.Add(remaining + (ProjectHorizon(t.standby != "") - ProjectLease))
 	if !end.After(t.lease) {
 		return true
 	}

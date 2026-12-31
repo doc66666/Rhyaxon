@@ -130,3 +130,45 @@ func (t *turn) bindFile(file *Share) {
 	result.Data = data
 	t.receipt.Result = &result
 }
+
+// Inspect the exact outstanding operation for the named backup. This cannot
+// admit work, read other branches or renew a cancelled/revoked lease.
+func (h *Host) RecoverProject(actor string, r c.Request) (c.Status, string, []byte, error) {
+	epoch := ""
+	if h.OwnEpoch != nil {
+		epoch = h.OwnEpoch(c.Principal{Node: r.From, TaskID: r.TaskID, Subject: h.Owner, Audience: "own-device"})
+		if epoch == "" {
+			return "", "", nil, c.ErrDenied
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.prune()
+	v := h.live[r.GrantRef]
+	if actor == "" || r.To != h.Node || r.From == actor || v == nil || v.ownEpoch != epoch || !v.Project || !v.Automatic || v.Peer != r.From || v.Kind != "plan" || r.Capability != ProjectCapability || r.CapabilityVersion != LeasedProject || r.OperationID == "" || r.AttemptID == "" || r.TaskID == "" || v.bound != "" && v.bound != r.TaskID {
+		return "", "", nil, c.ErrDenied
+	}
+	t := v.turns[r.OperationID]
+	if t == nil {
+		// A delayed admission cannot start after its original lease window.
+		return "absent", "", nil, nil
+	}
+	if t.standby != actor || t.step != r.StepID || t.author.TaskID != r.TaskID || t.author.Node != r.From || t.author.Subject != h.Owner || t.author.Audience != "own-device" || t.operationAttempt != r.AttemptID || t.revision != r.PlanVersion {
+		return "", "", nil, c.ErrDenied
+	}
+	t.checkLease()
+	switch t.receipt.Status {
+	case c.Accepted:
+		h.armLease(t, time.Now().Add(ProjectLease))
+		return c.Accepted, "", nil, nil
+	case c.Cancelled:
+		return c.Cancelled, t.receipt.Code, nil, nil
+	case c.Committed:
+		f := h.live[t.file]
+		if f == nil || f.Peer != r.From || f.Kind != "file" || !f.Project || f.Artifact == nil || hash(f.data) != f.Artifact.SHA256 || t.receipt.Result == nil {
+			return "", "", nil, c.ErrConflict
+		}
+		return c.Committed, t.receipt.Result.Summary, slices.Clone(f.data), nil
+	}
+	return "", "", nil, c.ErrConflict
+}

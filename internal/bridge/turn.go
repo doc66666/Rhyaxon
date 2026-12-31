@@ -42,6 +42,7 @@ type Handoff struct {
 	Ticket *Share   `json:"ticket,omitempty"`
 }
 type TextWork struct {
+	Standby    string             `json:"standby,omitempty"`
 	BeforeTool func() error       `json:"-"`
 	Dialogue   string             `json:"dialogue,omitempty"`
 	Delivery   string             `json:"delivery,omitempty"`
@@ -81,6 +82,7 @@ type WorkResult struct {
 	Output   *Share    `json:"output,omitempty"`
 }
 type turn struct {
+	standby               string
 	retained, grantDigest string
 	projection            *c.Receipt
 	operationAttempt      string
@@ -284,6 +286,13 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	initial := c.Receipt{Operation: r.Operation(), TaskID: p.TaskID, Status: c.Accepted}
 	t := &turn{operationAttempt: r.AttemptID, swarmWorker: work.Swarm != nil && work.Swarm.Kind == "worker", device: DeviceRef(profile.Devices, work.Requires, time.Now()), evidence: v.Profile.PeerReads, author: p, digest: digest, cancel: cancel, receipt: initial, step: r.StepID, revision: r.PlanVersion}
 	if work.LeaseUntil != 0 {
+		if work.Project && v.Automatic && p.Subject == h.Owner && p.Audience == "own-device" {
+			t.standby = work.Standby
+			if work.Index != nil {
+				work.Index.Standby = t.standby
+			}
+		}
+		work.Standby = ""
 		t.attempt = r.AttemptID
 		if !h.armLease(t, time.UnixMilli(work.LeaseUntil)) {
 			cancel()

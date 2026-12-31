@@ -65,6 +65,7 @@ func (s *station) allPlans() []planProgress {
 	d := &s.desk
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	plans = s.handoffViewsLocked(plans)
 	for id, p := range d.state.Interrupted {
 		if !slices.ContainsFunc(plans, func(x planProgress) bool { return x.ID == id }) {
 			plans = append(plans, p)
@@ -241,6 +242,9 @@ func (s *station) assignPlan(ctx context.Context, x deskChoice, in planInput, id
 	in.id = id
 	in.binding = planBinding{Creator: s.host.Node, Coordinator: x.Node, CoordinatorPin: x.Pin, Generation: x.Version, Issuer: x.Writer, Previous: previous}
 	if x.Node == s.host.Node {
+		if in.Project && in.Discover && len(in.Peers) == 0 && in.Backup == "" && managedOwner(s.host.Owner) && s.networkSetup {
+			in.Backup = s.projectStandby(ctx, in.Goal)
+		}
 		if in.Project && in.Backup != "" {
 			s.desk.mu.Lock()
 			ok := s.grantedLocked(in.Backup)

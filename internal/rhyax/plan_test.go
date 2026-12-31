@@ -160,6 +160,12 @@ func TestPlanWireContinuity(t *testing.T) {
 			if cold.Usage.Reuse.Reworks != 0 || len(sent) != 4 || len(sent[3].Input) != 2 || !strings.Contains(sent[3].Input[1].Content, "output-c") || !strings.Contains(sent[3].Input[1].Content, "ORIGINAL-REQ") {
 				t.Fatal("missing Git fallback", sent)
 			}
+			var snapshot struct {
+				Usage Usage `json:"usage"`
+			}
+			if err := json.Unmarshal(e.Console(), &snapshot); err != nil || snapshot.Usage.Calls != 4 || snapshot.Usage.Tokens != lane.session.Usage.Tokens || snapshot.Usage.Tokens == 0 {
+				t.Fatalf("local usage lost or double counted: %+v, %v", snapshot.Usage, err)
+			}
 			if len(lane.session.Axons) != 1 || len(e.pool.Runs(lane.session.ID)) != 4 {
 				t.Fatal("expected one actor and four Git runs")
 			}

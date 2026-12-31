@@ -57,6 +57,7 @@ type deskState struct {
 	Issued       map[string]deskSubmission
 }
 type deskBook struct {
+	standby     map[string]*standbyWatch
 	copyAck     map[string]map[string]string
 	sealed      map[string]planCopy
 	windows     map[string]windowRequest
@@ -395,7 +396,20 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 		return s.windowAction(actor, q)
 	case "lab":
 		return s.serveLab(ctx, actor, q.Data)
-	case "project.save", "project.publish", "project.check", "project.activate", "project.owner":
+	case "project.input":
+		return s.mirroredInput(actor, q)
+	case "project.pause":
+		return s.pauseMirror(actor, q)
+	case "project.prepare":
+		return s.prepareStandby(ctx, actor, q)
+	case "project.pulse":
+		v := s.plans.get(q.ID)
+		if v == nil {
+			return false, nil
+		}
+		p := v.snapshot()
+		return p.Home == actor && !p.Resumable && p.Phase != "cancelled" && p.Phase != "failed", nil
+	case "project.recover", "project.bundle", "project.save", "project.publish", "project.check", "project.activate", "project.owner":
 		return s.projectRPC(ctx, actor, q)
 	case "sync":
 		return true, s.receiveDeskSync(ctx, actor, q.Delta)

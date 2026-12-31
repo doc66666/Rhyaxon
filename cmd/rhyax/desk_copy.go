@@ -271,6 +271,16 @@ func (s *station) servePlanCopy(ctx context.Context, actor string, q deskRequest
 	}
 	d := &s.desk
 	d.mu.Lock()
+	if p.ID == "" {
+		if j := d.state.Projects[q.ID]; j.Moving {
+			for _, view := range s.handoffViewsLocked(nil) {
+				if view.ID == q.ID {
+					p = view
+					break
+				}
+			}
+		}
+	}
 	m, ok := d.state.Copies[q.ID]
 	if ok && (p.ID == "" || p.Term < m.View.Term) && s.visibleCopyLocked(m.View, s.ownerEpochs()) && !slices.Contains(m.Path, actor) {
 		p = d.state.Remote[q.ID]

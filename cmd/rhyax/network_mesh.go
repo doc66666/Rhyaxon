@@ -76,6 +76,12 @@ func (s *station) connect(dir, addr string) error {
 }
 
 func (s *station) listenMesh(dir, addr string, advertise []string) error {
+	return s.listenWithTransport(dir, addr, advertise, nil)
+}
+
+// Install any transport decoration before the node or background services
+// start. The station's link stays immutable for the lifetime of the mesh.
+func (s *station) listenWithTransport(dir, addr string, advertise []string, decorate func(link) link) error {
 	h := s.host
 	if !strings.Contains(h.Node, "/") || h.Owner == "" || strings.HasSuffix(h.Node, "/") {
 		return c.ErrInvalid
@@ -157,6 +163,9 @@ func (s *station) listenMesh(dir, addr string, advertise []string) error {
 	}
 	s.chat.dir = filepath.Join(dir, "messages")
 	s.link = l
+	if decorate != nil {
+		s.link = decorate(l)
+	}
 	if err = s.syncOwnDevices(); err != nil {
 		s.link = nil
 		s.vectors.close()

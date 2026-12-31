@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
+
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 )
 
-// One owner device serializes the terms of this task only. It never receives
-// file contents, local workspace paths, model transcripts or access to a shell.
+// One owner device serializes each task. Automatically routed projects
+// also mirror committed sources there, never in public topology gossip.
 type projectJournal struct {
 	Record    planRecord
 	Digests   map[string]string
@@ -19,6 +21,7 @@ type projectJournal struct {
 	Term      uint64
 	Published uint64
 	Moving    bool
+	Automatic bool `json:",omitempty"`
 }
 
 var errProjectFence = errors.New("工程接管记录不可用或司南已变更，已停止派发和写入")
@@ -55,6 +58,10 @@ func (v *voyage) syncProjectLocked(publish bool) error {
 			j.Record.Resume.Profiles[node] = profile
 		}
 	}
+	j.Automatic = v.recovery.Discover && !v.recovery.Explicit && p.Parent == "" && managedOwner(s.host.Owner)
+	if j.Automatic {
+		j.Record.Files = map[string]rhyax.ProjectFiles{}
+	}
 	for id := range p.Partial {
 		files := v.files[id]
 		if len(files) == 0 {
@@ -65,18 +72,34 @@ func (v *voyage) syncProjectLocked(publish bool) error {
 			return errCheckpoint
 		}
 		j.Digests[id] = projectDigest(string(body))
+		if j.Automatic {
+			j.Record.Files[id] = files
+		}
 	}
 	raw, err := json.Marshal(j)
-	if err != nil || len(raw) > 640<<10 {
+	if err != nil {
 		return errCheckpoint
 	}
 	action := "project.save"
 	if publish {
 		action = "project.publish"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if p.Home == s.host.Node {
+		return s.stageProject(s.host.Node, p.ID, raw, publish)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.directoryWait(p.Home)+3*time.Second)
 	defer cancel()
-	_, err = s.callDesk(ctx, p.Home, deskRequest{Action: action, ID: p.ID, Data: raw})
+	if len(raw) > 640<<10 {
+		sh, e := s.host.ShareBranch(ctx, p.Home, raw)
+		if e != nil {
+			return fmt.Errorf("%w: %w", errProjectFence, e)
+		}
+		defer s.host.Revoke(sh.ID)
+		raw, _ = json.Marshal(sh)
+		_, err = s.callDesk(ctx, p.Home, deskRequest{Action: "project.bundle", Step: action, ID: p.ID, Data: raw})
+	} else {
+		_, err = s.callDesk(ctx, p.Home, deskRequest{Action: action, ID: p.ID, Data: raw})
+	}
 	if err != nil {
 		return fmt.Errorf("%w：%w", errProjectFence, err)
 	}
@@ -84,12 +107,12 @@ func (v *voyage) syncProjectLocked(publish bool) error {
 }
 func (s *station) stageProject(actor, id string, data json.RawMessage, publish bool) error {
 	var j projectJournal
-	if len(data) > 640<<10 || decodeLocal(data, &j) != nil {
+	if decodeLocal(data, &j) != nil {
 		return c.ErrInvalid
 	}
 	p, r := j.Record.View, j.Record.Resume
 	if !validDeskPlanID(id) || p.ID != id || p.Home != s.host.Node || p.Coordinator != actor || p.Term == 0 || p.Swarm || !p.Project || p.Creator == "" ||
-		p.Revision == 0 || r.Serial == 0 || j.Record.Version != 1 || j.Record.Root != "" || len(j.Record.Files) > 0 || len(j.Digests) != len(p.Partial) ||
+		p.Revision == 0 || r.Serial == 0 || j.Record.Version != 1 || j.Record.Root != "" || !validMirror(j) || len(j.Digests) != len(p.Partial) ||
 		len(p.Steps) == 0 || r.Local != p.CoordinatorPin || r.deadline() != p.Deadline {
 		return c.ErrInvalid
 	}
@@ -156,6 +179,10 @@ func (s *station) projectRPC(ctx context.Context, actor string, q deskRequest) (
 		return nil, c.ErrInvalid
 	}
 	switch q.Action {
+	case "project.recover":
+		return s.readOutstanding(ctx, actor, q)
+	case "project.bundle":
+		return s.receiveJournal(ctx, actor, q)
 	case "project.save", "project.publish":
 		return true, s.stageProject(actor, q.ID, q.Data, q.Action == "project.publish")
 	case "project.owner":

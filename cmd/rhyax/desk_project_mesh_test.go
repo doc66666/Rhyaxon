@@ -90,7 +90,7 @@ func (w *projectWire) Query(ctx context.Context, p c.Principal, o c.Operation) (
 	}
 	return rec, err
 }
-func projectDesktop(t *testing.T, id, network, addr, dir string, m rhyax.Model) *station {
+func projectDesktop(t *testing.T, id, network, addr, dir string, m rhyax.Model, wire ...*projectWire) *station {
 	t.Helper()
 	w, err := workspace.Open(dir)
 	mustPlan(t, err)
@@ -99,7 +99,14 @@ func projectDesktop(t *testing.T, id, network, addr, dir string, m rhyax.Model) 
 	mustPlan(t, err)
 	t.Cleanup(e.Close)
 	s := localStation(e, id)
-	mustPlan(t, s.connect(network, addr))
+	if len(wire) == 0 {
+		mustPlan(t, s.connect(network, addr))
+	} else {
+		mustPlan(t, s.listenWithTransport(network, addr, nil, func(l link) link {
+			wire[0].link, wire[0].coordinator = l, s
+			return wire[0]
+		}))
+	}
 	t.Cleanup(func() { s.link.Close() })
 	return s
 }
@@ -146,10 +153,12 @@ func deskProjectScenario(t *testing.T, model func(string) rhyax.Model, localBack
 		t.Logf("project output %s", out)
 	}
 	local := "127.0.0.1:0"
-	a := projectDesktop(t, node(), network, local, root, model("old"))
-	b := projectDesktop(t, node(), t.TempDir(), local, out, model("new"))
+	old := &projectWire{cut: make(chan struct{})}
+	next := &projectWire{hold: make(chan struct{}), release: make(chan struct{})}
+	a := projectDesktop(t, node(), network, local, root, model("old"), old)
+	b := projectDesktop(t, node(), t.TempDir(), local, out, model("new"), next)
 	client := b
-	addr := a.link.(*meshLink).Addr()
+	addr := old.link.(*meshLink).Addr()
 	if !localBackup {
 		client = projectDesktop(t, node(), t.TempDir(), local, t.TempDir(), model("client"))
 		deskPair(t, a, client)
@@ -178,10 +187,6 @@ func deskProjectScenario(t *testing.T, model func(string) rhyax.Model, localBack
 	if client.deskIndex().Choice.Node != a.host.Node {
 		t.Fatal("wrong initial coordinator")
 	}
-	old := &projectWire{link: a.link, cut: make(chan struct{})}
-	next := &projectWire{link: b.link, hold: make(chan struct{}), release: make(chan struct{})}
-	a.link, b.link = old, next
-	old.coordinator, next.coordinator = a, b
 	marker := filepath.Join(out, "existing.txt")
 	mustPlan(t, os.WriteFile(marker, []byte("untouched"), 0600))
 	goal := "开发一个可运行的 Node.js 城际列车售票结算小项目，需要区间库存、票款对账、日结报表三个相互依赖的模块和可运行的集成测试。线路依次为 A、B、C、D，每段容量相同，每人每段 12 元。按顺序处理购票和整单退票，只有途经各段都有足够余位才能成交，退票要恢复对应区间的库存。重复订单、重复退款和超售不能改变库存或账款。日结要列明每段余票、售票收入、退款和净收入。请交付源码和一组能验证跨段售票、退票后二次售票、失败交易的测试。"
