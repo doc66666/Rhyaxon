@@ -7,6 +7,7 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
+	"strings"
 	"time"
 )
 
@@ -53,6 +54,23 @@ func (s *station) fetchPlanOutput(ctx context.Context, peer string, q deskReques
 		return nil, c.ErrInvalid
 	}
 	return s.readStepBundle(ctx, peer, &ticket)
+}
+
+// Never publish an inaccessible producer path or a transport placeholder.
+// Keep the stored remote snapshot unchanged until every file is verified.
+func presentedPlan(p planProgress, node string) planProgress {
+	if p.Phase == "completed" && p.Creator == node && (p.Detail != "" || pendingFiles(p, node)) {
+		p.Phase = "receiving"
+		p.Answer = ""
+		p.Editable = false
+		return p
+	}
+	for _, d := range p.Deliveries {
+		if d.Digest != "" && d.Folder == "" {
+			p.Answer = strings.ReplaceAll(p.Answer, deliveryRef(d.Digest), "交付目录")
+		}
+	}
+	return p
 }
 
 func pendingFiles(p planProgress, node string) bool {
@@ -115,6 +133,7 @@ func (s *station) materialize(ctx context.Context, p planProgress, peer, epoch s
 		if !ok || old.Detail != previous || old.Coordinator != peer || old.Updated != p.Updated || old.Revision != p.Revision || old.Term != p.Term || !s.grantedLocked(peer) || d.state.Allow[peer] != epoch {
 			return c.ErrConflict
 		}
+		localDeliveryPaths(&p)
 		err := d.update(func(st *deskState) { st.Remote[p.ID] = copyPlanFolders(p) })
 		if err == nil {
 			previous = ""
@@ -172,10 +191,21 @@ func copyPlanFolders(p planProgress) planProgress {
 	}
 	return p
 }
+func deliveryRef(digest string) string { return "〔交付目录·" + digest + "〕" }
+func localDeliveryPaths(p *planProgress) {
+	for _, d := range p.Deliveries {
+		if d.Folder != "" && d.Digest != "" {
+			p.Answer = strings.ReplaceAll(p.Answer, deliveryRef(d.Digest), d.Folder)
+		}
+	}
+}
 func portablePlan(p planProgress) planProgress {
 	p = copyPlanFolders(p)
 	p.Folder = ""
 	for id, d := range p.Deliveries {
+		if d.Folder != "" && d.Digest != "" {
+			p.Answer = strings.ReplaceAll(p.Answer, d.Folder, deliveryRef(d.Digest))
+		}
 		d.Folder = ""
 		p.Deliveries[id] = d
 	}

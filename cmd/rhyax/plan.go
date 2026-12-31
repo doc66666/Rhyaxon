@@ -78,8 +78,9 @@ type planBook struct {
 	items []*voyage
 }
 type guideRoute struct {
-	mu      sync.Mutex
-	request c.Request
+	localGuide func(string) error
+	mu         sync.Mutex
+	request    c.Request
 }
 type voyage struct {
 	departed     string
@@ -218,7 +219,7 @@ func (v *voyage) markLocked(step, node, state, why string) {
 		v.view.Phase = state
 	}
 	if why != "" {
-		v.view.Events = append(v.view.Events, strings.TrimSpace(step+" "+node+" "+why))
+		v.view.Events = append(v.view.Events, strings.TrimSpace(step+" "+v.nodeLabelLocked(node)+" "+why))
 	}
 }
 func (s *station) startPlan(in planInput) (string, error) {
@@ -258,7 +259,7 @@ func (s *station) startPlan(in planInput) (string, error) {
 	pins := map[string]string{}
 	own := s.ownerEpochs()
 	for _, id := range in.Peers {
-		if id == s.host.Node && in.Project || id != s.host.Node && managedOwner(s.host.Owner) && own[id] == "" {
+		if id == s.host.Node && in.Project && !in.Discover || id != s.host.Node && managedOwner(s.host.Owner) && own[id] == "" {
 			return "", c.ErrDenied
 		}
 		if owner, _, ok := strings.Cut(id, "/"); in.Swarm && (!ok || owner != s.host.Owner) {
@@ -506,22 +507,28 @@ func (s *station) steer(ctx context.Context, id, step, peer, attempt, text, auth
 	plan.next++
 	revision := plan.next
 	plan.mu.Unlock()
-	raw, _ := json.Marshal(bridge.PlanGuide{Revision: revision, Operation: req.OperationID, Text: text})
-	req.CapabilityVersion = 1
-	req.ExpiresAt = time.Now().Add(s.admissionWindow(req.To))
-	req.OperationID, req.MessageID, req.Capability, req.Arguments = bridge.PlanPrefix+rand.Text(), rand.Text(), bridge.GuideCapability, raw
-	who := s.host.OwnerFor(id)
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	rec, err := s.sendPlan(ctx, who, req)
-	if err != nil && ctx.Err() == nil {
-		rec, err = s.queryPlan(ctx, who, req.Operation())
-	}
-	if err != nil {
-		return err
-	}
-	if rec.Operation != req.Operation() || rec.TaskID != id || rec.Status != c.Committed {
-		return c.ErrConflict
+	if route.localGuide != nil {
+		if err := route.localGuide(text); err != nil {
+			return err
+		}
+	} else {
+		raw, _ := json.Marshal(bridge.PlanGuide{Revision: revision, Operation: req.OperationID, Text: text})
+		req.CapabilityVersion = 1
+		req.ExpiresAt = time.Now().Add(s.admissionWindow(req.To))
+		req.OperationID, req.MessageID, req.Capability, req.Arguments = bridge.PlanPrefix+rand.Text(), rand.Text(), bridge.GuideCapability, raw
+		who := s.host.OwnerFor(id)
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		rec, err := s.sendPlan(ctx, who, req)
+		if err != nil && ctx.Err() == nil {
+			rec, err = s.queryPlan(ctx, who, req.Operation())
+		}
+		if err != nil {
+			return err
+		}
+		if rec.Operation != req.Operation() || rec.TaskID != id || rec.Status != c.Committed {
+			return c.ErrConflict
+		}
 	}
 	plan.mu.Lock()
 	plan.applyChange(revision, step, text)
@@ -689,7 +696,7 @@ func (s *station) inspectCandidates(ctx context.Context, task string, pins map[s
 	for id, pin := range pins {
 		wg.Go(func() {
 			if id == s.host.Node {
-				if (kind == "plan" || kind == "swarm") && pin != "" && pin == s.fingerprint {
+				if (kind == "plan" || kind == "swarm" || kind == "project") && pin != "" && pin == s.fingerprint {
 					if p, ok := s.localCandidate(ctx, task, kind); ok {
 						ready <- p
 					} else if s.ownWorkPaused() {
@@ -1170,6 +1177,12 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 	if err := v.awaitResume(ctx); err != nil {
 		return "", err
 	}
+	if work.Project && p.Node == s.host.Node {
+		if request.OperationID != "" {
+			return "", errAttemptEnded
+		}
+		return s.runLocalProject(ctx, v, step, p, work)
+	}
 	resuming := request.OperationID != ""
 	var leaseLag time.Duration
 	if work.Project {
@@ -1427,6 +1440,9 @@ func (s *station) dispatch(ctx context.Context, v *voyage, step c.PlanStep, p ca
 				v.mu.Unlock()
 				return body, nil
 			case c.Cancelled:
+				if receipt.Code == bridge.InterruptedBeforeTools {
+					return "", errUncertain
+				}
 				if work.Project && v.recovery.Discover && receipt.Code != bridge.LeaseExpired {
 					defer s.releaseAttempt(ctx, v, request)
 				}
@@ -1735,4 +1751,20 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 			v.mark(repair.Step, "", "queued", "需要修订："+repair.Feedback)
 		}
 	}
+}
+
+func (v *voyage) nodeLabelLocked(node string) string {
+	if node == "" || !strings.HasPrefix(node, "u-") || !strings.Contains(node, "/d-") || len(node) < 6 {
+		return node
+	}
+	name := v.recovery.Profiles[node].Name
+	if name == "" {
+		name = "设备"
+	}
+	return name + " · " + node[len(node)-6:]
+}
+func (v *voyage) nodeLabel(node string) string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.nodeLabelLocked(node)
 }

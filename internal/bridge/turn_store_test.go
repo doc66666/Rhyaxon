@@ -124,3 +124,53 @@ func TestAdmissionIsNotExecutionLifetime(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptedAdmissionScope(t *testing.T) {
+	dir := t.TempDir()
+	epoch := "pair"
+	open := func() *Host {
+		h := &Host{Node: "lab/B", Owner: "lab", OwnEpoch: func(c.Principal) string { return epoch }}
+		if err := h.OpenReceipts(dir, "B"); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	p := c.Principal{Subject: "lab", Node: "lab/A", Audience: "own-device", TaskID: "S"}
+	op := c.Operation{To: "lab/B", OperationID: PlanPrefix + "before"}
+	h := open()
+	barrier, err := h.recordAdmission(p, epoch, op.OperationID, 3)
+	if err != nil || barrier == nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.interrupted(p, epoch, op); ok {
+		t.Fatal("live turn retried")
+	}
+	other := open()
+	if _, ok := other.interrupted(p, "other", op); ok {
+		t.Fatal("changed pairing")
+	}
+	stranger := p
+	stranger.TaskID = "other"
+	if _, ok := other.interrupted(stranger, epoch, op); ok {
+		t.Fatal("wrong task")
+	}
+	r, err := other.lookupTurn(context.Background(), p, op)
+	var info WorkResult
+	if err != nil || r.Status != c.Cancelled || r.Code != InterruptedBeforeTools || r.Result == nil || json.Unmarshal(r.Result.Data, &info) != nil || info.Revision != 3 {
+		t.Fatalf("restart %v %v", err, r)
+	}
+	if _, err := other.recordAdmission(p, epoch, op.OperationID, 3); err == nil {
+		t.Fatal("overwrote old admission")
+	}
+	for range 2 {
+		if err = barrier(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rec, ok := other.interrupted(p, epoch, op); !ok || rec.Status != c.Uncertain || rec.Code != InterruptedDuringTools {
+		t.Fatal("uncertain side effect replayed")
+	}
+	if _, err := other.recordAdmission(p, epoch, op.OperationID, 3); err == nil {
+		t.Fatal("rearmed executed operation")
+	}
+}

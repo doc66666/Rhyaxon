@@ -182,9 +182,13 @@ func (s *station) codeOffer(ctx context.Context, peer, pin string, m coopWire) (
 	if err != nil {
 		return nil, err
 	}
+	return s.grantBundle(j, peer, pin, sh)
+}
+func (s *station) grantBundle(j *coopJob, peer, pin string, sh bridge.Share) (any, error) {
+	b := &s.coop
 	b.Lock()
 	defer b.Unlock()
-	run := b.runs[m.ID]
+	run := b.runs[j.Spec.ID]
 	if run == nil || run.ctx.Err() != nil || j.terminal() || !j.sourcePeer(peer, pin) || s.coopEpoch(peer) != pin {
 		s.host.Revoke(sh.ID)
 		return nil, c.ErrDenied

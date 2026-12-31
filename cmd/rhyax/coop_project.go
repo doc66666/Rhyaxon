@@ -131,6 +131,14 @@ func (s *station) codeTurn(ctx context.Context, j *coopJob, w *codeWork) {
 		used = codeTree{}
 	}
 	part := spec.Parties[i]
+	reserved := map[string]int{}
+	for index, peer := range spec.Parties {
+		for _, path := range peer.Outputs {
+			if index != i {
+				reserved[strings.ToLower(path)] = index + 1
+			}
+		}
+	}
 	p := &rhyax.ProjectTurn{Tool: projectLanguage(spec.Goal), Own: own,
 		Load:     func(context.Context) (rhyax.ProjectFiles, error) { return directory, nil },
 		ReadTask: func(context.Context) (string, error) { return spec.Goal, nil },
@@ -148,6 +156,11 @@ func (s *station) codeTurn(ctx context.Context, j *coopJob, w *codeWork) {
 		Checkpoint: func(ctx context.Context, files rhyax.ProjectFiles) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			for path := range files {
+				if owner := reserved[strings.ToLower(path)]; owner != 0 {
+					return fmt.Errorf("%s 由第 %d 个分支交付，本次更改未写入", path, owner)
+				}
 			}
 			tree, err := s.storeCode(id, files)
 			if err != nil {
@@ -169,6 +182,12 @@ func (s *station) codeTurn(ctx context.Context, j *coopJob, w *codeWork) {
 		},
 	}
 	body := map[string]any{"instruction": part.Role, "goal": spec.Goal, "contract": spec.Contract, "files": directory.Names(), "writable": own.Names(), "changes": j.Notes}
+	if len(part.Outputs) > 0 {
+		body["outputs"] = part.Outputs
+	}
+	if len(reserved) > 0 {
+		body["otherBranchOutputs"] = reserved
+	}
 	if len(w.Inputs) > 0 {
 		body["inputs"] = w.Inputs
 	}
@@ -234,6 +253,13 @@ complete:
 	code.Used = used
 	live.Build.Active = nil
 	r.Code = &code
+	if len(code.Tree) == 0 {
+		r.State = "failed"
+		r.Reason = "该分支未提交文件"
+		live.Reason = clipReport(workspace.Redact(result.Text))
+		_ = b.change(live)
+		return
+	}
 	r.State = "done"
 	r.Version = version
 	r.Text = clipReport(workspace.Redact(result.Text))
@@ -247,7 +273,7 @@ func (s *station) assembleCode(j *coopJob) (rhyax.ProjectFiles, error) {
 	all := rhyax.ProjectFiles{}
 	for i, r := range j.Reports {
 		if r.Code == nil || len(r.Code.Tree) == 0 {
-			return nil, fmt.Errorf("分支 %d 尚无文件。%s", i, r.Text)
+			return nil, fmt.Errorf("分支 %d 尚无文件。%s", i+1, r.Text)
 		}
 		f, err := s.codeObjects(j.Spec.ID, r.Code.Tree)
 		if err != nil {
@@ -352,8 +378,8 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 	if !check.Passed {
 		target := *fix.Index
 		prev := j.Reports[target].Code
-		if prev != nil && prev.Pass > 1 && maps.Equal(prev.Seed, prev.Tree) && len(j.Build.Checks) > 1 && j.Build.Checks[len(j.Build.Checks)-2] == log {
-			s.hangLocked(j, "返工后文件和失败结果均未变化，已保留工程进度")
+		if prev != nil && prev.Pass > 1 && maps.Equal(prev.Seed, prev.Tree) && len(j.Build.Checks) > 1 {
+			s.hangLocked(j, "返工未产生文件变更，已保留工程进度")
 			return
 		}
 		j.Build.Target = target
@@ -372,11 +398,12 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 	j.Build.Folder = folder
 	j.Answer = fmt.Sprintf("已交付 %d 个文件至工作区 %s。\n%s", len(files), folder, log)
 	for i, r := range j.Reports {
-		j.Answer += "\n\n" + strings.Split(j.Spec.Parties[i].Peer, "/")[0] + " · " + r.Text
+		j.Answer += "\n\n" + fmt.Sprintf("分支 %d · %s", i+1, r.Text)
 	}
 	j.Phase = "done"
 	s.coopDeliverLocked(j)
 	if err := s.codeArchive(j, files); err != nil {
+		j.Phase = "hung"
 		j.Reason = "工程已保存，压缩包生成失败"
 	}
 	_ = b.change(j)

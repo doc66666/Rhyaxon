@@ -121,8 +121,19 @@ func deskTimerScenario(t *testing.T, model rhyax.Model) {
 	if len(notices) != 1 || notices[0].Source != peer || notices[0].Read || notices[0].ID != r.ID {
 		t.Fatal(notices)
 	}
-	if strings.Contains(string(deskJSON(notices)), "2057") {
-		t.Fatal("result leaked in header")
+	// Random IDs and millisecond timestamps can contain "2057". Check the
+	// transmitted header schema and its display text independently.
+	var headers []map[string]any
+	mustPlan(t, json.Unmarshal(deskJSON(notices), &headers))
+	for key := range headers[0] {
+		switch key {
+		case "id", "timer", "request", "message", "day", "at", "title", "failed", "read", "source":
+		default:
+			t.Fatal("unexpected timer header field", key)
+		}
+	}
+	if notices[0].TimerRun != r || strings.Contains(notices[0].Title, "2057") {
+		t.Fatal("invalid result header", notices)
 	}
 	deskDo(t, viewer, request{Op: "desk.result", Peer: peer, ID: r.ID}, &detail)
 	drainDesk(t, source)

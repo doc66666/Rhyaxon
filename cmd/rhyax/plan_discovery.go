@@ -388,5 +388,5 @@ func (v *voyage) rememberCandidates(roster []candidate) {
 		v.recovery.Grants[p.Node] = p.grant
 		v.recovery.Direct[p.Node] = p.PeerReads
 	}
-	v.markLocked("", "", "planning", fmt.Sprintf("已找到 %d 台可用设备", len(roster)))
+	v.markLocked("", "", "planning", fmt.Sprintf("本轮候选 %d 台", len(roster)))
 }

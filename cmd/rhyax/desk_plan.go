@@ -75,6 +75,7 @@ func (s *station) allPlans() []planProgress {
 	epochs := s.ownerEpochs()
 	for _, p := range d.state.Remote {
 		if epoch := epochs[p.Coordinator]; epoch != "" && epoch == d.state.Allow[p.Coordinator] && strings.HasPrefix(epoch, p.CoordinatorPin+"@") {
+			p = presentedPlan(p, s.host.Node)
 			if p.Deadline != 0 && time.Now().UnixMilli() >= p.Deadline {
 				p.Resumable = false
 				p.Editable = false

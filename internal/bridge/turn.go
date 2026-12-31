@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"time"
 
@@ -41,10 +42,11 @@ type Handoff struct {
 	Ticket *Share   `json:"ticket,omitempty"`
 }
 type TextWork struct {
-	Dialogue string             `json:"dialogue,omitempty"`
-	Delivery string             `json:"delivery,omitempty"`
-	Handoffs map[string]Handoff `json:"handoffs,omitempty"`
-	Proof    *Delivery          `json:"-"`
+	BeforeTool func() error       `json:"-"`
+	Dialogue   string             `json:"dialogue,omitempty"`
+	Delivery   string             `json:"delivery,omitempty"`
+	Handoffs   map[string]Handoff `json:"handoffs,omitempty"`
+	Proof      *Delivery          `json:"-"`
 
 	Durable     bool     `json:"durable,omitempty"`
 	UserRequest string   `json:"userRequest,omitempty"`
@@ -146,6 +148,9 @@ func (h *Host) lookupTurn(ctx context.Context, p c.Principal, op c.Operation) (c
 	}
 	if t := h.retainedTurn(p, epoch, op.OperationID); t != nil && t.receipt.Operation == op {
 		return t.wireReceipt(), nil
+	}
+	if rec, ok := h.interrupted(p, epoch, op); ok {
+		return rec, nil
 	}
 	return c.Receipt{}, c.ErrNotFound
 }
@@ -337,11 +342,28 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		}
 		work.Cache = v.cache
 	}
+	if work.Durable && v.Automatic && work.Proof != nil && work.Delivery != "" && work.Swarm == nil && !work.Requires.Evidence() && p.Node != h.Node {
+		barrier, e := h.recordAdmission(p, epoch, r.OperationID, work.Revision)
+		if e != nil {
+			cancel()
+			if !existing {
+				worker.Close()
+			}
+			return c.Receipt{}, e
+		}
+		work.BeforeTool = barrier
+	}
+	cleanup := func() {
+		if work.BeforeTool != nil && work.BeforeTool() == nil {
+			_ = os.Remove(h.receiptPath(p, epoch, r.OperationID) + ".start.executing")
+		}
+	}
 	// Only admission runs under the grant lock. Completion is asynchronous.
 	err := worker.Start(run, p.Node, work, func(out string, file *Share, err error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		defer cancel()
+		defer cleanup()
 		if file != nil {
 			defer func() {
 				if t.receipt.Status != c.Committed {
@@ -421,6 +443,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 		}
 	})
 	if err != nil {
+		cleanup()
 		t.stopLease()
 		cancel()
 		if !existing {

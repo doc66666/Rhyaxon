@@ -36,6 +36,19 @@ func (s *station) localCandidate(ctx context.Context, task, kind string) (candid
 	if s.engine == nil || s.ownWorkPaused() {
 		return candidate{}, false
 	}
+	if kind == "project" {
+		if s.engine.PlanRoot() == "" || s.host.Profile == nil || s.fingerprint == "" {
+			return candidate{}, false
+		}
+		r := s.host.Profile()
+		if r.Fingerprint != s.fingerprint || r.Node != s.host.Node || r.Subject != s.host.Owner {
+			return candidate{}, false
+		}
+		r.Online = true
+		r.Route = "local"
+		r.Expires = time.Now().Add(s.admissionWindow(s.host.Node))
+		return candidate{Resources: r, grant: localProjectGrant(s.fingerprint), project: true}, true
+	}
 	open := s.host.LocalPlan
 	if kind == "swarm" {
 		open = s.host.LocalSwarm

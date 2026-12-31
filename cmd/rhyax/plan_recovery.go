@@ -315,6 +315,9 @@ func (s *station) resumePlan(id string) error {
 	return s.resumeIf(id, nil, "")
 }
 func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
+	return s.resumeChecked(id, expected, tickets, nil)
+}
+func (s *station) resumeChecked(id string, expected *voyage, tickets string, interrupted map[string]uint64) error {
 	if s.leaving.Load() {
 		return c.ErrDenied
 	}
@@ -369,6 +372,27 @@ func (s *station) resumeIf(id string, expected *voyage, tickets string) error {
 	for peer := range v.recovery.Pins {
 		if s.planPin(peer) != v.recovery.Pins[peer] {
 			return c.ErrDenied
+		}
+	}
+	if len(interrupted) > 0 {
+		if expected == nil || v.view.Project || v.view.Swarm {
+			return c.ErrConflict
+		}
+		var reset []string
+		for step, req := range v.recovery.Pending {
+			if rev, ok := interrupted[req.OperationID]; ok {
+				if rev != v.view.Required[step] || req.PlanVersion != rev || !v.recovery.Profiles[req.To].Automatic || v.view.Partial[step] != "" {
+					return c.ErrConflict
+				}
+				reset = append(reset, step)
+			}
+		}
+		if len(reset) != len(interrupted) {
+			return c.ErrConflict
+		}
+		for _, step := range reset {
+			delete(v.recovery.Pending, step)
+			v.view.Events = append(v.view.Events, step+" 执行端重启，已核实尚未执行写入或命令，重新排队")
 		}
 	}
 	for _, p := range refresh {

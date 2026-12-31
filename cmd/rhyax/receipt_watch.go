@@ -119,13 +119,14 @@ func (s *station) probeReceipts(ctx context.Context, v *voyage) bool {
 	key := pendingKey(v)
 	ok := s.canProbeLocked(v, time.Now()) && v.recovered != key
 	type ticket struct {
-		req c.Request
-		pin string
-		rev uint64
+		step string
+		req  c.Request
+		pin  string
+		rev  uint64
 	}
 	todo := make([]ticket, 0, len(v.recovery.Pending))
 	for step, req := range v.recovery.Pending {
-		todo = append(todo, ticket{req, v.recovery.Pins[req.To], v.view.Required[step]})
+		todo = append(todo, ticket{step, req, v.recovery.Pins[req.To], v.view.Required[step]})
 	}
 	id := v.view.ID
 	v.mu.Unlock()
@@ -141,6 +142,7 @@ func (s *station) probeReceipts(ctx context.Context, v *voyage) bool {
 	if !ok || s.link == nil || ctx.Err() != nil {
 		return false
 	}
+	interrupted := map[string]uint64{}
 	for _, t := range todo {
 		req := t.req
 		if t.pin == "" || s.planPin(req.To) != t.pin || req.OperationID == "" {
@@ -150,9 +152,28 @@ func (s *station) probeReceipts(ctx context.Context, v *voyage) bool {
 		rec, err := s.queryPlan(call, s.host.OwnerFor(req.TaskID), req.Operation())
 		cancel()
 		var info bridge.WorkResult
-		if err != nil || rec.Operation != req.Operation() || rec.TaskID != req.TaskID || rec.Status != c.Committed || rec.Result == nil || json.Unmarshal(rec.Result.Data, &info) != nil || info.Revision != t.rev {
+		if err != nil || rec.Operation != req.Operation() || rec.TaskID != req.TaskID || rec.Result == nil || json.Unmarshal(rec.Result.Data, &info) != nil || info.Revision != t.rev {
+			return false
+		}
+		if rec.Status == c.Uncertain && rec.Code == bridge.InterruptedDuringTools {
+			v.mu.Lock()
+			if s.canProbeLocked(v, time.Now()) && pendingKey(v) == key && v.view.Required[t.step] == t.rev && v.recovery.Pending[t.step].OperationID == req.OperationID {
+				msg := v.nodeLabelLocked(req.To) + " 在处理「" + t.step + "」时重启。写入或命令可能已经执行，还没有完成回执。请核对实际成果，系统不会自动重复执行。"
+				if !slices.Contains(v.view.Events, msg) {
+					v.view.Answer = msg
+					v.view.Events = append(v.view.Events, msg)
+					v.view.Updated = time.Now().UnixMilli()
+					_ = v.saveLocked()
+				}
+			}
+			v.mu.Unlock()
+			return false
+		}
+		if rec.Status == c.Cancelled && rec.Code == bridge.InterruptedBeforeTools && req.Capability == bridge.PlanCapability && t.rev != 0 {
+			interrupted[req.OperationID] = t.rev
+		} else if rec.Status != c.Committed {
 			return false
 		}
 	}
-	return ctx.Err() == nil && s.resumeIf(id, v, key) == nil
+	return ctx.Err() == nil && s.resumeChecked(id, v, key, interrupted) == nil
 }

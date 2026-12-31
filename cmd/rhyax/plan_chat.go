@@ -17,6 +17,7 @@ func (s *station) projectChatTurn(p planProgress, recovered bool) bool {
 	if s.engine == nil || p.Creator != s.host.Node || p.Parent != "" || p.Detail != "" || p.Goal == "" {
 		return false
 	}
+	p = presentedPlan(p, s.host.Node)
 	mode := "司南计划"
 	if p.Swarm {
 		mode = "蜂群协作"
@@ -85,6 +86,9 @@ func (s *station) watchPlanChat(ctx context.Context) {
 		next := make(map[string]version, len(rows))
 		for _, p := range rows {
 			key := version{p.Phase, p.Answer, p.Paused, p.Term, p.Updated}
+			if pendingFiles(p, s.host.Node) {
+				key.phase = "receiving"
+			}
 			if seen[p.ID] == key || s.projectChatTurn(p, true) {
 				next[p.ID] = key
 			}

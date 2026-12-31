@@ -85,6 +85,6 @@ func (v *voyage) currentOffer(p candidate) bool {
 		}
 	}
 	v.recovery.Grants[p.Node] = p.grant
-	v.view.Events = append(v.view.Events, p.Node+" 已重新核验自有设备接单资格")
+	v.view.Events = append(v.view.Events, v.nodeLabelLocked(p.Node)+" 已重新核验自有设备接单资格")
 	return true
 }

@@ -62,7 +62,7 @@ func (s *station) projectIndex(ctx context.Context, v *voyage, step, peer, attem
 	v.mu.Lock()
 	deps := ancestors(v.view.Steps, step)
 	for _, st := range v.view.Steps {
-		if deps[st.ID] && st.Node != peer && len(v.files[st.ID]) > 0 {
+		if deps[st.ID] && st.Node != peer && st.Node != s.host.Node && len(v.files[st.ID]) > 0 {
 			sources = append(sources, source{st.Node, v.origins[st.ID], v.files[st.ID].Names(), st.ID, v.files[st.ID]})
 		}
 	}

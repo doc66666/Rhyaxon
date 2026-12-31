@@ -503,6 +503,11 @@ func (s *station) swarmWork(ctx context.Context, v *voyage, j swarmJob) swarmRes
 			return result
 		}
 		d, err := decodeSwarmDecision(raw)
+		// A standalone text-only delegate can finish in plain text. Never
+		// interpret a malformed routing envelope as a successful handoff.
+		if err != nil && v.view.Parent != "" && !v.nativeSteps() && strings.TrimSpace(raw) != "" && !strings.ContainsAny(raw, "{}") && !strings.HasPrefix(strings.TrimSpace(raw), "```") {
+			return swarmResult{id: j.id, text: raw}
+		}
 		if err != nil {
 			return fail(fmt.Errorf("%s 的蜂群决定无效，已停止派发", j.node))
 		}

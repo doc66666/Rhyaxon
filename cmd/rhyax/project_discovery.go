@@ -51,6 +51,13 @@ func (s *station) projectScope(selected []string, tool string) ([]string, map[st
 	}
 	var workers []worker
 	seen := 0
+	if (len(selected) == 0 || slices.Contains(selected, s.host.Node)) && s.engine != nil && s.engine.PlanRoot() != "" && s.host.Profile != nil && !s.ownWorkPaused() {
+		local := s.host.Profile()
+		if slices.Contains(local.Tools, tool) {
+			workers = append(workers, worker{s.host.Node, localProjectGrant(s.fingerprint), local.Slots})
+			seen++
+		}
+	}
 	for _, peer := range peers {
 		if peer.Subject != s.host.Owner || len(selected) > 0 && !slices.Contains(selected, peer.Node) {
 			continue
@@ -151,6 +158,11 @@ nextPeer:
 	slices.SortStableFunc(options, func(a, b option) int { return b.score - a.score })
 	out := map[string]string{}
 	// Bound a discovery pass, never the size of a job or an explicit selection.
+	if s.host != nil {
+		if pin := pins[s.host.Node]; pin != "" && pin == s.fingerprint && v.recovery.Grants[s.host.Node] == localProjectGrant(pin) {
+			out[s.host.Node] = pin
+		}
+	}
 	limit := maxHints
 	if initial && v.recovery.Explicit {
 		limit = len(options)

@@ -34,14 +34,14 @@ func consoleTasks(x *Session) []consoleTask {
 // Old saved notices and generated prose can contain role names. Keep
 // user messages, literal command output, code blocks and paths intact.
 var roleWord = regexp.MustCompile(`(?i)\b(?:Axons?|Manager)\b`)
-var privateRole = regexp.MustCompile("(?is)```.*?(?:```|$)|`[^`\\n]*`|(?:主|协作|工作|排障|单个?|前台|对话|定时|偏好|上下文管理)? *\\bAxons?\\b|\\bManager\\b(?:分配|派发|调度)")
+var privateRole = regexp.MustCompile("(?is)(?:[a-z]:[\\\\/]|[/\\\\]|\\b)[^\\s`]*[/\\\\][^\\s`]*| *\\baxon-[0-9]+\\b|```.*?(?:```|$)|`[^`\\n]*`|(?:主|协作|工作|排障|单个?|前台|对话|定时|偏好|上下文管理)? *\\bAxons?\\b|\\bManager\\b(?:分配|派发|调度)")
 
 func consoleText(text string) string {
 	if !roleWord.MatchString(text) {
 		return text
 	}
 	return privateRole.ReplaceAllStringFunc(text, func(part string) string {
-		if strings.HasPrefix(part, "`") {
+		if strings.HasPrefix(part, "`") || strings.ContainsAny(part, `/\`) || strings.HasPrefix(strings.TrimSpace(strings.ToLower(part)), "axon-") {
 			return part
 		}
 		if strings.HasPrefix(strings.ToLower(part), "manager") {

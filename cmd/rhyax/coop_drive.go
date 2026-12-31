@@ -195,6 +195,9 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			call, cancel := context.WithTimeout(ctx, 6*time.Second)
 			next, err := s.coopSend(call, snap, i, m)
 			cancel()
+			if err == nil && !snap.Spec.Project && next.State == "done" && next.Version == len(snap.Notes) && len(next.Outputs) != 0 {
+				err = s.pullOutputs(ctx, snap, i, next)
+			}
 			b.Lock()
 			if j.terminal() || ctx.Err() != nil {
 				b.Unlock()
@@ -416,9 +419,9 @@ func (s *station) coopFinish(ctx context.Context, snap *coopJob) {
 	if snap.Spec.Mode == "joint" {
 		answers := map[string]string{}
 		for i, part := range snap.Spec.Parties {
-			answers[part.Peer] = snap.Reports[i].Text
+			answers[fmt.Sprintf("分支 %d · %s", i+1, part.Role)] = snap.Reports[i].Text
 		}
-		answer, err = s.coopAsk(ctx, "reconcile", "据各方交付和用户补充合并为最终成果。可下载的文本文件用标明格式的代码块交付。", map[string]any{"goal": snap.Spec.Goal, "changes": snap.Notes, "results": answers})
+		answer, err = s.coopAsk(ctx, "reconcile", "据各方交付和用户补充合并为最终成果。", map[string]any{"goal": snap.Spec.Goal, "changes": snap.Notes, "results": answers})
 	}
 	b := &s.coop
 	for {
@@ -444,6 +447,11 @@ func (s *station) coopFinish(ctx context.Context, snap *coopJob) {
 		}
 		if err != nil {
 			s.hangLocked(j, err.Error())
+			b.Unlock()
+			return
+		}
+		if err = s.publishOutputs(j); err != nil {
+			s.hangLocked(j, "交付文件未能验证或保存："+err.Error())
 			b.Unlock()
 			return
 		}

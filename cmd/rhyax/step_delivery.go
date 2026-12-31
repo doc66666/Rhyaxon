@@ -124,6 +124,7 @@ func (s *station) startNativeStep(ctx context.Context, lane *rhyax.PlanLane, pee
 		tools = &rhyax.DelegatedTools{}
 	}
 	tools.Run = run
+	tools.BeforeTool = work.BeforeTool
 	ch, err := lane.StartDelegated(ctx, policy, body, nil, tools)
 	if err != nil {
 		finish("", nil, err)

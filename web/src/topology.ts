@@ -137,9 +137,9 @@ export function expandMap(entries:Entry[], rows:MapRow[]):ReportedLink[] {
         known.set(other,target)
       }
       if(!unavailable && target.state==="unknown"){
-        target.via=src.name
+        target.via=src.key
         target.state="available"
-        target.subtitle="间接可见 · 经 "+src.name
+        target.subtitle="间接可见"
         queue.push(other)
       }
     }
@@ -148,7 +148,7 @@ export function expandMap(entries:Entry[], rows:MapRow[]):ReportedLink[] {
   for(const e of latest.values()){
     const a=known.get(e.from),b=known.get(e.to)
     if(!down(e.route)&&a&&b&&a.state!=="unknown"&&b.state!=="unknown")
-      edges.push({from:a.key,to:b.key,route:e.route,note:`${a.name} 报告与 ${b.name} ${e.route==="direct"?"直连":e.route==="relay"?"经灯塔中继":"可连接"} · ${Math.floor(e.age/1000)} 秒前`})
+      edges.push({from:a.key,to:b.key,route:e.route,get note(){return `${a.name} 报告与 ${b.name} ${e.route==="direct"?"直连":e.route==="relay"?"经灯塔中继":"可连接"} · ${Math.floor(e.age/1000)} 秒前`}})
   }
   return edges
 }
@@ -279,7 +279,7 @@ export function topology(input: MapInput) {
     const occupied=new Set([localName,...counts.keys()])
     for(const e of [...entries].sort((a,b)=>a.key.localeCompare(b.key))){
       if((counts.get(e.name)??0)<2 && e.name!==localName)continue
-      const suffix=e.key.slice(-4)
+      const suffix=(e.members[0]?.mapId||e.key).slice(-4)
       const base=e.name+" · "+suffix
       let name=base
       for(let i=2;occupied.has(name);i++)name=base+" ("+i+")"
@@ -287,6 +287,8 @@ export function topology(input: MapInput) {
       e.name=name
     }
   }
+  const names=new Map(entries.map(e=>[e.key,e.name]))
+  for(const e of entries)if(e.via && names.has(e.via))e.subtitle="间接可见 · 经 "+names.get(e.via)
   const indirect=entries.filter(e=>e.indirect).length
   const q = nav.query.trim().toLowerCase()
   const filtered = q ? entries.filter(e => matches(e, q, profiles)) : entries
@@ -307,7 +309,7 @@ export function topology(input: MapInput) {
     const detail = e?.subtitle ?? (upper ? `可见 ${ownCount} 台` : [systemName(card), "本机"].filter(Boolean).join(" · "))
     const status = upper ? e ? e.members.length + " 台 · " + (e.state === "connected" ? "已连接" : e.state === "available" ? "可连接" : "待确认") : detail
       : e?.indirect || e?.via ? e.state==="unknown"?"等待回应":"间接可见" : e ? peerState(e.members[0]) : "本机"
-    const text = [caption, leader ? "默认司南" : "", detail].filter(Boolean).join(" · ")
+    const text = [caption, leader ? "本机默认司南，具体任务以任务流程为准" : "", detail].filter(Boolean).join(" · ")
     const state = e?.state ?? "local"
     const action = upper ? (e ? "subnet" : "map") : "node"
     const symbol = upper ? "nodes" : deviceGlyph(card?.os, card?.role)
@@ -316,7 +318,7 @@ export function topology(input: MapInput) {
       ${avatar(node, state !== "unknown", true)}
       ${upper ? subnetArt(e?.key) : machineArt(card?.os, card?.role)}
       <span class="netDot" aria-hidden="true"></span>
-      <span class="netLabel"><span><i></i><b>${esc(caption)}</b>${leader ? "<em>司南</em>" : ""}${upper ? icon("right") : ""}</span><small>${icon(symbol)}<span>${esc(detail)}</span><span>${esc(status)}</span></small></span>
+      <span class="netLabel"><span><i></i><b>${esc(caption)}</b>${leader ? "<em>默认司南</em>" : ""}${upper ? icon("right") : ""}</span><small>${icon(symbol)}<span>${esc(detail)}</span><span>${esc(status)}</span></small></span>
     </button>${upper ? "" : hardware(card, e?.key)}</div>`
   }
 

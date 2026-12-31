@@ -28,6 +28,7 @@ type coopRule struct {
 	Simple, Joint, Project bool
 }
 type coopParty struct {
+	Outputs                []string `json:",omitempty"`
 	Peer, Role, Preference string
 	Depends                []int
 }
@@ -50,6 +51,7 @@ type coopProgress struct {
 	Steps, Active, Done int
 }
 type coopReport struct {
+	Outputs             []string      `json:",omitempty"`
 	Progress            *coopProgress `json:",omitempty"`
 	Code                *coopCode     `json:",omitempty"`
 	State, Text, Reason string
@@ -555,7 +557,7 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 				for i, p := range q.Parties {
 					for k, old := range prev.Spec.Parties {
 						rp := prev.Reports[k]
-						if p.Peer == old.Peer && j.Pins[i] == prev.Pins[k] && rp.State == "done" && rp.Version == len(prev.Notes) && old.Preference == p.Preference && len(old.Depends) == 0 && (p.Role == "" || p.Role == old.Role) {
+						if p.Peer == old.Peer && j.Pins[i] == prev.Pins[k] && rp.State == "done" && len(rp.Outputs) == 0 && rp.Version == len(prev.Notes) && old.Preference == p.Preference && len(old.Depends) == 0 && (p.Role == "" || p.Role == old.Role) {
 							rp.Reused = true
 							j.Reports[i] = rp
 							j.Spec.Parties[i].Role = old.Role
@@ -589,7 +591,7 @@ func coopNotesFit(notes []string, extra string) bool {
 // Restore the polling origin, or an accepted but not yet started recipient.
 // Never replay an indeterminate local invocation.
 func (s *station) resumeSimple(j *coopJob) bool {
-	if !s.resumeCommitted || j.Spec.Mode != "simple" || j.Spec.Project || j.terminal() || len(j.Spec.Parties) != 1 || len(j.Reports) != 1 || j.Child != "" {
+	if !s.resumeCommitted || j.Spec.Mode != "simple" || j.Spec.Project || j.terminal() || len(j.Spec.Parties) != 1 || len(j.Reports) != 1 || j.Child != "" && (j.Index != 0 || j.Reports[0].State != "done") {
 		return false
 	}
 	if j.Spec.Origin == s.host.Node {

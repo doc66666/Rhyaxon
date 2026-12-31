@@ -287,6 +287,9 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 		return
 	}
 	ids := s.internalPeers(ctx, simple)
+	if len(ids) == 0 {
+		ids = []string{s.host.Node}
+	}
 	var child string
 	launch := func(goal string, g *coopGate) error {
 		if ctx.Err() != nil {
@@ -315,11 +318,11 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 		return nil
 	}
 	graph := []coopStep{{Name: "本地处理"}}
-	if simple && len(ids) > 0 {
-		graph[0].Name = "蜂群委托"
+	if simple && ids[0] != s.host.Node {
+		graph[0].Name = "子网协作"
 	}
 	var nested *coopGate
-	if !simple && len(ids) > 0 {
+	if !simple {
 		nested = &coopGate{id, gate.ready, make(chan string, 1)}
 		if failure = launch(task, nested); failure != nil {
 			return
@@ -366,30 +369,22 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 	if nested != nil {
 		nested.start <- input
 	}
-	var answer string
-	if len(ids) > 0 {
-		if simple {
-			if failure = launch(task, nil); failure != nil {
-				return
-			}
-		}
-		p, err := s.waitChild(ctx, child)
-		if err != nil {
-			failure = err
-			return
-		}
-		answer = p.Answer
-	} else {
-		// A standalone recipient has no routing choice. Older workers may
-		// still return a swarm envelope. Never deliver a routing instruction as text.
-		answer, failure = s.coopAsk(ctx, "delegate", "完成已授权的任务，直接交付所需内容。", task)
-		if simple && failure == nil {
-			answer, failure = contactAnswer(answer)
-		}
-		if failure != nil {
+	if simple {
+		if failure = launch(task, nil); failure != nil {
 			return
 		}
 	}
+	p, err := s.waitChild(ctx, child)
+	if err != nil {
+		failure = err
+		return
+	}
+	outputs, err := s.stageOutputs(spec.ID, &p)
+	if err != nil {
+		failure = err
+		return
+	}
+	answer := p.Answer
 	for {
 		b.Lock()
 		if ctx.Err() != nil || j.terminal() {
@@ -405,6 +400,7 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 			}
 			r := &j.Reports[idx]
 			r.Text = answer
+			r.Outputs = outputs
 			r.State = "done"
 			r.Version = version
 			_ = b.change(j)
@@ -422,7 +418,7 @@ func (s *station) coopWorker(ctx context.Context, id string, gate *coopGate) {
 			}
 			continue
 		}
-		answer, failure = s.coopAsk(ctx, "delegate", "只更新职责内受补充影响的内容，其他分工的变更由对应方处理。", map[string]any{"goal": spec.Goal, "role": spec.Parties[idx].Role, "previous": answer, "changes": notes[version:], "inputs": inputs})
+		answer, outputs, failure = s.reviseCoop(ctx, spec, idx, answer, outputs, notes[version:], inputs)
 		if failure != nil {
 			return
 		}
@@ -449,4 +445,77 @@ func contactAnswer(raw string) (string, error) {
 		return "", c.ErrInvalid
 	}
 	return d.Text, nil
+}
+
+// Changes to file-bearing work need a new verified delivery, not a rewritten
+// description of the old bytes. Only the worker's own prior snapshot is an input.
+func (s *station) reviseCoop(ctx context.Context, spec coopSpec, idx int, previous string, old []string, notes, inputs []string) (string, []string, error) {
+	data := map[string]any{"goal": spec.Goal, "role": spec.Parties[idx].Role, "previous": previous, "changes": notes, "inputs": inputs}
+	if !s.engine.SupportsStepTools() {
+		if len(old) != 0 {
+			return "", nil, c.ErrConflict
+		}
+		text, err := s.coopAsk(ctx, "delegate", "按补充和最新上游成果更新职责内的内容。", data)
+		return text, nil, err
+	}
+	dirs := []string{}
+	for _, digest := range old {
+		raw, err := s.output(spec.ID, digest)
+		if err != nil {
+			return "", nil, err
+		}
+		source, err := s.engine.NewStepRun("files")
+		if err != nil {
+			return "", nil, err
+		}
+		err = source.Import("", raw, digest)
+		dirs = append(dirs, source.Space.Path())
+		source.Space.Close()
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	data["previousFolders"] = dirs
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return "", nil, err
+	}
+	b := &s.coop
+	b.Lock()
+	j := b.state.Jobs[spec.ID]
+	if ctx.Err() != nil || j == nil || j.terminal() {
+		b.Unlock()
+		return "", nil, c.ErrConflict
+	}
+	b.Unlock()
+	child, err := s.startPlan(planInput{Goal: "按补充和上游成果修订负责部分，交付最新版本。\n" + string(raw), Peers: []string{s.host.Node}, Swarm: true, Entry: s.host.Node, gate: &coopGate{parent: spec.ID}})
+	if err != nil {
+		return "", nil, err
+	}
+	b.Lock()
+	if ctx.Err() != nil || j.terminal() {
+		b.Unlock()
+		_ = s.plans.stop(child)
+		return "", nil, c.ErrConflict
+	}
+	j.Child = child
+	if j.Paused {
+		s.pauseChild(j)
+	}
+	b.Unlock()
+	p, err := s.waitChild(ctx, child)
+	if err != nil {
+		return "", nil, err
+	}
+	outputs, err := s.stageOutputs(spec.ID, &p)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(old) > 0 && len(outputs) == 0 {
+		return "", nil, fmt.Errorf("修订未交回文件")
+	}
+	if p.Answer == "" || !cleanCoop(p.Answer, 32<<10) {
+		return "", nil, c.ErrInvalid
+	}
+	return p.Answer, outputs, nil
 }

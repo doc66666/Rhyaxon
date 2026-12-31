@@ -741,7 +741,7 @@ func (s *station) executePlan(ctx context.Context, v *voyage, steps []c.PlanStep
 				// delivery and cause it to be dispatched again in a new round.
 				if isolated == nil || errors.Is(d.err, errUncertain) ||
 					(collision == nil && !errors.Is(isolated, errUncertain)) {
-					isolated = fmt.Errorf("%s 的%s：%w", d.node, id, d.err)
+					isolated = fmt.Errorf("%s 的%s：%w", v.nodeLabel(d.node), id, d.err)
 				}
 				continue
 			}

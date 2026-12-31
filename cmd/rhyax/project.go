@@ -112,6 +112,18 @@ func encodeProjectSource(files rhyax.ProjectFiles) ([]byte, error) {
 }
 
 func (s *station) receiveSource(ctx context.Context, node string, share *bridge.Share) (rhyax.ProjectFiles, error) {
+	b, err := s.receiveBundle(ctx, node, share)
+	if err != nil {
+		return nil, err
+	}
+	var files rhyax.ProjectFiles
+	if json.Unmarshal(b, &files) != nil || len(files) == 0 || files.Validate() != nil {
+		return nil, errSource
+	}
+	return files, nil
+}
+
+func (s *station) receiveBundle(ctx context.Context, node string, share *bridge.Share) ([]byte, error) {
 	if share == nil || !share.Project || share.Artifact == nil || share.Artifact.Bytes < 1 || share.Artifact.Bytes > workspace.MaxBundle || len(share.Artifact.SHA256) != 64 {
 		return nil, errSource
 	}
@@ -143,11 +155,10 @@ func (s *station) receiveSource(ctx context.Context, node string, share *bridge.
 	}
 	defer file.Close()
 	b, err := io.ReadAll(io.LimitReader(file, workspace.MaxBundle+1))
-	var files rhyax.ProjectFiles
-	if err != nil || int64(len(b)) != share.Artifact.Bytes || json.Unmarshal(b, &files) != nil || len(files) == 0 || files.Validate() != nil {
+	if err != nil || int64(len(b)) != share.Artifact.Bytes {
 		return nil, errSource
 	}
-	return files, nil
+	return b, nil
 }
 
 // This closure belongs to one authenticated grant, task and step. A retry

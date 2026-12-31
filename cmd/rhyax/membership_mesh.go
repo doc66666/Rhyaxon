@@ -333,7 +333,9 @@ func (l *meshLink) bridgeSurvivors(ctx context.Context, peers []string) {
 		to, target := peers[i], peers[i-1]
 		wg.Go(func() {
 			var ok bool
-			_ = l.control(ctx, to, "directory.desk", deskRequest{Action: "member.bridge", Worker: target}, &ok)
+			call, cancel := context.WithTimeout(ctx, 4*l.controlBudget(to, "directory.desk", 2500*time.Millisecond))
+			defer cancel()
+			_ = l.control(call, to, "directory.desk", deskRequest{Action: "member.bridge", Worker: target}, &ok)
 		})
 	}
 	wg.Wait()

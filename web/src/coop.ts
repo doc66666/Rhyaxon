@@ -106,6 +106,10 @@ const who = (id: string) => {
   const owner = id.split("/")[0]
   return /^u-[a-f0-9]{32}$/.test(owner) ? "用户 "+owner.slice(-6) : short(owner)
 }
+const partyLabel = (j: Job) => j.Spec.Origin===data?.Self
+  ? j.Spec.Parties.filter(p=>p.Peer!==data?.Self).map(p=>who(p.Peer)).join("、")
+  : who(j.Spec.Origin)
+const displayReason = (text: string) => text.replace(/u-[a-f0-9]{32}\/d-[a-f0-9]{32}/g,who)
 const url = (id: string, name: string) => "/api/delivery?" + new URLSearchParams({ id, name })
 const terminal = (j: Job) => ["left", "stopped", "hung", "done"].includes(j.Phase)
 const coopKey = (id: string) => JSON.stringify(["coop",id,"subnets"])
@@ -148,7 +152,7 @@ function collaborationMap(j: Job): TaskMap {
     }
     return {
       id:String(i), name:who(p.Peer), identity:p.Peer, subnet:true, state:current,
-      actor:simple ? "蜂群" : p.Role || "协作方", status:r.Reused ? "已继承 · "+status : status,
+      actor:simple ? "接单方" : p.Role || "协作方", status:r.Reused ? "已继承 · "+status : status,
       deps:simple ? ["request"] : (p.Depends ?? []).map(String), reassigned:replaced,
     }
   })
@@ -161,7 +165,7 @@ function collaborationMap(j: Job): TaskMap {
 export function coopTasks() {
   return list().map(j => ({
     id:coopKey(j.Spec.ID), goal:j.Spec.Goal, updated:j.Updated, phase:jobPhase(j),
-    mode:"跨子网 · "+(j.Spec.Mode==="simple" ? "蜂群委托" : mode(j)), status:state(j),
+    mode:"跨子网 · "+mode(j)+" · "+partyLabel(j), status:state(j),
     round:j.Spec.Round, job:j.Spec.ID, child:j.Child, map:()=>collaborationMap(j)
   }))
 }
@@ -202,7 +206,7 @@ function showJob(j: Job) {
   const main = JSON.stringify([j, vacancies, vacancies.length ? data?.Peers : null])
   if (main === signature) return
   signature = main
-  const meta = `<small>跨子网 · ${j.Spec.Mode==="simple" ? "蜂群委托" : mode(j)}　/　第 ${j.Spec.Round} 轮　/　${state(j)}</small><h2>${esc(j.Spec.Goal)}</h2><small>发起方　${esc(who(j.Spec.Origin))} · ${when(j.Updated)}</small> ${btn("graph","查看任务拓扑",j.Spec.ID)}`
+  const meta = `<small>跨子网 · ${mode(j)}　/　第 ${j.Spec.Round} 轮　/　${state(j)}</small><h2>${esc(j.Spec.Goal)}</h2><small>发起方　${esc(who(j.Spec.Origin))} · ${when(j.Updated)}</small> ${btn("graph","查看任务拓扑",j.Spec.ID)}`
   const rows = j.Spec.Parties.map((p, i) => {
     const r = j.Reports[i]
     const moves = j.Build?.Moves?.filter((m) => m.Slot === i) ?? []
@@ -251,7 +255,7 @@ function showJob(j: Job) {
       : "") +
     (j.Build?.Checks?.length ? `<h3>集成验证</h3><pre>${esc(j.Build.Checks.join("\n"))}</pre>` : "") +
     `<div class="co-path">${rows}</div>${(j.Notes || []).map((t) => `<p>补充 · ${esc(t)}</p>`).join("")}
- ${j.Reason ? `<p class="co-warn">${esc(j.Reason)}</p>` : ""}${j.Answer ? `<h3>交付成果</h3><pre>${esc(summary(j.Answer))}</pre>` : ""}${files}`
+ ${j.Reason ? `<p class="co-warn">${esc(displayReason(j.Reason))}</p>` : ""}${j.Answer ? `<h3>交付成果</h3><pre>${esc(summary(j.Answer))}</pre>` : ""}${files}`
   const key = [j.Spec.ID, owner, j.Phase === "invited", terminal(j), j.Paused, j.Phase === "hung"].join("-")
   if (form !== key) {
     form = key
@@ -292,7 +296,7 @@ function history() {
   const next = items
     .map(
       (j) =>
-        `<button data-co="job" data-id="${esc(j.Spec.ID)}" aria-pressed="${j.Spec.ID === selected}"><small>${mode(j)} · ${state(j)}</small><span>${esc(j.Spec.Goal)}</span></button>`,
+        `<button data-co="job" data-id="${esc(j.Spec.ID)}" aria-pressed="${j.Spec.ID === selected}"><small>${mode(j)} · ${state(j)}</small><strong>${esc(partyLabel(j))}</strong><span title="${esc(j.Spec.Goal)}">${esc(j.Spec.Goal)}</span></button>`,
     )
     .join("")
   if (el("coHistory").innerHTML !== next) el("coHistory").innerHTML = next

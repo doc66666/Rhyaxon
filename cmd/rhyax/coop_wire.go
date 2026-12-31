@@ -40,6 +40,9 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 		return nil, c.ErrInvalid
 	}
 	if r.Capability == "collab.bundle" {
+		if m.Action == "outputs" {
+			return s.offerOutputs(ctx, p.Node, pin, m)
+		}
 		return s.codeOffer(ctx, p.Node, pin, m)
 	}
 	if r.Capability == "collab.received" {
@@ -167,6 +170,15 @@ func validSpec(t coopSpec) bool {
 	}
 	if t.Project && t.Mode != "joint" || !cleanCoop(t.Contract, 8192) || t.Mode != "simple" && t.Mode != "joint" || t.Mode == "simple" && len(t.Parties) != 1 {
 		return false
+	}
+	paths := map[string]bool{}
+	for _, p := range t.Parties {
+		for _, name := range p.Outputs {
+			if !t.Project || name == "" || !cleanCoop(name, 4096) || paths[strings.ToLower(name)] {
+				return false
+			}
+			paths[strings.ToLower(name)] = true
+		}
 	}
 	owners := map[string]bool{}
 	origin, _, _ := strings.Cut(t.Origin, "/")
@@ -313,7 +325,7 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 				old, current := prev.Spec.Parties[prev.Index], j.Spec.Parties[j.Index]
 				result := prev.Reports[prev.Index]
 				if len(old.Depends)+len(current.Depends) > 0 || old.Role != current.Role || old.Preference != current.Preference ||
-					result.State != "done" || result.Version != len(prev.Notes) || result.Text == "" {
+					result.State != "done" || len(result.Outputs) > 0 || result.Version != len(prev.Notes) || result.Text == "" {
 					return coopReport{}, c.ErrConflict
 				}
 				j.Previous = m.Previous
@@ -369,6 +381,9 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 			if r.State != "done" || r.Version != len(j.Notes) {
 				return coopReport{}, c.ErrConflict
 			}
+			if err := s.publishOutputs(j); err != nil {
+				return coopReport{}, err
+			}
 			j.Answer = r.Text
 			j.Phase = "done"
 			changed = true
@@ -405,10 +420,11 @@ func (s *station) coopAmend(ctx context.Context, id, old string, rev int) {
 	j := b.state.Jobs[id]
 	spec := j.Spec
 	notes := slices.Clone(j.Notes)
-	part := spec.Parties[j.Index]
+	idx := j.Index
+	prior := slices.Clone(j.Reports[idx].Outputs)
 	inputs, _ := s.amendmentInputs(j)
 	b.Unlock()
-	out, err := s.coopAsk(ctx, "delegate", "按补充和最新上游成果更新职责内的内容。", map[string]any{"goal": spec.Goal, "role": part.Role, "previous": old, "changes": notes[rev:], "inputs": inputs})
+	out, outputs, err := s.reviseCoop(ctx, spec, idx, old, prior, notes[rev:], inputs)
 	b.Lock()
 	defer b.Unlock()
 	if ctx.Err() != nil || j.terminal() {
@@ -421,6 +437,7 @@ func (s *station) coopAmend(ctx context.Context, id, old string, rev int) {
 	} else {
 		r.State = "done"
 		r.Text = out
+		r.Outputs = outputs
 		r.Version = len(notes)
 	}
 	_ = b.change(j)
@@ -515,7 +532,7 @@ func (s *station) coopPropose(ctx context.Context, j *coopJob) error {
 	data := map[string]any{"goal": t.Goal, "changes": j.Notes, "members": t.Parties, "profiles": profiles}
 	prompt := `为各子网分工。按 members 原顺序返回 JSON {"parts":[{"role":"交付内容","depends":[0]}]}，依赖填上游下标（从0开始），无依赖填 []。保留指定职责，优先满足偏好，避免环路。`
 	if t.Project {
-		prompt += "这是共享工程，隔离环境仅支持 " + projectLanguage(t.Goal) + " 标准库。给独立模块分配互不重名的文件，安排集成测试。顶层 contract 字段用简短字符串约定路径和调用方式。depends 只列需要读取其文件的分支。"
+		prompt += "这是共享工程，隔离环境仅支持 " + projectLanguage(t.Goal) + " 标准库。每项以 outputs 字符串数组列出该方负责提交的相对文件路径，含测试，路径归属唯一。顶层 contract 字段用简短字符串约定路径和调用方式。depends 只列需要读取其文件的分支。"
 	}
 	raw, err := s.coopAsk(ctx, "navigator", prompt, data)
 	if err != nil {
@@ -525,6 +542,7 @@ func (s *station) coopPropose(ctx context.Context, j *coopJob) error {
 		Contract string
 		Parts    []struct {
 			Role    string
+			Outputs []string
 			Depends []int
 		}
 	}
@@ -540,6 +558,9 @@ func (s *station) coopPropose(ctx context.Context, j *coopJob) error {
 		}
 		if !j.Reports[i].Reused {
 			t.Parties[i].Depends = part.Depends
+			if t.Project {
+				t.Parties[i].Outputs = part.Outputs
+			}
 		}
 	}
 	if !validSpec(*t) {

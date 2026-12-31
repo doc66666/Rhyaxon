@@ -605,7 +605,7 @@ function renderMessages(msgs: Msg[]) {
       minute: "2-digit",
       hour12: false,
     })
-    const phase:Record<string,string>={syncing:"正在同步",planning:"规划中",running:"执行中",queued:"排队中",review:"核对中",blocked:"受阻",paused:"已暂停",completed:"已完成",cancelled:"已取消",failed:"未完成"}
+    const phase:Record<string,string>={receiving:"正在接收成果",syncing:"正在同步",planning:"规划中",running:"执行中",queued:"排队中",review:"核对中",blocked:"受阻",paused:"已暂停",completed:"已完成",cancelled:"已取消",failed:"未完成"}
     const planLabel=m.planId?`<span class="guided">${esc(m.planMode??"协作")} · ${esc(phase[m.planPhase??""]??"已提交")}${m.planRecovered?" · 已恢复":""}</span>`:""
     if (m.role === "user") {
       const display = m.text

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
@@ -181,6 +182,7 @@ type leafTrial struct {
 	mu     sync.Mutex
 	active bool
 	after  time.Time
+	last   []string
 }
 
 func (l *meshLink) tryAlternate(ctx context.Context) {
@@ -188,7 +190,7 @@ func (l *meshLink) tryAlternate(ctx context.Context) {
 		return
 	}
 	epochs := l.ownerEpochs()
-	if len(epochs) != 1 {
+	if len(epochs) == 0 {
 		return
 	}
 	t := &l.leaf
@@ -201,6 +203,27 @@ func (l *meshLink) tryAlternate(ctx context.Context) {
 	t.mu.Unlock()
 	n := l.localPeers()
 	l.projectMap(&n)
+	if len(epochs) > 1 {
+		picks := bridgeCandidates(n, epochs)
+		t.mu.Lock()
+		if len(picks) < 2 || !slices.Equal(picks, t.last) {
+			t.last = picks
+			t.active = false
+			t.mu.Unlock()
+			return
+		}
+		t.mu.Unlock()
+		go func() {
+			defer func() { t.mu.Lock(); t.active = false; t.after = time.Now().Add(mapInterval); t.mu.Unlock() }()
+			// Close the ring when several islands rely on one node. A bare
+			// chain would make every interior peer a new cut vertex on loss.
+			if len(picks) > 2 {
+				picks = append(slices.Clone(picks), picks[0])
+			}
+			l.bridgeSurvivors(ctx, picks)
+		}()
+		return
+	}
 	via, key := alternativeLeaf(n, l.station.host.Owner, epochs)
 	if key == "" {
 		t.mu.Lock()
@@ -222,4 +245,62 @@ func (l *meshLink) tryAlternate(ctx context.Context) {
 			release()
 		}
 	}()
+}
+
+// Remove this vertex from the observed graph. Each remaining component
+// contributes one low-degree authenticated neighbour. Connecting those in
+// a ring uses at most k introductions, without turning every leaf into a hub.
+// Available (paired) routes count as backups even when the session is cold.
+func bridgeCandidates(n localNetwork, epochs map[string]string) []string {
+	if len(n.Topology) == 0 {
+		return nil
+	}
+	self := n.Topology[0].ID
+	peers := map[string]string{}
+	for _, p := range n.Peers {
+		if p.Online && p.Connected && epochs[p.Node] != "" {
+			peers[mapKey(p.Node)] = p.Node
+		}
+	}
+	graph := map[string][]string{}
+	var ids []string
+	for _, r := range n.Topology[1:] {
+		if r.ID == self || r.Age >= mapExpiry.Milliseconds() {
+			continue
+		}
+		for _, e := range r.Links {
+			if e.Route != "direct" && e.Route != "relay" && e.Route != "available" {
+				continue
+			}
+			if e.To == self {
+				if r.Hops == 1 && peers[r.ID] != "" {
+					ids = append(ids, r.ID)
+				}
+				continue
+			}
+			graph[r.ID] = append(graph[r.ID], e.To)
+			graph[e.To] = append(graph[e.To], r.ID)
+		}
+	}
+	slices.Sort(ids)
+	slices.SortStableFunc(ids, func(a, b string) int { return len(graph[a]) - len(graph[b]) })
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		out = append(out, peers[id])
+		seen[id] = true
+		q := []string{id}
+		for i := 0; i < len(q); i++ {
+			for _, adj := range graph[q[i]] {
+				if !seen[adj] {
+					seen[adj] = true
+					q = append(q, adj)
+				}
+			}
+		}
+	}
+	return out
 }

@@ -74,19 +74,19 @@ type PlanEdit struct {
 }
 
 type Host struct {
-	receiptDir    string
-	OwnExtensions func() []string
-	stoppedWork   map[workKey]bool
-	OwnOffers     func(context.Context, c.Principal)
-	OwnEpoch      func(c.Principal) string
-	CollabRPC     func(context.Context, c.Principal, c.Request) (any, error)
-	EmbeddingRPC  func(context.Context, c.Principal, c.Request) (any, error)
-	DirectoryRPC  func(context.Context, c.Principal, c.Request) (any, error)
-	ProjectPin    func(string) string
-	ProjectEdge   func(issuer, peer, pin string, key []byte) bool
-	PlanGraph     func(string) (json.RawMessage, error)
-	ChangePlan    func(context.Context, string, string, PlanEdit, func() bool) error
-	OpenText      func() TextWorker
+	receiptDir, receiptBoot string
+	OwnExtensions           func() []string
+	stoppedWork             map[workKey]bool
+	OwnOffers               func(context.Context, c.Principal)
+	OwnEpoch                func(c.Principal) string
+	CollabRPC               func(context.Context, c.Principal, c.Request) (any, error)
+	EmbeddingRPC            func(context.Context, c.Principal, c.Request) (any, error)
+	DirectoryRPC            func(context.Context, c.Principal, c.Request) (any, error)
+	ProjectPin              func(string) string
+	ProjectEdge             func(issuer, peer, pin string, key []byte) bool
+	PlanGraph               func(string) (json.RawMessage, error)
+	ChangePlan              func(context.Context, string, string, PlanEdit, func() bool) error
+	OpenText                func() TextWorker
 	// BindText pins the receiver's local catalog for the grant, never on the wire.
 	BindText func([]string) (TextBinding, error)
 	Profile  func() c.Resources

@@ -96,6 +96,7 @@ func (st *deskState) remember(p planProgress) {
 			}
 		}
 	}
+	localDeliveryPaths(&p)
 	delete(st.Interrupted, p.ID)
 	st.Remote[p.ID] = p
 	if len(st.Remote) > 128 {

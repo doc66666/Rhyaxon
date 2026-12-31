@@ -874,6 +874,11 @@ func (e *Engine) infer(j *job, in Input) (string, error) {
 		in.planPrompt += step.Environment()
 		in.lastTool = &j.lastTool
 		in.Tool = func(ctx context.Context, f functionCall) (string, error) {
+			if scope.BeforeTool != nil && f.Name != "list_files" && f.Name != "search_text" && f.Name != "read_file" {
+				if err := scope.BeforeTool(); err != nil {
+					return "", err
+				}
+			}
 			result, problem := step.invoke(ctx, f)
 			note := result
 			if problem != nil {

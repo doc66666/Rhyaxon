@@ -64,6 +64,11 @@ func (in Input) readCapability(ctx context.Context, name string, args json.RawMe
 			if t.Available != nil && !t.Available() {
 				return "", errors.New("工具暂不可用或授权已变更")
 			}
+			if scope := in.delegatedTools; scope != nil && scope.BeforeTool != nil {
+				if err := scope.BeforeTool(); err != nil {
+					return "", err
+				}
+			}
 			result, err := t.Run(ctx, args)
 			if err == nil && ctx.Err() == nil {
 				in.mcpSession.used(in.mcpScope, name)
@@ -93,6 +98,7 @@ func (in Input) readCapability(ctx context.Context, name string, args json.RawMe
 // DelegatedTools describes only the receiver's grant for this turn. The
 // receiver also enforces authorization at every call, independently of schemas.
 type DelegatedTools struct {
+	BeforeTool      func() error
 	Run             *StepRun
 	External        []ExternalTool
 	Call            CapabilityPort

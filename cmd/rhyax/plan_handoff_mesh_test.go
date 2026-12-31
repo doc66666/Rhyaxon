@@ -79,14 +79,19 @@ func TestPlanSparseEvidence(t *testing.T) {
 			id, err := a.startPlan(planInput{Goal: goal, Discover: true})
 			mustPlan(t, err)
 			view := wait33(t, a, id)
+			takeover := "last 云服务器 · " + d.host.Node[len(d.host.Node)-6:] + " 接手"
+			events := strings.Join(view.Events, "\n")
+			if strings.Contains(events, d.host.Node) || strings.Contains(events, b.host.Node) {
+				t.Fatalf("raw device identity in events: %s", events)
+			}
 			if b.planPin(d.host.Node) != "" || d.planPin(b.host.Node) != "" {
 				t.Fatal("persistent worker pairing")
 			}
 			if deny {
-				if view.Phase != "blocked" || !view.Resumable || called.Load() != 0 || matched.Load() != 1 || strings.Contains(strings.Join(view.Events, "\n"), "last "+d.host.Node+" 接手") || !strings.Contains(view.Answer, "交接") || strings.Contains(view.Answer, "工程文件") {
+				if view.Phase != "blocked" || !view.Resumable || called.Load() != 0 || matched.Load() != 1 || strings.Contains(events, takeover) || !strings.Contains(view.Answer, "交接") || strings.Contains(view.Answer, "工程文件") {
 					t.Fatalf("wrong failure %+v", view)
 				}
-			} else if view.Phase != "completed" || called.Load() != 1 || matched.Load() != 2 || !strings.Contains(strings.Join(view.Events, "\n"), "last "+d.host.Node+" 接手") {
+			} else if view.Phase != "completed" || called.Load() != 1 || matched.Load() != 2 || !strings.Contains(events, takeover) {
 				t.Fatalf("lost handoff or original: %+v, matched %d", view, matched.Load())
 			}
 		})

@@ -59,6 +59,9 @@ func (s *station) coopDeliverLocked(j *coopJob) {
 			j.Files = append(j.Files, coopFile{name, fmt.Sprintf("%x", sha256.Sum256([]byte(text))), len(text)})
 		}
 	}
+	if len(j.Files) > 0 {
+		return
+	}
 	write("result.md", j.Answer)
 	j.Answer = coopInline.ReplaceAllStringFunc(j.Answer, func(raw string) string {
 		m := coopInline.FindStringSubmatch(raw)

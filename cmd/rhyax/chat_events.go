@@ -113,7 +113,7 @@ func (s *station) observeChat(peer string, mine bool, r c.Request, out c.Receipt
 			if w.Project {
 				action = "交接工程"
 			} else if w.Swarm != nil {
-				action = "蜂群委托"
+				action = "直接委托"
 			}
 			s.noteChat(peer, mine, r.TaskID, "work/"+r.OperationID, action, w.Instruction)
 		}

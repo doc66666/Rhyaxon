@@ -1,6 +1,11 @@
 // Only for runtime-generated labels and receipts. User messages, files and
 // security-sensitive command previews are always rendered from the original.
-export const prose=(value:string)=>value.replace(/`[^`]*`|\b(?:Axons?|Manager)\b/gi,name=>name.startsWith("`")?name:name.toLowerCase()==="manager"?"任务调度":"任务")
+// Localize standalone role labels. A path, code span or generated directory
+// is literal content, including when it occurs in the text copied from chat.
+export const prose=(value:string)=>value.replace(
+  /`[^`]*`|(?:[a-z]:[\\/]|[\\/]|\b)[^\s`]*[\\/][^\s`]*|\baxon-\d+\b|\b(?:Axons?|Manager)\b/gi,
+  token=>/^manager$/i.test(token)?"任务调度":/^axons?$/i.test(token)?"任务":token
+)
 export function summary(value: string): string {
   const text = value.trim()
   if (!text.startsWith("{") || !/"action"\s*:/.test(text)) return value

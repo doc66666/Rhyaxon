@@ -136,10 +136,11 @@ const dlg = () => el("station") as HTMLDialogElement
 const label: Record<string, string> = {
   intro: "允许介绍",
   planning: "正在分工",
+  receiving: "正在接收成果",
   blocked: "遇到阻碍",
   recovering: "查询回执",
   stale: "等待同步",
-  uncertain: "待核对",
+  uncertain: "等待执行回执",
   running: "执行中",
   working: "协作中",
   ready: "就绪",
@@ -276,7 +277,7 @@ export function deviceLabel(node: string) {
   return duplicate ? name + " · " + id.slice(-6) : name
 }
 export const flowMode = (v: View) =>
-  (v.plan?.parent ? "跨子网分支 · " : "") + (v.plan?.swarm ? "蜂群" : v.plan ? "司南计划" : v.peer ? "共享任务" : "本机任务")
+  (v.plan?.parent ? "跨子网分支 · " : "") + (v.plan?.swarm ? "蜂群" : v.plan?.project ? "工程协作" : v.plan ? "司南计划" : v.peer ? "共享任务" : "本机任务")
 export const flowPhase = (v: View) => {
   if (snapshotStale && !["completed","failed","cancelled","blocked"].includes(v.flow.phase)) return "stale"
   return v.plan?.paused ? "paused" : v.flow.phase
