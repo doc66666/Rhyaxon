@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data: blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
-<title>潮生 · 移动工作台</title>
+<title>潮生 · Rhyax</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="station.css">
 <link rel="stylesheet" href="shell.css">
@@ -14,19 +14,43 @@
 <body class="handset">
 <section id="gate">
  <div class="brand" id="signature"></div>
- <div class="intro"><span>移动工作台</span><h1>连接你的设备</h1><p>在接入站选择可访问的电脑，打开「移动工作台」，输入配对码。</p></div>
- <form id="pairing" hidden>
-  <label for="pin">配对码</label>
-  <input id="pin" inputmode="numeric" pattern="[0-9]{12}" autocomplete="off" required maxlength="12" placeholder="12 位数字" aria-label="配对码">
-  <button id="pair" class="solid">配对并连接</button>
+ <div class="intro">
+  <span id="journey">我的子网</span>
+  <h1 id="gateTitle">接入灯塔</h1>
+  <p id="gateHint">使用与电脑相同的灯塔，首次登记后自动连接。</p>
+ </div>
+ <form id="onboard" autocomplete="off" hidden>
+  <div id="lightForm">
+   <label>灯塔地址<input id="address" type="text" inputmode="url" autocapitalize="off" placeholder="公网 IP 或 IP:端口" spellcheck="false"></label>
+   <label>灯塔邀请码<input id="ticket" type="text" autocapitalize="off" placeholder="LH1-…" spellcheck="false"></label>
+  </div>
+  <div id="netForm" hidden>
+   <div id="networkModes">
+    <button type="button" id="join">加入已有子网</button>
+    <button type="button" id="create">创建新子网</button>
+   </div>
+   <label id="joinField">子网邀请码<input id="code" type="text" placeholder="NET1-…" autocapitalize="off" spellcheck="false"></label>
+   <label id="createField" hidden>子网名称<input id="networkName" placeholder="为新子网取名" maxlength="48"></label>
+  </div>
+  <div id="profileForm" hidden>
+   <label>设备名称<input id="handsetName" placeholder="例如 我的手机" maxlength="48"></label>
+   <div id="offerBox" hidden>
+    <small>子网邀请码 · 24 小时内可重复使用</small>
+    <output id="offer"></output><button type="button" id="copyOffer">复制邀请码</button>
+   </div>
+  </div>
+  <button type="submit" id="next" class="solid">接入灯塔</button>
+  <button type="button" id="change" hidden>更换子网邀请码</button>
  </form>
- <p id="connection" role="status">正在连接…</p>
- <button data-ui="settings" id="stationInfo">接入站与安全</button>
+ <div id="gateLinks" hidden><button type="button" data-ui="netAsk" data-value="replaceLight">更换灯塔</button><button type="button" data-ui="archives">历史对话</button></div>
+ <p id="connection" role="status">正在读取设备信息…</p>
+ <button type="button" id="retryInit" hidden>重新连接</button>
 </section>
 <div id="shell" class="expanded" hidden>
  <div id="bar">
   <button class="brand" id="logo" data-ui="home" aria-label="返回对话"></button>
   <button id="device" data-ui="picker"></button>
+  <button id="users" data-ui="users" aria-label="用户网络"></button>
   <button id="refresh" data-ui="refresh" aria-label="刷新"></button>
  </div>
  <div id="strip" hidden role="status"></div>
@@ -34,11 +58,15 @@
   <section id="chat">
    <div id="threadTitle"></div>
    <div id="messages"></div>
+   <div id="planPeek" hidden></div>
    <form id="composer">
-    <div id="context" hidden></div>
-    <textarea id="compose" rows="1" maxlength="6000" placeholder="发给这台电脑…" aria-label="消息"></textarea>
-    <div class="actions"><button type="button" id="mode" data-ui="mode"></button>
-     <button id="pick" type="button" data-ui="pick" aria-label="添加附件"></button><span id="status" role="status"></span><button id="send" aria-label="发送"></button></div>
+    <div id="draftFiles" hidden></div>
+    <textarea id="compose" rows="1" maxlength="6000" placeholder="问问 Rhyax…" aria-label="消息"></textarea>
+    <div class="actions">
+     <button id="photo" data-ui="pick" data-value="photo" type="button" aria-label="添加图片"></button>
+     <button id="filePick" data-ui="pick" data-value="file" type="button" aria-label="添加文件"></button>
+     <button type="button" id="mode" data-ui="mode"></button>
+     <span id="status" role="status"></span><button id="send" aria-label="发送"></button></div>
    </form>
   </section>
   <section id="work" hidden>
@@ -48,6 +76,7 @@
  </div>
  <nav id="handNav" aria-label="工作台"></nav>
 </div>
+<section id="userNetwork" hidden aria-label="用户网络"></section>
 <dialog id="sheet"><div class="grab"></div><div id="sheetTop"></div><div id="sheetBody"></div></dialog>
 <div id="toast" role="status" hidden></div>
 </body>

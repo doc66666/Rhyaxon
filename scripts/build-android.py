@@ -1,52 +1,37 @@
 """Build the first-party Android client with official Android build-tools and JDK 17+."""
 import argparse
 import hashlib
+import json
 import os
 import pathlib
 import secrets
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
-from urllib.parse import urlsplit
 
 P = pathlib.Path
 ROOT = P(__file__).resolve().parents[1]
 LAB = ROOT / ".local" / "android-lab"
 SRC = ROOT / "android" / "app" / "src" / "main"
 OUT = ROOT / ".local" / "clients" / "android"
-SITE = ROOT / ".local" / "tonight-server"
 opts = argparse.ArgumentParser(description=__doc__)
-opts.add_argument("--origin", help="Exact HTTPS base URL for the phone gateway, without a path.")
-opts.add_argument("--cert", type=P, default=SITE / "mobile.crt", help="Public gateway certificate (PEM)")
 opts.add_argument("--sdk", type=P, default=LAB / "sdk")
+opts.add_argument("--runtime-root", type=P, help="Checkout of the shared 0.8.1 release")
 args = opts.parse_args()
+def version(root):
+    return ET.parse(root / "desktop/windows/Rhyaxon.csproj").findtext(".//Version")
+RUNTIME = (args.runtime_root or (ROOT if version(ROOT) == "0.8.1" else ROOT / ".local/crossnet/src")).resolve()
+if not all((RUNTIME / f).is_file() for f in ("cmd/rhyax/execution_device.go", "cmd/rhyax/delivery_health.go", "web/src/map-update.ts")) or version(RUNTIME) != "0.8.1":
+    raise SystemExit("Provide --runtime-root pointing to a v0.8.1 source checkout.")
+VERSION = version(RUNTIME)
+print("Android + shared runtime", VERSION, RUNTIME, flush=True)
 platform = args.sdk.resolve() / "platforms" / "android-36" / "android.jar"
 tools = args.sdk.resolve() / "build-tools" / "36.0.0"
 exe = ".exe" if os.name == "nt" else ""
 if not platform.is_file() or not (tools / ("aapt2" + exe)).is_file():
     raise SystemExit("Provide --sdk with Android platform 36 and build-tools 36.0.0.")
-def gateway():
-    origin = args.origin
-    if not origin:
-        gateway_host = os.environ.get("RHYAX_LAB_SSH") or "rhyaxon-gateway"
-        config = subprocess.check_output(["ssh", "-G", "--", gateway_host], stderr=subprocess.DEVNULL, text=True)
-        origin = "https://" + next(x.split()[1] for x in config.splitlines() if x.startswith("hostname ")) + ":49286"
-    u = urlsplit(origin)
-    if (not u.hostname or u.scheme != "https" or u.username is not None or u.password is not None
-            or u.path or u.query or u.fragment or u.port == 0 or origin != "https://" + u.netloc
-            or not origin.isascii() or any(c.isspace() for c in origin)):
-        raise SystemExit("Use an HTTPS origin only")
-    import ssl
-    pem = args.cert.read_text("ascii").strip()
-    if pem.count("-----BEGIN ") != 1 or "PRIVATE" in pem:
-        raise SystemExit("Expected exactly one PUBLIC certificate")
-    der = ssl.PEM_cert_to_DER_cert(pem)
-    print("Gateway public certificate SHA256:", hashlib.sha256(der).hexdigest())
-    return origin, der
-
-origin, der = gateway()
-
 OUT.mkdir(exist_ok=True, parents=True)
 keys = LAB / "signing"
 keys.mkdir(exist_ok=True, parents=True, mode=0o700)
@@ -69,19 +54,60 @@ with tempfile.TemporaryDirectory(prefix="compile-", dir=LAB) as work:
         subprocess.run(cmd, cwd=wd, check=True)
     src = SRC
     shutil.copyfile(src / "AndroidManifest.xml", wd / "AndroidManifest.xml")
+    # Only the Android build uses the stdio entry point. Shared Go sources stay untouched.
+    overlay = wd / "overlay.json"
+    replacements = {str(RUNTIME / "cmd/rhyax" / src.name): str(src) for src in
+                    [ROOT / "android/node/main.go", *(ROOT / "android/node").glob("handset_*_android.go")]}
+    if RUNTIME != ROOT:
+        for source in (ROOT / "internal/rhyax").glob("handset*_android.go"):
+            replacements[str(RUNTIME / "internal/rhyax" / source.name)] = str(source)
+    for source in (ROOT / "android/mesh").glob("handset*_android.go"):
+        replacements[str(RUNTIME / "internal/mesh" / source.name)] = str(source)
+    # Reuse signed desk sync, verification and plan conversation code without
+    # opening a worker. Only the Android build changes these storage adapters.
+    for name, old, new in [
+        ("desk_delivery.go", "s.engine.ImportStepCopy(p.ID, data, v.Digest)", "handsetImport(s, p, id, v, data)"),
+        ("desk_copy.go", "s.engine.ReadStepFiles(v.Folder, v.Files, v.Digest)", "handsetRelay(s, v)"),
+        ("plan_chat.go", "s.engine.SyncPlanTurn(", "syncHandsetTurn(s, "),
+    ]:
+        source = RUNTIME / "cmd/rhyax" / name
+        body = source.read_text("utf-8")
+        if body.count(old) != 1:
+            raise SystemExit(f"Review Android storage binding in {name}")
+        if name == "desk_delivery.go":
+            compact = "p = portablePlan(full)"
+            if body.count(compact) != 1:
+                raise SystemExit("Review Android full receipt reconciliation")
+            body = body.replace(compact, "p = handsetRestore(s, portablePlan(full))")
+        adapted = wd / name
+        adapted.write_text(body.replace(old, new), encoding="utf-8")
+        replacements[str(source)] = str(adapted)
+    overlay.write_text(json.dumps({"Replace": replacements}), "utf-8")
+    node = wd / "libhandset.so"
+    # Pion uses anet v0.0.5 on Android for network interface enumeration.
+    # Its IPv6 zone cache binding requires the Go 1.23+ linkname option.
+    subprocess.run(["go","build","-trimpath","-tags=mesh","-overlay",overlay,
+                    "-ldflags=-s -w -checklinkname=0","-o",node,"./cmd/rhyax"],
+                   cwd=RUNTIME,env=dict(os.environ, GOOS="android", GOARCH="arm64", CGO_ENABLED="0"),check=True)
     aapt = tools / ("aapt2" + exe)
-    link = [aapt, "link", "-o", "unsigned.apk", "-I", platform, "--manifest", "AndroidManifest.xml", "--java", "gen"]
+    link = [aapt, "link", "-o", "unsigned.apk", "-I", platform, "--manifest", "AndroidManifest.xml", "--java", "gen", "--version-name", VERSION]
     (wd / "assets").mkdir()
-    (wd / "assets" / "gateway.der").write_bytes(der)
-    (wd / "assets" / "origin.txt").write_text(origin, "ascii")
     # Compile the same graphs, motion and typography as the desktop workbench.
     studio = wd / "assets" / "studio"
     studio.mkdir()
-    run("node", ROOT / "scripts" / "bundle-handset.mjs", studio)
+    # Compile the matching shared UI, with Android entry points only.
+    web = wd / "source/web"
+    shutil.copytree(RUNTIME / "web", web)
+    (wd / "source/assets").mkdir(parents=True)
+    for asset in (RUNTIME / "assets").glob("*.svg"):
+        shutil.copyfile(asset, wd / "source/assets" / asset.name)
+    for source in (ROOT / "web/src").glob("handset*.ts"):
+        shutil.copyfile(source, web / "src" / source.name)
+    run("node", ROOT / "scripts" / "bundle-handset.mjs", studio, web / "src/handset.ts")
     for asset in ["handset.html", "handset.css", "style.css", "station.css", "shell.css"]:
-        shutil.copyfile(ROOT / "web" / asset, studio / asset)
+        shutil.copyfile((ROOT / "web" if asset.startswith("handset") else web) / asset, studio / asset)
     for asset in ["jetbrains-mono.woff2","jetbrains-mono-OFL.txt","noto-sans-sc.woff2","noto-sans-sc-OFL.txt"]:
-        shutil.copyfile(ROOT / "assets" / asset, studio / asset)
+        shutil.copyfile(RUNTIME / "assets" / asset, studio / asset)
     shutil.copytree(src / "res", wd / "res")
     run(aapt, "compile", "--dir", "res", "-o", "res.zip")
     link += ["-A", "assets", "res.zip"]
@@ -96,6 +122,7 @@ with tempfile.TemporaryDirectory(prefix="compile-", dir=LAB) as work:
     run("java", "-cp", tools / "lib" / "d8.jar", "com.android.tools.r8.D8", "--release",
         "--min-api", "29", "--lib", platform, "--output", "dex", "app.jar")
     with zipfile.ZipFile(wd / "unsigned.apk", "a", compression=zipfile.ZIP_DEFLATED) as apk:
+        apk.write(node, "lib/arm64-v8a/libhandset.so")
         for dex in (wd / "dex").glob("*.dex"):
             apk.write(dex, dex.name)
     run(tools / ("zipalign"+exe), "-f", "-p", "4", "unsigned.apk", "aligned.apk")
