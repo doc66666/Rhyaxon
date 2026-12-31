@@ -1,0 +1,3 @@
+Windows PS5: script encoding, launcher, sandbox diagnostic and success OK
+Windows PS5: different owner rejected before credentials, no stop, launch or grant
+Windows PS5: active directory, absent, ambiguous and explicit recipient OK

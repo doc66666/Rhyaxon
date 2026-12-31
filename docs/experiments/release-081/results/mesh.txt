@@ -1,0 +1,2 @@
+?   	github.com/doc66666/Rhyaxon/cmd/lighthouse	[no test files]
+ok  	github.com/doc66666/Rhyaxon/internal/mesh	33.626s

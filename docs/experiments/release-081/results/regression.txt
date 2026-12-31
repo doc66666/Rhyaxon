@@ -1,0 +1,57 @@
+=== RUN   TestGitNullConfigAndHooks
+--- PASS: TestGitNullConfigAndHooks (0.94s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/internal/pool	2.383s
+=== RUN   TestSwarmCountsConfirmedEdges
+--- PASS: TestSwarmCountsConfirmedEdges (0.00s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/internal/bridge	1.358s
+=== RUN   TestContactBoard
+--- PASS: TestContactBoard (2.09s)
+=== RUN   TestContactLegacyLight
+    contacts_mesh_test.go:160: requires v0.5.2 service binary
+--- SKIP: TestContactLegacyLight (0.00s)
+=== RUN   TestCoopSwarmProgress
+--- PASS: TestCoopSwarmProgress (5.79s)
+=== RUN   TestSwarmUnknownScopeNoDispatch
+--- PASS: TestSwarmUnknownScopeNoDispatch (0.00s)
+=== RUN   TestSwarmLocalitySurvivesHandoff
+--- PASS: TestSwarmLocalitySurvivesHandoff (0.00s)
+=== RUN   TestPlanSparseEvidence
+=== RUN   TestPlanSparseEvidence/deliver
+=== RUN   TestPlanSparseEvidence/refused
+--- PASS: TestPlanSparseEvidence (15.52s)
+    --- PASS: TestPlanSparseEvidence/deliver (7.96s)
+    --- PASS: TestPlanSparseEvidence/refused (7.56s)
+=== RUN   TestPlanGrantLedger
+--- PASS: TestPlanGrantLedger (4.19s)
+=== RUN   TestPlanSteerRecovery
+--- PASS: TestPlanSteerRecovery (8.63s)
+=== RUN   TestProjectHandoff
+--- PASS: TestProjectHandoff (14.24s)
+=== RUN   TestSparseThreeHopAccess
+--- PASS: TestSparseThreeHopAccess (20.71s)
+=== RUN   TestSparseNativeReservation
+--- PASS: TestSparseNativeReservation (3.95s)
+=== RUN   TestSparseTwoPathsOneAuthorized
+--- PASS: TestSparseTwoPathsOneAuthorized (6.34s)
+=== RUN   TestSparseThreeHopLimit
+--- PASS: TestSparseThreeHopLimit (11.74s)
+=== RUN   TestSparseReapConcurrentLease
+--- PASS: TestSparseReapConcurrentLease (3.86s)
+=== RUN   TestSparseSnapshotChangedRoute
+--- PASS: TestSparseSnapshotChangedRoute (5.51s)
+=== RUN   TestSparseIntroduction
+--- PASS: TestSparseIntroduction (7.66s)
+=== RUN   TestSparseBusyStreamThenColdRedial
+--- PASS: TestSparseBusyStreamThenColdRedial (3.83s)
+=== RUN   TestSparsePressureAndProtection
+--- PASS: TestSparsePressureAndProtection (13.72s)
+=== RUN   TestSparseBackboneReplacement
+--- PASS: TestSparseBackboneReplacement (13.70s)
+=== RUN   TestSwarmResumeHandoff
+--- PASS: TestSwarmResumeHandoff (17.32s)
+=== RUN   TestSwarmFreezeMesh
+--- PASS: TestSwarmFreezeMesh (10.39s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	173.659s

@@ -1,0 +1,26 @@
+import {run,device,log,save,sleep,assert,root,join,readFileSync} from './recover-lab.mjs'
+import {readdirSync,existsSync} from 'node:fs'
+await run(async()=>{
+ let x=await device("T1","工作站甲",null,null)
+ let page=x.page
+ const target=join(x.work,readdirSync(x.work).find(t=>existsSync(join(x.work,t,'boxes.csv'))),'boxes.csv')
+ await page.locator('.message.reply .md').filter({hasText:'boxes.csv'}).first().waitFor()
+ await x.shot('restored')
+ await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.captured=value}}}))
+ let msg=page.locator('.message.reply').filter({hasText:'boxes.csv'}).last()
+ await msg.locator('[data-act=copy]').click()
+ const displayed=(await msg.innerText()).includes(target)
+ const copy=(await page.evaluate(()=>window.captured)).includes(target)
+ log("path",{target,displayed,copy,exists:existsSync(target)})
+ await page.click('#dockTabs [data-value="results"]')
+ await page.locator('.projectCard').filter({hasText:'清点'}).first().click()
+ await x.shot('project')
+ await page.locator('[data-ui=output]').filter({hasText:'boxes.csv'}).first().click()
+ await page.locator('[data-preview=locateOutput]').waitFor()
+ await sleep(400)
+ await x.shot('preview')
+ await page.click('[data-preview=locateOutput]')
+ const location=await page.evaluate(()=>window.captured)
+ log('location',{location,match:location===target})
+ assert(displayed&&copy&&location===target)
+})

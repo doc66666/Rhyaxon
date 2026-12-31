@@ -1,0 +1,4 @@
+=== RUN   TestGitNullConfigAndHooks
+--- PASS: TestGitNullConfigAndHooks (0.49s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/internal/pool	2.519s

@@ -1,0 +1,5 @@
+=== RUN   TestContactLegacyLight
+    contacts_mesh_test.go:210: v0.5.2 lighthouse: directory unavailable, private code, automatic receipt, direct message and attachment passed
+--- PASS: TestContactLegacyLight (1.52s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	7.267s

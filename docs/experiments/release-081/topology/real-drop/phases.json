@@ -1,0 +1,74 @@
+[
+  {
+    "at": "2026-12-31T14:22:25.893Z",
+    "phase": "online",
+    "tag": "C",
+    "live": 3,
+    "zoom": "125%",
+    "selected": "晚照"
+  },
+  {
+    "at": "2026-12-31T14:22:25.895Z",
+    "phase": "online",
+    "tag": "B",
+    "live": 3,
+    "zoom": "125%",
+    "selected": "晚照"
+  },
+  {
+    "at": "2026-12-31T14:22:25.898Z",
+    "phase": "online",
+    "tag": "A",
+    "live": 3,
+    "zoom": "125%",
+    "selected": "晚照"
+  },
+  {
+    "at": "2026-12-31T14:22:29.564Z",
+    "phase": "offline",
+    "tag": "B",
+    "live": 2,
+    "zoom": "125%",
+    "selected": "晚照"
+  },
+  {
+    "at": "2026-12-31T14:22:31.712Z",
+    "phase": "offline",
+    "tag": "A",
+    "live": 2,
+    "zoom": "125%",
+    "selected": "晚照"
+  },
+  {
+    "at": "2026-12-31T14:22:32.428Z",
+    "phase": "offline",
+    "tag": "C",
+    "live": 2,
+    "zoom": "125%",
+    "selected": "晚照"
+  },
+  {
+    "at": "2026-12-31T14:22:34.098Z",
+    "phase": "restored",
+    "tag": "B",
+    "live": 3,
+    "zoom": "125%",
+    "selected": "晚照"
+  },
+  {
+    "at": "2026-12-31T14:22:34.101Z",
+    "phase": "restored",
+    "tag": "C",
+    "live": 3,
+    "zoom": "125%",
+    "selected": "晚照"
+  },
+  {
+    "at": "2026-12-31T14:22:34.502Z",
+    "phase": "restored",
+    "tag": "A",
+    "live": 3,
+    "zoom": "125%",
+    "selected": "晚照"
+  }
+]

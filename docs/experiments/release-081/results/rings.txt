@@ -1,0 +1,17 @@
+=== RUN   TestProjectDiagnostic
+--- PASS: TestProjectDiagnostic (0.00s)
+=== RUN   TestProjectCheckLocalOnly
+--- PASS: TestProjectCheckLocalOnly (1.45s)
+=== RUN   TestSwarmFreezeMeshRings
+=== RUN   TestSwarmFreezeMeshRings/2-workers
+    swarm_rings_mesh_test.go:44: workers=2 calls=4 confirmed=4 phase=blocked
+=== RUN   TestSwarmFreezeMeshRings/3-workers
+    swarm_rings_mesh_test.go:44: workers=3 calls=6 confirmed=6 phase=blocked
+=== RUN   TestSwarmFreezeMeshRings/4-workers
+    swarm_rings_mesh_test.go:44: workers=4 calls=8 confirmed=8 phase=blocked
+--- PASS: TestSwarmFreezeMeshRings (38.60s)
+    --- PASS: TestSwarmFreezeMeshRings/2-workers (3.79s)
+    --- PASS: TestSwarmFreezeMeshRings/3-workers (10.94s)
+    --- PASS: TestSwarmFreezeMeshRings/4-workers (23.87s)
+PASS
+ok  	github.com/doc66666/Rhyaxon/cmd/rhyax	43.978s
