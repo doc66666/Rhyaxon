@@ -41,6 +41,7 @@ type codeTransfer struct {
 	Bytes              int
 }
 type coopBuild struct {
+	Rejected  map[string]bool   `json:",omitempty"`
 	Pending   map[int]*codeWork `json:",omitempty"`
 	Active    *codeWork         `json:",omitempty"`
 	Missing   map[int]int64     `json:",omitempty"`

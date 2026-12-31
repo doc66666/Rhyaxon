@@ -45,6 +45,9 @@ func fixtureBuild(t *testing.T, owner string, hold ...<-chan struct{}) rhyax.Mod
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		data := string(body)
+		if acceptanceFixture(w, data, `import a from "./a.mjs";import b from "./b.mjs";import assert from "node:assert/strict";assert.equal(a+b,42)`) {
+			return
+		}
 		answer := func(s string) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": s, "role": "assistant"}, "finish_reason": "stop"}}})
 		}

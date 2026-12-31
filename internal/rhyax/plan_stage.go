@@ -75,7 +75,7 @@ func (p *ProjectTurn) stage(ctx context.Context, all ProjectFiles, args []string
 	if len(args) > 1 && (args[0] == "python" || args[0] == "python3" || args[0] == "go") {
 		return p.stageNative(ctx, all, args)
 	}
-	if len(args) < 2 || len(args) > 3 || args[0] != "node" {
+	if len(args) < 2 || args[0] != "node" {
 		return nil
 	}
 	visited := map[string]bool{}
@@ -159,8 +159,14 @@ func (p *ProjectTurn) stage(ctx context.Context, all ProjectFiles, args []string
 				}
 			}
 		}
-	} else if err := visit(strings.TrimPrefix(args[len(args)-1], "./")); err != nil {
-		return err
+	} else {
+		entry := args[1]
+		if (entry == "--check" || entry == "--test") && len(args) > 2 {
+			entry = args[2]
+		}
+		if err := visit(strings.TrimPrefix(entry, "./")); err != nil {
+			return err
+		}
 	}
 	for name := range p.upstream {
 		if !p.loaded[name] {

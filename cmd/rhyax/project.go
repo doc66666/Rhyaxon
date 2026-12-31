@@ -522,10 +522,11 @@ func (k *docRepair) restore(v *voyage, results map[string]string) {
 }
 
 type integration struct {
-	command  string
-	files    rhyax.ProjectFiles
-	check    workspace.ProjectCheck
-	repeated bool
+	command      string
+	files        rhyax.ProjectFiles
+	check        workspace.ProjectCheck
+	repeated     bool
+	requirements string
 }
 
 func (v *voyage) integrate(ctx context.Context, last integration) (integration, error) {
@@ -533,9 +534,19 @@ func (v *voyage) integrate(ctx context.Context, last integration) (integration, 
 	if err != nil {
 		return integration{}, err
 	}
-	cur := integration{files: files, command: workspace.ProjectTest(projectLanguage(v.view.Goal))}
+	v.mu.Lock()
+	goal := v.view.Goal
+	changes := make([]string, 0, len(v.view.Changes))
+	for _, a := range v.view.Changes {
+		changes = append(changes, a.Text)
+	}
+	v.mu.Unlock()
+	cur := integration{files: files, command: workspace.ProjectTest(projectLanguage(goal))}
+	if len(changes) > 0 {
+		cur.requirements = coopSum(changes)
+	}
 	var report string
-	if !last.check.Passed && last.files != nil && maps.Equal(files, last.files) {
+	if !last.check.Passed && last.files != nil && last.requirements == cur.requirements && maps.Equal(files, last.files) {
 		cur.check = last.check
 		cur.repeated = true
 		report = "文件与上轮失败版本相同，未重复执行。\n" + last.check.Brief
@@ -553,6 +564,17 @@ func (v *voyage) integrate(ctx context.Context, last integration) (integration, 
 			output = err.Error()
 		}
 		report = fmt.Sprintf("%s exit %d · %d ms\n%s", cur.command, code, time.Since(start).Milliseconds(), output)
+		if cur.check.Passed {
+			if err := v.awaitResume(ctx); err != nil {
+				return integration{}, err
+			}
+			a, reviewErr := v.station.acceptProject(ctx, goal, changes, files)
+			if reviewErr != nil {
+				return integration{}, reviewErr
+			}
+			applyAcceptance(&cur.check, a)
+			report += "\n独立验收 · " + a.summary()
+		}
 	}
 	v.mu.Lock()
 	v.view.Checks = append(v.view.Checks, report)
@@ -599,6 +621,9 @@ func (i integration) summary() string {
 	}
 	if i.check.Passed {
 		return "本轮合并后已实际运行 " + i.command + "，exit 0。" + i.check.Brief
+	}
+	if i.check.Kind == "acceptance" {
+		return "独立验收需修订。" + i.check.Brief
 	}
 	return i.command + " 未通过。" + i.check.Brief
 }

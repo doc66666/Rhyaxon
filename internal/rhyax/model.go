@@ -230,6 +230,8 @@ assignments 是唯一能给成员派工的字段。只有明确允许并行分�
 		"若本轮引用上次回答，可直接使用前一轮答复。", in.Goal, 2400
 }
 
+// FunctionCall lets a model adapter use the same task-scoped tools as ChatModel.
+type FunctionCall = functionCall
 type functionCall struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`

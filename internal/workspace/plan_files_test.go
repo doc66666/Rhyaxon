@@ -1,9 +1,12 @@
 package workspace
 
 import (
-	"github.com/doc66666/Rhyaxon/internal/sandbox"
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/doc66666/Rhyaxon/internal/sandbox"
 )
 
 func TestProjectFiles(t *testing.T) {
@@ -40,5 +43,32 @@ func TestProjectFiles(t *testing.T) {
 	out, code, err = f.Run(t.Context(), "node --check src/x.mjs")
 	if err != nil || code != 0 {
 		t.Fatalf("check %d %v %s", code, err, out)
+	}
+}
+
+func TestProjectArguments(t *testing.T) {
+	if _, err := ProjectArgs(`node main.js "unterminated`); err == nil {
+		t.Fatal("unmatched quote")
+	}
+	if err := sandbox.Probe(t.Context()); err != nil {
+		t.Skip(err)
+	}
+	f := ProjectFiles{
+		"entry.js": `console.log(JSON.stringify(process.argv.slice(2)))`,
+		"entry.py": `import sys,json; print(json.dumps(sys.argv[1:],ensure_ascii=False))`,
+		"go.mod":   "module example.com/argv\ngo 1.22\n",
+		"main.go": `package main
+import("os";"encoding/json")
+func main(){json.NewEncoder(os.Stdout).Encode(os.Args[1:])}`,
+	}
+	want := []string{"3", "2", "two words", "", "A&B", "%TEMP%", "上海", "-1", "can't", `a"b`}
+	for _, run := range []string{"node entry.js", "python entry.py", "go run ."} {
+		t.Run(run, func(t *testing.T) {
+			out, code, err := f.Run(t.Context(), run+` 3 2 "two words" "" 'A&B' "%TEMP%" 上海 -1 "can't" "a\"b"`)
+			var got []string
+			if err != nil || code != 0 || json.Unmarshal([]byte(out), &got) != nil || !slices.Equal(got, want) {
+				t.Fatalf("args=%q code=%d err=%v output=%s", got, code, err, out)
+			}
+		})
 	}
 }

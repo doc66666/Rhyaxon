@@ -377,7 +377,9 @@ func (s *station) driveCoop(id string, run *coopRun) {
 				if done {
 					snapshot := coopCopy(j)
 					j.Phase = "review"
-					b.spawn(func() { s.coopFinish(ctx, snapshot) })
+					review, cancelReview := context.WithCancel(ctx)
+					run.cancelReview = cancelReview
+					b.spawn(func() { defer cancelReview(); s.coopFinish(review, snapshot) })
 				}
 			}
 			if last != j.Phase {

@@ -24,6 +24,9 @@ func TestCoopSelectiveInvalidation(t *testing.T) {
 		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
 			body := string(raw)
+			if acceptanceFixture(w, body, `import a from "./out-left.mjs";import b from "./out-right.mjs";import c from "./out-extra.mjs";import assert from "node:assert/strict";assert.equal(a+b+c,42)`) {
+				return
+			}
 			if strings.Contains(body, "将本子网可承接") {
 				io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"{\"answer\":\"Node.js\"}"}}]}`)
 				return

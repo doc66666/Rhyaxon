@@ -32,6 +32,14 @@ const fake = createServer(async (req, res) => {
   let data = ""
   for await (const chunk of req) data += chunk
   const answer = (content) => res.end(JSON.stringify({ choices: [{ message: { content } }] }))
+  if (data.includes("独立验收员")) {
+    const turns = JSON.parse(data).messages.filter(m => m.role === "tool").length
+    if (turns >= 2) return answer(JSON.stringify({status:"pass", evidence:"独立测得 42"}))
+    const [name,args] = turns
+      ? ["run_command",{command:"node verify.mjs"}]
+      : ["write_file",{path:"verify.mjs",text:"import x from './value.mjs';import assert from 'node:assert/strict';assert.equal(x,42)"}]
+    return res.end(JSON.stringify({choices:[{message:{role:"assistant",content:null,tool_calls:[{id:"audit_"+turns,type:"function",function:{name,arguments:JSON.stringify(args)}}]},finish_reason:"tool_calls"}]}))
+  }
   if (data.includes("你尚未看到设备")) {
     if (data.includes("备份机") || data.includes("u-")) errors.push("candidates provided before discovery")
     return answer(JSON.stringify({ needs:["document.archive"] }))

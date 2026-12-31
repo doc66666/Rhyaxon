@@ -1743,16 +1743,16 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 					return "", errors.New("缺少 " + step.ID + " 的执行凭据")
 				}
 			}
+			if v.view.Project && !prev.check.Passed {
+				return "", errNotIntegrated
+			}
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			if err := s.publishSteps(v.snapshot()); err != nil {
 				return "", err
 			}
 			if v.view.Project {
-				if !prev.check.Passed {
-					return "", errNotIntegrated
-				}
-				if err := ctx.Err(); err != nil {
-					return "", err
-				}
 				return s.finishPublication(ctx, v, prev.files, verdict.Answer)
 			}
 			return verdict.Answer, nil

@@ -106,6 +106,7 @@ type View struct {
 	Local       bool // Set only for an owner job, never by the command or a remote worker.
 	probe       bool
 	projectGo   string
+	argv        []string
 	ProjectTool string // Validated project command. Other shells retain the full environment.
 	Start       string // validated task directory or read-only project copy
 	Root        string // private staging area, contains tasks/ and tmp/
@@ -125,6 +126,30 @@ func (v View) cwd() string {
 
 func (v View) work() string { return filepath.Join(v.Root, "tasks", v.Home) }
 func (v View) temp() string { return filepath.Join(v.Root, "tmp") }
+
+// RunProject receives a validated executable and separate argument values.
+// Never concatenate user data into cmd.exe. Other task shells are unchanged.
+func (v View) RunProject(ctx context.Context, argv []string) (string, int, error) {
+	if len(argv) < 2 || argv[0] != v.ProjectTool || !v.Review || v.Local {
+		return "", -1, errors.New("无效的工程程序")
+	}
+	switch argv[0] {
+	case "node", "python", "python3", "go":
+	default:
+		return "", -1, errors.New("工程运行时无效")
+	}
+	if runtime.GOOS == "windows" {
+		v.argv = argv
+		return v.Run(ctx, strings.Join(argv, " "))
+	}
+	// The existing POSIX sandbox accepts a single /bin/sh -c argument.
+	// Quote each word including blank strings, without shell expansion.
+	words := make([]string, len(argv))
+	for i, arg := range argv {
+		words[i] = "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "'"
+	}
+	return v.Run(ctx, strings.Join(words, " "))
+}
 
 func (v View) Run(ctx context.Context, command string) (string, int, error) {
 	if v.Start != "" && !(v.Local && os.PathSeparator == '\\' && filepath.IsAbs(v.Start)) && (!filepath.IsLocal(v.Start) || v.Start == ".") {

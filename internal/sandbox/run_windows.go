@@ -134,6 +134,7 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 		return "", -1, err
 	}
 	shell := filepath.Join(sys, "cmd.exe")
+	var program string
 	env := []string{"SystemRoot=" + win, "WINDIR=" + win, "ComSpec=" + shell, "PATH=" + sys + ";" + win, "PATHEXT=.COM;.EXE;.BAT;.CMD",
 		"RHYAX_PROJECT=" + filepath.Join(v.Root, "project"), "RHYAX_HOME=" + v.work(), "RHYAX_TASKS=" + filepath.Join(v.Root, "tasks"), "TEMP=" + v.temp(), "TMP=" + v.temp(), "HOME=" + v.temp(), "USERPROFILE=" + v.temp(), "APPDATA=" + v.temp(), "LOCALAPPDATA=" + v.temp(),
 		"PYTHONUTF8=1", "PYTHONIOENCODING=utf-8", "NODE_OPTIONS=--preserve-symlinks --preserve-symlinks-main", "GOENV=off", "GOPROXY=off", "GOTOOLCHAIN=local", "CGO_ENABLED=0", "GOMAXPROCS=3", "NPM_CONFIG_OFFLINE=true"}
@@ -157,6 +158,7 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 				return "", -1, e
 			}
 			env[3] += ";" + py
+			program = filepath.Join(py, "python.exe")
 		}
 		if v.ProjectTool == "" || v.ProjectTool == "go" {
 			goDir := v.projectGo
@@ -166,6 +168,7 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 			}
 			if e == nil {
 				env[3] += ";" + filepath.Join(goDir, "bin")
+				program = filepath.Join(goDir, "bin", "go.exe")
 				env = append(env, "GOROOT="+goDir, "GOCACHE="+filepath.Join(v.temp(), "gocache"))
 			} else if strings.Contains(command, "go ") {
 				return "", -1, e
@@ -178,6 +181,7 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 			}
 			if nodeDir, e := sdk(ctx, "node.exe", items); e == nil {
 				env[3] += ";" + nodeDir
+				program = filepath.Join(nodeDir, "node.exe")
 			} else if strings.Contains(command, "node ") {
 				return "", -1, e
 			}
@@ -238,11 +242,23 @@ func (v View) run(ctx context.Context, command string) (result string, code int,
 		return "", -1, err
 	}
 	si.ProcThreadAttributeList = attrs.List()
+	lineText := syscall.EscapeArg(shell) + " /d /q /s /c \"" + command + "\""
+	if len(v.argv) > 0 {
+		if program == "" {
+			return "", -1, errors.New("没有可用的工程运行时")
+		}
+		shell = program
+		words := []string{syscall.EscapeArg(program)}
+		for _, a := range v.argv[1:] {
+			words = append(words, syscall.EscapeArg(a))
+		}
+		lineText = strings.Join(words, " ")
+	}
 	app, err := windows.UTF16PtrFromString(shell)
 	if err != nil {
 		return "", -1, err
 	}
-	line, err := windows.UTF16PtrFromString(syscall.EscapeArg(shell) + " /d /q /s /c \"" + command + "\"")
+	line, err := windows.UTF16PtrFromString(lineText)
 	if err != nil {
 		return "", -1, err
 	}

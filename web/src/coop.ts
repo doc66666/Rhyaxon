@@ -101,6 +101,7 @@ const state = (j: Job) => {
   }
   if (j.Spec.Project && j.Phase === "running" && j.Reports.some((r) => r.State === "left"))
     return "待选接手方"
+  if (j.Spec.Project && j.Phase === "review") return "验收中"
   return labels[j.Phase] || "等待"
 }
 let stale = false
@@ -318,7 +319,7 @@ function showJob(j: Job) {
     (j.Spec.Contract
       ? `<details><summary>模块衔接</summary><pre>${esc(j.Spec.Contract)}</pre></details>`
       : "") +
-    (j.Build?.Checks?.length ? `<h3>集成验证</h3><pre>${esc(j.Build.Checks.join("\n"))}</pre>` : "") +
+    (j.Build?.Checks?.length ? `<h3>集成与验收记录</h3><pre>${esc(j.Build.Checks.join("\n"))}</pre>` : "") +
     `<div class="co-path">${rows}</div>${sharedNotes(j)}${awaiting ? "<small role=\"status\">发起方已收到，按依赖顺序同步。</small>" : ""}`
   const edit = j.Spec.Mode === "joint" && j.Bound && !!j.PeerStates?.length && !terminal(j)
   const editor = `<textarea id="coNote" rows="2" placeholder="补充需求，发送给本轮参与者"></textarea>${btn("add", "追加需求")}`

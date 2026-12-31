@@ -110,6 +110,7 @@ type coopBook struct {
 	wg         sync.WaitGroup
 }
 type coopRun struct {
+	cancelReview   context.CancelFunc
 	child          *voyage // saved participant waits for a fresh message from this origin
 	contact        time.Time
 	resumeTransfer bool

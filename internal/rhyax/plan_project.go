@@ -18,7 +18,17 @@ import (
 
 type ProjectFiles = workspace.ProjectFiles
 
+// ProjectTrial is emitted by the executor, never parsed from assistant text.
+// Probes run in a scratch overlay. The caller owns the immutable candidate.
+type ProjectTrial struct {
+	Command string
+	Exit    int
+	Result  workspace.ProjectCheck
+	Output  string
+	Scratch ProjectFiles
+}
 type ProjectTurn struct {
+	ObserveTrial func(ProjectTrial)
 	// Checkpoint is called after validation, before acknowledging a tool write.
 	// The receiver borrows a snapshot and must not retain the mutable map.
 	Checkpoint func(context.Context, ProjectFiles) error
@@ -62,7 +72,10 @@ type cachedProjectCheck struct {
 // New turns load their own upstream files. An ordinary program can be
 // nondeterministic, so it always runs. Coordinator verification is separate.
 func (p *ProjectTurn) run(ctx context.Context, all ProjectFiles, cmd string) (string, error) {
-	args := strings.Fields(cmd)
+	args, parseErr := workspace.ProjectArgs(cmd)
+	if parseErr != nil {
+		return "", parseErr
+	}
 	if len(args) < 2 || p.Tool != "" && args[0] != p.Tool && !(p.Tool == "python" && args[0] == "python3") {
 		return "", errors.New("命令与本次工程工具授权不符")
 	}
@@ -70,7 +83,10 @@ func (p *ProjectTurn) run(ctx context.Context, all ProjectFiles, cmd string) (st
 	if check && args[0] == "node" && len(args) == 3 {
 		args[2] = strings.TrimPrefix(args[2], "./")
 	}
-	command := strings.Join(args, " ")
+	command := strings.TrimSpace(cmd)
+	if check && !strings.ContainsAny(command, "\"'") {
+		command = strings.Join(args, " ")
+	}
 	if prev, ok := p.checks[command]; ok {
 		p.Reused++
 		advice := "文件未变，复用自测结果。"
@@ -89,6 +105,9 @@ func (p *ProjectTurn) run(ctx context.Context, all ProjectFiles, cmd string) (st
 		return "", err
 	}
 	report := workspace.AssessProject(command, out, code, err)
+	if p.ObserveTrial != nil {
+		p.ObserveTrial(ProjectTrial{Command: command, Exit: code, Result: report, Output: out, Scratch: maps.Clone(p.Own)})
+	}
 	p.record = fmt.Sprintf("%s exit %d\n%s", command, code, out)
 	if err != nil {
 		p.record += err.Error()
@@ -116,7 +135,7 @@ func (p *ProjectTurn) run(ctx context.Context, all ProjectFiles, cmd string) (st
 // Give the current worker one chance to correct an unchanged sandbox
 // failure before handing it back. A new tool result stays in the same turn.
 func (p *ProjectTurn) repair() string {
-	if p == nil || p.reminded || p.repairHint == "" || len(p.Own) == 0 {
+	if p == nil || p.ObserveTrial != nil || p.reminded || p.repairHint == "" || len(p.Own) == 0 {
 		return ""
 	}
 	p.reminded = true
@@ -243,7 +262,7 @@ func projectTools() []any {
 		{"write_file", "创建或替换自己负责的完整文件，text 为全文。不能改动上游。", []string{"path", "text"}},
 		{"edit_file", "局部修订自己的文件，将唯一匹配的 old 片段替换为 text，无需重写全文。", []string{"path", "old", "text"}},
 		{"remove_file", "移除本步骤生成的临时文件，不影响上游或本机其他目录。", []string{"path"}},
-		{"run_command", "在隔离副本运行本工程的命令。支持 node --test、node --check 文件、node 文件、python -m unittest discover、python 文件、go test ./... 或 go run .。", []string{"command"}},
+		{"run_command", "在隔离副本运行本工程的命令。支持 node --test、node --check 文件、node 文件、python -m unittest discover、python 文件、go test ./... 或 go run .。运行程序可带参数，含空格的值加引号。", []string{"command"}},
 	} {
 		props := map[string]any{}
 		for _, key := range spec.keys {

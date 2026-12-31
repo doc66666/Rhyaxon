@@ -83,12 +83,22 @@ func (b *coopBook) appendNoteLocked(j *coopJob, author, token, text string) (any
 		}
 		j.NoteBy[pos] = author
 	}
+	// Supersede only the in-flight verdict, not the job or its workers.
+	obsolete := j.Spec.Project && j.Phase == "review"
+	if obsolete {
+		j.Phase = "running"
+	}
 	j.Notes = append(j.Notes, text)
 	if err := b.change(j); err != nil {
 		j.Notes = j.Notes[:pos]
 		delete(j.NoteReceipts, key)
 		delete(j.NoteBy, pos)
 		return nil, err
+	}
+	if obsolete {
+		if run := b.runs[j.Spec.ID]; run != nil && run.cancelReview != nil {
+			run.cancelReview()
+		}
 	}
 	return true, nil
 }

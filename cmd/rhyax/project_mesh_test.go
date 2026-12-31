@@ -33,6 +33,9 @@ func projectStationPath(t *testing.T, name string, m rhyax.Model, root string, a
 	w, err := workspace.Open(root)
 	mustPlan(t, err)
 	t.Cleanup(func() { w.Close() })
+	if stub, ok := m.(modelFunc); ok {
+		m = fixtureWithManifestReview(stub)
+	}
 	e, err := rhyax.NewWithWorkspace("", m, w)
 	mustPlan(t, err)
 	t.Cleanup(e.Close)

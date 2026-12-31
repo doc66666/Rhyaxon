@@ -33,10 +33,11 @@ func (f ProjectFiles) nativeCommand(args []string) ([]string, error) {
 				target = args[2]
 			}
 			return []string{"go", "test", "-count=1", "-v", target}, nil
-		case "go run .":
+		}
+		if len(args) >= 3 && args[1] == "run" && args[2] == "." {
 			return args, nil
 		}
-		if len(args) == 3 && args[1] == "run" && path.Ext(args[2]) == ".go" {
+		if len(args) >= 3 && args[1] == "run" && path.Ext(args[2]) == ".go" {
 			if _, ok := f[args[2]]; ok {
 				return args, nil
 			}
@@ -51,10 +52,10 @@ func (f ProjectFiles) nativeCommand(args []string) ([]string, error) {
 	if len(args) >= 3 && args[1] == "-m" && args[2] == "unittest" && (len(args) == 3 || args[3] == "discover") {
 		return append(base, "-m", "unittest", "discover", "-v"), nil
 	}
-	if len(args) == 2 {
+	if len(args) >= 2 {
 		name := strings.TrimPrefix(args[1], "./")
 		if _, ok := f[name]; ok && path.Ext(name) == ".py" {
-			return append(base, "-c", `"import sys,runpy;sys.path.append('.');runpy.run_path(sys.argv[1],run_name='__main__')"`, name), nil
+			return append(append(base, "-c", `import sys,runpy;sys.path.append('.');sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')`, name), args[2:]...), nil
 		}
 	}
 	return nil, invalid

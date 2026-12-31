@@ -157,9 +157,13 @@ func (p *ProjectTurn) stageNative(ctx context.Context, all ProjectFiles, args []
 		}
 	}
 	for _, name := range all.Names() {
-		entry := name == strings.TrimPrefix(args[len(args)-1], "./")
+		target := args[1]
+		if args[0] == "go" && len(args) > 2 {
+			target = args[2]
+		}
+		entry := name == strings.TrimPrefix(target, "./")
 		if args[0] == "go" {
-			if path.Ext(name) == ".go" && (args[1] == "test" && (args[len(args)-1] == "./..." || path.Dir(name) == ".") || args[1] == "run" && args[len(args)-1] == "." && path.Dir(name) == "." && !strings.HasSuffix(name, "_test.go")) {
+			if path.Ext(name) == ".go" && (args[1] == "test" && (args[len(args)-1] == "./..." || path.Dir(name) == ".") || args[1] == "run" && target == "." && path.Dir(name) == "." && !strings.HasSuffix(name, "_test.go")) {
 				entry = true
 			}
 		} else if args[1] == "-m" && strings.HasPrefix(path.Base(name), "test") && path.Ext(name) == ".py" {

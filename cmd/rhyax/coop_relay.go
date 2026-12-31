@@ -57,6 +57,9 @@ func (s *station) departLocked(j *coopJob, i int) {
 	delete(j.Build.Pending, i)
 	delete(j.Build.Missing, i)
 	if run := s.coop.runs[j.Spec.ID]; run != nil {
+		if run.cancelReview != nil {
+			run.cancelReview()
+		}
 		for grant, pin := range run.grants {
 			if j.Pins[i] == pin {
 				delete(run.grants, grant)

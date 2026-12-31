@@ -286,6 +286,26 @@ func (s *station) assembleCode(j *coopJob) (rhyax.ProjectFiles, error) {
 	return all, nil
 }
 
+// Snapshot refers to the same ordered requirements, participant slots and
+// delivered trees. A late result cannot validate (or repair) their successors.
+func (j *coopJob) sameCandidate(snap *coopJob) bool {
+	if j == nil || j.Build == nil || snap == nil || snap.Build == nil || j.Phase != "review" || len(j.Build.Moves) != len(snap.Build.Moves) || !slices.Equal(j.Notes, snap.Notes) || len(j.Reports) != len(snap.Reports) {
+		return false
+	}
+	for i, r := range j.Reports {
+		old := snap.Reports[i]
+		if r.State != "done" || r.Version != len(j.Notes) || j.Build.Refresh[i] || (r.Code == nil) != (old.Code == nil) {
+			return false
+		}
+		// A missing branch in both snapshots is itself an assembly error.
+		// Let it reach repair instead of repeatedly declaring it stale.
+		if r.Code != nil && !maps.Equal(r.Code.Tree, old.Code.Tree) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 	id := snap.Spec.ID
 	b := &s.coop
@@ -312,11 +332,45 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 	if ctx.Err() != nil {
 		return
 	}
-	if err == nil && !check.Passed {
+	var acceptance acceptanceRun
+	if err == nil && check.Passed {
+		b.Lock()
+		live := b.state.Jobs[id]
+		if ctx.Err() != nil {
+			b.Unlock()
+			return
+		}
+		if !live.sameCandidate(snap) || live.Paused {
+			if live != nil && live.Phase == "review" {
+				live.Phase = "running"
+				_ = b.change(live)
+			}
+			b.Unlock()
+			return
+		}
+		b.Unlock()
+		acceptance, err = s.acceptProject(ctx, snap.Spec.Goal, snap.Notes, files)
+		if err == nil {
+			applyAcceptance(&check, acceptance)
+			log += "\n独立验收 · " + map[bool]string{true: "通过", false: "需修订"}[check.Passed] + " · " + acceptance.summary()
+		} else {
+			log += "\n独立验收未完成 · " + workspace.Redact(err.Error())
+		}
+		if err == nil && !check.Passed && acceptance.File != "" {
+			for i, r := range snap.Reports {
+				if _, ok := r.Code.Tree[strings.TrimPrefix(acceptance.File, "./")]; ok {
+					fix.Index = &i
+					fix.Feedback = acceptance.Feedback
+					break
+				}
+			}
+		}
+	}
+	if err == nil && !check.Passed && fix.Index == nil {
 		// An amendment while integration ran invalidates its repair prompt too.
 		b.Lock()
 		live := b.state.Jobs[id]
-		stale := live.Phase != "review" || len(live.Build.Moves) != len(snap.Build.Moves)
+		stale := ctx.Err() != nil || live == nil || live.Phase != "review" || live.Build == nil || len(live.Build.Moves) != len(snap.Build.Moves)
 		if !stale && len(live.Notes) != len(snap.Notes) {
 			live.Phase = "running"
 			_ = b.change(live)
@@ -349,7 +403,7 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 	for {
 		b.Lock()
 		j := b.state.Jobs[id]
-		if ctx.Err() != nil || j.Phase != "review" || len(j.Build.Moves) != len(snap.Build.Moves) {
+		if ctx.Err() != nil || j == nil || j.Build == nil || j.Phase != "review" || len(j.Build.Moves) != len(snap.Build.Moves) {
 			b.Unlock()
 			return
 		}
@@ -365,11 +419,12 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 	}
 	defer b.Unlock()
 	j := b.state.Jobs[id]
-	if len(j.Notes) != len(snap.Notes) {
+	if !j.sameCandidate(snap) {
 		j.Phase = "running"
 		_ = b.change(j)
 		return
 	}
+	log = fmt.Sprintf("需求补充 %d 条 · 文件摘要 %.12s\n%s", len(snap.Notes), coopSum(files), log)
 	j.Build.Checks = append(j.Build.Checks, log)
 	if err != nil {
 		s.hangLocked(j, workspace.Redact(err.Error()))
@@ -377,13 +432,21 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 	}
 	if !check.Passed {
 		target := *fix.Index
-		prev := j.Reports[target].Code
-		if prev != nil && prev.Pass > 1 && maps.Equal(prev.Seed, prev.Tree) && len(j.Build.Checks) > 1 {
-			s.hangLocked(j, "返工未产生文件变更，已保留工程进度")
+
+		key := coopSum([]any{j.Spec.Goal, j.Notes, j.Spec.Parties, files, target})
+		if j.Build.Rejected[key] {
+			s.hangLocked(j, "相同交付版本仍未通过，已保留工程进度")
 			return
 		}
+		if j.Build.Rejected == nil {
+			j.Build.Rejected = map[string]bool{}
+		}
+		j.Build.Rejected[key] = true
 		j.Build.Target = target
 		j.Build.Repair = fix.Feedback + "\n" + check.Brief
+		if acceptance.Status == "repair" {
+			j.Build.Repair = clipReport(fix.Feedback) + "\n" + clipReport(acceptance.Evidence)
+		}
 		j.Phase = "running"
 		_ = b.change(j)
 		return

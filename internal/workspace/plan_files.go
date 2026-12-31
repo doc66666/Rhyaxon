@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/doc66666/Rhyaxon/internal/sandbox"
@@ -127,14 +128,52 @@ func (f ProjectFiles) Merge(g ProjectFiles) error {
 }
 func (f ProjectFiles) Names() []string { return slices.Sorted(maps.Keys(f)) }
 
+// ProjectArgs splits literal arguments (including quoted empty values).
+// No interpolation, command substitution or shell redirection is performed.
+func ProjectArgs(command string) ([]string, error) {
+	var words []string
+	for {
+		command = strings.TrimLeftFunc(command, unicode.IsSpace)
+		if command == "" {
+			return words, nil
+		}
+		if q := command[0]; q == '\'' || q == '"' {
+			var word strings.Builder
+			i := 1
+			for i < len(command) && command[i] != q {
+				if q == '"' && command[i] == '\\' && i+1 < len(command) && (command[i+1] == '"' || command[i+1] == '\\') {
+					i++
+				}
+				word.WriteByte(command[i])
+				i++
+			}
+			if i == len(command) {
+				return nil, errors.New("命令参数引号没有闭合")
+			}
+			words = append(words, word.String())
+			command = command[i+1:]
+			continue
+		}
+		i := strings.IndexFunc(command, unicode.IsSpace)
+		if i < 0 {
+			return append(words, command), nil
+		}
+		words = append(words, command[:i])
+		command = command[i:]
+	}
+}
+
 // Fresh sandbox per invocation, scheme-independent read-only project tree.
 // Writes happen exclusively via the owner's validated write_file tool.
 func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, error) {
 	if err := f.Validate(); err != nil {
 		return "", -1, err
 	}
-	args := strings.Fields(command)
-	if len(args) < 2 || len(args) > 4 {
+	args, e := ProjectArgs(command)
+	if e != nil {
+		return "", -1, e
+	}
+	if len(args) < 2 {
 		return "", -1, errors.New("无效的工程命令")
 	}
 	switch args[0] {
@@ -145,20 +184,21 @@ func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, err
 			return "", -1, err
 		}
 	case "node":
-		if len(args) > 3 {
-			return "", -1, errors.New("不支持此参数")
-		}
 		if len(args) == 2 && args[1] == "--test" {
 			break
 		}
-		if len(args) == 3 && args[1] != "--test" && args[1] != "--check" {
-			return "", -1, errors.New("不支持此参数")
+		entry := 1
+		if args[1] == "--test" || args[1] == "--check" {
+			if len(args) != 3 {
+				return "", -1, errors.New("请指定单个检查文件")
+			}
+			entry = 2
 		}
-		name := strings.TrimPrefix(args[len(args)-1], "./")
+		name := strings.TrimPrefix(args[entry], "./")
 		if _, ok := f[name]; !ok || !slices.Contains([]string{".js", ".cjs", ".mjs"}, path.Ext(name)) {
 			return "", -1, errors.New("只能运行已交付的 JavaScript 文件")
 		}
-		args[len(args)-1] = name
+		args[entry] = name
 	default:
 		return "", -1, errors.New("仅支持已获准的工程命令")
 	}
@@ -195,7 +235,7 @@ func (f ProjectFiles) Run(ctx context.Context, command string) (string, int, err
 			return "", -1, fmt.Errorf("准备 Go 工程环境失败：%w", err)
 		}
 	}
-	out, code, err := view.Run(ctx, strings.Join(args, " "))
+	out, code, err := view.RunProject(ctx, args)
 	if err != nil {
 		return "", -1, err
 	}
