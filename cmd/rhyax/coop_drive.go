@@ -19,24 +19,8 @@ func (s *station) driveCoop(id string, run *coopRun) {
 		if !j.terminal() && b.ctx.Err() == nil {
 			s.hangLocked(j, "已超过本轮有效期")
 		}
-		last := coopCopy(j)
 		b.Unlock()
 		run.cancel()
-		if last.Phase == "done" || last.Phase == "stopped" || last.Phase == "hung" {
-			action := "stop"
-			if last.Phase == "done" {
-				action = "finish"
-			}
-			last.Paused = false
-			for i, p := range last.Spec.Parties {
-				if i == last.Index || p.Peer == s.host.Node || last.Reports[i].State == "left" {
-					continue
-				}
-				call, cancel := context.WithTimeout(b.ctx, 4*time.Second)
-				_, _ = s.coopSend(call, last, i, coopWire{Action: action})
-				cancel()
-			}
-		}
 	}()
 	b.Lock()
 	j := b.state.Jobs[id]
@@ -45,7 +29,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 	if !initial.Bound && initial.Phase == "draft" {
 		if err := s.coopPropose(ctx, initial); err != nil {
 			b.Lock()
-			if !j.terminal() {
+			if !j.terminal() && ctx.Err() == nil {
 				s.hangLocked(j, err.Error())
 			}
 			b.Unlock()

@@ -165,7 +165,13 @@ func (s *station) branchProgress(j *coopJob) *coopProgress {
 
 func validSpec(t coopSpec) bool {
 	now := time.Now()
-	if t.Round < 1 || t.Until <= now.UnixMilli() || t.Until > now.Add(25*time.Hour).UnixMilli() || t.Goal == "" || !cleanCoop(t.Goal, 8000) || len(t.Parties) < 1 || len(t.Parties) > 64 {
+	return t.Until > now.UnixMilli() && t.Until <= now.Add(25*time.Hour).UnixMilli() && validStoredSpec(t)
+}
+
+// Only the invitation expires. Restoring an already accepted delivery is not a new offer.
+func validStoredSpec(t coopSpec) bool { return validCoopSpec(t, true) }
+func validCoopSpec(t coopSpec, assigned bool) bool {
+	if t.Round < 1 || t.Until <= 0 || t.Goal == "" || !cleanCoop(t.Goal, 8000) || len(t.Parties) < 1 || len(t.Parties) > 64 {
 		return false
 	}
 	if t.Project && t.Mode != "joint" || !cleanCoop(t.Contract, 8192) || t.Mode != "simple" && t.Mode != "joint" || t.Mode == "simple" && len(t.Parties) != 1 {
@@ -184,7 +190,7 @@ func validSpec(t coopSpec) bool {
 	origin, _, _ := strings.Cut(t.Origin, "/")
 	for _, p := range t.Parties {
 		o, _, ok := strings.Cut(p.Peer, "/")
-		if !ok || o == "" || owners[o] || len(p.Peer) > 256 || p.Role == "" || !cleanCoop(p.Role, 1024) || !cleanCoop(p.Preference, 512) || o == origin && (p.Peer != t.Origin || t.Mode == "simple") {
+		if !ok || o == "" || owners[o] || len(p.Peer) > 256 || assigned && p.Role == "" || !cleanCoop(p.Role, 1024) || !cleanCoop(p.Preference, 512) || o == origin && (p.Peer != t.Origin || t.Mode == "simple") {
 			return false
 		}
 		owners[o] = true
@@ -502,6 +508,83 @@ func (s *station) coopSend(ctx context.Context, j *coopJob, i int, m coopWire) (
 	}
 	return r, err
 }
+
+// Fetching a published capability card is read-only. Retry this RPC, never
+// the planner call, and keep the invitation deadline independent of RPC timeouts.
+func (s *station) waitCoopProfile(ctx context.Context, job *coopJob, i int) (coopProfile, error) {
+	peer := job.Spec.Parties[i].Peer
+	for delay := time.Second; ; delay = min(2*delay, 30*time.Second) {
+		var card coopProfile
+		call, cancel := context.WithTimeout(ctx, 6*time.Second)
+		err := s.coopCall(call, peer, job.Pins[i], "profile", nil, &card)
+		cancel()
+		if err == nil {
+			if !cleanCoop(card.Name, 96) || !cleanCoop(card.Manual, 512) || !cleanCoop(card.Summary, 512) {
+				return coopProfile{}, c.ErrInvalid
+			}
+			return card, nil
+		}
+		if ctx.Err() != nil {
+			return coopProfile{}, ctx.Err()
+		}
+		if errors.Is(err, c.ErrDenied) || errors.Is(err, c.ErrInvalid) || errors.Is(err, c.ErrConflict) || errors.Is(err, c.ErrUnsupported) {
+			return coopProfile{}, fmt.Errorf("读取协作档案失败 %s: %w", peer, err)
+		}
+		b := &s.coop
+		b.Lock()
+		j := b.state.Jobs[job.Spec.ID]
+		if j != nil && !j.terminal() && j.Reason == "" {
+			j.Reason = "等待协作者重新上线，连接恢复后自动分工"
+			err = b.change(j)
+		} else {
+			err = nil
+		}
+		b.Unlock()
+		if err != nil {
+			return coopProfile{}, err
+		}
+		select {
+		case <-ctx.Done():
+			return coopProfile{}, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
+// Checkpoint the boundary before model execution. Guidance may have arrived
+// while waiting for the other subnets or while the user paused this draft.
+func (s *station) beginAssignment(ctx context.Context, snapshot *coopJob) error {
+	b := &s.coop
+	for {
+		b.Lock()
+		j := b.state.Jobs[snapshot.Spec.ID]
+		if ctx.Err() != nil || j == nil || j.Phase != "draft" {
+			b.Unlock()
+			return context.Canceled
+		}
+		if !j.Paused {
+			for i, p := range j.Spec.Parties {
+				if s.coopEpoch(p.Peer) != j.Pins[i] {
+					b.Unlock()
+					return c.ErrDenied
+				}
+			}
+			j.Gathering = false
+			j.Reason = ""
+			snapshot.Notes = slices.Clone(j.Notes)
+			err := b.change(j)
+			b.Unlock()
+			return err
+		}
+		b.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(350 * time.Millisecond):
+		}
+	}
+}
+
 func (s *station) coopPropose(ctx context.Context, j *coopJob) error {
 	t := &j.Spec
 	if t.Mode == "simple" {
@@ -511,18 +594,18 @@ func (s *station) coopPropose(ctx context.Context, j *coopJob) error {
 	profiles := map[int]coopProfile{}
 	for i, p := range t.Parties {
 		if p.Peer == s.host.Node {
-			profiles[i] = s.coopCard(ctx)
 			continue
 		}
-		var card coopProfile
-		if err := s.coopCall(ctx, p.Peer, j.Pins[i], "profile", nil, &card); err != nil {
-			return fmt.Errorf("读取协作档案失败 %s: %w", p.Peer, err)
-		}
-		if !cleanCoop(card.Name, 96) || !cleanCoop(card.Manual, 512) || !cleanCoop(card.Summary, 512) {
-			return c.ErrInvalid
+		card, err := s.waitCoopProfile(ctx, j, i)
+		if err != nil {
+			return err
 		}
 		profiles[i] = card
 	}
+	if err := s.beginAssignment(ctx, j); err != nil {
+		return err
+	}
+	profiles[j.Index] = s.coopCard(ctx)
 	if t.Project && j.Build.Frozen {
 		if !validSpec(*t) {
 			return c.ErrInvalid

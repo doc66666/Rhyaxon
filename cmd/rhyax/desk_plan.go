@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -160,6 +161,16 @@ func (s *station) routePlan(ctx context.Context, in planInput, key string) (stri
 	}
 	id := "S-" + stampDesk([]string{s.host.Node, key})
 	if managedOwner(s.host.Owner) {
+		if in.Discover && !in.Swarm && len(in.Peers) == 0 && in.Backup == "" && choice.Node != s.host.Node {
+			d.mu.Lock()
+			_, reserved := d.state.Submitted[id]
+			d.mu.Unlock()
+			if !reserved && s.localPlanFallback(ctx, choice) {
+				// Only this fresh task changes coordinator. Never move the
+				// default, existing work, or a start with an uncertain reply.
+				choice = deskChoice{s.host.Node, s.fingerprint, choice.Version, s.host.Node}
+			}
+		}
 		var err error
 		choice, err = s.reservePlan(id, in, choice)
 		if err != nil {
@@ -188,6 +199,44 @@ func (s *station) routePlan(ctx context.Context, in planInput, key string) (stri
 	}
 	return planID, err
 }
+
+// A side-effect-free preflight is the last safe point to fail over. Once
+// "start" goes on the wire a missing response is not evidence of rejection.
+func (s *station) localPlanFallback(ctx context.Context, choice deskChoice) bool {
+	free, queueable, _ := s.engine.Capacity()
+	if free == 0 && !queueable {
+		return false
+	}
+	// Directory evidence already incorporates transport liveness and cooldown.
+	// Unknown (cold start) still requires a probe. Do not pay a second RPC
+	// timeout for a peer the transport has just declared unreachable.
+	for _, p := range s.link.localPeers().Peers {
+		if p.Node == choice.Node && !p.Connected && !p.Online && (p.Route == "offline" || p.Route == "stale") {
+			return ctx.Err() == nil && s.samePlanLeader(choice)
+		}
+	}
+	raw, err := s.callDesk(ctx, choice.Node, deskRequest{Action: "plan.available"})
+	if ctx.Err() != nil {
+		return false
+	}
+	if err == nil {
+		var ready bool
+		if json.Unmarshal(raw.(json.RawMessage), &ready) != nil || ready {
+			return false
+		}
+	} else if errors.Is(err, c.ErrUnsupported) || errors.Is(err, c.ErrDenied) || errors.Is(err, c.ErrInvalid) || errors.Is(err, c.ErrConflict) {
+		// Older coordinators may not provide the readiness RPC.
+		return false
+	}
+	return s.samePlanLeader(choice)
+}
+
+func (s *station) samePlanLeader(choice deskChoice) bool {
+	s.desk.mu.Lock()
+	defer s.desk.mu.Unlock()
+	return s.leaderPin(choice.Node) == choice.Pin
+}
+
 func (s *station) assignPlan(ctx context.Context, x deskChoice, in planInput, id, previous string) (string, error) {
 	in.id = id
 	in.binding = planBinding{Creator: s.host.Node, Coordinator: x.Node, CoordinatorPin: x.Pin, Generation: x.Version, Issuer: x.Writer, Previous: previous}

@@ -444,6 +444,9 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 			return nil, c.ErrNotFound
 		}
 		return v.snapshot(), nil
+	case "plan.available":
+		free, queueable, _ := s.engine.Capacity()
+		return free > 0 || queueable, nil
 	case "offers":
 		if s.link == nil {
 			return nil, c.ErrDisabled

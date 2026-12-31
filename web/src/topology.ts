@@ -74,7 +74,7 @@ function subnets(peers: Peer[]): Entry[] {
     const live = members.filter(p => route(p) === "connected").length
     const ready = members.filter(p => route(p) === "available").length
     const state = live ? "connected" : ready ? "available" : "unknown"
-    const status = live ? "已连接 " + live : ready ? "可连接 " + ready : "未确认连接"
+    const status = live ? "已连接 " + live : ready ? "待验证 " + ready : "未确认连接"
     return { key, members, name: subnetName(members[0]), state, subtitle: `可见 ${members.length} 台 · ${status}` }
   }).sort((a,b) => a.key.localeCompare(b.key))
 }
@@ -104,7 +104,8 @@ export function expandMap(entries:Entry[], rows:MapRow[]):ReportedLink[] {
   // must not choose the route or hide a reachable subtree.
   type Observation = {from:string;to:string;route:string;age:number}
   const latest=new Map<string,Observation>()
-  const down=(r:string)=>["offline","pending","stale","unknown"].includes(r)
+  // "available" is cached reachability, not a live hop.
+  const down=(r:string)=>r!=="direct"&&r!=="relay"
   for (const row of rows.slice(1)) {
     for(const link of row.links??[]) {
       if(link.to===rows[0].id || link.to===row.id) continue
@@ -122,7 +123,8 @@ export function expandMap(entries:Entry[], rows:MapRow[]):ReportedLink[] {
       adjacency.get(id)!.push(e)
     }
   }
-  const queue=Array.from(known.keys()).filter(id=>known.get(id)!.state!=="unknown").sort()
+  const queue=Array.from(known.keys()).filter(id=>known.get(id)!.state==="connected").sort()
+  const reached=new Set(queue)
   for(let pos=0;pos<queue.length;pos++){
     const id=queue[pos],src=known.get(id)!
     for(const e of adjacency.get(id)??[]){
@@ -136,7 +138,8 @@ export function expandMap(entries:Entry[], rows:MapRow[]):ReportedLink[] {
         entries.push(target)
         known.set(other,target)
       }
-      if(!unavailable && target.state==="unknown"){
+      if(!unavailable && !reached.has(other)){
+        reached.add(other)
         target.via=src.key
         target.state="available"
         target.subtitle="间接可见"
@@ -144,11 +147,20 @@ export function expandMap(entries:Entry[], rows:MapRow[]):ReportedLink[] {
       }
     }
   }
+  // Keep the last known roster visible even if its only bridge is down.
+  // Rows are already membership-filtered and aged by the local runtime.
+  for (const row of rows.slice(1)) {
+    if (known.has(row.id) || row.id===rows[0].id) continue
+    const entry:Entry={key:"via-"+row.id,name:row.name||"设备 "+row.id.slice(-6),
+      state:"unknown",indirect:true,members:[],subtitle:"等待回应"}
+    entries.push(entry)
+    known.set(row.id,entry)
+  }
   const edges:ReportedLink[]=[]
   for(const e of latest.values()){
     const a=known.get(e.from),b=known.get(e.to)
-    if(!down(e.route)&&a&&b&&a.state!=="unknown"&&b.state!=="unknown")
-      edges.push({from:a.key,to:b.key,route:e.route,get note(){return `${a.name} 报告与 ${b.name} ${e.route==="direct"?"直连":e.route==="relay"?"经灯塔中继":"可连接"} · ${Math.floor(e.age/1000)} 秒前`}})
+    if(!down(e.route)&&a&&b&&reached.has(e.from)&&reached.has(e.to))
+      edges.push({from:a.key,to:b.key,route:e.route,get note(){return `${a.name} 报告与 ${b.name} ${e.route==="direct"?"直连":e.route==="relay"?"经灯塔中继":"待验证"} · ${Math.floor(e.age/1000)} 秒前`}})
   }
   return edges
 }
@@ -194,7 +206,7 @@ function peripherals(card?: Profile) {
   ).join("")
 }
 
-const bands = [["connected", "已连接"], ["available", "可连接"], ["unknown", "未确认连接"]] as const
+const bands = [["connected", "已连接"], ["available", "待验证"], ["unknown", "未确认连接"]] as const
 function overview(visible: Entry[], filtered: Entry[], upper: boolean, home: string) {
   const sections = bands.map(([route, name]) => {
     const rows = visible.filter(e => e.state === route)
@@ -229,8 +241,8 @@ function inspector(input: MapInput, selected?: Entry) {
   ].map(([key,value]) => `<div><dt>${key}</dt><dd>${esc(value)}</dd></div>`).join("")
   const tools = [...(card?.tools ?? []), ...(card?.tags ?? [])]
   const member=selected?.members[0]
-  const transport=member?.directFamily && member.online && member.route==="direct" ? member.directFamily+" 直连" :
-    member?.online && member.route==="relay" ? "灯塔中继可用，后台会尝试直连" : ""
+  const transport=member?.directFamily && member.connected && member.online && member.route==="direct" ? member.directFamily+" 直连" :
+    member?.connected && member.online && member.route==="relay" ? "灯塔中继可用，后台会尝试直连" : ""
   const probes=member?.punchAttempts ? "本次运行 · IPv4 同步打洞 "+member.punchAttempts+" 次，超时 "+(member.punchTimeouts??0)+" 次" : ""
   const helper=member?.lastHelper && input.peers.find(p=>p.mapId===member.lastHelper)
   const via=helper && member?.viaAt ? "最近经子网节点 "+(helper.displayName||nickname(helper.node))+" 转发 · "+new Date(member.viaAt).toLocaleTimeString() : ""
@@ -307,7 +319,7 @@ export function topology(input: MapInput) {
     const caption = e?.name ?? home
     const leader = !upper && coordinator === node
     const detail = e?.subtitle ?? (upper ? `可见 ${ownCount} 台` : [systemName(card), "本机"].filter(Boolean).join(" · "))
-    const status = upper ? e ? e.members.length + " 台 · " + (e.state === "connected" ? "已连接" : e.state === "available" ? "可连接" : "待确认") : detail
+    const status = upper ? e ? e.members.length + " 台 · " + (e.state === "connected" ? "已连接" : e.state === "available" ? "待验证" : "待确认") : detail
       : e?.indirect || e?.via ? e.state==="unknown"?"等待回应":"间接可见" : e ? peerState(e.members[0]) : "本机"
     const text = [caption, leader ? "本机默认司南，具体任务以任务流程为准" : "", detail].filter(Boolean).join(" · ")
     const state = e?.state ?? "local"
@@ -325,7 +337,7 @@ export function topology(input: MapInput) {
   const heading = own ? "我的子网" : upper ? "子网互联" : subnetName(group[0])
   const info = !device ? "正在读取设备" : !device.enabled ? "本机独立运行"
     : upper ? `外部子网 ${entries.length} · 可见设备 ${peers.length} 台`
-    : entries.length ? `已配对 ${entries.length-indirect} 台 · ${indirect?"间接可见 "+indirect+" 台 · ":""}本机可达 ${entries.filter(e=>!e.indirect&&!e.via&&e.state!=="unknown").length} 台${own&&(peers.some(p=>p.legacy)||entries.some(e=>e.state==="unknown"))?" · 部分连接待确认":""}` : "当前仅有本机"
+    : entries.length ? `已配对 ${entries.length-indirect} 台 · ${indirect?"间接可见 "+indirect+" 台 · ":""}本机已连接 ${entries.filter(e=>!e.indirect&&!e.via&&e.state==="connected").length} 台${own&&(peers.some(p=>p.legacy)||entries.some(e=>e.state==="unknown"||e.state==="available"&&!e.via))?" · 部分连接待确认":""}` : "当前仅有本机"
   const tabs = group.length
     ? btn("map", "people", icon("back") + "子网互联") + `<b>${esc(heading)}</b>`
     : [["own","我的子网"], ["people","子网互联"]].map(([id,title]) =>
@@ -350,7 +362,7 @@ export function topology(input: MapInput) {
   return `<section class="netMap" data-page="${nav.page}" aria-label="${esc(heading)}">
     <div class="netTop"><div><div class="netScope">${tabs}</div><small>${info}</small></div>${search}${pair}</div>
     ${body}
-    <div class="netLegend">${visible.length && !index ? '<span>本机连接</span><span>可连接</span>'+(members.some(p=>p.route==="relay")||reported.some(e=>e.route==="relay")?'<span class="relayKey">灯塔中继</span>':'')+''+(reported.length?'<span class="reportedKey">邻居报告</span>':'') : ""}
+    <div class="netLegend">${visible.length && !index ? '<span>本机连接</span><span>待验证</span>'+(members.some(p=>p.route==="relay")||reported.some(e=>e.route==="relay")?'<span class="relayKey">灯塔中继</span>':'')+''+(reported.length?'<span class="reportedKey">邻居报告</span>':'') : ""}
       ${q ? `<b>${filtered.length} 项</b>` : ""}${pager}${!index && (!q || visible.length) ? controls() : ""}${btn("taskView", "", "查看任务" + icon("arrow"), "netLink")}
     </div>
     ${upper ? `<div class="netHint">${icon("nodes")}${peers.length ? "选择子网查看已配对设备。连线仅代表本机观测到的连接。" : "连接其他用户后，这里会显示可见的子网。"}</div>` : inspector(input, filtered[pos])}

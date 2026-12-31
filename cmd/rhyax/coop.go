@@ -76,6 +76,7 @@ type coopJob struct {
 	OriginPin string
 	Bound     bool
 	Inputs    []string
+	Gathering bool `json:",omitempty"`
 }
 type coopState struct {
 	Local, Topology string
@@ -83,10 +84,12 @@ type coopState struct {
 	Auto            []coopRule
 	SimpleGrants    map[string]string
 	Jobs            map[string]*coopJob
+	Unconfirmed     map[string][]int `json:",omitempty"`
 }
 type coopBook struct {
 	sync.Mutex
 	invitation chan struct{}
+	notify     func(string)
 	ctx        context.Context
 	cancel     context.CancelFunc
 	dir        string
@@ -151,13 +154,14 @@ func (s *station) openCoop(dir string) error {
 	defer b.Unlock()
 	b.dir = dir
 	b.state = coopState{Local: s.fingerprint, Jobs: map[string]*coopJob{}}
+	changed := false
 	data, err := os.ReadFile(filepath.Join(dir, "collaboration.json"))
 	if err == nil {
 		if json.Unmarshal(data, &b.state) != nil || b.state.Local != s.fingerprint || b.state.Jobs == nil {
 			return c.ErrInvalid
 		}
 		for _, j := range b.state.Jobs {
-			if s.resumeSimple(j) {
+			if s.resumeCollaboration(j) {
 				continue
 			}
 			if s.canRecoverProject(j) && (j.Spec.Origin == s.host.Node || s.resumeCommitted) {
@@ -174,24 +178,39 @@ func (s *station) openCoop(dir string) error {
 				j.Phase = "hung"
 				j.Reason = "本机重新启动，保留已交付成果，请重新确认协作者"
 				if j.Spec.Origin != s.host.Node {
+					if j.Index < 0 || j.Index >= len(j.Reports) {
+						return c.ErrInvalid
+					}
 					j.Reports[j.Index].State = "left"
+				} else {
+					b.queueFinal(j)
 				}
+				changed = true
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if changed {
+		if err := b.save(); err != nil {
+			return err
+		}
+	}
+	b.notify = s.deliverFinal
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	b.runs = map[string]*coopRun{}
+	for id := range b.state.Unconfirmed {
+		b.spawn(func() { s.deliverFinal(id) })
+	}
 	for _, j := range b.state.Jobs {
-		if s.resumeSimple(j) {
+		if s.resumeCollaboration(j) {
 			r := b.run(j)
 			if j.Spec.Origin == s.host.Node {
 				if j.Phase == "review" {
 					j.Phase = "running"
 				}
 				b.spawn(func() { s.driveCoop(j.Spec.ID, r) })
-			} else if state := j.Reports[j.Index].State; state == "preparing" || state == "ready" || state == "bound" {
+			} else if state := j.Reports[j.Index].State; j.Spec.Mode == "simple" && (state == "preparing" || state == "ready" || state == "bound") {
 				b.spawn(func() { s.coopWorker(r.ctx, j.Spec.ID, r.gate) })
 			}
 		} else if j.Phase == "invited" {
@@ -247,8 +266,10 @@ func (b *coopBook) invitationWatch() <-chan struct{} {
 
 func (b *coopBook) change(j *coopJob) error {
 	j.Updated = max(j.Updated+1, time.Now().UnixMilli())
+	notify := false
 	if j.terminal() {
 		if r := b.runs[j.Spec.ID]; r != nil {
+			notify = b.queueFinal(j)
 			delete(b.runs, j.Spec.ID)
 			r.cancel()
 		}
@@ -260,6 +281,10 @@ func (b *coopBook) change(j *coopJob) error {
 			r.cancel()
 		}
 		return err
+	}
+	if notify && b.notify != nil {
+		id := j.Spec.ID
+		b.spawn(func() { b.notify(id) })
 	}
 	if j.Phase == "invited" && b.invitation != nil {
 		close(b.invitation)
@@ -368,6 +393,7 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 			j.Pins = nil
 			j.OriginPin = ""
 			j.Inputs = nil
+			j.Gathering = false
 			if j.Build != nil {
 				j.Build.Root = ""
 				j.Build.Allowed = nil
@@ -532,7 +558,7 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 		return "", c.ErrInvalid
 	}
 	spec := coopSpec{Project: q.Project, ID: "C-" + rand.Text(), Origin: self, Mode: q.Mode, Goal: q.Goal, Round: 1, Parties: q.Parties, Until: time.Now().Add(24 * time.Hour).UnixMilli()}
-	j := &coopJob{Spec: spec, Index: -1, Phase: "draft", Reports: make([]coopReport, len(q.Parties))}
+	j := &coopJob{Spec: spec, Index: -1, Phase: "draft", Gathering: q.Mode == "joint", Reports: make([]coopReport, len(q.Parties))}
 	if q.Project {
 		j.Build = newCoopBuild(len(q.Parties))
 		j.Build.Root = s.engine.PlanRoot()

@@ -49,7 +49,7 @@ func (j *coopJob) replaceable(i int, now time.Time) bool {
 // A paired device with a new public key may not resume the previous job.
 func (s *station) canRecoverProject(j *coopJob) bool {
 	n := len(j.Spec.Parties)
-	if j.terminal() || !j.Spec.Project || !j.Bound || j.Build == nil || !validSpec(j.Spec) ||
+	if j.terminal() || !j.Spec.Project || !j.Bound || j.Build == nil || !validStoredSpec(j.Spec) ||
 		!validCoopID.MatchString(j.Spec.ID) || j.Index < 0 || j.Index >= n || len(j.Reports) != n ||
 		len(j.Build.Seeds) != n || len(j.Build.Allowed) != n || s.host == nil || s.link == nil || j.Spec.Parties[j.Index].Peer != s.host.Node {
 		return false
@@ -189,4 +189,51 @@ func (r *coopCode) sameInputs(read codeTree) bool {
 		}
 	}
 	return true
+}
+
+// Restore the existing invitation and its decisions, not a second offer or
+// a second local invocation. Only the origin can advance the handshake.
+func (s *station) resumeCollaboration(j *coopJob) bool {
+	if !s.resumeCommitted || j.terminal() {
+		return false
+	}
+	if j.Spec.Mode == "simple" {
+		return s.resumeSimple(j)
+	}
+	if j.Spec.Mode != "joint" || !validCoopID.MatchString(j.Spec.ID) || j.Index < 0 || j.Index >= len(j.Spec.Parties) || len(j.Reports) != len(j.Spec.Parties) || j.Spec.Parties[j.Index].Peer != s.host.Node {
+		return false
+	}
+	r := j.Reports[j.Index]
+	origin := j.Spec.Origin == s.host.Node
+	if origin {
+		if j.OriginPin != "" || len(j.Pins) != len(j.Spec.Parties) {
+			return false
+		}
+		for i, p := range j.Spec.Parties {
+			if j.Pins[i] == "" || s.coopEpoch(p.Peer) != j.Pins[i] {
+				return false
+			}
+		}
+	} else if j.OriginPin == "" || s.coopEpoch(j.Spec.Origin) != j.OriginPin {
+		return false
+	}
+	if j.Gathering && origin && j.Phase == "draft" && !j.Bound && j.Child == "" && j.Spec.Until > time.Now().UnixMilli() {
+		// No assignment has been attempted. Roles are still optional here.
+		return validCoopSpec(j.Spec, false) && (!j.Spec.Project || j.Build != nil && s.engine != nil && j.Build.Root != "" && j.Build.Root == s.engine.PlanRoot())
+	}
+	if !validStoredSpec(j.Spec) {
+		return false
+	}
+	if !j.Bound && j.Child == "" {
+		if j.Spec.Project && (j.Build == nil || (origin && (s.engine == nil || j.Build.Root == "" || j.Build.Root != s.engine.PlanRoot()))) {
+			return false
+		}
+		if origin {
+			return j.Phase == "asking" && (r.State == "accepted" || r.Reused && r.State == "done") && (j.Spec.Until > time.Now().UnixMilli() || j.every("accepted", "done"))
+		}
+		return j.Phase == "accepted" && r.State == "accepted"
+	}
+	// Already completed our branch. Only exchange receipts and assemble
+	// outstanding results. Project jobs have their own journal and recovery.
+	return !j.Spec.Project && j.Bound && r.State == "done" && (j.Phase == "running" || origin && j.Phase == "review")
 }
