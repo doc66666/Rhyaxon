@@ -38,7 +38,16 @@ func main() {
 	}
 }
 
+// Platform launchers are optional. Preserve the command line of standalone
+// hosts, the Windows shell and builds without the desktop assets.
+var platformCommand func([]string) (bool, error)
+
 func runClient(args []string) error {
+	if platformCommand != nil {
+		if handled, err := platformCommand(args); handled {
+			return err
+		}
+	}
 	if len(args) > 0 && (args[0] == "status" || args[0] == "tasks" || args[0] == "logs") {
 		return readConsole(args, os.Stdout)
 	}
@@ -46,6 +55,10 @@ func runClient(args []string) error {
 }
 
 func run(args []string) error {
+	return runServer(args, nil)
+}
+
+func runServer(args []string, serve func(context.Context, net.Listener, *http.Server) error) error {
 	embedding := flag.String("embedding", "", "local NVIDIA encoder: devices, setup or check (no chat or network service)")
 	port := flag.Int("port", 47831, "loopback port")
 	mobile := mobileFlags()
@@ -333,6 +346,9 @@ func run(args []string) error {
 		handler = provider.handler(e, addr, handler)
 	}
 	srv := http.Server{Handler: localOnly(addr, handler), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	if serve != nil {
+		return serve(ctx, l, &srv)
+	}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	log.Printf("Rhyaxon · 潮生  http://%s  ·  %s", addr, name)
 	if clientassets.Bundled && os.Getenv("RHYAXON_WINDOW") == "1" {
@@ -437,13 +453,16 @@ func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 			http.Error(w, "请求格式无效", 400)
 			return
 		}
-		_, err := e.Send(c)
+		request, err := e.SendTracked(c)
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+		json.NewEncoder(w).Encode(struct {
+			OK      bool   `json:"ok"`
+			Request string `json:"request,omitempty"`
+		}{true, request})
 	})
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

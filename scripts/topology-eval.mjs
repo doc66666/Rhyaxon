@@ -158,8 +158,15 @@ export async function checkTopology(browser, node, root) {
       assert.equal(await plane.locator('.netWires path[data-peer].connected:not(.lighthouse),.netWires path.reported[data-route="direct"]').count(),3)
       assert.equal(await plane.locator('.netWires path[data-peer^="via-"]').count(),0)
       for(const peer of view.peers){
-        assert.equal(await wires.and(plane.locator('[data-peer="'+peer.node+'"]')).count(),peer.online?1:0)
-        assert.equal(await plane.locator('path.lighthouse[data-peer="'+peer.node+'"]').count(),peer.online&&peer.route==="relay"?1:0)
+        // This four-observer fixture has a direct spanning tree. An idle
+        // relay candidate is reachable via a reported edge, not a live hop.
+        const active=peer.online && peer.connected
+        assert.equal(await wires.and(plane.locator('[data-peer="'+peer.node+'"]')).count(),active?1:0)
+        assert.equal(await plane.locator('path.lighthouse[data-peer="'+peer.node+'"]').count(),active&&peer.route==="relay"?1:0)
+        if(!active) {
+          const incident=plane.locator('path.reported[data-from="'+peer.node+'"],path.reported[data-to="'+peer.node+'"]')
+          assert.ok(await incident.count()>0, "missing indirect edge for "+peer.node)
+        }
       }
       await page.screenshot({path:resolve(root,"observer-"+i+".png")})
       await page.click('#dockTabs [data-value="network"]')

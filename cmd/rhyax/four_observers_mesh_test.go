@@ -173,11 +173,46 @@ func TestFourObserverPaths(t *testing.T) {
 		t.Fatal("client did not borrow known path")
 	}
 	t.Log("authenticated desk RPC through a common node", hub.WANStatus().PeerBytes)
+	if os.Getenv("RHY_HELPER_REJOIN") != "" {
+		// Occupy the only forwarding slot, without changing trust or NAT.
+		helper, release := b.fileHelper(id(a))
+		if helper != id(hub) || release == nil {
+			t.Fatal("missing forwarding slot")
+		}
+		prior := b.WANStatus().RelayStreams
+		circuits := hub.WANStatus().PeerCircuits
+		_, err = b.station.callDesk(ctx, id(a), deskRequest{Action: "schedule"})
+		release(false)
+		mustPlan(t, err)
+		fallback := b.WANStatus().RelayStreams
+		t.Logf("busy helper relay_streams=%d->%d circuits=%d", prior, fallback, hub.WANStatus().PeerCircuits)
+		if fallback <= prior || hub.WANStatus().PeerCircuits != circuits || b.HasDirectPath(id(a)) {
+			t.Fatal("missing relay fallback")
+		}
+		resumed := hub.WANStatus()
+		_, err = b.station.callDesk(ctx, id(a), deskRequest{Action: "schedule"})
+		mustPlan(t, err)
+		after := hub.WANStatus()
+		t.Logf("available helper circuits=%d->%d bytes=%d->%d", resumed.PeerCircuits, after.PeerCircuits, resumed.PeerBytes, after.PeerBytes)
+		if after.PeerCircuits <= resumed.PeerCircuits || after.PeerBytes <= resumed.PeerBytes {
+			t.Fatal("helper circuit did not recover")
+		}
+	}
 	h.mu.Lock()
 	h.public = netip.AddrPort{}
 	h.mu.Unlock()
 	mustPlan(t, b.RevokePeer(id(hub)))
+	prior := b.WANStatus().RelayStreams
 	_, err = b.station.callDesk(ctx, id(a), deskRequest{Action: "schedule"})
 	mustPlan(t, err)
 	t.Log("same desk API reachable after helper removal")
+	if os.Getenv("RHY_HELPER_REJOIN") != "" {
+		// A directory read can release an idle relay. Check the stream
+		// during the operation, not the presence of a permanent edge.
+		fallback := b.WANStatus().RelayStreams
+		t.Logf("fallback relay_streams=%d->%d circuits=%d", prior, fallback, hub.WANStatus().PeerCircuits)
+		if fallback <= prior || b.HasDirectPath(id(a)) {
+			t.Fatal("no relay fallback after revocation")
+		}
+	}
 }

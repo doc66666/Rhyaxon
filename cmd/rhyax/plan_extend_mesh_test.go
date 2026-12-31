@@ -26,7 +26,7 @@ import (
 func TestCompletedProjectRestartAndExtension(t *testing.T) {
 	root := t.TempDir()
 	var planners, srcCalls atomic.Int32
-	model := modelFunc(func(_ context.Context, in rhyax.Input) (string, error) {
+	model := fixtureWithManifestReview(func(_ context.Context, in rhyax.Input) (string, error) {
 		if in.Role != "navigator" {
 			return `{"answer":"ok"}`, nil
 		}

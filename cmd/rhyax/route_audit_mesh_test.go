@@ -51,7 +51,7 @@ type routeExperiment struct {
 	seen map[int][32]byte
 }
 
-const auditOp = "directory.audit.block"
+const routeAuditCapability = "directory.audit.block"
 
 func fixtureRoutes(t *testing.T, s *station, id int, ids map[string]int, name func(int) string) *routeExperiment {
 	x := &routeExperiment{l: s.link.(*meshLink), id: id, name: name, ord: ids, seen: make(map[int][32]byte)}
@@ -65,7 +65,7 @@ func fixtureRoutes(t *testing.T, s *station, id int, ids map[string]int, name fu
 	}
 	base := s.host.DirectoryRPC
 	s.host.DirectoryRPC = func(ctx context.Context, p c.Principal, r c.Request) (any, error) {
-		if r.Capability != auditOp {
+		if r.Capability != routeAuditCapability {
 			return base(ctx, p, r)
 		}
 		var b routePiece
@@ -122,7 +122,7 @@ func (x *routeExperiment) send(ctx context.Context, next int, b routePiece) (rou
 	if via && len(b.Path) > 2 {
 		return out, false, c.ErrOffline
 	}
-	err = x.l.station.host.Call(ctx, routeTransport{x.l, sess}, id, bridge.Share{Task: "directory"}, auditOp, b, &out)
+	err = x.l.station.host.Call(ctx, routeTransport{x.l, sess}, id, bridge.Share{Task: "directory"}, routeAuditCapability, b, &out)
 	fmt.Printf("%d %d hop id=%d to=%d relay=%t bytes=%d ok=%t\n", time.Now().UnixMilli(), x.id, b.ID, next, via, len(b.Body), err == nil)
 	return out, via, err
 }
