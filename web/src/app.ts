@@ -8,6 +8,7 @@ import { beacons, icon } from "./art"
 import { mountBrand } from "./brand"
 import { threads } from "./threads"
 import { md } from "./markup"
+import { baseName } from "./ui"
 type Card = {
   schedule?: Pick<Timer,"goal"|"when"|"next"|"delay"|"every">
   targets?: string[]
@@ -562,6 +563,33 @@ function routeCard(m: Msg) {
 
 // Keep older bubbles (and their image decoders, selections and inline drafts)
 // mounted while task state and streamed previews change.
+type OutputFile = NonNullable<State["deliveries"]>[number]
+function resultFiles(files: OutputFile[]) {
+  if (!files.length) return ""
+  return `<div class="chatResults">${files.map(f=>{
+    const name=baseName(f.path)
+    return `<div><button type="button" data-ui="chatOutput" data-value="${esc(f.id)}" title="${esc(f.path)}">${icon("file")}<span>${esc(name)}</span></button><a download="${esc(name)}" href="/api/outputs/${encodeURIComponent(f.id)}" aria-label="保存 ${esc(name)}">保存</a></div>`
+  }).join("")}</div>`
+}
+// The runtime supplies the identities of this task's verified files. A model
+// path is never itself a download URL or authorization to open a local file.
+function replyMarkup(text:string, files:OutputFile[]) {
+  if (!files.length) return md.render(text)
+  const norm=(s:string)=>s.replaceAll("\\","/").replace(/^file:\/\/\/?/i,"").replace(/^\.\/|^\//,"")
+  const root=norm(state.workspace || "").replace(/\/$/,"")
+  const paths=new Map<string, OutputFile>()
+  for(const f of files){
+    paths.set(norm(f.path),f)
+    paths.set(root+"/"+norm(f.path),f)
+  }
+  const linked=text.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g,(all,label:string,path:string)=>{
+    let raw=path
+    try { raw=decodeURIComponent(path) } catch {}
+    const f=paths.get(norm(raw))
+    return f ? `[${label}](/api/outputs/${encodeURIComponent(f.id)})` : all
+  })
+  return md.render(linked)
+}
 const timeline = new Map<string, { node: HTMLElement; key: string }>()
 function renderMessages(msgs: Msg[]) {
   const host = $("messages")
@@ -571,13 +599,21 @@ function renderMessages(msgs: Msg[]) {
       ref.node.remove()
       timeline.delete(id)
     }
+  const byTask = new Map<string, OutputFile[]>()
+  for (const file of state.deliveries ?? []) {
+    const group = byTask.get(file.task) ?? []
+    group.push(file)
+    byTask.set(file.task,group)
+  }
   let previous = ""
   for (const m of msgs) {
+    const files = m.role==="assistant" && !m.failed && !m.pending && !m.card && !m.archived
+      ? byTask.get(m.planId || m.replyTo || "") ?? [] : []
     const d = localDate(m.at)
     const day = d === previous ? "" : state.day === d ? "今天" : d
     previous = d
     const key =
-      (m.role === "user" ? state.workspace : "") +
+      (m.role === "user" ? state.workspace : files.map(f=>f.id).join(",")) +
       day +
       "|" +
       (m.updateFor ?? "") + (m.planPhase??"") + (m.planStamp??"") + (m.planId?m.text:"") +
@@ -621,13 +657,19 @@ function renderMessages(msgs: Msg[]) {
         divider +
         `<div class="message mine">${photos ? `<div class="photos">${photos}</div>` : ""}<div class="bubble" title="${when}">${planLabel}${m.updateFor ? `<span class="guided">${icon("steer")}补充</span>` : ""}${display}</div><time>${when}</time></div>`
     } else {
-      const text = m.local ? `<pre>${esc(m.text)}</pre>` : md.render(prose(summary(m.text)))
+      const text = m.local ? `<pre>${esc(m.text)}</pre>` : replyMarkup(prose(summary(m.text)), files)
       const rounds = m.rounds?.length
         ? button("receipts", `查看 ${m.rounds.length} 轮工作记录`, m.id, "receiptLink")
         : ""
       node.innerHTML =
         divider +
-        `<div class="message reply"><div class="sender">${beacons}<b>Rhyax</b>${m.planId && m.failed && !["blocked","cancelled","failed"].includes(m.planPhase??"")?"<small>上次受阻记录 · 任务已恢复</small>":""}<time>${when}</time>${m.webSearches || m.webReads ? `<small title="服务商报告的联网调用次数">${[m.webSearches && "搜索 "+Number(m.webSearches)+" 次",m.webReads && "网页读取 "+Number(m.webReads)+" 次"].filter(Boolean).join(" · ")}</small>` : ""}${m.text ? iconButton("copy", "copy", "复制回复", m.id) : ""}</div>${m.card?.schedule && m.card.kind==="timer" ? "" : `<div class="md">${text}</div>`}${rounds}${inlineCard(m)}</div>`
+        `<div class="message reply"><div class="sender">${beacons}<b>Rhyax</b>${m.planId && m.failed && !["blocked","cancelled","failed"].includes(m.planPhase??"")?"<small>上次受阻记录 · 任务已恢复</small>":""}<time>${when}</time>${m.webSearches || m.webReads ? `<small title="服务商报告的联网调用次数">${[m.webSearches && "搜索 "+Number(m.webSearches)+" 次",m.webReads && "网页读取 "+Number(m.webReads)+" 次"].filter(Boolean).join(" · ")}</small>` : ""}${m.text ? iconButton("copy", "copy", "复制回复", m.id) : ""}</div>${m.card?.schedule && m.card.kind==="timer" ? "" : `<div class="md">${text}</div>`}${resultFiles(files)}${rounds}${inlineCard(m)}</div>`
+    }
+    if(files.length) {
+      for(const a of node.querySelectorAll<HTMLAnchorElement>(".md a[href]")){
+        const file=files.find(f=>a.getAttribute("href")==="/api/outputs/"+encodeURIComponent(f.id))
+        if(file){ a.download=baseName(file.path); a.removeAttribute("target") }
+      }
     }
     if(m.planId)node.dataset.plan=m.planId
     node.dataset.msg = m.id
@@ -1508,6 +1550,8 @@ events.onmessage = (ev) => {
   controls()
   if (!state || state.version !== Number(ev.data)) refresh().catch(notify)
 }
+events.addEventListener("invitation", () => document.dispatchEvent(new Event("coopinvitation")))
+events.addEventListener("open", () => document.dispatchEvent(new Event("cooprequest")))
 events.addEventListener("preview", (ev) => {
   preview = JSON.parse(ev.data)
   partial()

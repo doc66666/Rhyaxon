@@ -37,7 +37,7 @@ import { chatPeers, contactKey, contactRoutes, collaboration } from "./partners"
 import type { Entry, Knowledge } from "./partners"
 import { avatar, baseName, button as btn, bytes, el, empty, nickname, patch, when } from "./ui"
 import { Studio, saveFile, desktopFiles, outputAction, fileMenu } from "./studio"
-import { coopCards, coopTasks } from "./coop"
+import { coopCards, coopTasks, pendingInvites } from "./coop"
 import { drawTaskMap } from "./task-map"
 
 type Room = { kind: "local" } | { kind: "nodes" | "direct" | "device"; peer: string }
@@ -163,7 +163,8 @@ export function createShell(actions: {
     const { device } = stationView(),
       ownGroup = scope === "own"
     const peers = allowedPeers(scope)
-    const pending = chatPeers().some(p=>unread(p)>0)
+    const invites = pendingInvites()
+    const pending = invites.size>0 || chatPeers().some(p=>unread(p)>0)
     el("scope").querySelector('[data-value="people"]')?.classList.toggle("newChat",pending)
     document.querySelector(".mobileNav")?.classList.toggle("newChat",pending)
     const here = localName()
@@ -211,9 +212,10 @@ export function createShell(actions: {
       contacts.set(key,list)
     }
     const people = ownGroup ? "" : Array.from(contacts.values()).map(group=>{
-      const p=group.find(p=>room.kind==="direct"&&p.node===room.peer) ?? group[0]
+      const invitation=group.find(p=>p.route!=="synced" && invites.has(p.node))
+      const p=invitation ?? group.find(p=>room.kind==="direct"&&p.node===room.peer) ?? group[0]
       const count=group.reduce((n,p)=>n+unread(p),0)
-      const subtitle=p.route==="synced"?"来自我的设备":group.length>1?group.filter(t=>t.online).length+" / "+group.length+" 台在线":peerState(p)+" · "+p.node.slice(-6)
+      const subtitle=invitation?"协作邀请 · 待回复":p.route==="synced"?"来自我的设备":group.length>1?group.filter(t=>t.online).length+" / "+group.length+" 台在线":peerState(p)+" · "+p.node.slice(-6)
       return btn("direct",p.node,tag(personName(p))+item(personName(p),subtitle)+
         (count?`<span class="dmUnread">${count}</span>`:""),
         "channel"+(room.kind==="direct"&&room.peer===p.node?" current":""),personName(p))
@@ -291,7 +293,7 @@ export function createShell(actions: {
       else await port.older(target)
     }
   }
-  function messages(kind: "direct" | "nodes", peer: string) {
+  function messages(kind: "direct" | "nodes", peer: string, cardCount=0) {
     const history = port.history({kind,peer})
     const list = kind === "nodes" ? exchanges(peer) : entries(kind, peer).filter(m=>!chatQuery ||
       [m.text,...(m.attachments??[]).map(f=>f.name)].some(s=>s.toLocaleLowerCase().includes(chatQuery)))
@@ -307,7 +309,7 @@ export function createShell(actions: {
     }
     const tasks = kind==="nodes" ? views() : []
     const jobs = kind==="nodes" ? coopTasks() : []
-    const searchStatus=chatQuery&&kind==="direct" ? `<small class="dmMatches">${list.length} 条匹配${history.before&&!history.error?" · 正在检索更早的记录":""}</small>` : ""
+    const searchStatus=chatQuery&&kind==="direct" ? `<small class="dmMatches">${list.length + cardCount} 条匹配${history.before&&!history.error?" · 正在检索更早的记录":""}</small>` : ""
     return searchStatus + more + (
       groups
         .map((group) => {
@@ -348,13 +350,13 @@ export function createShell(actions: {
 
         })
         .join("") ||
-      empty(
+      (cardCount ? "" : empty(
         kind === "nodes"
           ? "暂无可见交接。任务委托、结果和批注会显示在这里。"
-          : history.loading ? "正在获取消息…" : chatQuery?"未找到匹配的消息或附件":"还没有消息",
+          : history.loading ? "正在获取消息…" : chatQuery?"未找到匹配的消息、附件或委托":"还没有消息",
 
         kind === "nodes" ? "sync" : "people",
-      )
+      ))
     )
   }
   function conversations(): void {
@@ -420,10 +422,11 @@ export function createShell(actions: {
           .forEach((b) => (b.scrollTop = old.get(b.dataset.node) ?? b.scrollHeight))
     } else patch("channelsView", "")
     if (person) {
+      if (changed) document.dispatchEvent(new Event("cooprequest"))
       const d = draft(epoch)
       if (changed) {
         el("privateRoom").innerHTML =
-          `<label class="dmSearch">${icon("search")}<input type="search" placeholder="查找消息或附件" aria-label="查找消息或附件"></label><div id="privateMessages" class="scrollChat"></div><div class="directComposer"><div id="dmQuote"></div><div id="dmFiles"></div><textarea aria-label="私聊消息" rows="2" placeholder="发送消息，或粘贴图片"></textarea><input type="file" multiple hidden id="dmPicker"><div class="row">${btn("dmPick",id,icon("attach")+"附件","","添加图片、视频或文件")}${synced?"":`<button data-co="direct" data-id="${esc(id)}">${icon("graph")}委托</button>`+btn("offer",id,icon("clock")+"临时共享","","单独共享文件 15 分钟，可撤回")}${line}${btn("sendDM",id,icon("send")+"发送")}</div></div>`
+          `<label class="dmSearch">${icon("search")}<input type="search" placeholder="查找消息、附件或委托" aria-label="查找消息、附件或委托"></label><div id="privateMessages" class="scrollChat"></div><div class="directComposer"><div id="dmQuote"></div><div id="dmFiles"></div><textarea aria-label="私聊消息" rows="2" placeholder="发送消息，或粘贴图片"></textarea><input type="file" multiple hidden id="dmPicker"><div class="row">${btn("dmPick",id,icon("attach")+"附件","","添加图片、视频或文件")}${synced?"":`<button data-co="direct" data-id="${esc(id)}">${icon("graph")}委托</button>`+btn("offer",id,icon("clock")+"临时共享","","单独共享文件 15 分钟，可撤回")}${line}${btn("sendDM",id,icon("send")+"发送")}</div></div>`
         const input = el("privateRoom").querySelector("textarea")!
         const find = el("privateRoom").querySelector<HTMLInputElement>("input[type=search]")!
         find.oninput=()=>void searchChat(id,find.value).catch(actions.notify)
@@ -454,9 +457,11 @@ export function createShell(actions: {
       submit.disabled = d.busy || !epoch
       const box = el("privateMessages")
       const follow = changed || box.scrollHeight-box.clientHeight-box.scrollTop<44
-      if (patch("privateMessages", messages("direct", id) + (synced||chatQuery?"":coopCards(id))) && follow)
-        box.scrollTop = box.scrollHeight
       const routes=contactRoutes(id)
+      const peers=routes.filter(p=>p.route!=="synced").map(p=>p.node)
+      const cards=coopCards(peers,chatQuery)
+      if (patch("privateMessages", messages("direct", id, cards.count) + cards.html) && follow)
+        box.scrollTop = box.scrollHeight
       const history=port.history({kind:"direct",peer:id})
       if (!chatQuery && routes.some(unread) && follow && !document.hidden && !studio.visible && !shell.classList.contains("expanded") &&
           !history.loading && !history.error && history.version>=routes.reduce((n,p)=>n+(p.chatVersion??0),0)) {
@@ -1166,6 +1171,7 @@ export function createShell(actions: {
         return
       case "scope":
         scope = id
+        if (scope==="people") document.dispatchEvent(new Event("cooprequest"))
         channels()
         return
       case "local":
@@ -1360,6 +1366,7 @@ export function createShell(actions: {
         if(anchor)showFileMenu(id,anchor)
         return
       }
+      case "chatOutput":
       case "locateOutput":
       case "output": {
         const item = state?.deliveries?.find((f) => f.id === id)
@@ -1371,7 +1378,7 @@ export function createShell(actions: {
         const file = new File([await r.blob()], baseName(item.path))
         const scroll=body.scrollTop
         returnToChat()
-        studio.onExit=()=>{chooseTab("results");body.scrollTop=scroll}
+        studio.onExit=op==="chatOutput"?undefined:()=>{chooseTab("results");body.scrollTop=scroll}
         await studio.open(file,true,location)
         return
       }

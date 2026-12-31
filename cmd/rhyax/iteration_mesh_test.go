@@ -185,3 +185,39 @@ func TestPauseDrainsWorkerBeforeReview(t *testing.T) {
 		t.Fatal(v.snapshot(), reviews.Load())
 	}
 }
+
+func TestInvitationWatch(t *testing.T) {
+	var book coopBook
+	a, b := book.invitationWatch(), book.invitationWatch()
+	change := func(phase string) {
+		book.Lock()
+		defer book.Unlock()
+		mustPlan(t, book.change(&coopJob{Phase: phase}))
+	}
+	change("running")
+	select {
+	case <-a:
+		t.Fatal("unrelated task woke invitation stream")
+	default:
+	}
+	change("invited")
+	for _, ch := range []<-chan struct{}{a, b} {
+		select {
+		case <-ch:
+		default:
+			t.Fatal("listener not notified")
+		}
+	}
+	next := book.invitationWatch()
+	select {
+	case <-next:
+		t.Fatal("new listener replayed stale invite")
+	default:
+	}
+	change("invited")
+	select {
+	case <-next:
+	default:
+		t.Fatal("second invitation lost")
+	}
+}

@@ -1482,7 +1482,9 @@ export function refreshStation() {
   void json<Device>("/api/flows",{signal:AbortSignal.timeout(12000)})
     .then((data) => {
       snapshotStale = false
+      const firstReady = data.enabled && (!device?.enabled || device.node!==data.node)
       device = data
+      if (firstReady) document.dispatchEvent(new Event("cooprequest"))
       device.shares ??= []
       void syncWindows().catch(e=>note(e.message))
       devices()

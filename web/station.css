@@ -631,6 +631,10 @@ task-scene.condensed .taskZoom { display:none; }
 .co-step ol,.co-step summary{color:#b4bbc5;font-size:13px;line-height:1.7}
 .co-step summary{cursor:pointer}
 .co-thread{margin:20px auto;max-width:630px}
+.co-thread .co-reply{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.co-thread .co-reply [data-co=chatAccept]{background:#e4e7eb;border-color:transparent;color:#101114}
+.co-thread .co-reply [data-co=chatAccept]:hover{background:#fff}
+.co-thread .co-reply [data-co=job]{margin-inline-start:auto}
 .co-thread article{padding:15px;margin-top:14px;border:1px solid #303236;background:#121416;border-radius:14px}
 @media(max-width:660px){
  .co-body{grid-template-columns:1fr;grid-template-rows:94px minmax(0,1fr)}
@@ -802,3 +806,11 @@ dialog.decision{color:#eceef1;background:#141619;border:1px solid #393e45;border
  .enrollment h2 { margin-top:25px; padding-top:20px; }
  .enrollment .enrollIntro p { margin:0 0 28px; font-size:14px; }
 }
+.chatResults{display:grid;gap:6px;min-width:0;max-width:min(100%,540px);margin-top:10px}
+.chatResults>div{display:flex;align-items:center;background:#191b1e;border:1px solid #303236;border-radius:12px}
+.chatResults button,.chatResults a{display:flex;align-items:center;gap:8px;padding:10px 12px;font-size:14px;color:#dee0e3;text-decoration:none;background:transparent;border:none;cursor:pointer}
+.chatResults button{min-width:0;flex:1;text-align:left}
+.chatResults button span{overflow-wrap:anywhere}
+.chatResults button svg{flex:none}
+.chatResults a{flex:none;color:#bdc6d1}
+.chatResults button:hover,.chatResults a:hover{color:white;text-decoration:underline}

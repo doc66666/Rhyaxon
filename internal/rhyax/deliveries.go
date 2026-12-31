@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/workspace"
@@ -48,10 +49,43 @@ func (e *Engine) recordVerified(a *Axon, path, digest string) {
 	}
 }
 
+// Keep the full audit trail, including inputs explicitly re-exported by a
+// reviewer. Collapse only byte-identical copies under the runtime's own
+// staging directories, never user folders with coincidentally equal bytes.
 func (e *Engine) visibleDeliveries() []Delivery {
+	type artifact struct{ task, name, digest string }
+	original := make(map[artifact]bool)
+	copies := make(map[string]artifact)
+	for _, v := range e.state.Deliveries {
+		if v.Root != e.state.Workspace || v.Digest == "" || filepath.IsAbs(v.Path) {
+			continue
+		}
+		p := filepath.ToSlash(v.Path)
+		dir, tail, _ := strings.Cut(p, "/")
+		sub, rel, _ := strings.Cut(tail, "/")
+		key := artifact{v.Task, p, v.Digest}
+		switch {
+		case strings.HasPrefix(dir, "axon-"):
+			if strings.HasPrefix(sub, "input-") && len(sub) == len("input-")+26 && rel != "" {
+				key.name = rel
+				copies[v.ID] = key
+			} else {
+				key.name = tail
+				original[key] = true
+			}
+		case actorPath.MatchString(dir) && sub == v.Task && strings.HasPrefix(rel, dir+"/"+sub+"/"):
+			key.name = rel
+			copies[v.ID] = key
+		default:
+			original[key] = true
+		}
+	}
 	var result []Delivery
 	for _, v := range e.state.Deliveries {
 		if v.Root == e.state.Workspace {
+			if key, ok := copies[v.ID]; ok && original[key] {
+				continue
+			}
 			v.Root, v.Digest = "", ""
 			result = append(result, v)
 		}

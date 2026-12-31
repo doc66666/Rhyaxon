@@ -146,3 +146,51 @@ func TestMatchedOwnReferral(t *testing.T) {
 		t.Fatal("revoked device was restored")
 	}
 }
+
+func TestLeaderChoiceUsesPinnedIntroduction(t *testing.T) {
+	ctx := t.Context()
+	owner := freshID("u-")
+	node := func() *station {
+		s := enrolledStation(t, owner+"/"+freshID("d-"), offline{})
+		mustPlan(t, s.defaultCard())
+		return s
+	}
+	a, b, d := node(), node(), node()
+	for _, peer := range []*station{b, d} {
+		inv, err := a.action(ctx, request{Op: "inviteOwn"})
+		mustPlan(t, err)
+		data, _ := json.Marshal(inv)
+		receipt, err := peer.action(ctx, request{Op: "accept", Payload: data})
+		mustPlan(t, err)
+		data, _ = json.Marshal(receipt)
+		_, err = a.action(ctx, request{Op: "complete", Payload: data})
+		mustPlan(t, err)
+	}
+	if len(d.ownerEpochs()) != 1 {
+		t.Fatal("eager pairing")
+	}
+	d.networkSetup = true
+	choice := deskChoice{Node: b.host.Node, Writer: b.host.Node, Version: 2, Pin: a.fingerprint}
+	send := func() error {
+		_, err := a.callDesk(ctx, d.host.Node, deskRequest{Action: "sync", Delta: &deskDelta{Choice: &choice}})
+		return err
+	}
+	if err := send(); err == nil || d.link.Pin(b.host.Node) != "" || b.link.Pin(d.host.Node) != "" {
+		t.Fatal("mismatched fingerprint acknowledged or paired")
+	}
+	choice.Pin = b.fingerprint
+	mustPlan(t, send())
+	if d.deskIndex().Choice != choice || d.link.Pin(b.host.Node) != choice.Pin || b.link.Pin(d.host.Node) != d.fingerprint {
+		t.Fatal("leader did not converge through a common owner device")
+	}
+	old := d.ownerEpochs()[b.host.Node]
+	mustPlan(t, send())
+	if old == "" || d.ownerEpochs()[b.host.Node] != old {
+		t.Fatal("repeated choice replaced the pairing")
+	}
+	choice = deskChoice{Node: a.host.Node, Writer: a.host.Node, Version: 1, Pin: a.fingerprint}
+	mustPlan(t, send())
+	if d.deskIndex().Choice.Node != b.host.Node {
+		t.Fatal("stale choice displaced the leader")
+	}
+}

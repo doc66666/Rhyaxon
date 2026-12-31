@@ -24,6 +24,54 @@ func newer(a, b deskChoice) bool {
 	return a.Version > b.Version || a.Version == b.Version && a.Writer > b.Writer
 }
 
+// A new member initially knows its inviter, which need not be the leader.
+// Resolve just the selected coordinator through a trusted common neighbour.
+// Never turn a gossiped name, a contact or a stale choice into a grant.
+func (s *station) receiveDeskSync(ctx context.Context, peer string, m *deskDelta) error {
+	if err := s.acceptDelta(peer, m); err != nil {
+		return err
+	}
+	x := m.Choice
+	if x == nil || !s.networkSetup || x.Version == 0 || x.Version >= 1<<53 ||
+		x.Pin == "" || !validManagedNode(x.Node, s.host.Owner) || !validManagedNode(x.Writer, s.host.Owner) {
+		return nil
+	}
+	link, ok := s.link.(interface {
+		introduceLeader(context.Context, string, deskChoice) error
+	})
+	if !ok {
+		return nil
+	}
+	d := &s.desk
+	d.mu.Lock()
+	needed := newer(*x, d.state.Choice) && x.Node != s.host.Node && s.grantedLocked(peer) && d.state.Retired[x.Node] == ""
+	d.mu.Unlock()
+	if !needed {
+		return nil
+	}
+	// Concurrent offers share the ordinary unacknowledged-delta retry.
+	if !d.introducing.TryLock() {
+		return c.ErrConflict
+	}
+	defer d.introducing.Unlock()
+	d.mu.Lock()
+	needed = newer(*x, d.state.Choice) && s.grantedLocked(peer) && d.state.Retired[x.Node] == ""
+	d.mu.Unlock()
+	if !needed {
+		return nil
+	}
+	if s.link.Pin(x.Node) == "" {
+		if err := link.introduceLeader(ctx, peer, *x); err != nil {
+			return err
+		}
+	}
+	if s.link.Pin(x.Node) != x.Pin {
+		return c.ErrDenied
+	}
+	// Recheck the sender, version, current pairing and fingerprint at commit.
+	return s.acceptDelta(peer, &deskDelta{Choice: x})
+}
+
 func (s *station) acceptDelta(peer string, m *deskDelta) error {
 	if m == nil || len(m.Plans) > 16 || len(m.Notices) > 256 || len(m.Removed) > 256 {
 		return c.ErrInvalid
@@ -139,7 +187,7 @@ func (s *station) deltaLocked(peer string, runs []rhyax.TimerRun, plans []planPr
 		cursor[id] = stampDesk(v)
 		return st.Ack[peer][id] != cursor[id]
 	}
-	if st.Choice.Version != 0 && changed("choice", st.Choice) {
+	if st.Choice.Version != 0 && changed("choice.pinned", st.Choice) {
 		x := st.Choice
 		m.Choice = &x
 	}

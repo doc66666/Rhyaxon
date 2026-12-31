@@ -17,8 +17,17 @@ import (
 // Explicit discovery or an alternate path trial. The common device checks both pinned keys.
 // No task text, execution permissions or user credentials travel this path.
 func (l *meshLink) introduceOwn(ctx context.Context, via, target string) error {
+	return l.introducePinned(ctx, via, target, "")
+}
+
+func (l *meshLink) introduceLeader(ctx context.Context, via string, x deskChoice) error {
+	return l.introducePinned(ctx, via, x.Node, x.Pin)
+}
+
+func (l *meshLink) introducePinned(ctx context.Context, via, target, pin string) error {
 	owner := l.station.host.Owner
-	if l.retired(target) || l.station.leaving.Load() || !managedOwner(owner) || !validManagedNode(target, owner) || target == l.station.host.Node || l.ownerEpochs()[via] == "" || l.Pin(target) != "" {
+	epoch := l.ownerEpochs()[via]
+	if l.retired(target) || l.station.leaving.Load() || !managedOwner(owner) || !validManagedNode(target, owner) || target == l.station.host.Node || epoch == "" || l.Pin(target) != "" {
 		return c.ErrDenied
 	}
 	inv, err := l.CreateInvitation(5*time.Minute, "own-device")
@@ -30,11 +39,11 @@ func (l *meshLink) introduceOwn(ctx context.Context, via, target string) error {
 		return err
 	}
 	var acc mesh.Acceptance
-	req := deskRequest{Action: "own.refer", Worker: target, Data: data}
+	req := deskRequest{Action: "own.refer", Worker: target, ID: pin, Data: data}
 	if err = l.control(ctx, via, "directory.desk", req, &acc); err != nil {
 		return err
 	}
-	if acc.InvitationID != inv.ID || acc.Accepter.Node != target || acc.Accepter.Subject != owner || l.ownerEpochs()[via] == "" {
+	if acc.InvitationID != inv.ID || acc.Accepter.Node != target || acc.Accepter.Subject != owner || l.ownerEpochs()[via] != epoch || pin != "" && mesh.Fingerprint(acc.Accepter.PublicKey) != pin {
 		return c.ErrDenied
 	}
 	_, err = l.CompletePair(&acc, func(aud, node, subject string) bool {
@@ -66,7 +75,7 @@ func (l *meshLink) serveIntroduction(ctx context.Context, actor string, q deskRe
 		return nil, c.ErrDenied
 	}
 	src, dst := l.projectRoute(actor), l.projectRoute(q.Worker)
-	if len(src.Key) == 0 || len(dst.Key) == 0 || !bytes.Equal(src.Key, inv.Inviter.PublicKey) {
+	if len(src.Key) == 0 || len(dst.Key) == 0 || q.ID != "" && mesh.Fingerprint(dst.Key) != q.ID || !bytes.Equal(src.Key, inv.Inviter.PublicKey) {
 		return nil, c.ErrDenied
 	}
 	var acc mesh.Acceptance

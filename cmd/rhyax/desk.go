@@ -56,15 +56,16 @@ type deskState struct {
 	Issued       map[string]deskSubmission
 }
 type deskBook struct {
-	windows map[string]windowRequest
-	methods map[string]*methodInbox
-	hints   map[string]routeHints
-	issue   sync.Mutex
-	mu      sync.Mutex
-	file    string
-	state   deskState
-	sending map[string]bool
-	retry   map[string]time.Time
+	windows     map[string]windowRequest
+	methods     map[string]*methodInbox
+	hints       map[string]routeHints
+	introducing sync.Mutex
+	issue       sync.Mutex
+	mu          sync.Mutex
+	file        string
+	state       deskState
+	sending     map[string]bool
+	retry       map[string]time.Time
 }
 
 func (s *station) openDesk(dir string) error {
@@ -390,7 +391,7 @@ func (s *station) serveDesk(ctx context.Context, actor string, q deskRequest) (a
 	case "project.save", "project.publish", "project.check", "project.activate", "project.owner":
 		return s.projectRPC(ctx, actor, q)
 	case "sync":
-		return true, s.acceptDelta(actor, q.Delta)
+		return true, s.receiveDeskSync(ctx, actor, q.Delta)
 	case "schedule":
 		var state struct {
 			Timers []struct {

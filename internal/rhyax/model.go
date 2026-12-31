@@ -114,7 +114,7 @@ func taskEnvironment(in Input) string {
 	if in.Space != "" {
 		system += "\n" + in.Space
 	} else if in.Home != "" && !in.Unsandboxed && !in.MultiProject {
-		system += "\n本任务默认产物目录：" + in.Home + "/。"
+		system += "\n本任务产物目录 " + in.Home + "/ 在 run_command 默认工作目录中对应 ./。"
 	}
 	if len(in.Snapshots) > 0 && !in.Simple && !in.MultiProject {
 		system += "\n已加载版本（按合并顺序）：" + strings.Join(in.Snapshots, "、")
@@ -199,7 +199,7 @@ assignments 是唯一能给成员派工的字段。只有明确允许并行分�
 	if in.Simple {
 		base += "\n确实受阻时在答复首行写「未完成」，说明缺口。"
 		if in.Space == "" && !in.Unsandboxed {
-			base += "\n文件工具默认使用任务产物目录，自动创建父目录。run_command 默认在本任务独立副本运行。临时探查与交付文件分开。"
+			base += "\n文件工具默认使用任务产物目录，自动创建父目录。run_command 默认在该目录的独立副本运行。临时探查与交付文件分开。"
 		}
 		return base, in.Goal, 2400
 	}

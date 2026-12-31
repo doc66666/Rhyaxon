@@ -62,7 +62,7 @@ type Snapshot = {
   Jobs: Record<string, Job>
 }
 const labels: Record<string, string> = {
-  draft: "正在分工",
+  draft: "正在分工，尚未发出邀请",
   asking: "等待各方同意",
   invited: "待你确认",
   accepted: "已同意",
@@ -81,6 +81,8 @@ const labels: Record<string, string> = {
 const mode = (j: Job) => (j.Spec.Mode === "simple" ? "直接委托" : j.Spec.Project ? "联合工程" : "联合计划")
 const state = (j: Job) => {
   if (stale && !terminal(j)) return "等待同步"
+  if (j.Phase === "asking" && j.Spec.Origin===data?.Self)
+    return j.Reports.some(r=>!r.State) ? "正在发送邀请" : "邀请已送达，等待回复"
   if (j.Phase === "recovering") return "待恢复"
   if (j.Paused && !terminal(j)) return "已暂停"
   if (j.Spec.Project && j.Phase === "running" && j.Reports.some((r) => r.State === "left"))
@@ -169,26 +171,36 @@ export function coopTasks() {
     round:j.Spec.Round, job:j.Spec.ID, child:j.Child, map:()=>collaborationMap(j)
   }))
 }
-export function coopCards(peer: string) {
-  const cards = list().filter(
-    (j) =>
-      j.Spec.Origin === peer || (j.Spec.Origin === data?.Self && j.Spec.Parties.some((p) => p.Peer === peer)),
-  )
-  if(!cards.length)return ""
-  return `<div class="co-thread">${cards.map(j => {
-    const invite = j.Spec.Origin===peer && j.Phase==="invited" && peer!==data?.Self
+// A conversation may include several devices. Only invitations actually
+// addressed to this desk are actionable. Mirror-only routes carry no grants.
+export function pendingInvites() {
+  return new Set(list().filter(j=>j.Phase==="invited" && j.Spec.Origin!==data?.Self).map(j=>j.Spec.Origin))
+}
+export function coopCards(routes: string[], query: string) {
+  const peers = new Set(routes)
+  const cards = list().filter(j => peers.has(j.Spec.Origin) ||
+    (j.Spec.Origin === data?.Self && j.Spec.Parties.some(p=>peers.has(p.Peer))))
+    .filter(j => !query || [j.Spec.Goal, mode(j), state(j), j.Answer, ...(j.Notes || []), ...(j.Files || []).map(f=>f.Name)]
+      .some(text=>text?.toLocaleLowerCase().includes(query)))
+    .reverse().sort((a,b)=>Number(a.Phase==="invited")-Number(b.Phase==="invited"))
+  if(!cards.length)return {count:0, html:""}
+  return {count:cards.length, html:`<div class="co-thread">${cards.map(j => {
+    const peer = j.Spec.Origin
+    const invite = peers.has(peer) && j.Phase==="invited" && peer!==data?.Self
     const part = j.Spec.Parties.find(p=>p.Peer===data?.Self)
     const actions = invite ? `<div class="co-invite" data-origin="${esc(peer)}" data-round="${j.Spec.Round}">
       <p>${esc(part?.Role || "协助完成此任务")} · ${j.Spec.Project?"在沙箱内执行工程，回传源码和结果":"由自己的子网执行，回传结果"}</p>
       ${(j.Notes||[]).map(n=>`<p>补充 · ${esc(n)}</p>`).join("")}
-      ${btn("chatAccept","同意",j.Spec.ID)}${btn("chatDecline","拒绝",j.Spec.ID)}<small role="status"></small></div>` : ""
-    return `<article><small>${mode(j)} · ${state(j)} · ${when(j.Updated)}</small><p>${esc(j.Spec.Goal)}</p>${j.Answer ? `<p>${esc(summary(j.Answer).slice(0,180))}</p>` : ""}${actions}${btn("job",j.Files?.length?"查看成果":"查看分工",j.Spec.ID)}</article>`
-  }).join("")}</div>`
+      <div class="co-reply">${btn("chatAccept","同意",j.Spec.ID)}${btn("chatDecline","拒绝",j.Spec.ID)}${btn("job","查看分工",j.Spec.ID)}</div><small role="status"></small></div>` : ""
+    return `<article><small>${mode(j)} · ${state(j)} · ${when(j.Updated)}</small><p>${esc(j.Spec.Goal)}</p>${j.Answer ? `<p>${esc(summary(j.Answer).slice(0,180))}</p>` : ""}${actions || btn("job",j.Files?.length || j.Answer?"查看成果":"查看分工",j.Spec.ID)}</article>`
+  }).join("")}</div>`}
 }
 function notice(text: string) {
   el("coNotice").textContent = text
 }
 function content(html: string) {
+  delete el("coMain").dataset.job
+  el("coMain").parentElement!.scrollTop = 0
   el("coMain").innerHTML = html
   el("coActions").replaceChildren()
   form = ""
@@ -203,16 +215,21 @@ function showJob(j: Job) {
           (_, i) => j.Reports[i].State === "left" || (j.Build?.Missing?.[i] ?? Infinity) <= Date.now(),
         )
       : []
-  const main = JSON.stringify([j, vacancies, vacancies.length ? data?.Peers : null])
+  const main = JSON.stringify([j, stale, vacancies, vacancies.length ? data?.Peers : null])
   if (main === signature) return
   signature = main
+  const panel = el("coMain")
+  if (panel.dataset.job !== j.Spec.ID) {
+    panel.parentElement!.scrollTop = 0
+    panel.dataset.job = j.Spec.ID
+  }
   const meta = `<small>跨子网 · ${mode(j)}　/　第 ${j.Spec.Round} 轮　/　${state(j)}</small><h2>${esc(j.Spec.Goal)}</h2><small>发起方　${esc(who(j.Spec.Origin))} · ${when(j.Updated)}</small> ${btn("graph","查看任务拓扑",j.Spec.ID)}`
   const rows = j.Spec.Parties.map((p, i) => {
     const r = j.Reports[i]
     const moves = j.Build?.Moves?.filter((m) => m.Slot === i) ?? []
     const missing = j.Build?.Missing?.[i]
     const deps = p.Depends?.map((d) => who(j.Spec.Parties[d].Peer)).join("、")
-    return `<div class="co-step" data-slot="${i}"><header><strong>${i + 1}　${esc(who(p.Peer))}</strong><small>${r.Reused ? "已继承 · " : ""}${missing ? "连接中断" : labels[r.State] || "待确认"}</small></header>
+    return `<div class="co-step" data-slot="${i}"><header><strong>${i + 1}　${esc(who(p.Peer))}</strong><small>${r.Reused ? "已继承 · " : ""}${missing ? "连接中断" : r.State==="invited" && owner ? "已送达，待回复" : labels[r.State] || (j.Phase==="draft"?"等待分工":"等待同步")}</small></header>
    <p>${esc(p.Role || "等待分工")}</p>
    ${r.Progress && r.State==="running" && !missing && !j.Paused && j.Phase==="running" ? `<p>已接单 ${Number(r.Progress.Steps)} 步 · 执行中 ${Number(r.Progress.Active)} 步 · 已完成 ${Number(r.Progress.Done)} 步</p>` : ""}
   ${moves.map((m) => `<small>${esc(who(m.From))} → ${esc(who(m.To))} · 保留 ${m.Files} 个文件</small><br>`).join("")}
@@ -250,12 +267,13 @@ function showJob(j: Job) {
     (!owner && j.Phase === "done" ? btn("attach", "向发起方补交文件或图片") : "")
   el("coMain").innerHTML =
     meta +
+    (j.Reason ? `<p class="co-warn">${esc(displayReason(j.Reason))}</p>` : "") +
+    (j.Answer || files ? `<h3>交付成果</h3>${files}${j.Answer ? `<pre>${esc(summary(j.Answer))}</pre>` : ""}` : "") +
     (j.Spec.Contract
       ? `<details><summary>模块衔接</summary><pre>${esc(j.Spec.Contract)}</pre></details>`
       : "") +
     (j.Build?.Checks?.length ? `<h3>集成验证</h3><pre>${esc(j.Build.Checks.join("\n"))}</pre>` : "") +
-    `<div class="co-path">${rows}</div>${(j.Notes || []).map((t) => `<p>补充 · ${esc(t)}</p>`).join("")}
- ${j.Reason ? `<p class="co-warn">${esc(displayReason(j.Reason))}</p>` : ""}${j.Answer ? `<h3>交付成果</h3><pre>${esc(summary(j.Answer))}</pre>` : ""}${files}`
+    `<div class="co-path">${rows}</div>${(j.Notes || []).map((t) => `<p>补充 · ${esc(t)}</p>`).join("")}`
   const key = [j.Spec.ID, owner, j.Phase === "invited", terminal(j), j.Paused, j.Phase === "hung"].join("-")
   if (form !== key) {
     form = key
@@ -423,6 +441,16 @@ export function setupCoop(studio: Studio) {
   const poll = () => {
     if (stationView().device?.enabled) void sync().catch(() => {})
   }
+  // Fetch immediately on first station readiness and conversation entry.
+  // sync coalesces requests already in flight. Poll remains for quiet tabs.
+  document.addEventListener("cooprequest",poll)
+  document.addEventListener("coopinvitation",()=>{
+    // A snapshot already being fetched might predate this invitation.
+    if (pending) void pending.then(poll,poll)
+    else poll()
+  })
+  document.addEventListener("visibilitychange",()=>{ if (!document.hidden) poll() })
+  poll()
   setInterval(poll, 1600)
   async function act(op: string, id: string, target: HTMLElement) {
     const slot = target.dataset.slot

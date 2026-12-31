@@ -449,6 +449,7 @@ func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 		w.Header().Set("Content-Type", "text/event-stream")
 		rc := http.NewResponseController(w)
 		var last uint64
+		invites := s.coop.invitationWatch()
 		for {
 			_, v, changed := e.Snapshot()
 			p, stream := e.Streaming()
@@ -471,6 +472,12 @@ func (s *station) handler(e *rhyax.Engine, addr string) http.Handler {
 				return
 			case <-changed:
 			case <-stream:
+			case <-invites:
+				invites = s.coop.invitationWatch()
+				_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				if _, err := fmt.Fprint(w, "event: invitation\ndata: changed\n\n"); err != nil {
+					return
+				}
 			case <-time.After(20 * time.Second):
 			}
 		}

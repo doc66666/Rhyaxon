@@ -86,13 +86,14 @@ type coopState struct {
 }
 type coopBook struct {
 	sync.Mutex
-	ctx       context.Context
-	cancel    context.CancelFunc
-	dir       string
-	state     coopState
-	profiling chan struct{}
-	runs      map[string]*coopRun
-	wg        sync.WaitGroup
+	invitation chan struct{}
+	ctx        context.Context
+	cancel     context.CancelFunc
+	dir        string
+	state      coopState
+	profiling  chan struct{}
+	runs       map[string]*coopRun
+	wg         sync.WaitGroup
 }
 type coopRun struct {
 	contact time.Time
@@ -232,6 +233,18 @@ func (b *coopBook) save() error {
 	}
 	return checkpoint.Replace(f.Name(), filepath.Join(b.dir, "collaboration.json"))
 }
+
+// All open workbenches observe the same edge-triggered notification.
+// No job body is sent on the event stream. The snapshot remains authoritative.
+func (b *coopBook) invitationWatch() <-chan struct{} {
+	b.Lock()
+	defer b.Unlock()
+	if b.invitation == nil {
+		b.invitation = make(chan struct{})
+	}
+	return b.invitation
+}
+
 func (b *coopBook) change(j *coopJob) error {
 	j.Updated = max(j.Updated+1, time.Now().UnixMilli())
 	if j.terminal() {
@@ -247,6 +260,10 @@ func (b *coopBook) change(j *coopJob) error {
 			r.cancel()
 		}
 		return err
+	}
+	if j.Phase == "invited" && b.invitation != nil {
+		close(b.invitation)
+		b.invitation = nil
 	}
 	return nil
 }
