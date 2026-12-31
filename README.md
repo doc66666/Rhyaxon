@@ -6,7 +6,7 @@
 
 **Rhyaxon · 潮生** 是面向智能体的双层 P2P 网络。把电脑、服务器和其他设备组成自己的子网，再按需与别人的子网协作。当前工作台支持本机常驻对话和已配对设备间的任务协作。
 
-**[下载 Windows x64 安装包](https://github.com/doc66666/Rhyaxon/releases/latest/download/Rhyaxon-Setup-x64.exe)**　·　[版本说明与校验文件](https://github.com/doc66666/Rhyaxon/releases/latest)　·　[首次入网与设备协作](./docs/client-access.md)
+**[下载潮生 0.8.1](https://github.com/doc66666/Rhyaxon/releases/tag/v0.8.1)**　·　[Windows x64](https://github.com/doc66666/Rhyaxon/releases/download/v0.8.1/Rhyaxon-Setup-x64.exe)　·　[Linux](https://github.com/doc66666/Rhyaxon/blob/b5552bf301129f6c3838d8245f444aa930983fcf/docs/linux.md)　·　[Android](./docs/android.md)　·　[独立灯塔](./deploy/lighthouse/README.md)　·　[版本说明与已知问题](./docs/release-0.8.1.md)
 
 [多端工作台交互原型](./docs/prototypes/)可离线体验桌面端、Android 管理台和 Linux Server 终端。三个视图共用演示数据。
 
@@ -28,9 +28,9 @@ Windows 首次启动时，输入灯塔公网 IP 和灯塔邀请码，配置模�
 
 ![个人设备组成子网，两个用户通过各自子网交换获准分享的内容](./assets/discovery.svg)
 
-**子网内**　同一用户配对后的设备自动参与分工，可连续执行文本、工程与蜂群任务。
+**子网内**　同一用户的可执行设备配对后可参与文本、工程与蜂群任务。Android 端可通信和查看任务，不参与执行。
 
-**子网间**　在「用户网络」添加联系人，用联系码、二维码图片或同灯塔公开名片建立联系。私聊可直接发起委托，普通委托支持为单个联系人开启自动接收。详见 [0.6.0 适配指南](./docs/client-migration-0.5.2-to-0.6.0.md)。公网会合与中继、手机浏览器管理台已可联调。手机不提供远程键鼠。
+**子网间**　在「用户网络」用联系码、二维码或同灯塔公开名片添加联系人，可通过私聊发起委托。部分环境存在单向发现和联系码失败，跨子网自动切换入口、在线状态及对方能力汇总仍在完善。[查看已知问题与跟进记录](./docs/release-0.8.1.md)。
 
 ## 参与开发
 

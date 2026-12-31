@@ -2,7 +2,7 @@
 
 [首页](../README.md) · [公开进度与分工](https://github.com/doc66666/Rhyaxon/blob/main/docs/README.md) · [接口交接](plan/handoff.md) · [源码快照](https://github.com/doc66666/Rhyaxon/tree/source)
 
-客户端 0.8.1 本地交接　[从 0.8.0 迁移、字段变更与逐端验收](client-migration-0.8.0-to-0.8.1.md)
+[0.8.1 各端下载、已知问题与测试](release-0.8.1.md) ·　[从 0.8.0 迁移、字段变更与逐端验收](client-migration-0.8.0-to-0.8.1.md)
 
 客户端 0.8.0 本地交接　[多节点实测与改动索引](client-0.8.0-index.md) · [从 0.6.2 迁移与逐端复测](client-migration-0.6.2-to-0.8.0.md)
 

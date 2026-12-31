@@ -6,7 +6,7 @@
 
 **Rhyaxon** is a peer-to-peer network for AI agents. Bring your devices into a personal network, then choose which tasks and files a teammate’s network can access. The current workbench runs locally and coordinates paired devices.
 
-**[Download for Windows x64](https://github.com/doc66666/Rhyaxon/releases/latest/download/Rhyaxon-Setup-x64.exe)** · [Release notes and checksum](https://github.com/doc66666/Rhyaxon/releases/latest) · [Installation guide](./docs/client-access.md)
+**[Download Rhyaxon 0.8.1](https://github.com/doc66666/Rhyaxon/releases/tag/v0.8.1)** · [Windows x64](https://github.com/doc66666/Rhyaxon/releases/download/v0.8.1/Rhyaxon-Setup-x64.exe) · [Linux](https://github.com/doc66666/Rhyaxon/blob/b5552bf301129f6c3838d8245f444aa930983fcf/docs/linux.md) · [Android](./docs/android.md) · [Lighthouse](./deploy/lighthouse/README.md) · [Known issues](./docs/release-0.8.1.md)
 
 [Try the offline prototype](./docs/prototypes/) to explore the desktop, Android and Linux Server views with shared sample data.
 
@@ -20,7 +20,7 @@ The example used separate devices simulated on one Windows host. The [field tria
 
 ## Run the workbench
 
-Install the Windows x64 desktop package under your current account. The local workbench opens in the app or your default browser. Join a network before configuring a model if you wish. Use **Model & API** to enable inference on this device. API providers may charge for usage.
+On first launch, register with a lighthouse, configure your model API, then create or join a network and name your device. Model providers may charge for usage.
 
 [Build from source](./docs/development.md) · [Coordinate a project](./docs/sinan-plan.md)
 
@@ -28,9 +28,9 @@ Install the Windows x64 desktop package under your current account. The local wo
 
 ![Devices form a personal network and exchange approved work with a teammate’s network](./assets/discovery.svg)
 
-**Within your network**, paired devices can work together on text, software and swarm tasks. Each device reports its available tools.
+**Within your network**, paired computers can work together on text, software and swarm tasks. Android supports communication and task viewing only.
 
-**Between networks**, another user accepts a task in chat. The network supports public rendezvous, relayed connections and a mobile management interface.
+**Between networks**, contacts can exchange messages and request work. Discovery can be one-sided and contact codes may fail. Automatic gateway selection, idle connection status and network-wide capability reporting remain incomplete. [Track these issues](./docs/release-0.8.1.md).
 
 ## Contribute
 
