@@ -628,6 +628,7 @@ task-scene.condensed .taskZoom { display:none; }
 .co-job{width:100%;display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:center}
 .co-simple .co-job,.co-simple [data-own]{display:none}
 #coActions{margin-top:20px}
+#coActions label[for=coUnsent]{display:block;color:var(--muted);margin:14px 0 6px}
 #coActions button{margin:4px 8px 4px 0}
 #coop #coNotice,#coop .co-warn{color:#e0b895}
 .co-path{margin:22px 0 20px 7px;border-left:1px solid #444950}

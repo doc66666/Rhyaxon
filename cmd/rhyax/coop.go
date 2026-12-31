@@ -51,6 +51,7 @@ type coopProgress struct {
 	Steps, Active, Done int
 }
 type coopReport struct {
+	SharedView          bool          `json:",omitempty"`
 	Outputs             []string      `json:",omitempty"`
 	Progress            *coopProgress `json:",omitempty"`
 	Code                *coopCode     `json:",omitempty"`
@@ -60,9 +61,11 @@ type coopReport struct {
 	Reused              bool
 }
 type coopJob struct {
+	PeerStates                      []string   `json:",omitempty"`
 	Build                           *coopBuild `json:",omitempty"`
 	Spec                            coopSpec
 	Phase, Reason, Answer, Previous string
+	NoteBy                          map[int]string `json:",omitempty"`
 	Notes                           []string
 	Reports                         []coopReport
 	Index                           int
@@ -76,6 +79,7 @@ type coopJob struct {
 	Requested                       []coopParty `json:",omitempty"`
 	HandoffNames                    []string    `json:",omitempty"`
 	// Private, not included in the network projection.
+	NoteReceipts map[string]int `json:",omitempty"`
 	Pins         []string
 	OriginPin    string
 	Bound        bool
@@ -121,6 +125,7 @@ type coopGate struct {
 	start  chan string
 }
 type coopCommand struct {
+	ChangeID                   string `json:",omitempty"`
 	Project                    bool
 	Mode, Goal, Text, Previous string
 	Parties                    []coopParty
@@ -129,9 +134,12 @@ type coopCommand struct {
 	Inherit                    bool
 }
 type coopWire struct {
-	Roster        []string  `json:",omitempty"`
-	Want          codeTree  `json:",omitempty"`
-	Work          *codeWork `json:",omitempty"`
+	PeerStates    []string       `json:",omitempty"`
+	ChangeID      string         `json:",omitempty"`
+	NoteBy        map[int]string `json:",omitempty"`
+	Roster        []string       `json:",omitempty"`
+	Want          codeTree       `json:",omitempty"`
+	Work          *codeWork      `json:",omitempty"`
 	ID, Action    string
 	Previous      string           `json:",omitempty"`
 	Known         string           `json:",omitempty"`
@@ -420,6 +428,8 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 		}
 		jobs := coopCopy(b.state.Jobs)
 		for _, j := range jobs {
+			j.projectPeerStates()
+			j.NoteReceipts = nil
 			j.Pins = nil
 			j.OriginPin = ""
 			j.Inputs = nil
@@ -484,6 +494,8 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 			return nil, err
 		}
 		return true, nil
+	case "coop.add":
+		return s.addCoopNote(ctx, a.ID, q.ChangeID, q.Text)
 	case "coop.start":
 		return s.startCoop(q)
 	case "coop.open":
@@ -552,11 +564,6 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 		}
 		j.Paused = a.Op == "coop.pause"
 		s.pauseChild(j)
-	case "coop.add":
-		if !local || j.terminal() || strings.TrimSpace(q.Text) == "" || !cleanCoop(q.Text, 128<<10) || !coopNotesFit(j.Notes, q.Text) {
-			return nil, c.ErrDenied
-		}
-		j.Notes = append(j.Notes, q.Text)
 	default:
 		return nil, c.ErrUnsupported
 	}
@@ -576,6 +583,8 @@ func (s *station) pauseChild(j *coopJob) {
 		_ = s.setPaused(j.Child, j.Paused)
 	}
 }
+func coopInviteUntil() int64 { return time.Now().Add(24 * time.Hour).UnixMilli() }
+
 func (s *station) startCoop(q coopCommand) (string, error) {
 	if q.Project && q.Mode != "joint" || q.Mode != "joint" && q.Mode != "simple" || len(q.Parties) < 1 || len(q.Parties) > 64 || strings.TrimSpace(q.Goal) == "" || !cleanCoop(q.Goal, 8000) {
 		return "", c.ErrInvalid
@@ -590,7 +599,7 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 	if q.Mode == "joint" && (len(q.Parties) < 2 || len(q.Parties) > 64) {
 		return "", c.ErrInvalid
 	}
-	spec := coopSpec{Project: q.Project, ID: "C-" + rand.Text(), Origin: self, Mode: q.Mode, Goal: q.Goal, Round: 1, Parties: q.Parties, Until: time.Now().Add(24 * time.Hour).UnixMilli()}
+	spec := coopSpec{Project: q.Project, ID: "C-" + rand.Text(), Origin: self, Mode: q.Mode, Goal: q.Goal, Round: 1, Parties: q.Parties, Until: coopInviteUntil()}
 	j := &coopJob{Spec: spec, Index: -1, Phase: "draft", Gathering: q.Mode == "joint", Reports: make([]coopReport, len(q.Parties))}
 	if q.Project {
 		j.Build = newCoopBuild(len(q.Parties))
@@ -630,6 +639,7 @@ func (s *station) startCoop(q coopCommand) (string, error) {
 		j.Spec.Round = prev.Spec.Round + 1
 		if q.Inherit {
 			j.Notes = slices.Clone(prev.Notes)
+			j.NoteBy = prev.authorsFor(j.Spec)
 			if !q.Project && q.Mode == "joint" && prev.Spec.Goal == q.Goal {
 				for i, p := range q.Parties {
 					for k, old := range prev.Spec.Parties {

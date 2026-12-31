@@ -54,6 +54,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 	invites := make([]*coopSpec, len(offered))
 	knownMoves := make([]int, len(offered))
 	knownNotes := make([]int, len(offered))
+	lastStates := make([][]string, len(offered))
 	if initial.Bound || initial.Phase != "draft" {
 		for i, p := range initial.Spec.Parties {
 			if initial.Reports[i].State != "" {
@@ -73,6 +74,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 		j.settleInputs()
 		snap := coopCopy(j)
 		b.Unlock()
+		states := snap.publicStates()
 		for i, part := range snap.Spec.Parties {
 			if i == snap.Index || snap.Reports[i].State == "left" {
 				continue
@@ -84,6 +86,9 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			m := coopWire{Action: "poll", SameNotes: knownNotes[i] == len(snap.Notes)}
 			if offered[i] == part.Peer {
 				m.Known = coopSum(rp)
+				if rp.SharedView && !slices.Equal(states, lastStates[i]) {
+					m.PeerStates = states
+				}
 				if snap.Build != nil && knownMoves[i] != len(snap.Build.Moves) {
 					for _, p := range snap.Spec.Parties {
 						m.Roster = append(m.Roster, p.Peer)
@@ -99,6 +104,7 @@ func (s *station) driveCoop(id string, run *coopRun) {
 					}
 				}
 				m.Spec = invites[i]
+				lastStates[i] = nil
 				knownNotes[i] = 0
 				m.SameNotes = false
 				m.Action = "offer"
@@ -221,7 +227,10 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			if j.noteLink(i, true, time.Now()) {
 				_ = b.change(j)
 			}
-			if !m.SameNotes {
+			if len(m.PeerStates) > 0 {
+				lastStates[i] = m.PeerStates
+			}
+			if !m.SameNotes && m.Action != "offer" {
 				knownNotes[i] = len(snap.Notes)
 			}
 			offered[i] = part.Peer
@@ -265,7 +274,8 @@ func (s *station) driveCoop(id string, run *coopRun) {
 			}
 			if rp.Reused && snap.Phase == "asking" {
 				// A copied output still needs affirmative consent from its producer.
-				if j.Reports[i].State != next.State {
+				if j.Reports[i].State != next.State || j.Reports[i].SharedView != next.SharedView {
+					j.Reports[i].SharedView = next.SharedView
 					j.Reports[i].State = next.State
 					_ = b.change(j)
 				}
@@ -450,6 +460,7 @@ func (s *station) coopFinish(ctx context.Context, snap *coopJob) {
 		}
 		if len(j.Notes) != len(snap.Notes) {
 			j.Phase = "running"
+			_ = b.change(j)
 			b.Unlock()
 			return
 		}

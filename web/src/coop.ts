@@ -50,6 +50,9 @@ type Job = {
   Updated: number
   Paused: boolean
   Child: string
+  NoteBy?: Record<number,string>
+  Bound?: boolean
+  PeerStates?: string[]
   Notes: string[] | null
   Reports: Report[]
   Files: { Name: string; Size: number }[] | null
@@ -75,6 +78,8 @@ const labels: Record<string, string> = {
   ready: "计划已提交",
   binding: "同步拓扑",
   bound: "等待依赖",
+  updating: "等待修订",
+  disconnected: "连接中断",
   running: "执行中",
   review: "汇总中",
   done: "已完成",
@@ -140,8 +145,8 @@ function collaborationMap(j: Job): TaskMap {
   const points: TaskPoint[] = j.Spec.Parties.map((p,i) => {
     const r = j.Reports[i]
     const replaced = j.Build?.Moves?.some(m => m.Slot === i)
-    const lost = j.Build?.Missing?.[i] != null || j.Reason === "等待连接恢复 · "+p.Peer
-    const refresh = !!j.Build?.Refresh?.[i]
+    const lost = r.State === "disconnected" || j.Build?.Missing?.[i] != null || j.Reason === "等待连接恢复 · "+p.Peer
+    const refresh = r.State === "updating" || !!j.Build?.Refresh?.[i]
     let status = labels[r.State] || (j.Spec.Origin === data?.Self ? "待确认" : "未同步")
     let current = r.State === "done" ? "completed" : r.State === "left" ? "cancelled" : r.State || "waiting"
     if (lost) {
@@ -185,6 +190,11 @@ export function coopTasks() {
 export function pendingInvites() {
   return new Set(list().filter(j=>j.Phase==="invited" && j.Spec.Origin!==data?.Self).map(j=>j.Spec.Origin))
 }
+const sharedNotes = (j: Job) => (j.Notes || []).map((text,i) => {
+  const author = j.NoteBy?.[i]
+  const label = author === "former" ? "原协作者" : who(author || j.Spec.Origin)
+  return `<p>补充 ${i+1} · ${esc(label)}　${esc(text)}</p>`
+}).join("")
 export function coopCards(routes: string[], query: string) {
   const peers = new Set(routes)
   const cards = list().filter(j => peers.has(j.Spec.Origin) ||
@@ -198,7 +208,7 @@ export function coopCards(routes: string[], query: string) {
     const part = j.Spec.Parties.find(p=>p.Peer===data?.Self)
     const actions = invite ? `<div class="co-invite" data-origin="${esc(peer)}" data-round="${j.Spec.Round}">
       <p>${esc(part?.Role || "协助完成此任务")} · ${j.Spec.Project?"在沙箱内执行工程，回传源码和结果":"由自己的子网执行，回传结果"}</p>
-      ${(j.Notes||[]).map(n=>`<p>补充 · ${esc(n)}</p>`).join("")}
+      ${j.Spec.Mode==="joint"?"<p>参与方可共同追加本轮需求。</p>":""}${sharedNotes(j)}
       <div class="co-reply">${btn("chatAccept","同意",j.Spec.ID)}${btn("chatDecline","拒绝",j.Spec.ID)}${btn("job","查看分工",j.Spec.ID)}</div><small role="status"></small></div>` : ""
     const direction = peer===data?.Self ? "我发起" : "对方发起"
     const reason = j.Reason && j.Phase!=="done" ? `<p>${esc(displayReason(j.Reason))}</p>` : ""
@@ -221,6 +231,8 @@ function content(html: string) {
 }
 // Unsent text belongs to its task even while the panel is showing a
 // different task, or a poll replaces the pause/resume controls.
+const submittedNotes = new Map<string, { text: string; offset: number }>()
+const noteRequests = new Map<string, { text: string; id: string }>()
 const noteDrafts = new Map<string, string>()
 let versionsOf = ""
 function resultMarkup(text: string) {
@@ -242,7 +254,13 @@ function showJob(j: Job) {
           (_, i) => j.Reports[i].State === "left" || (j.Build?.Missing?.[i] ?? Infinity) <= Date.now(),
         )
       : []
-  const main = JSON.stringify([j, stale, versionsOf === j.Spec.ID, vacancies, vacancies.length ? data?.Peers : null])
+  const sent = submittedNotes.get(j.Spec.ID)
+  if (sent && (terminal(j) || j.Notes?.some((n,i) => i >= sent.offset && n === sent.text && j.NoteBy?.[i] === data?.Self))) {
+    submittedNotes.delete(j.Spec.ID)
+  }
+  const awaiting = submittedNotes.has(j.Spec.ID)
+  const unsent = terminal(j) ? noteDrafts.get(j.Spec.ID) : ""
+  const main = JSON.stringify([j, awaiting, unsent, stale, versionsOf === j.Spec.ID, vacancies, vacancies.length ? data?.Peers : null])
   if (main === signature) return
   signature = main
   const panel = el("coMain")
@@ -301,20 +319,26 @@ function showJob(j: Job) {
       ? `<details><summary>模块衔接</summary><pre>${esc(j.Spec.Contract)}</pre></details>`
       : "") +
     (j.Build?.Checks?.length ? `<h3>集成验证</h3><pre>${esc(j.Build.Checks.join("\n"))}</pre>` : "") +
-    `<div class="co-path">${rows}</div>${(j.Notes || []).map((t) => `<p>补充 · ${esc(t)}</p>`).join("")}`
-  const key = [j.Spec.ID, owner, j.Phase === "invited", terminal(j), j.Paused, j.Phase === "hung"].join("-")
+    `<div class="co-path">${rows}</div>${sharedNotes(j)}${awaiting ? "<small role=\"status\">发起方已收到，按依赖顺序同步。</small>" : ""}`
+  const edit = j.Spec.Mode === "joint" && j.Bound && !!j.PeerStates?.length && !terminal(j)
+  const editor = `<textarea id="coNote" rows="2" placeholder="补充需求，发送给本轮参与者"></textarea>${btn("add", "追加需求")}`
+  const key = [j.Spec.ID, owner, edit, !!unsent, j.Phase === "invited", terminal(j), j.Paused, j.Phase === "hung"].join("-")
   if (form !== key) {
     form = key
     el("coActions").innerHTML = owner
       ? terminal(j)
         ? btn("reselect", j.Phase === "hung" ? "重新选择协作者" : "引用并继续") +
           (j.Phase === "hung" ? btn("stop", "完全终止") : "")
-        : `<div id="coSlots"></div><textarea id="coNote" rows="2" placeholder="补充需求，发送给本轮参与者"></textarea>${btn("add", "追加需求")}${j.Paused ? btn("resume", j.Phase === "recovering" ? "恢复工程" : "继续") : btn("pause", "暂停")}${btn("stop", "终止")}`
+        : `<div id="coSlots"></div>${editor}${j.Paused ? btn("resume", j.Phase === "recovering" ? "恢复工程" : "继续") : btn("pause", "暂停")}${btn("stop", "终止")}`
       : terminal(j)
         ? ""
         : j.Phase === "invited"
           ? `<p>${j.Spec.Project ? "同意后在离线沙箱中运行工程代码。已保存的源码会同步给发起方，按依赖交给下游，换人后可由替补继续。" : "同意后将由本子网处理，结果会返回发起方及获准的下游分支。"}</p>${btn("accept", "同意")}${btn("exit", "拒绝")}`
-          : btn("exit", "退出协作")
+          : (edit ? editor : "") + btn("exit", "退出协作")
+    if (unsent) {
+      el("coActions").insertAdjacentHTML("beforeend", `<label for="coUnsent">本轮已结束，以下补充尚未发送</label><textarea readonly id="coUnsent" rows="2"></textarea>${btn("copyNote","复制补充")}${btn("discard","丢弃草稿")}`)
+      input("coUnsent").value = unsent
+    }
   }
   const note = document.getElementById("coNote") as HTMLTextAreaElement | null
   if (note && note.dataset.job !== j.Spec.ID) {
@@ -338,7 +362,7 @@ function showJob(j: Job) {
       (
         p,
       ) => `<div class="co-person"><label>${esc(who(p.Peer))} ${j.Reports[j.Spec.Parties.indexOf(p)].State === "left" ? "已退出" : "持续失联，换人将收回原权限"} · 独立分支可继续
-  <select aria-label="选择接手方"><option value="">${choices.length ? "选择接手方…" : "暂无其他联系人"}</option>${choices.map((c) => `<option value="${esc(c.Peer)}">${esc(identity(c.Peer))}</option>`).join("")}</select></label>${btn("replace", "邀请接手", p.Peer)}</div>`,
+  <select aria-label="选择接手方"><option value="">${choices.length ? "选择接手方…" : "暂无其他联系人"}</option>${choices.map((c) => `<option value="${esc(c.Peer)}">${esc(who(c.Peer))} · ${esc(c.Peer.slice(-6))}</option>`).join("")}</select></label>${btn("replace", "邀请接手", p.Peer)}</div>`,
     )
     .join("")
   if (slots.dataset.version !== fragment) {
@@ -390,7 +414,7 @@ function compose(previous?: Job, peer = "") {
  <h3>选择协作对象</h3>${peers.length === 1 ? "<p>添加联系人后即可邀请对方协作。</p>" + btn("pair", "添加联系人") : ""}
  <div id="coPeople">${peers.map(row).join("")}</div>
  ${previous ? `<label><input type="checkbox" id="coInherit" checked> 向本轮协作者共享上轮补充和成果${inherited.length ? `（含 ${inherited.length} 个文件）` : ""}</label>${inherited.length ? `<small>${inherited.map(esc).join("、")}</small>` : ""}` : ""}
- <div class="co-send"><p>仅向所选用户发送，对方不能再次转委托。</p>${btn("start", "发送协作请求")}</div>`)
+ <div class="co-send"><p>仅向所选用户发送，对方不能再次转委托。<span id="coEditHint">参与方可共同追加本轮需求。</span></p>${btn("start", "发送协作请求")}</div>`)
   const mode = input("coMode")
   const choices = () =>
     Array.from(el("coPeople").querySelectorAll<HTMLInputElement>('input[type="checkbox"]:not(:disabled)'))
@@ -400,6 +424,7 @@ function compose(previous?: Job, peer = "") {
   })
   const adapt = () => {
     el("coMain").querySelectorAll<HTMLButtonElement>(".coModes button").forEach(b=>b.setAttribute("aria-pressed",String(mode.value===b.dataset.mode)))
+    el("coEditHint").hidden = mode.value !== "joint"
     el("coProjectLine").hidden = mode.value !== "joint"
     el("coPeople").classList.toggle("co-simple", mode.value === "simple")
     if (mode.value === "simple")
@@ -475,10 +500,15 @@ export function setupCoop(studio: Studio) {
           if (dialog.open) history()
           return
         }
-        if (data?.Self !== next.Self) noteDrafts.clear()
+        if (data?.Self !== next.Self) { noteDrafts.clear(); noteRequests.clear(); submittedNotes.clear() }
         for (const id of noteDrafts.keys()) {
           const job = next.Jobs?.[id]
-          if (!job || terminal(job)) noteDrafts.delete(id)
+          if (!job) noteDrafts.delete(id)
+          if (!job || terminal(job)) noteRequests.delete(id)
+        }
+        for (const id of submittedNotes.keys()) {
+          const job = next.Jobs?.[id]
+          if (!job || terminal(job)) submittedNotes.delete(id)
         }
         data = next
         resolveContacts(next)
@@ -644,6 +674,21 @@ export function setupCoop(studio: Studio) {
     }
     const j = data.Jobs[selected]
     if (!j) return
+    if (op === "discard" && terminal(j)) {
+      noteDrafts.delete(selected)
+      notice("")
+      history()
+      return
+    }
+    if (op === "copyNote" && terminal(j)) {
+      const field = input("coUnsent")
+      field.select()
+      try {
+        await navigator.clipboard.writeText(field.value)
+        if (field.isConnected) notice("已复制补充。")
+      } catch { if (field.isConnected) notice("已选中补充，可按 Ctrl+C 复制。") }
+      return
+    }
     if (op === "reselect") return compose(j)
     if (op === "replace") {
       const Peer = target.closest(".co-person")?.querySelector("select")?.value
@@ -723,12 +768,20 @@ export function setupCoop(studio: Studio) {
       )
     )
       return
-    await call("coop." + (op === "folder" ? "open" : op), { id: job, payload: { Text } })
+    let change = op === "add" ? noteRequests.get(job) : undefined
+    if (op === "add" && change?.text !== Text) {
+      change = {text: Text, id: crypto.randomUUID()}
+      noteRequests.set(job, change)
+    }
+    await call("coop." + (op === "folder" ? "open" : op), { id: job, payload: { Text, ChangeID: change?.id } })
+    if (change && noteRequests.get(job) === change) noteRequests.delete(job)
     if (op === "add" && noteDrafts.get(job) === draft) {
       noteDrafts.delete(job)
       const note = document.getElementById("coNote") as HTMLTextAreaElement | null
       if (note?.dataset.job === job && note.value === draft) note.value = ""
     }
+    if (op === "add" && j.Spec.Origin !== data.Self)
+      submittedNotes.set(job, {text: Text, offset: j.Notes?.length ?? 0})
     if (selected === job) notice("")
     await sync()
   }

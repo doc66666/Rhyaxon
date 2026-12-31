@@ -66,7 +66,12 @@ func (s *station) deliverFinal(id string) {
 			if epoch := s.coopEpoch(peer); epoch == pin && pin != "" {
 				call, cancel := context.WithTimeout(b.ctx, 4*time.Second)
 				var ack coopReport
-				err := s.coopCall(call, peer, pin, "control", message, &ack)
+				out := message
+				if last.Reports[i].SharedView && out.Action == "finish" {
+					out.NoteBy = last.authorsFor(last.Spec)
+					out.PeerStates = last.publicStates()
+				}
+				err := s.coopCall(call, peer, pin, "control", out, &ack)
 				cancel()
 				if err != nil && !(errors.Is(err, c.ErrDenied) && last.Reports[i].State == "") {
 					continue

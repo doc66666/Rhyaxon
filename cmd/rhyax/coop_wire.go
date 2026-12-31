@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -64,6 +65,15 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 	defer b.Unlock()
 	j := b.state.Jobs[m.ID]
 	switch r.Capability {
+	case "collab.amend":
+		if j == nil || j.Spec.Origin != s.host.Node || j.Spec.Mode != "joint" || len(m.Notes) != 1 || m.ChangeID == "" {
+			return nil, c.ErrDenied
+		}
+		i := slices.IndexFunc(j.Spec.Parties, func(a coopParty) bool { return a.Peer == p.Node })
+		if i < 0 || i == j.Index || !j.currentWriter(i, p.Node, pin) || !j.canAmend(i) {
+			return nil, c.ErrDenied
+		}
+		return b.appendNoteLocked(j, p.Node, m.ChangeID, m.Notes[0])
 	case "collab.leave":
 		if j == nil || j.Spec.Origin != s.host.Node {
 			return nil, c.ErrDenied
@@ -79,7 +89,7 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 		if spec == nil || spec.ID != m.ID || spec.Origin != p.Node || !validSpec(*spec) {
 			return nil, c.ErrInvalid
 		}
-		if !coopNotesFit(m.Notes, "") {
+		if !coopNotesFit(m.Notes, "") || !m.validAuthors(*spec, nil) {
 			return nil, c.ErrInvalid
 		}
 		for _, note := range m.Notes {
@@ -112,11 +122,12 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 		if spec.Mode == "simple" && !spec.Project && b.state.SimpleGrants[p.Node] == pin {
 			state = "accepted"
 		}
-		j = &coopJob{Spec: *spec, Notes: m.Notes, Index: i, Phase: state, OriginPin: pin, Reports: make([]coopReport, len(spec.Parties))}
+		j = &coopJob{Spec: *spec, Notes: m.Notes, NoteBy: m.NoteBy, Index: i, Phase: state, OriginPin: pin, Reports: make([]coopReport, len(spec.Parties))}
 		if spec.Project {
 			j.Build = newCoopBuild(len(spec.Parties))
 		}
 		j.Reports[i].State = state
+		j.Reports[i].SharedView = spec.Mode == "joint"
 		b.state.Jobs[m.ID] = j
 		if err := b.change(j); err != nil {
 			delete(b.state.Jobs, m.ID)
@@ -130,6 +141,7 @@ func (s *station) coopRPC(ctx context.Context, p c.Principal, r c.Request) (any,
 			return nil, c.ErrDenied
 		}
 		report, err := s.coopControlLocked(j, m)
+		report.SharedView = j.Spec.Mode == "joint"
 		if err == nil && report.State == "running" && !j.Spec.Project && !j.Paused && j.Child != "" {
 			// Project onto the outgoing copy before computing the delta. Do
 			// not persist a second source of truth in the worker's own job.
@@ -264,8 +276,20 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 		s.cancelCoopLocked(j)
 		return *r, b.change(j)
 	}
+	// Validate roster and authors against the same snapshot. An unchanged
+	// note prefix must not restore the old writer after a slot moves.
+	candidate := *j
+	if len(m.Roster) > 0 {
+		if err := candidate.updateRoster(m.Roster); err != nil {
+			return coopReport{}, err
+		}
+	}
 	if m.SameNotes {
-		m.Notes = j.Notes
+		m.Notes = candidate.Notes
+		m.NoteBy = candidate.NoteBy
+	}
+	if !m.validAuthors(candidate.Spec, &candidate) {
+		return coopReport{}, c.ErrConflict
 	}
 	if !coopNotesFit(m.Notes, "") || len(m.Notes) < len(j.Notes) || !slices.Equal(j.Notes, m.Notes[:len(j.Notes)]) {
 		return coopReport{}, c.ErrConflict
@@ -295,9 +319,10 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 	}
 	changed := false
 	if len(m.Roster) > 0 {
-		if err := j.updateRoster(m.Roster); err != nil {
-			return coopReport{}, err
-		}
+		j.Spec = candidate.Spec
+		changed = true
+	}
+	if j.applyPeerStates(m.PeerStates) {
 		changed = true
 	}
 	if j.Paused != m.Pause {
@@ -305,8 +330,9 @@ func (s *station) coopControlLocked(j *coopJob, m coopWire) (coopReport, error) 
 		s.pauseChild(j)
 		changed = true
 	}
-	if len(m.Notes) > len(j.Notes) {
+	if len(m.Notes) > len(j.Notes) || !maps.Equal(m.NoteBy, j.NoteBy) {
 		j.Notes = slices.Clone(m.Notes)
+		j.NoteBy = m.NoteBy
 		changed = true
 	}
 	if r.State == "invited" {
@@ -486,6 +512,9 @@ func (s *station) coopSend(ctx context.Context, j *coopJob, i int, m coopWire) (
 	}
 	if !m.SameNotes {
 		m.Notes = j.Notes
+		if op != "offer" && j.Reports[i].SharedView {
+			m.NoteBy = j.authorsFor(j.Spec)
+		}
 	}
 	if m.Action == "run" || m.Action == "revise" {
 		m.Inherited = j.Inherited

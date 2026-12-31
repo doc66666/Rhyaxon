@@ -129,6 +129,9 @@ func (s *station) replaceLocked(j *coopJob, old, next string) error {
 		j.Build.Seeds[i] = maps.Clone(r.Code.Tree)
 	}
 	j.Build.Moves = append(j.Build.Moves, codeMove{Slot: i, From: old, To: next, At: time.Now().UnixMilli(), Files: len(j.Build.Seeds[i])})
+	// The replacement gets a new invitation, even if the job has already
+	// run longer than the lifetime of its original invitation.
+	j.Spec.Until = coopInviteUntil()
 	j.Spec.Parties[i].Peer = next
 	j.Pins[i] = pin
 	*r = coopReport{Graph: r.Graph}
@@ -190,9 +193,10 @@ func (j *coopJob) updateRoster(peers []string) error {
 		}
 		spec.Parties[i].Peer = peers[i]
 	}
-	if !validSpec(spec) {
+	if !validStoredSpec(spec) {
 		return c.ErrInvalid
 	}
 	j.Spec = spec
+	j.NoteBy = j.authorsFor(spec)
 	return nil
 }
