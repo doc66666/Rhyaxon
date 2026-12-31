@@ -98,6 +98,7 @@ type coopState struct {
 	Unconfirmed     map[string][]int `json:",omitempty"`
 }
 type coopBook struct {
+	sites projectSites
 	sync.Mutex
 	invitation chan struct{}
 	notify     func(string)
@@ -264,6 +265,12 @@ func (s *station) closeCoop() {
 	}
 	b.Unlock()
 	b.wg.Wait()
+	b.Lock()
+	for id, site := range b.sites {
+		site.Close()
+		delete(b.sites, id)
+	}
+	b.Unlock()
 }
 func (b *coopBook) save() error {
 	if b.dir == "" {
@@ -440,6 +447,15 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 			j.Gathering = false
 			if j.Build != nil {
 				j.Build.Root = ""
+				j.Build.WebURL = ""
+				j.Build.WebHistory = nil
+				if j.Spec.Origin == s.host.Node && j.Phase == "done" && j.Build.Web != nil {
+					if site := b.sites[j.Spec.ID]; site != nil {
+						j.Build.WebURL = site.URL
+					}
+				} else {
+					j.Build.Web = nil
+				}
 				j.Build.Allowed = nil
 				j.Build.Active = nil
 				j.Build.Pending = nil
@@ -452,6 +468,8 @@ func (s *station) coopAction(ctx context.Context, a request) (any, error) {
 			Peers     []coopContact
 			Jobs      map[string]*coopJob
 		}{key, s.host.Node, b.state.Profile, auto, peers, jobs}, nil
+	case "coop.site":
+		return s.toggleProjectSite(ctx, a.ID, q.Text)
 	case "coop.fetch":
 		return s.fetchCoop(ctx, a.ID, q.Text)
 	case "coop.profile":

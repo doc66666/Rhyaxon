@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,6 +30,8 @@ type ProjectTrial struct {
 }
 type ProjectTurn struct {
 	ObserveTrial func(ProjectTrial)
+	// Independent review binds the merged tree. Development only gets a temporary branch preview.
+	BrowserTest func(context.Context, json.RawMessage) (string, error)
 	// Checkpoint is called after validation, before acknowledging a tool write.
 	// The receiver borrows a snapshot and must not retain the mutable map.
 	Checkpoint func(context.Context, ProjectFiles) error
@@ -61,6 +64,35 @@ func (p *ProjectTurn) tree() (ProjectFiles, error) {
 		all = ProjectFiles{}
 	}
 	return all, all.Merge(p.Own)
+}
+
+// BrowserSnapshot resolves only the authorized subtree being previewed. A
+// reserved dependency is not an empty asset. The same fetch path as read_file
+// tracks its digest for amendment and handoff invalidation.
+func (p *ProjectTurn) BrowserSnapshot(ctx context.Context, entry string) (ProjectFiles, error) {
+	entry = strings.TrimPrefix(entry, "./")
+	all, err := p.tree()
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := all[entry]; !ok {
+		return nil, errors.New("当前分支没有该入口")
+	}
+	dir := path.Dir(entry)
+	for name := range all {
+		if dir != "." && !strings.HasPrefix(name, dir+"/") {
+			delete(all, name)
+			continue
+		}
+		if _, ok := p.upstream[name]; ok && p.Fetch != nil {
+			body, err := p.fetch(ctx, name)
+			if err != nil {
+				return nil, err
+			}
+			all[name] = body
+		}
+	}
+	return all, nil
 }
 
 type cachedProjectCheck struct {
@@ -151,6 +183,13 @@ func (p *ProjectTurn) invoke(ctx context.Context, call functionCall) (string, er
 		return "", ctx.Err()
 	}
 	p.record = ""
+	if call.Name == "browser_test" && p.BrowserTest != nil {
+		out, err := p.BrowserTest(ctx, json.RawMessage(call.Arguments))
+		if err == nil {
+			p.record = call.Arguments + "\n" + out
+		}
+		return out, err
+	}
 	var a struct {
 		Path, Command, Old string
 		Text               *string
@@ -388,4 +427,14 @@ func (e *Engine) DeliverProject(task, root string, f ProjectFiles) (string, erro
 		return "", err
 	}
 	return dir, nil
+}
+
+func browserSpec() any {
+	return map[string]any{"type": "function", "function": map[string]any{
+		"name": "browser_test", "description": "在只读交付副本部署静态站，用全新 Chromium 打开并逐步实测。entry 为工程内 HTML 文件，所在目录作为站点根，mount 为挂载路径（如 /），width 为视口像素。steps 每项是浏览器内 async 函数体，可 await 并 return 观测值，抛错或返回 false 表示检查失败；单项 click 加空格及 CSS 选择器可实测控件是否被遮挡并按坐标点击，reload 真实刷新页面。返回 HTTP、页面异常与各步结果。仅站内资源。",
+		"parameters": map[string]any{"type": "object", "properties": map[string]any{
+			"entry": map[string]string{"type": "string"}, "mount": map[string]string{"type": "string"},
+			"width": map[string]string{"type": "integer"}, "steps": map[string]any{"type": "array", "items": map[string]string{"type": "string"}},
+		}, "required": []string{"entry", "mount", "width", "steps"}, "additionalProperties": false},
+	}}
 }

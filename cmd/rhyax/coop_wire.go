@@ -673,6 +673,7 @@ func (s *station) coopPropose(ctx context.Context, j *coopJob) error {
 	}
 	prompt := `为各子网分工。按 members 原顺序返回 JSON {"parts":[{"role":"交付内容","depends":[0]}]}，依赖填上游下标（从0开始），无依赖填 []。保留指定职责，优先满足偏好，避免环路。`
 	if t.Project {
+		data["postMerge"] = staticHostCapability
 		prompt += "这是共享工程，隔离环境仅支持 " + projectLanguage(t.Goal) + " 标准库。每项以 outputs 字符串数组列出该方负责提交的相对文件路径，含测试，路径归属唯一。顶层 contract 字段用简短字符串约定路径和调用方式。depends 只列需要读取其文件的分支。"
 	}
 	raw, err := s.coopAsk(ctx, "navigator", prompt, data)

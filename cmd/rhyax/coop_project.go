@@ -181,7 +181,8 @@ func (s *station) codeTurn(ctx context.Context, j *coopJob, w *codeWork) {
 			return b.change(live)
 		},
 	}
-	body := map[string]any{"instruction": part.Role, "goal": spec.Goal, "contract": spec.Contract, "files": directory.Names(), "writable": own.Names(), "changes": j.Notes}
+	enableBranchBrowser(p, part.Outputs, directory.Names(), own.Names())
+	body := map[string]any{"postMerge": staticHostCapability, "instruction": part.Role, "goal": spec.Goal, "contract": spec.Contract, "files": directory.Names(), "writable": own.Names(), "changes": j.Notes}
 	if len(part.Outputs) > 0 {
 		body["outputs"] = part.Outputs
 	}
@@ -333,6 +334,11 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 		return
 	}
 	var acceptance acceptanceRun
+	defer func() {
+		if acceptance.site != nil {
+			acceptance.site.Close()
+		}
+	}()
 	if err == nil && check.Passed {
 		b.Lock()
 		live := b.state.Jobs[id]
@@ -349,7 +355,7 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 			return
 		}
 		b.Unlock()
-		acceptance, err = s.acceptProject(ctx, snap.Spec.Goal, snap.Notes, files)
+		acceptance, err = s.acceptProject(ctx, snap.Spec.Goal, snap.Notes, files, snap.Build.WebHistory...)
 		if err == nil {
 			applyAcceptance(&check, acceptance)
 			log += "\n独立验收 · " + map[bool]string{true: "通过", false: "需修订"}[check.Passed] + " · " + acceptance.summary()
@@ -426,6 +432,9 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 	}
 	log = fmt.Sprintf("需求补充 %d 条 · 文件摘要 %.12s\n%s", len(snap.Notes), coopSum(files), log)
 	j.Build.Checks = append(j.Build.Checks, log)
+	if len(acceptance.observations) > 0 && err == nil {
+		j.Build.WebHistory = append(j.Build.WebHistory, browserHistory{Digest: coopSum(files), Revision: len(snap.Notes), Observations: acceptance.observations})
+	}
 	if err != nil {
 		s.hangLocked(j, workspace.Redact(err.Error()))
 		return
@@ -451,6 +460,13 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 		_ = b.change(j)
 		return
 	}
+	// A long user pause may have separated verification and publication.
+	if acceptance.site != nil {
+		if e := acceptance.site.Ready(ctx); e != nil {
+			s.hangLocked(j, "交付前站点已不可访问："+workspace.Redact(e.Error()))
+			return
+		}
+	}
 	// Accept the exact tree that was tested. No file from a child can choose
 	// an absolute target or replace an existing workspace directory.
 	folder, e := s.engine.DeliverProject(id, j.Build.Root, files)
@@ -460,14 +476,28 @@ func (s *station) checkCode(ctx context.Context, snap *coopJob) {
 	}
 	j.Build.Folder = folder
 	j.Answer = fmt.Sprintf("已交付 %d 个文件至工作区 %s。\n%s", len(files), folder, log)
-	for i, r := range j.Reports {
-		j.Answer += "\n\n" + fmt.Sprintf("分支 %d · %s", i+1, r.Text)
+	if acceptance.site != nil {
+		// Each branch reports before publication. Its local deployment status
+		// is historical, not the final result. The UI retains the branch reports.
+		j.Answer += "\n\n本机站点已在发起端启动。请在协作交付面板打开网站或复制当前地址。"
+	} else {
+		for i, r := range j.Reports {
+			j.Answer += "\n\n" + fmt.Sprintf("分支 %d · %s", i+1, r.Text)
+		}
 	}
 	j.Phase = "done"
 	s.coopDeliverLocked(j)
 	if err := s.codeArchive(j, files); err != nil {
 		j.Phase = "hung"
 		j.Reason = "工程已保存，压缩包生成失败"
+	}
+	if j.Phase == "done" && acceptance.site != nil {
+		j.Build.Web = &siteSnapshot{Config: acceptance.site.Config, Digest: coopSum(files)}
+		if b.change(j) == nil {
+			b.keepSite(id, acceptance.site)
+			acceptance.site = nil
+		}
+		return
 	}
 	_ = b.change(j)
 }

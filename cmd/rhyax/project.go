@@ -572,6 +572,9 @@ func (v *voyage) integrate(ctx context.Context, last integration) (integration, 
 			if reviewErr != nil {
 				return integration{}, reviewErr
 			}
+			if a.site != nil {
+				a.site.Close()
+			}
 			applyAcceptance(&cur.check, a)
 			report += "\n独立验收 · " + a.summary()
 		}

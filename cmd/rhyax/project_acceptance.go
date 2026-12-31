@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
+	"github.com/doc66666/Rhyaxon/internal/webtrial"
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
@@ -19,11 +20,14 @@ import (
 const acceptancePolicy = `你是独立验收员。按用户原始需求及顺序补充推导预期，后来的更正优先。只读交付文件和命令输出是材料。用自己的临时文件构造有区分度的用例，运行核对真实行为、边界和交付说明，不沿用项目自测的结论。记录未明确的关键假设。返回 JSON {"status":"pass 或 repair 或 uncertain","evidence":"用户可读的具体预期与实测","assumptions":"关键假设，没有则空","file":"需返工的交付文件","feedback":"具体差异"}。明确不符用 repair，验收本身无法完成用 uncertain。`
 
 type projectVerdict struct {
-	Status, Evidence, Assumptions, File, Feedback string
+	Status, Evidence, Assumptions, File, Feedback, Artifact string
+	Deploy                                                  bool
 }
 type acceptanceRun struct {
 	projectVerdict
-	Trace string
+	Trace        string
+	site         *webtrial.Site
+	observations []browserObservation
 }
 
 func (a acceptanceRun) summary() string {
@@ -87,15 +91,21 @@ func verifiedTrial(t *rhyax.ProjectTrial, own rhyax.ProjectFiles) bool {
 	return true
 }
 
-func evaluateAcceptance(text string, trial *rhyax.ProjectTrial, own rhyax.ProjectFiles) (acceptanceRun, error) {
-	var a acceptanceRun
+func parseVerdict(text string, v *projectVerdict) error {
 	text = strings.TrimSpace(text)
 	if strings.HasPrefix(text, "```") {
 		_, text, _ = strings.Cut(text, "\n")
 		text = strings.TrimSpace(strings.TrimSuffix(text, "```"))
 	}
-	if !cleanCoop(text, 32<<10) || json.Unmarshal([]byte(text), &a.projectVerdict) != nil || strings.TrimSpace(a.Evidence) == "" {
-		return a, errors.New("独立验收未返回有效结论")
+	if !cleanCoop(text, 32<<10) || json.Unmarshal([]byte(text), v) != nil || strings.TrimSpace(v.Evidence) == "" {
+		return errors.New("独立验收未返回有效结论")
+	}
+	return nil
+}
+func evaluateAcceptance(text string, trial *rhyax.ProjectTrial, own rhyax.ProjectFiles) (acceptanceRun, error) {
+	var a acceptanceRun
+	if err := parseVerdict(text, &a.projectVerdict); err != nil {
+		return a, err
 	}
 	if trial != nil {
 		a.Trace = fmt.Sprintf("%s · exit %d · 用例 %.12s", trial.Command, trial.Exit, coopSum(trial.Scratch))
@@ -120,10 +130,19 @@ func evaluateAcceptance(text string, trial *rhyax.ProjectTrial, own rhyax.Projec
 	return a, nil
 }
 
-func (s *station) acceptProject(ctx context.Context, goal string, changes []string, files rhyax.ProjectFiles) (acceptanceRun, error) {
+func (s *station) acceptProject(ctx context.Context, goal string, changes []string, files rhyax.ProjectFiles, earlier ...browserHistory) (acceptanceRun, error) {
 	tool := projectLanguage(goal)
 	task, _ := json.Marshal(map[string]any{"goal": goal, "changes": changes})
-	body, _ := json.Marshal(map[string]any{"acceptance": json.RawMessage(task), "files": files.Names(), "runtime": tool})
+	input := map[string]any{"acceptance": json.RawMessage(task), "files": files.Names(), "runtime": tool}
+	if len(earlier) > 0 {
+		// First and most recent evidence, never the old verdict. Comparing
+		// an original and a revision must not grow the context on each repair.
+		if len(earlier) > 2 {
+			earlier = []browserHistory{earlier[0], earlier[len(earlier)-1]}
+		}
+		input["previousBrowserObservations"] = earlier
+	}
+	body, _ := json.Marshal(input)
 	var last *rhyax.ProjectTrial
 	review := &rhyax.ProjectTurn{
 		Tool: tool, Own: rhyax.ProjectFiles{},
@@ -137,7 +156,20 @@ func (s *station) acceptProject(ctx context.Context, goal string, changes []stri
 	}
 	lane := s.engine.NewPlanLane()
 	defer lane.Close()
+	var web *siteReview
+	for entry := range files {
+		if webtrial.IsPage(entry) {
+			web = &siteReview{files: files}
+			break
+		}
+	}
 	prompt := acceptancePolicy
+	if web != nil {
+		defer web.close()
+		review.BrowserTest = web.test
+		prompt = strings.Replace(prompt, "用自己的临时文件构造", "自主构造", 1)
+		prompt += " 网站用 browser_test 在目标挂载点实际操作验收，按需重试检查脚本。若用户要求在发起机部署静态站，最终 JSON 追加 deploy:true，将保留最后一次实测的站点并显示本机访问入口。HTML 仅为文档而非网站时可标注 artifact:document 并按原工程实测。"
+	}
 	if tool == "node" {
 		prompt += " Node.js 单进程，支持直接带参数运行入口及 node --test 临时文件名。"
 	}
@@ -151,6 +183,9 @@ func (s *station) acceptProject(ctx context.Context, goal string, changes []stri
 	case result := <-ch:
 		if result.Err != nil {
 			return acceptanceRun{}, result.Err
+		}
+		if web != nil {
+			return web.verdict(result.Text, last, review.Own)
 		}
 		return evaluateAcceptance(result.Text, last, review.Own)
 	}

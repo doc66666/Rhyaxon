@@ -27,6 +27,8 @@ type Report = {
 type Job = {
   Build?: {
     Checks?: string[]
+    Web?: { entry: string; mount: string }
+    WebURL?: string
     Folder?: string
     Frozen: boolean
     Moves?: { Slot: number; From: string; To: string; Files: number }[]
@@ -301,7 +303,13 @@ function showJob(j: Job) {
         return `<div class="co-file">${image}<span>${esc(title)}　${f.Size} B</span>${f.Name.endsWith(".zip") ? "" : btn("preview", "预览", f.Name)}<a href="${href}" download>保存</a>${btn("folder", "所在文件夹", f.Name)}</div>`
       })
       .join("")
-  const files = renderFiles(j.Files || []) +
+  const live = j.Build?.WebURL
+  const website = owner && j.Phase === "done" && j.Build?.Web
+    ? live && /^http:\/\/127\.0\.0\.1:\d+\//.test(live)
+      ? `<div class="co-file"><span>本机网站 · 已运行<br><small>${esc(live)}</small></span><a data-site-link href="${esc(live)}" target="_blank" rel="noopener noreferrer">打开网站</a>${btn("copySite","复制地址")}${btn("stopSite","停止")}</div>`
+      : `<div class="co-file"><span>本机网站 · 未运行</span>${btn("startSite","启动网站")}</div>`
+    : ""
+  const files = website + renderFiles(j.Files || []) +
     (j.Versions?.length ? btn("versions", versionsOf === j.Spec.ID ? "收起其他版本" : `其他版本（${j.Versions.length}）`,j.Spec.ID) +
       (versionsOf === j.Spec.ID ? renderFiles(j.Versions) : "") : "") +
     (j.Attachments || [])
@@ -675,6 +683,16 @@ export function setupCoop(studio: Studio) {
     }
     const j = data.Jobs[selected]
     if (!j) return
+    if (op === "copySite" && j.Build?.WebURL) {
+      await navigator.clipboard.writeText(j.Build.WebURL)
+      notice("已复制本机访问地址")
+      return
+    }
+    if (op === "startSite" || op === "stopSite") {
+      await call("coop.site", { id: selected, payload: { Text: op === "startSite" ? "start" : "stop" } })
+      await sync()
+      return
+    }
     if (op === "discard" && terminal(j)) {
       noteDrafts.delete(selected)
       notice("")

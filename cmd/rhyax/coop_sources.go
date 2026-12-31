@@ -41,23 +41,26 @@ type codeTransfer struct {
 	Bytes              int
 }
 type coopBuild struct {
-	Rejected  map[string]bool   `json:",omitempty"`
-	Pending   map[int]*codeWork `json:",omitempty"`
-	Active    *codeWork         `json:",omitempty"`
-	Missing   map[int]int64     `json:",omitempty"`
-	Resumes   int               `json:",omitempty"`
-	Moves     []codeMove        `json:",omitempty"`
-	Starts    []codeStart       `json:",omitempty"`
-	Refresh   map[int]bool      `json:",omitempty"`
-	Root      string            `json:",omitempty"`
-	Seeds     []codeTree
-	Allowed   []codeTree     `json:",omitempty"`
-	Transfers []codeTransfer `json:",omitempty"`
-	Checks    []string       `json:",omitempty"`
-	Folder    string         `json:",omitempty"`
-	Repair    string         `json:",omitempty"`
-	Target    int
-	Frozen    bool
+	WebHistory []browserHistory  `json:",omitempty"`
+	Web        *siteSnapshot     `json:",omitempty"`
+	WebURL     string            `json:",omitempty"`
+	Rejected   map[string]bool   `json:",omitempty"`
+	Pending    map[int]*codeWork `json:",omitempty"`
+	Active     *codeWork         `json:",omitempty"`
+	Missing    map[int]int64     `json:",omitempty"`
+	Resumes    int               `json:",omitempty"`
+	Moves      []codeMove        `json:",omitempty"`
+	Starts     []codeStart       `json:",omitempty"`
+	Refresh    map[int]bool      `json:",omitempty"`
+	Root       string            `json:",omitempty"`
+	Seeds      []codeTree
+	Allowed    []codeTree     `json:",omitempty"`
+	Transfers  []codeTransfer `json:",omitempty"`
+	Checks     []string       `json:",omitempty"`
+	Folder     string         `json:",omitempty"`
+	Repair     string         `json:",omitempty"`
+	Target     int
+	Frozen     bool
 }
 
 func newCoopBuild(n int) *coopBuild {

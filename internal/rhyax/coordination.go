@@ -18,6 +18,9 @@ func workerTools(in Input, compact bool) []any {
 	var specs []any
 	if in.projectTurn != nil {
 		specs = projectTools()
+		if in.projectTurn.BrowserTest != nil {
+			specs = append(specs, browserSpec())
+		}
 	} else if in.Tool != nil {
 		specs = scopedTools(compact, in.MultiProject, !in.Unsandboxed && (in.Space != "" || in.Home != ""), in.Inspect, in.Unsandboxed)
 	}
