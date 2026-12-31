@@ -566,11 +566,26 @@ function routeCard(m: Msg) {
 type OutputFile = NonNullable<State["deliveries"]>[number]
 function resultFiles(files: OutputFile[]) {
   if (!files.length) return ""
-  return `<div class="chatResults">${files.map(f=>{
+  const rows = files.map(f=>{
     const name=baseName(f.path)
     return `<div><button type="button" data-ui="chatOutput" data-value="${esc(f.id)}" title="${esc(f.path)}">${icon("file")}<span>${esc(name)}</span></button><a download="${esc(name)}" href="/api/outputs/${encodeURIComponent(f.id)}" aria-label="保存 ${esc(name)}">保存</a></div>`
-  }).join("")}</div>`
+  }).join("")
+  if (files.length === 1) return `<div class="chatResults">${rows}</div>`
+  const key = files[0].id
+  const open = expandedDeliveries.has(key)
+  return `<div class="chatResults"><button type="button" data-files-toggle="${esc(key)}" aria-expanded="${open}">${icon("file")}${files.length} 个本机文件<span>${open ? "收起" : "展开"}</span></button>${rows}</div>`
 }
+const expandedDeliveries = new Set<string>()
+document.addEventListener("click", e => {
+  const toggle = (e.target as Element)?.closest<HTMLButtonElement>("[data-files-toggle]")
+  if (!toggle) return
+  const key = toggle.dataset.filesToggle!
+  const open = toggle.getAttribute("aria-expanded") !== "true"
+  if (open) expandedDeliveries.add(key)
+  else expandedDeliveries.delete(key)
+  toggle.setAttribute("aria-expanded", String(open))
+  toggle.querySelector("span")!.textContent = open ? "收起" : "展开"
+})
 // The runtime supplies the identities of this task's verified files. A model
 // path is never itself a download URL or authorization to open a local file.
 function replyMarkup(text:string, files:OutputFile[]) {

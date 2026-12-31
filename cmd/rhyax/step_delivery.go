@@ -148,6 +148,9 @@ func (s *station) startNativeStep(ctx context.Context, lane *rhyax.PlanLane, pee
 	if tools == nil {
 		tools = &rhyax.DelegatedTools{}
 	}
+	if work.Swarm != nil && work.Swarm.Kind == "worker" && work.Swarm.Discover && managedOwner(s.host.Owner) && validManagedNode(peer, s.host.Owner) && (s.host.Node == peer || s.planPin(peer) != "") {
+		tools.External = append(tools.External, s.readOnlyTaskLookup())
+	}
 	tools.Run = run
 	tools.BeforeTool = work.BeforeTool
 	ch, err := lane.StartDelegated(ctx, policy, body, nil, tools)
@@ -228,6 +231,11 @@ func (s *station) startNativeStep(ctx context.Context, lane *rhyax.PlanLane, pee
 				return
 			}
 			ticket = &f
+			if validDeskPlanID(work.OriginTask) && validManagedNode(peer, s.host.Owner) {
+				if err := s.engine.RememberStepOrigin(work.OriginTask, run.Space.Path(), digest); err != nil {
+					note("本机未能登记原件，接收同步时将重新核验副本。")
+				}
+			}
 		}
 	}
 	finish(report.Result, ticket, nil)

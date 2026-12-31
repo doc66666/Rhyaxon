@@ -298,7 +298,7 @@ func (s *station) servePlanCopy(ctx context.Context, actor string, q deskRequest
 		return s.host.ShareBranch(ctx, actor, raw)
 	}
 	v, ok := p.Deliveries[q.Step]
-	if !ok || p.Phase != "completed" || v.Folder == "" || v.Digest == "" || q.Worker != v.Digest || p.Applied[q.Step] != p.Required[q.Step] {
+	if !ok || p.missingSource(q.Step) || p.Phase != "completed" || v.Folder == "" || v.Digest == "" || q.Worker != v.Digest || p.Applied[q.Step] != p.Required[q.Step] {
 		return nil, c.ErrDenied
 	}
 	raw, err := s.engine.ReadStepFiles(v.Folder, v.Files, v.Digest)

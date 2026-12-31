@@ -308,7 +308,7 @@ export class Centers {
       const grants=shares.map(g=>`<div class="hubLine grantLine"><span>${esc(resolve(g.peer).name)} · ${esc(kindName[g.kind]||g.kind)}
         <small>${when(Date.parse(g.expires))} 到期</small></span>${action("revoke",g.id,"撤回")}</div>`).join("")
       return `<section>${title("我的设备",desk?action("deskManage","","管理工作台","settings"):"")}
-      ${own.map(p=>`<div class="hubLine grantLine"><span>${esc(resolve(p.node).name)}<small>${p.online?"在线":"暂离"}</small></span>${tokens([p.slots?"可接单":"暂无空闲任务位","自动同步"])}</div>`).join("") || note("添加自己的设备后，工作台与消息将自动同步。")}
+      ${own.map(p=>`<div class="hubLine grantLine"><span>${esc(resolve(p.node).name)}<small>${p.online?"在线":"暂离"}</small></span>${tokens([!p.executable?"仅通信":p.slots?"可接单":"忙碌，可排队","自动同步"])}</div>`).join("") || note("添加自己的设备后，工作台与消息将自动同步。")}
       <div class="hubButtons">${desk?action("routes","","能力发现")+action("hubOpen","deskSettings","默认司南")+action("hubOpen","vectorSettings","GPU 服务"):""}${action("pair","","配对设备","plus")}${phone}</div></section>
       <section>${title("正在共享 · "+shares.length,action("rights","","共享资源","transfer"))}${grants||note("暂无共享内容。")}</section>`
     }
@@ -321,7 +321,7 @@ export class Centers {
     const buttons= (here ? (d.enabled?action("hubOpen","myCard","编辑档案","pref"):"") :
       (access?.allowed ? action("desk",id,"进入工作台","chat") : "")+
       (peers.some(p=>p.node===id)?action("nodes",id,"查看交接","sync"):""))+
-      (desk && leader!==id && (here||access?.allowed && current.online) ? action("hubLeader",id,"设为司南","target"):"")
+      (desk && leader!==id && (here||access?.allowed && access.executable && current.online) ? action("hubLeader",id,"设为司南","target"):"")
     return `<div class="hubSplit"><div class="hubList">${title("设备 · "+all.length,action("pair","","配对","plus"))}${list}</div>
     <article class="hubFocus"><div class="hubDevice">${avatar(id,current.online,true)}<div><h3>${esc(current.name)}</h3>
       <small>${esc([current.status,current.name.endsWith(id.slice(-6))?"":id.slice(-6),id===leader?"默认司南":"",p?.role].filter(Boolean).join("　·　"))}</small></div></div>

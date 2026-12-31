@@ -117,3 +117,79 @@ func TestPlanTurnRecoveryAndForeground(t *testing.T) {
 		t.Fatalf("turn %+v", got)
 	}
 }
+
+func TestPlanRecallRelevance(t *testing.T) {
+	e, err := New(filepath.Join(t.TempDir(), "chat.json"), contextModelFunc(func(_ context.Context, in Input) (string, error) { t.Fatal("model call"); return "", nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	now := time.Now()
+	for i, v := range []PlanTurn{
+		{ID: "one", Goal: "构建摄影博客站点", Answer: strings.Repeat("图片", 2500) + "远端目录=blue-413", Updated: now.AddDate(0, 0, -1).UnixMilli(), Recovered: true, Phase: "completed"},
+		{ID: "two", Goal: "计算费用", Answer: "unrelated-351", Updated: now.UnixMilli(), Phase: "completed"},
+		{ID: "three", Goal: "博客", Answer: "access denied", Updated: now.UnixMilli(), Phase: "blocked"},
+	} {
+		if err := e.SyncPlanTurn(v); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	history := e.PlanContext("清理摄影博客的远端目录")
+	if !strings.Contains(history, "blue-413") || strings.Contains(history, "access denied") || strings.Contains(history, "unrelated-351") {
+		t.Fatal(history)
+	}
+	if dayOf(e.owner().Messages[0]) != now.AddDate(0, 0, -1).Format(dayLayout) {
+		t.Fatal("recovered message timestamp")
+	}
+}
+
+func TestMalformedStepReport(t *testing.T) {
+	for _, tc := range []struct {
+		kind, body string
+		ok         bool
+	}{
+		{"swarm", `{"action":"complete","text":"done"`, true},
+		{"swarm", `{"action":"handoff","text":"next","node":"other"`, false},
+		{"action", `{"status":"done","result":"ok"`, false},
+		{"answer", `{"status":"done","result":"ok"`, true},
+	} {
+		got, err := (&StepRun{Kind: tc.kind}).Report(tc.body)
+		if (err == nil) != tc.ok || tc.ok && !strings.Contains(got.Result, "恢复正文") {
+			t.Fatal(tc, got, err)
+		}
+	}
+}
+
+func TestSwarmDecisionWireShape(t *testing.T) {
+	for _, mode := range []string{"gather", "handoff"} {
+		t.Run(mode, func(t *testing.T) {
+			calls := 0
+			m := patrolModel(t, func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if calls > 1 {
+					patrolReply(w, wireMessage{Role: "assistant", Content: `{"action":"escalate","text":"unexpected"}`})
+					return
+				}
+				args := `{"text":"summary","requests":[{"kind":"delegate","node":"u/lab","question":"check"}]}`
+				if mode == "handoff" {
+					args = `{"text":"summary","node":"u/lab"}`
+				}
+				patrolReply(w, wireMessage{Role: "assistant", Calls: []toolCall{{ID: "decision", Type: "function", Function: functionCall{Name: mode, Arguments: args}}}})
+			})
+			run := &StepRun{Kind: "swarm"}
+			raw, err := m.Generate(t.Context(), Input{Role: "delegate", Simple: true, planPrompt: "swarm", Goal: "wire", Usage: &Usage{}, delegatedTools: &DelegatedTools{Run: run}, Tool: func(context.Context, functionCall) (string, error) {
+				t.Fatal("decision sent to filesystem")
+				return "", nil
+			}})
+			var d struct{ Action, Text string }
+			if err != nil || calls != 1 || json.Unmarshal([]byte(raw), &d) != nil || d.Action != mode || d.Text != "summary" {
+				t.Fatalf("%d %v %s", calls, err, raw)
+			}
+			for _, args := range []string{`{"text":"cut`, `{"action":"complete","text":"incompatible"}`} {
+				if text, _ := run.decisionCall(functionCall{Name: mode, Arguments: args}); text != "" {
+					t.Fatal(text)
+				}
+			}
+		})
+	}
+}

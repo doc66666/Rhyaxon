@@ -641,7 +641,7 @@ func (s *station) mount(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/extensions", s.extensionAPI)
 	mux.HandleFunc("GET /api/delivery", s.coopDownload)
 	mux.HandleFunc("GET /api/flows", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, map[string]any{"networkSetup": s.networkSetup, "pendingReceipt": s.receipt.pending(), "desk": s.deskIndex(), "guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.allPlans(), "node": s.host.Node, "managed": managedOwner(s.host.Owner), "enabled": s.link != nil, "workPaused": s.ownWorkPaused(), "shares": slices.DeleteFunc(userShares(s.host.List("")), func(g bridge.Share) bool { return g.Automatic })}, nil)
+		respond(w, map[string]any{"networkSetup": s.networkSetup, "pendingReceipt": s.receipt.pending(), "desk": s.deskIndex(), "guides": s.guides, "resources": s.localResources(), "flows": s.engine.Flows(), "plans": s.desktopPlans(), "node": s.host.Node, "managed": managedOwner(s.host.Owner), "enabled": s.link != nil, "workPaused": s.ownWorkPaused(), "shares": slices.DeleteFunc(userShares(s.host.List("")), func(g bridge.Share) bool { return g.Automatic })}, nil)
 	})
 	mux.HandleFunc("POST /api/station", func(w http.ResponseWriter, r *http.Request) {
 		if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {

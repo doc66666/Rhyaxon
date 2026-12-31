@@ -18,12 +18,13 @@ const (
 )
 
 type State struct {
-	AxonLimit      int                     `json:"axonLimit,omitempty"`
-	Runs           []TimerRun              `json:"timerRuns,omitempty"`
-	DeviceRequests []deviceReceipt         `json:"deviceRequests,omitempty"`
-	Deliveries     []Delivery              `json:"deliveries,omitempty"`
-	ContextWindows map[string]int          `json:"contextWindows,omitempty"`
-	Flows          map[string]*progressLog `json:"flows,omitempty"`
+	StepOrigins    map[string]map[string]string `json:"stepOrigins,omitempty"`
+	AxonLimit      int                          `json:"axonLimit,omitempty"`
+	Runs           []TimerRun                   `json:"timerRuns,omitempty"`
+	DeviceRequests []deviceReceipt              `json:"deviceRequests,omitempty"`
+	Deliveries     []Delivery                   `json:"deliveries,omitempty"`
+	ContextWindows map[string]int               `json:"contextWindows,omitempty"`
+	Flows          map[string]*progressLog      `json:"flows,omitempty"`
 	Resident
 	Schema      int        `json:"schema"`
 	Version     uint64     `json:"version"`

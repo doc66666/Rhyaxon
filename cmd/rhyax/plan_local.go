@@ -33,6 +33,9 @@ func (s *station) localWorker(ctx context.Context, task string) (candidate, bool
 	return s.localCandidate(ctx, task, "plan")
 }
 func (s *station) localCandidate(ctx context.Context, task, kind string) (candidate, bool) {
+	if s.communicationOnly() {
+		return candidate{}, false
+	}
 	if s.engine == nil || s.ownWorkPaused() {
 		return candidate{}, false
 	}

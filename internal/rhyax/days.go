@@ -57,7 +57,12 @@ func (e *Engine) readDay(day string) ([]*Message, error) {
 	err = json.Unmarshal(b, &ms)
 	return ms, err
 }
-func dayOf(m *Message) string { return time.UnixMilli(m.At).Format(dayLayout) }
+func dayOf(m *Message) string {
+	if m.PlanRecovered && m.PlanStamp > 0 && m.PlanStamp < m.At {
+		return time.UnixMilli(m.PlanStamp).Format(dayLayout)
+	}
+	return time.UnixMilli(m.At).Format(dayLayout)
+}
 func (contextAxon) rotate(e *Engine, now time.Time) {
 	x := e.owner()
 	cutoff := now.AddDate(0, 0, -2).Format(dayLayout)

@@ -112,12 +112,12 @@ func projectDesktop(t *testing.T, id, network, addr, dir string, m rhyax.Model, 
 }
 func fixtureProjectModel(t *testing.T, label string, peers []string) rhyax.Model {
 	if label == "old" || label == "new" || label == "client" {
-		return modelFunc(func(_ context.Context, in rhyax.Input) (string, error) {
+		return fixtureWithManifestReview(modelFunc(func(_ context.Context, in rhyax.Input) (string, error) {
 			if in.Role == "navigator" {
 				return fmt.Sprintf(`{"steps":[{"id":"seats","node":%q,"check":"座位"},{"id":"bill","node":%q,"check":"账单","depends":["seats"]},{"id":"suite","node":%q,"check":"测试","depends":["bill"]}]}`, peers[0], peers[1], peers[2]), nil
 			}
 			return `{"answer":"ready"}`, nil
-		})
+		}))
 	}
 	files := map[string]string{"seats": "export default 41", "bill": "import n from './seats.mjs';export default n+1", "suite.test": "import test from 'node:test';import assert from 'node:assert';import n from './bill.mjs';test('linked',()=>assert.equal(n,42))"}
 	var n atomic.Int32

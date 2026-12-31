@@ -1,9 +1,15 @@
 package rhyax
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestVisibleDeliveriesKeepSourcesAndDistinctOutputs(t *testing.T) {
@@ -64,5 +70,90 @@ func TestVisibleDeliveriesCoalesceReviewerExport(t *testing.T) {
 	}
 	if !slices.Equal(ids, []string{"source", "edit", "separate", "ordinary", "raw", "different directory"}) || len(e.state.Deliveries) != 7 {
 		t.Fatal(ids)
+	}
+}
+
+func TestVisibleDeliveriesSurvivingReplica(t *testing.T) {
+	e := new(Engine)
+	root := t.TempDir()
+	e.state.Workspace = root
+	for _, dir := range []string{"axon-1", "axon-2"} {
+		rel := filepath.Join(dir, "a.txt")
+		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, rel), []byte("abc"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		e.state.Deliveries = append(e.state.Deliveries, Delivery{ID: dir, Root: root, Path: rel, Task: "one", Digest: "same"})
+	}
+	for _, id := range []string{"axon-1", "axon-2"} {
+		if ds := e.visibleDeliveries(); len(ds) != 1 || ds[0].ID != id {
+			t.Fatal(ds)
+		}
+		if err := os.Remove(filepath.Join(root, id, "a.txt")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(e.visibleDeliveries()) != 0 || len(e.state.Deliveries) != 2 {
+		t.Fatal("missing file or lost receipt")
+	}
+}
+
+func TestVisibleDeliveriesExternalChangeNotifiesConsole(t *testing.T) {
+	root := t.TempDir()
+	e, err := New(filepath.Join(t.TempDir(), "state.json"), contextModelFunc(func(context.Context, Input) (string, error) { t.Error("model ran"); return "", nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	file := filepath.Join(root, "file.md")
+	put := func() {
+		if err := os.WriteFile(file, []byte("abc"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put()
+	e.mu.Lock()
+	e.state.Workspace = root
+	e.state.Deliveries = []Delivery{{ID: "original-id", Task: "one", Root: root, Path: "file.md", Digest: "same"}}
+	err = e.commit()
+	e.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasFile := func() bool { return bytes.Contains(e.Console(), []byte("original-id")) }
+	if err = e.SyncPlanTurn(PlanTurn{ID: "one", Goal: "my blog", Answer: "delivered", Updated: time.Now().UnixMilli(), Phase: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	if !hasFile() || !strings.Contains(e.PlanContext("my blog"), "仍列有 1 个交付文件") {
+		t.Fatal("source not listed")
+	}
+	_, v, changed := e.Snapshot()
+	refresh := func() {
+		if err := e.RefreshDeliveries(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh()
+	if _, w, _ := e.Snapshot(); w != v {
+		t.Fatal("spurious refresh")
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	refresh()
+	select {
+	case <-changed:
+	default:
+		t.Fatal("no notification")
+	}
+	if hasFile() || strings.Contains(e.PlanContext("my blog"), "仍列有") {
+		t.Fatal("stale attachment")
+	}
+	put()
+	refresh()
+	if !hasFile() {
+		t.Fatal("lost receipt")
 	}
 }

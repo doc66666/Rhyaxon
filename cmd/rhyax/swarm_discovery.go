@@ -227,3 +227,58 @@ func (s *station) swarmBranch(ctx context.Context, v *voyage, sub swarmJob, ask 
 	}
 	return result
 }
+
+// Offers are learned through the existing sparse directory. This is an
+// identity check, not a capability search or a new long-lived network edge.
+func (s *station) swarmTargets(ctx context.Context, v *voyage, j *swarmJob, requested []string) error {
+	if j.kind != "worker" || !v.recovery.Swarm.Auto || v.view.Parent != "" || !managedOwner(s.host.Owner) {
+		return nil
+	}
+	pins := map[string]string{}
+	if requested == nil {
+		for _, p := range s.link.localPeers().Peers {
+			if p.Node != j.node && p.Tier != "cooldown" && s.offersExecution(p, "swarm") {
+				requested = append(requested, p.Node)
+			}
+		}
+		if j.node != s.host.Node && !s.ownWorkPaused() {
+			requested = append(requested, s.host.Node)
+		}
+	}
+	for _, id := range requested {
+		if id == "" || id == j.node || slices.Contains(j.options, id) {
+			continue
+		}
+		if id != s.host.Node {
+			user, ok := s.link.Identity(id)
+			if !ok || user.Subject != s.host.Owner || user.Node != id {
+				continue
+			}
+		}
+		if pin := s.planPin(id); pin != "" {
+			pins[id] = pin
+		}
+	}
+	if len(pins) == 0 {
+		return nil
+	}
+	for _, p := range s.availableKind(ctx, v.view.ID, pins, "swarm") {
+		if !p.PeerReads || p.project || p.Subject != s.host.Owner || p.Slots <= 0 && !p.Queueable || p.grant == "" || p.Fingerprint == "" || p.Fingerprint != s.planPin(p.Node) || mobilePlatform(p.OS) {
+			continue
+		}
+		v.mu.Lock()
+		prior := v.recovery.Pins[p.Node]
+		if (prior == "" || prior == p.Fingerprint) && v.recovery.Grants[p.Node] == "" {
+			v.recovery.Pins[p.Node] = p.Fingerprint
+			v.recovery.Grants[p.Node] = p.grant
+			v.recovery.Direct[p.Node] = true
+		}
+		v.mu.Unlock()
+		if (prior == "" || prior == p.Fingerprint) && v.currentOffer(p) {
+			v.assignedProfile(p)
+			j.options = append(j.options, p.Node)
+		}
+	}
+	slices.Sort(j.options)
+	return ctx.Err()
+}

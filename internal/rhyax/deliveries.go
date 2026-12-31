@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -58,14 +59,30 @@ func StagedInputPath(path string) (string, bool) {
 // reviewer. Collapse only byte-identical copies under the runtime's own
 // staging directories, never user folders with coincidentally equal bytes.
 func (e *Engine) visibleDeliveries() []Delivery {
+	return visibleAt(e.state.Workspace, e.state.Deliveries)
+}
+func visibleAt(workspaceRoot string, entries []Delivery) []Delivery {
 	type artifact struct{ task, name, digest string }
 	original := make(map[artifact]bool)
 	// A downstream node may return an unchanged upstream file at the root
 	// of its own output bundle. Compare the full path within each bundle.
 	staged := make(map[artifact]bool)
 	copies := make(map[string]artifact)
-	for _, v := range e.state.Deliveries {
-		if v.Root != e.state.Workspace || v.Digest == "" || filepath.IsAbs(v.Path) {
+	// Check before deduplication: a surviving verified replica must take the
+	// place of an absent original. An unavailable drive is not a deletion.
+	missing := map[string]bool{}
+	root, rootErr := os.Stat(workspaceRoot)
+	for _, v := range entries {
+		if v.Root != workspaceRoot {
+			continue
+		}
+		if rootErr == nil && root.IsDir() && filepath.IsLocal(v.Path) {
+			if _, err := os.Stat(filepath.Join(v.Root, v.Path)); errors.Is(err, os.ErrNotExist) {
+				missing[v.ID] = true
+				continue
+			}
+		}
+		if v.Digest == "" || filepath.IsAbs(v.Path) {
 			continue
 		}
 		p := filepath.ToSlash(v.Path)
@@ -93,9 +110,12 @@ func (e *Engine) visibleDeliveries() []Delivery {
 		}
 	}
 	var result []Delivery
-	for _, v := range e.state.Deliveries {
-		if v.Root == e.state.Workspace {
+	for _, v := range entries {
+		if v.Root == workspaceRoot {
 			if key, ok := copies[v.ID]; ok && original[key] {
+				continue
+			}
+			if missing[v.ID] {
 				continue
 			}
 			v.Root, v.Digest = "", ""
@@ -103,6 +123,30 @@ func (e *Engine) visibleDeliveries() []Delivery {
 		}
 	}
 	return result
+}
+
+// A command or user may remove files without any state mutation. Compare
+// the active console projection outside the engine lock, and publish only a
+// real change. A concurrent commit already invalidates that projection.
+func (e *Engine) RefreshDeliveries() error {
+	e.mu.Lock()
+	if e.stopped || e.console == nil || len(e.state.Deliveries) == 0 {
+		e.mu.Unlock()
+		return nil
+	}
+	version, root, entries := e.state.Version, e.state.Workspace, slices.Clone(e.state.Deliveries)
+	e.mu.Unlock()
+	fresh := visibleAt(root, entries)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopped || e.state.Version != version || e.console == nil || slices.Equal(fresh, e.consoleFiles) {
+		return nil
+	}
+	if err := e.commit(); err != nil {
+		e.rollback()
+		return err
+	}
+	return nil
 }
 
 // ProjectFiles only exposes the currently selected workspace's recorded files.

@@ -62,6 +62,11 @@ type planBinding struct {
 
 func (s *station) allPlans() []planProgress {
 	plans := s.plans.list()
+	for i, p := range plans {
+		if len(p.Unavailable) > 0 {
+			plans[i] = presentedPlan(p, s.host.Node)
+		}
+	}
 	d := &s.desk
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -120,7 +125,7 @@ func (s *station) ownerOffers(ctx context.Context) (any, error) {
 			return nil, ctx.Err()
 		}
 		for _, g := range p.Shares {
-			if g.Kind != "plan" && g.Kind != "swarm" || g.BoundTask != "" || g.Peer != s.host.Node || !g.Expires.After(time.Now()) {
+			if g.Profile == nil || mobilePlatform(g.Profile.OS) || g.Kind != "plan" && g.Kind != "swarm" || g.BoundTask != "" || g.Peer != s.host.Node || !g.Expires.After(time.Now()) {
 				continue
 			}
 			// The issuer keeps the actual grant and verifies it at dispatch.
@@ -266,6 +271,9 @@ func (s *station) assignPlan(ctx context.Context, x deskChoice, in planInput, id
 			in.Backup = s.projectStandby(ctx, in.Goal)
 		}
 		if in.Project && in.Backup != "" {
+			if s.networkSetup && !s.eligibleLeader(in.Backup) {
+				return "", errors.New("备用设备当前不能执行任务")
+			}
 			s.desk.mu.Lock()
 			ok := s.grantedLocked(in.Backup)
 			s.desk.mu.Unlock()
@@ -452,6 +460,9 @@ func (s *station) retirePlan(ctx context.Context, v *voyage, next string) (planP
 }
 
 func (s *station) takeoverDesk(ctx context.Context, id string) (string, error) {
+	if s.communicationOnly() {
+		return "", c.ErrDisabled
+	}
 	d := &s.desk
 	d.mu.Lock()
 	if _, ok := d.state.Projects[id]; ok {

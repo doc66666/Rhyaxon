@@ -97,7 +97,9 @@ func (x *Session) exchange(id string) *Exchange {
 // The foreground can query a small slice of the tag index without reading
 // tool transcripts, starting an executor or adding history to Manager.
 func (e *Engine) foregroundContext(x *Session, m *Message) string {
-	recent := e.window(x, m.ID, m.Text)
+	return e.withRelatedTasks(x, m, e.window(x, m.ID, m.Text))
+}
+func (e *Engine) withRelatedTasks(x *Session, m *Message, recent string) string {
 	if m.ranked == nil && !anyText(m.Text, "以前", "上次", "之前", "历史", "上下文", "上回", "还记得", "#") {
 		return recent
 	}

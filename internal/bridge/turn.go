@@ -42,6 +42,7 @@ type Handoff struct {
 	Ticket *Share   `json:"ticket,omitempty"`
 }
 type TextWork struct {
+	OriginTask string             `json:"-"` // context from the accepted request, never model-authored
 	Standby    string             `json:"standby,omitempty"`
 	BeforeTool func() error       `json:"-"`
 	Dialogue   string             `json:"dialogue,omitempty"`
@@ -188,6 +189,9 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	}
 	digest := fingerprint([]any{r.PlanVersion, r.StepID, r.AttemptID, work})
 	profile := h.Profile()
+	if profile.CommunicationOnly() {
+		return c.Receipt{}, c.ErrDisabled
+	}
 	epoch := ""
 	if h.OwnEpoch != nil {
 		epoch = h.OwnEpoch(p)
@@ -237,6 +241,7 @@ func (h *Host) acceptTurn(ctx context.Context, p c.Principal, r c.Request) (c.Re
 	// A remote request can never opt itself into an owner workstation.
 	if !work.Project && (p.Node == h.Node || (v.Automatic && epoch != "" && p.Subject == h.Owner && v.ownEpoch == epoch)) {
 		work.Proof = &Delivery{}
+		work.OriginTask = r.TaskID
 	}
 	if (work.Delivery != "" || len(work.Handoffs) > 0) && work.Proof == nil {
 		return c.Receipt{}, c.ErrDenied

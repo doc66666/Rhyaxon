@@ -42,10 +42,11 @@ type planInput struct {
 	Peers    []string `json:"peers"`
 }
 type planProgress struct {
-	Detail     string                     `json:"detailDigest,omitempty"`
-	Deliveries map[string]bridge.Delivery `json:"deliveries,omitempty"`
-	Paused     bool                       `json:"paused,omitempty"`
-	Parent     string                     `json:"parent,omitempty"`
+	Unavailable map[string]string          `json:"unavailable,omitempty"`
+	Detail      string                     `json:"detailDigest,omitempty"`
+	Deliveries  map[string]bridge.Delivery `json:"deliveries,omitempty"`
+	Paused      bool                       `json:"paused,omitempty"`
+	Parent      string                     `json:"parent,omitempty"`
 	planBinding
 	Assignments    map[string]assignmentLabel `json:"assignments,omitempty"`
 	Swarm          bool                       `json:"swarm,omitempty"`
@@ -150,6 +151,7 @@ func (v *voyage) snapshot() planProgress {
 	p.State = maps.Clone(p.State)
 	p.Partial = maps.Clone(p.Partial)
 	p.Deliveries = maps.Clone(p.Deliveries)
+	p.Unavailable = maps.Clone(p.Unavailable)
 	if p.Phase != "completed" {
 		delete(p.Deliveries, "")
 	}
@@ -234,6 +236,9 @@ func (v *voyage) markLocked(step, node, state, why string) {
 	}
 }
 func (s *station) startPlan(in planInput) (string, error) {
+	if s.communicationOnly() {
+		return "", errors.New("移动端仅支持通信，请由可执行设备接单")
+	}
 	in.Goal = strings.TrimSpace(in.Goal)
 	var grants map[string]string
 	autoText := in.Discover && !in.Project && !in.Swarm
@@ -655,15 +660,26 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 	if role == "reconcile" || role == "reschedule" {
 		v.reviewAssignments(data)
 	}
-	if v.recovery.Dialogue != "" && (role == "navigator" || role == "reconcile") {
+	if role == "navigator" && v.view.Parent == "" && v.station != nil && validManagedNode(v.view.Creator, v.station.host.Owner) {
+		data["userLocalDevice"] = v.view.Creator
+		data["coordinator"] = v.view.Coordinator
+	}
+	if v.recovery.Dialogue != "" && (role == "navigator" || role == "reconcile" && !delivery) {
 		data["dialogue"] = v.recovery.Dialogue
 	}
 	data["stage"], data["replyFormat"] = role, format
 	raw, _ := json.Marshal(data)
 	var ch <-chan rhyax.PlanReply
 	var err error
+	var lookups []rhyax.ExternalTool
 	if search != nil {
-		ch, err = v.leader.StartNavigator(ctx, policy, string(raw), *search)
+		lookups = append(lookups, *search)
+	}
+	if role == "navigator" && v.view.Parent == "" && v.leader.SupportsPlanTools() && v.station != nil && managedOwner(v.station.host.Owner) {
+		lookups = append(lookups, v.station.readOnlyTaskLookup())
+	}
+	if len(lookups) > 0 {
+		ch, err = v.leader.StartNavigator(ctx, policy, string(raw), lookups...)
 	} else if delivery {
 		ch, err = v.leader.StartDelivery(ctx, policy, string(raw))
 	} else {
@@ -680,6 +696,14 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 			return r.Err
 		}
 		text := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(r.Text, "```json"), "```"))
+		if final, ok := output.(*planVerdict); ok && role == "reconcile" && data["workerBlock"] == nil {
+			decision, err := finalVerdict(text)
+			if err != nil {
+				return err
+			}
+			*final = decision
+			return nil
+		}
 		return json.Unmarshal([]byte(text), output)
 	}
 }
@@ -784,6 +808,10 @@ func (s *station) inspectCandidates(ctx context.Context, task string, pins map[s
 					continue
 				}
 				r := *g.Profile
+				if mobilePlatform(r.OS) {
+					report(id, "移动端仅通信，不参与执行")
+					continue
+				}
 				if r.Slots < 1 {
 					report(id, "执行槽位已满")
 				}
@@ -1715,7 +1743,10 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 		}
 		if verdict.Redo == "" {
 			if err := v.think(ctx, "reconcile", data, &verdict); err != nil {
-				return "", errors.New("已收到分项结果，汇总失败。")
+				if ctx.Err() != nil {
+					return "", ctx.Err()
+				}
+				return "", summaryFailure(err, v.snapshot())
 			}
 		}
 		if verdict.Blocked != "" {

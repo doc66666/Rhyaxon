@@ -81,7 +81,7 @@ func (s *station) swarmEntry() string {
 				continue
 			}
 			r := *g.Profile
-			if r.Slots == 0 && !r.Queueable {
+			if mobilePlatform(r.OS) || r.Slots == 0 && !r.Queueable {
 				continue
 			}
 			r.Node, r.Route = p.Node, p.Route
@@ -197,7 +197,7 @@ func (s *station) swarmRoster(ctx context.Context, v *voyage, job swarmJob) (can
 			target = p
 			continue
 		}
-		info := bridge.SwarmPeer{Role: p.Role, Node: p.Node, CPU: p.CPU, Slots: p.Slots, Tags: p.Tags, Material: p.Material, Skills: p.Skills, MCP: p.MCP}
+		info := bridge.SwarmPeer{DisplayName: p.DisplayName, OS: p.OS, Role: p.Role, Node: p.Node, CPU: p.CPU, Slots: p.Slots, Tags: p.Tags, Material: p.Material, Skills: p.Skills, MCP: p.MCP}
 		for _, d := range p.Devices {
 			if d.Sample != "" && d.Online && !d.Busy && !d.ViewOnly {
 				info.Samples = append(info.Samples, d.Sample)
@@ -352,7 +352,7 @@ func (s *station) swarmTurn(ctx context.Context, v *voyage, j swarmJob) (string,
 	}
 	w := bridge.TextWork{Swarm: &bridge.SwarmTurn{Kind: j.kind, Peers: peers, Ticket: ticket}, Revision: rev, Instruction: j.task, Feedback: j.note, Requires: j.needs, Changes: j.changes, Inputs: map[string]string{}}
 	if j.kind == "worker" && v.view.Parent == "" && managedOwner(s.host.Owner) {
-		w.Dialogue = v.recovery.Dialogue
+		w.Dialogue = v.deviceDialogueLocked(j.node)
 	}
 	w.Swarm.Discover = v.recovery.Swarm.Auto && j.kind == "worker"
 	w.Swarm.FindHints = hints
@@ -486,6 +486,14 @@ func (s *station) swarmWork(ctx context.Context, v *voyage, j swarmJob) swarmRes
 	returned := map[swarmLookup]bool{}
 	stalled := false
 	for {
+		if j.options == nil {
+			if err := s.swarmTargets(ctx, v, &j, nil); err != nil {
+				return fail(err)
+			}
+			if j.options == nil {
+				j.options = []string{}
+			}
+		}
 		raw, err := s.swarmTurn(ctx, v, j)
 		if err != nil {
 			return fail(err)
@@ -509,7 +517,17 @@ func (s *station) swarmWork(ctx context.Context, v *voyage, j swarmJob) swarmRes
 			return swarmResult{id: j.id, text: raw}
 		}
 		if err != nil {
-			return fail(fmt.Errorf("%s 的蜂群决定无效，已停止派发", j.node))
+			body, _ := recoverFinalText(raw, "text")
+			return fail(fmt.Errorf("%s 的蜂群结果未通过校验，未执行新的派发。\n\n%s", j.node, body))
+		}
+		if d.Action == "gather" || d.Action == "handoff" {
+			ids := []string{d.Node}
+			for _, ask := range d.Requests {
+				ids = append(ids, ask.Node)
+			}
+			if err := s.swarmTargets(ctx, v, &j, ids); err != nil {
+				return fail(err)
+			}
 		}
 		v.mu.Lock()
 		notes, _ := v.requirements(j.id)
@@ -581,8 +599,11 @@ func (s *station) swarmWork(ctx context.Context, v *voyage, j swarmJob) swarmRes
 			}
 			return fail(fmt.Errorf("%s 请求协助，%s", j.node, d.Text))
 		case "handoff":
-			if d.Node == j.node || grants[d.Node] == "" {
-				return fail(c.ErrDenied)
+			if d.Node == j.node {
+				return fail(errors.New("当前设备已负责此步骤，不能重复交接给自己"))
+			}
+			if grants[d.Node] == "" {
+				return fail(fmt.Errorf("无法交接，目标设备不在当前任务可核验的接单范围内：%w", c.ErrDenied))
 			}
 			clear(requested)
 			clear(retried)
@@ -601,8 +622,11 @@ func (s *station) swarmWork(ctx context.Context, v *voyage, j swarmJob) swarmRes
 			}
 			batch := make([]swarmRequest, 0, len(d.Requests))
 			for _, ask := range d.Requests {
+				if grants[ask.Node] == "" {
+					return fail(fmt.Errorf("未能核验目标设备的接单资格，未派发这批工作：%w", c.ErrDenied))
+				}
 				if !ask.valid(j.node, grants) {
-					return fail(c.ErrDenied)
+					return fail(fmt.Errorf("蜂群分支的委托类型、目标或所需材料不一致，未派发这批工作：%w", c.ErrInvalid))
 				}
 				if ask.Requires.Evidence() {
 					key := lookupKey(ask)

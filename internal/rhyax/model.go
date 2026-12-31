@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/doc66666/Rhyaxon/internal/workspace"
 	"io"
 	"maps"
 	"net/http"
@@ -825,6 +826,9 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 				if _, problem := scope.Run.Report(msg.Content); problem != nil {
 					key := "delivery: " + problem.Error()
 					if scope.Run.lastProblem == key && scope.Run.lastCount == calls {
+						if raw := strings.TrimSpace(msg.Content); raw != "" {
+							return "BLOCKED: " + problem.Error() + "\n\n输出未通过校验，以下为本步原文。\n\n" + workspace.Redact(raw), nil
+						}
 						return "BLOCKED: " + problem.Error(), nil
 					}
 					scope.Run.lastProblem, scope.Run.lastCount = key, calls
@@ -877,6 +881,11 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 				return m.finishConversation(ctx, in, payload, messages, "工具调用标识缺失、无效或重复，该批未执行")
 			}
 			return "", errors.New("工具请求格式无效或重复")
+		}
+		if scope := in.delegatedTools; scope != nil && scope.Run != nil && len(msg.Calls) == 1 && !in.isCapabilityCall(msg.Calls[0].Function.Name) {
+			if report, ok := scope.Run.decisionCall(msg.Calls[0].Function); ok && report != "" {
+				return report, nil
+			}
 		}
 		if front {
 			if reason := checkFrontArgs(msg.Calls, frontCalls); reason != "" {
@@ -1033,6 +1042,8 @@ func (m *ChatModel) Generate(ctx context.Context, in Input) (string, error) {
 					summary = a.Text
 					text = "已保存"
 				}
+			} else if scope := in.delegatedTools; scope != nil && scope.Run != nil && swarmWireAction(scope.Run, call.Function) {
+				text = "该蜂群决定未派发。请将完整的单个决策 JSON 作为本轮回复返回。"
 			} else if in.Tool == nil {
 				return "", errors.New("此分工没有本机工具权限")
 			} else {
