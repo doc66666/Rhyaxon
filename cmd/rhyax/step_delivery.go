@@ -49,6 +49,19 @@ func (s *station) readStepBundle(ctx context.Context, node string, share *bridge
 	return raw, nil
 }
 
+// Only current, accepted revisions are evidence for a decision. Worker
+// paths aren't portable and stale receipts must not justify completion.
+func (p planProgress) currentDeliveries() map[string]bridge.Delivery {
+	current := map[string]bridge.Delivery{}
+	for id, d := range p.Deliveries {
+		if p.Applied[id] != 0 && p.Applied[id] == p.Required[id] {
+			d.Folder = ""
+			current[id] = d
+		}
+	}
+	return current
+}
+
 // The coordinator keeps the verified files, never a path on a worker.
 // Only explicit dependencies get a receiver-bound ticket.
 func (s *station) sendDependencies(ctx context.Context, v *voyage, node string, st c.PlanStep, w *bridge.TextWork) error {
@@ -60,10 +73,19 @@ func (s *station) sendDependencies(ctx context.Context, v *voyage, node string, 
 			inputs[id] = d
 		}
 	}
+	// A revision starts in a fresh directory with only this step's own
+	// previously accepted files. The empty import key means the new cwd.
+	if d := v.view.Deliveries[st.ID]; st.Delivery == "files" && w.Feedback != "" && d.Kind == "files" && d.Digest != "" && v.view.Applied[st.ID] == 0 {
+		inputs[""] = d
+	}
 	v.mu.Unlock()
 	for id, d := range inputs {
 		data, err := s.engine.ReadStepFiles(d.Folder, d.Files, d.Digest)
 		if err != nil {
+			// An absent or modified old version is not a required dependency.
+			if id == "" {
+				continue
+			}
 			return err
 		}
 		h := bridge.Handoff{Digest: d.Digest}

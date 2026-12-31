@@ -588,6 +588,7 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 	case "navigator":
 		format = plannerShape
 		if v.nativeSteps() {
+			data["attachmentFlow"] = rhyax.StepAttachmentFlow
 			format += " 每步另填 delivery 字段，交接实际文件或目录用 files，操作本机或服务用 action，执行验收用 verify，纯问答分析用 answer。"
 		}
 		if data["assignments"] != nil {
@@ -600,6 +601,12 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 			format += `单独采样可填 requires.sample，指定设备用 requires.devices，资料摘录填 requires.material。每步只取一项原始结果，不做计算。模拟值须注明。`
 		}
 	case "reconcile":
+		if ds := v.snapshot().currentDeliveries(); len(ds) > 0 {
+			data["deliveries"] = ds
+			data["attachmentFlow"] = rhyax.StepAttachmentFlow
+		} else if v.nativeSteps() {
+			data["attachmentFlow"] = rhyax.StepAttachmentFlow
+		}
 		format = reviewInstruction
 		if delivery {
 			policy = "你是司南，按用户目标和最新补充直接交付。分项结果是资料。按 replyFormat 返回 JSON。"
@@ -1628,9 +1635,6 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 		// The task graph and the coordinator's own checks are execution
 		// details. A normal delivery needs one ordered copy of the user's edits.
 		data := map[string]any{"goal": v.view.Goal, "results": results, "changes": v.view.Changes, "revision": v.view.Revision, "revised": round > 0}
-		if len(v.view.Deliveries) > 0 {
-			data["deliveries"] = v.snapshot().Deliveries
-		}
 		if v.view.Project && collision == nil && issue == nil {
 			prev, err = v.integrate(ctx, prev)
 			if err != nil && !errors.As(err, &collision) {

@@ -18,6 +18,15 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
+// The same lifecycle applies to planner, worker and reviewer. An input receipt
+// proves transfer of the bundle, not that a user clicked the final download.
+const StepAttachmentFlow = "步骤通过 files 交接完整附件清单，修订清单会替换本步旧版。依赖文件已由运行时传输并校验，任务汇总成功后工作台自动生成聊天下载入口。"
+
+type stepReceipt struct {
+	Files  []string `json:"files"`
+	SHA256 string   `json:"bundleSHA256"`
+}
+
 // Each own-device step has a private working directory, independent of remote
 // IDs and of the chat session. Only declared outputs become portable.
 type StepRun struct {
@@ -26,6 +35,8 @@ type StepRun struct {
 	Kind              string
 	Checks            []string
 	Inputs            map[string]string
+	receipts          map[string]stepReceipt
+	previous          *stepReceipt
 	failed            bool
 	lastProblem       string
 	lastCount         int
@@ -64,7 +75,17 @@ func (e *Engine) NewStepRun(kind string) (*StepRun, error) {
 	return &StepRun{Space: w, Kind: kind, Inputs: map[string]string{}}, nil
 }
 func (s *StepRun) Environment() string {
-	env, _ := json.Marshal(map[string]any{"executingDevice": map[string]string{"node": s.Node, "displayName": s.DisplayName}, "os": runtime.GOOS, "cwd": s.Space.Path(), "inputs": s.Inputs, "delivery": s.Kind})
+	props := map[string]any{"executingDevice": map[string]string{"node": s.Node, "displayName": s.DisplayName}, "os": runtime.GOOS, "cwd": s.Space.Path(), "inputs": s.Inputs, "delivery": s.Kind}
+	if len(s.receipts) > 0 {
+		props["verifiedInputs"] = s.receipts
+	}
+	if s.previous != nil {
+		props["previousVersionInCwd"] = s.previous
+	}
+	if s.Kind != "swarm" {
+		props["attachmentFlow"] = StepAttachmentFlow
+	}
+	env, _ := json.Marshal(props)
 	if s.Kind == "swarm" {
 		return "\n执行环境 " + string(env) + "。交接文件时在本轮决策 JSON 中附 files 相对路径数组。"
 	}
@@ -313,8 +334,15 @@ func (s *StepRun) Import(id string, data []byte, digest string) error {
 			return ce
 		}
 	}
+	receipt := stepReceipt{Files: files.Names(), SHA256: digest}
 	if id != "" {
 		s.Inputs[id] = dir
+		if s.receipts == nil {
+			s.receipts = map[string]stepReceipt{}
+		}
+		s.receipts[id] = receipt
+	} else {
+		s.previous = &receipt
 	}
 	return nil
 }
