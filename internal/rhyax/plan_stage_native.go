@@ -4,12 +4,15 @@ import (
 	"context"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"path"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
+var pythonGroup = regexp.MustCompile(`(?m)^([ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*)\(([^)]*)\)`)
+var embedArg = regexp.MustCompile("`[^`]*`|\"(?:\\\\.|[^\"\\\\])*\"|[^ \\t]+")
 var pyImport = regexp.MustCompile(`(?m)^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import[ \t]+|import[ \t]+)([\w., \t]+)`)
 var goModule = regexp.MustCompile(`(?m)^\s*module\s+([^\s]+)`)
 
@@ -38,6 +41,43 @@ func (p *ProjectTurn) stageNative(ctx context.Context, all ProjectFiles, args []
 				module = m[1]
 			}
 			return nil
+		}
+		if path.Ext(name) == ".go" && strings.Contains(body, "//go:embed") {
+			source, _ := parser.ParseFile(token.NewFileSet(), name, body, parser.ParseComments|parser.SkipObjectResolution)
+			if source != nil {
+				for _, group := range source.Comments {
+					for _, comment := range group.List {
+						patterns, ok := strings.CutPrefix(comment.Text, "//go:embed")
+						if !ok || len(patterns) == 0 || (patterns[0] != ' ' && patterns[0] != '\t') {
+							continue
+						}
+						for _, arg := range embedArg.FindAllString(patterns, -1) {
+							if arg[0] == '"' || arg[0] == '`' {
+								decoded, err := strconv.Unquote(arg)
+								if err != nil {
+									continue
+								}
+								arg = decoded
+							}
+							arg = strings.TrimPrefix(arg, "all:")
+							if !fs.ValidPath(arg) || arg == "." {
+								continue
+							}
+							pattern := path.Join(path.Dir(name), arg)
+							for dep := range p.upstream {
+								for key := dep; key != "." && key != "/"; key = path.Dir(key) {
+									if match, _ := path.Match(pattern, key); match {
+										if err := visit(dep); err != nil {
+											return err
+										}
+										break
+									}
+								}
+							}
+						}
+					}
+				}
+			}
 		}
 		if path.Ext(name) == ".go" && module != "" {
 			file, _ := parser.ParseFile(token.NewFileSet(), name, body, parser.ImportsOnly|parser.SkipObjectResolution)
@@ -83,6 +123,14 @@ func (p *ProjectTurn) stageNative(ctx context.Context, all ProjectFiles, args []
 			}
 			return visit(base + ".py")
 		}
+		body = pythonGroup.ReplaceAllStringFunc(body, func(group string) string {
+			match := pythonGroup.FindStringSubmatch(group)
+			lines := strings.Split(match[2], "\n")
+			for i, line := range lines {
+				lines[i], _, _ = strings.Cut(line, "#")
+			}
+			return match[1] + " " + strings.Join(lines, " ")
+		})
 		for _, m := range pyImport.FindAllStringSubmatch(body, -1) {
 			if err := load(m[1]); err != nil {
 				return err

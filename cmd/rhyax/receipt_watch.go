@@ -21,8 +21,20 @@ func pendingKey(v *voyage) string {
 	return strings.Join(keys, "/")
 }
 
+// A restored coordinator's checkpoint remains useful for auditing, but
+// it no longer owns any ticket once a verified successor is known.
+func (s *station) superseded(p planProgress) bool {
+	if !p.Project || p.Home == "" || p.Term == 0 {
+		return false
+	}
+	s.desk.mu.Lock()
+	defer s.desk.mu.Unlock()
+	newer := s.desk.state.Remote[p.ID]
+	return newer.Project && newer.Home == p.Home && newer.Creator == p.Creator && newer.Term > p.Term
+}
+
 func (s *station) canProbeLocked(v *voyage, now time.Time) bool {
-	return !v.userStopped && (!v.restored || s.resumeCommitted) && v.view.Phase == "blocked" && v.view.Resumable && !v.view.AwaitingAccess && len(v.recovery.Pending) > 0 && !v.view.Paused && v.recovery.active(now) && v.recovery.Local == s.fingerprint && v.recovery.Edit == nil
+	return !v.userStopped && (!v.restored || s.resumeCommitted) && v.view.Phase == "blocked" && v.view.Resumable && !v.view.AwaitingAccess && len(v.recovery.Pending) > 0 && !v.view.Paused && v.recovery.active(now) && v.recovery.Local == s.fingerprint && v.recovery.Edit == nil && !s.superseded(v.view)
 }
 
 // Poll only uncertain receipts, outside the foreground and network watcher.
@@ -31,7 +43,7 @@ func (s *station) canProbeLocked(v *voyage, now time.Time) bool {
 // A restored queue with no in-flight ticket is safe to resume exactly once.
 func (s *station) queuedRecovery(v *voyage) bool {
 	return (!v.restored || s.resumeCommitted) && (v.view.AwaitingAccess && v.recovery.Search != nil || !v.view.AwaitingAccess && (v.restored && v.restartReady || v.recovery.WaitNode != "" && v.recovery.WaitPin != "")) && !v.userStopped && v.view.Resumable && v.view.Phase == "blocked" && !v.view.Paused &&
-		len(v.recovery.Pending) == 0 && v.recovery.Local == s.fingerprint && v.recovery.active(time.Now()) && v.recovery.Edit == nil
+		len(v.recovery.Pending) == 0 && v.recovery.Local == s.fingerprint && v.recovery.active(time.Now()) && v.recovery.Edit == nil && !s.superseded(v.view)
 }
 func (s *station) readyForResume(ctx context.Context, v *voyage) bool {
 	v.mu.Lock()

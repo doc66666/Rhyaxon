@@ -137,6 +137,8 @@ type job struct {
 // Only a bounded number of actual inference calls exist, regardless of how many
 // sessions, pending messages and suspended actors the manager is tracking.
 type Engine struct {
+	// Serialize installs for a single task, never unrelated tasks or chat.
+	publishing      map[string]chan struct{}
 	localFiles      bool
 	localFileMu     sync.Mutex
 	externalWriters map[string]*job

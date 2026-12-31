@@ -27,7 +27,7 @@ func (s *station) projectChatTurn(p planProgress, recovered bool) bool {
 	if p.Paused {
 		phase = "paused"
 	}
-	if err := s.engine.SyncPlanTurn(rhyax.PlanTurn{ID: p.ID, Mode: mode, Goal: p.Goal, Phase: phase, Updated: p.Updated, Answer: p.Answer, Recovered: recovered}); err != nil {
+	if err := s.engine.SyncPlanTurn(rhyax.PlanTurn{ID: p.ID, Mode: mode, Goal: p.Goal, Phase: phase, Term: p.Term, Revision: p.Revision, Updated: p.Updated, Answer: p.Answer, Recovered: recovered}); err != nil {
 		log.Printf("plan %s chat sync pending: %v", p.ID, err)
 		return false
 	}
@@ -40,10 +40,10 @@ func (s *station) watchPlanChat(ctx context.Context) {
 	// Keep desk/engine disk I/O off the network heartbeat loop. Compare
 	// strings, not full graph copies. Never hold a desk lock at commit.
 	type version struct {
-		phase, answer string
-		paused        bool
-		term          uint64
-		updated       int64
+		phase, answer  string
+		paused         bool
+		term, revision uint64
+		updated        int64
 	}
 	seen := map[string]version{}
 	tick := time.NewTicker(time.Second)
@@ -66,12 +66,13 @@ func (s *station) watchPlanChat(ctx context.Context) {
 			}
 		}
 		s.plans.mu.Lock()
-		for _, v := range s.plans.items {
+		items := slices.Clone(s.plans.items)
+		s.plans.mu.Unlock()
+		for _, v := range items {
 			v.mu.Lock()
 			collect(v.view)
 			v.mu.Unlock()
 		}
-		s.plans.mu.Unlock()
 		s.desk.mu.Lock()
 		for _, p := range s.desk.state.Interrupted {
 			collect(p)
@@ -89,7 +90,7 @@ func (s *station) watchPlanChat(ctx context.Context) {
 			if p.Term < latest[p.ID] {
 				continue
 			}
-			key := version{p.Phase, p.Answer, p.Paused, p.Term, p.Updated}
+			key := version{p.Phase, p.Answer, p.Paused, p.Term, p.Revision, p.Updated}
 			if pendingFiles(p, s.host.Node) {
 				key.phase = "receiving"
 			}

@@ -527,6 +527,9 @@ async function run(width, height, fallback = false) {
     await openTab("tasks")
     checks("full-height tasks after switching tabs", await loc("#center").isHidden() && await loc("#dockBody").isVisible())
     await openTab("chat")
+    checks("existing reply visible immediately after leaving task map",
+      await loc("#messages article").last().evaluate(el =>
+        el.getClientRects().length > 0 && getComputedStyle(el).opacity === "1" && !el.getAnimations().length))
     await page.evaluate(() => {
       const canvas = document.createElement("canvas")
       canvas.width = 120

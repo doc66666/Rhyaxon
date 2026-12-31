@@ -5,23 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
-	"github.com/doc66666/Rhyaxon/internal/rhyax"
-
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
+	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
 
 // One owner device serializes each task. Automatically routed projects
 // also mirror committed sources there, never in public topology gossip.
 type projectJournal struct {
-	Record    planRecord
-	Digests   map[string]string
-	Owner     deskChoice
-	Term      uint64
-	Published uint64
-	Moving    bool
-	Automatic bool `json:",omitempty"`
+	PublicationID string `json:",omitempty"`
+	Record        planRecord
+	Digests       map[string]string
+	Owner         deskChoice
+	Term          uint64
+	Published     uint64
+	Moving        bool
+	Automatic     bool `json:",omitempty"`
 }
 
 var errProjectFence = errors.New("工程接管记录不可用或司南已变更，已停止派发和写入")
@@ -43,8 +44,16 @@ func (v *voyage) syncProjectLocked(publish bool) error {
 	p.Folder = ""
 	p.Targets = nil
 	p.Answer = ""
-	v.recovery.Serial++
+	if publish && v.recovery.Publication != nil {
+		v.recovery.Serial = v.recovery.Publication.Serial
+	} else {
+		v.recovery.Serial++
+	}
 	j := projectJournal{Record: planRecord{Version: 1, View: p, Resume: v.recovery}, Digests: map[string]string{}}
+	if publish && v.recovery.Publication != nil {
+		j.PublicationID = v.recovery.Publication.ID
+	}
+	j.Record.Resume.Publication = nil
 	// Discovery can produce more offers than the plan actually uses.
 	// Never forward credentials for unused candidates to the next leader.
 	j.Record.Resume.Grants = map[string]string{}
@@ -126,6 +135,14 @@ func (s *station) stageProject(actor, id string, data json.RawMessage, publish b
 		return c.ErrDenied
 	}
 	old, exists := d.state.Projects[id]
+	// A lost publish acknowledgement can only confirm the same immutable
+	// decision. Never mutate or rewind the witness on this path.
+	if exists && publish && j.PublicationID != "" && old.PublicationID == j.PublicationID && old.Published == p.Revision &&
+		old.Term == p.Term && old.Owner.Node == actor && old.Owner.Pin == p.CoordinatorPin &&
+		old.Record.View.Creator == p.Creator && old.Record.View.Revision == p.Revision && old.Record.View.Phase == "review" && r.Serial == old.Record.Resume.Serial &&
+		!old.Moving && maps.Equal(old.Digests, j.Digests) && maps.Equal(old.Record.View.Required, p.Required) {
+		return nil
+	}
 	if !exists {
 		if p.Term != 1 {
 			return c.ErrDenied
@@ -144,6 +161,9 @@ func (s *station) stageProject(actor, id string, data json.RawMessage, publish b
 	}
 	j.Term = old.Term
 	j.Owner = old.Owner
+	if !publish {
+		j.PublicationID = ""
+	}
 	j.Published = old.Published
 	j.Moving = false
 	if old.Record.View.Phase == "cancelled" {

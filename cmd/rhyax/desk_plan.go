@@ -66,8 +66,13 @@ func (s *station) allPlans() []planProgress {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	plans = s.handoffViewsLocked(plans)
+	positions := make(map[string]int, len(plans)+len(d.state.Remote))
+	for i, p := range plans {
+		positions[p.ID] = i
+	}
 	for id, p := range d.state.Interrupted {
-		if !slices.ContainsFunc(plans, func(x planProgress) bool { return x.ID == id }) {
+		if _, ok := positions[id]; !ok {
+			positions[id] = len(plans)
 			plans = append(plans, p)
 		}
 	}
@@ -82,7 +87,7 @@ func (s *station) allPlans() []planProgress {
 				p.Resumable = false
 				p.Editable = false
 			}
-			if i := slices.IndexFunc(plans, func(old planProgress) bool { return old.ID == p.ID }); i >= 0 {
+			if i, found := positions[p.ID]; found {
 				if plans[i].Home == p.Home && plans[i].Term < p.Term {
 					plans[i] = p
 				}
@@ -127,19 +132,34 @@ func (s *station) ownerOffers(ctx context.Context) (any, error) {
 func (s *station) routePlan(ctx context.Context, in planInput, key string) (string, error) {
 	if in.Discover && !in.Swarm && !in.Project && len(in.Peers) == 0 && continuePlan.MatchString(strings.TrimSpace(in.Goal)) {
 		plans := s.allPlans()
+		// An unrelated finished job or an ongoing chat must not swallow
+		// the resume request for a paused task.
+		var target, active string
+		found := false
 		for i := len(plans) - 1; i >= 0; i-- {
 			p := plans[i]
 			if p.Creator != s.host.Node || p.Parent != "" {
 				continue
 			}
-			if p.Phase == "blocked" && p.Resumable {
-				_, err := s.action(ctx, request{Op: "resumePlan", ID: p.ID})
-				return p.ID, err
+			found = true
+			if p.Paused || p.Phase == "blocked" && p.Resumable {
+				if target != "" {
+					return "", errors.New("有多个任务可以继续，请在任务流程中点选要恢复的任务")
+				}
+				target = p.ID
+			} else if active == "" && (p.Phase == "running" || p.Phase == "planning" || p.Phase == "review") {
+				active = p.ID
 			}
-			if p.Phase == "running" || p.Phase == "planning" || p.Phase == "review" {
-				return p.ID, nil
-			}
-			return p.ID, c.ErrConflict
+		}
+		if target != "" {
+			_, err := s.action(ctx, request{Op: "resumePlan", ID: target})
+			return target, err
+		}
+		if active != "" {
+			return active, nil
+		}
+		if found {
+			return "", c.ErrConflict
 		}
 		return "", c.ErrNotFound
 	}

@@ -1279,7 +1279,6 @@ summary {
     animation-delay: 0.14s;
   }
   dialog[open],
-  #messages article:last-child,
   #target:not([hidden]) {
     animation: appear 0.24s ease-out;
   }

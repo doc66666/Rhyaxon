@@ -12,6 +12,7 @@ import (
 // never be marked Pending: the regular foreground would dispatch it again.
 type PlanTurn struct {
 	ID, Mode, Goal, Phase, Answer string
+	Term, Revision                uint64
 	Updated                       int64
 	Recovered                     bool
 }
@@ -48,11 +49,17 @@ func (e *Engine) SyncPlanTurn(t PlanTurn) error {
 	if user == nil && t.Recovered && (t.Updated == 0 || time.UnixMilli(t.Updated).Format(dayLayout) < time.Now().AddDate(0, 0, -2).Format(dayLayout)) {
 		return nil
 	}
-	if user != nil && (user.PlanStamp > t.Updated || user.PlanStamp == t.Updated && (user.PlanPhase == "completed" || user.PlanPhase == "cancelled") && t.Phase != user.PlanPhase) {
+	// Wall clocks may disagree across coordinators. A new leader or
+	// revision supersedes an earlier snapshot regardless of wall time.
+	sameVersion := user != nil && user.PlanTerm == t.Term && user.PlanRevision == t.Revision
+	if user != nil && (user.PlanTerm > t.Term || user.PlanTerm == t.Term && user.PlanRevision > t.Revision) {
+		return nil
+	}
+	if sameVersion && (user.PlanStamp > t.Updated || user.PlanStamp == t.Updated && (user.PlanPhase == "completed" || user.PlanPhase == "cancelled") && t.Phase != user.PlanPhase) {
 		return nil
 	}
 	terminal := t.Phase == "completed" || t.Phase == "blocked" || t.Phase == "cancelled" || t.Phase == "failed"
-	if user != nil && user.PlanPhase == t.Phase && (!terminal || reply != nil && reply.Text == t.Answer || t.Answer == "") {
+	if sameVersion && user.PlanPhase == t.Phase && (!terminal || reply != nil && reply.Text == t.Answer || t.Answer == "") {
 		return nil
 	}
 	n := len(x.Messages)
@@ -63,6 +70,7 @@ func (e *Engine) SyncPlanTurn(t PlanTurn) error {
 	} else {
 		oldUser = *user
 	}
+	user.PlanTerm, user.PlanRevision = t.Term, t.Revision
 	user.PlanPhase, user.PlanStamp = t.Phase, t.Updated
 	if reply != nil {
 		oldReply = *reply
@@ -79,6 +87,9 @@ func (e *Engine) SyncPlanTurn(t PlanTurn) error {
 		// Keep the old response visible as history, never as a current outcome.
 		reply.PlanPhase, reply.PlanStamp = t.Phase, t.Updated
 		reply.Failed = true
+	}
+	if reply != nil {
+		reply.PlanTerm, reply.PlanRevision = t.Term, t.Revision
 	}
 	if err := e.commit(); err != nil {
 		x.Messages = x.Messages[:n]

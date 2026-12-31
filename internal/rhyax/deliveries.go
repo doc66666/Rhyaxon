@@ -44,9 +44,6 @@ func (e *Engine) recordVerified(a *Axon, path, digest string) {
 		return
 	}
 	e.state.Deliveries = append(e.state.Deliveries, Delivery{ID: rand.Text(), Task: task, Path: path, At: time.Now().UnixMilli(), Root: e.state.Workspace, Digest: digest})
-	if n := len(e.state.Deliveries); n > 256 {
-		e.state.Deliveries = slices.Clone(e.state.Deliveries[n-256:])
-	}
 }
 
 // StagedInputPath returns the original relative path inside a StepRun input.

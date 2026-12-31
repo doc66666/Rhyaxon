@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
@@ -374,8 +375,33 @@ func (e *Engine) RecordStepFiles(task, dir string, names []string, digest string
 	if e.stopped || e.space == nil || e.space.Path() != filepath.Dir(dir) {
 		return errors.New("交付时工作目录已更换")
 	}
+	// Index the complete set in one pass. Keep stable IDs on a replay.
+	base := filepath.Base(dir) + "/"
+	pending := make(map[string]string, len(files))
+	for name, data := range files {
+		key := base + name
+		if workspace.Redact(key) == key {
+			pending[key] = fmt.Sprintf("%x", sha256.Sum256(data))
+		}
+	}
+	e.state.Deliveries = slices.DeleteFunc(e.state.Deliveries, func(d Delivery) bool {
+		if d.Root != e.state.Workspace {
+			return false
+		}
+		h, ok := pending[d.Path]
+		if !ok {
+			return false
+		}
+		if h == d.Digest && d.Task == task {
+			delete(pending, d.Path)
+			return false
+		}
+		return true
+	})
 	for _, name := range files.Names() {
-		e.recordVerified(&Axon{Request: task}, filepath.ToSlash(filepath.Join(filepath.Base(dir), name)), fmt.Sprintf("%x", sha256.Sum256(files[name])))
+		if h, ok := pending[base+name]; ok {
+			e.state.Deliveries = append(e.state.Deliveries, Delivery{ID: rand.Text(), Task: task, Path: base + name, Root: e.state.Workspace, Digest: h, At: time.Now().UnixMilli()})
+		}
 	}
 	if err = e.commit(); err != nil {
 		e.rollback()
@@ -394,6 +420,8 @@ func (e *Engine) ImportStepCopy(task string, data []byte, digest string) (string
 		return "", nil, errors.New("文件交接内容无效")
 	}
 	names := files.Names()
+	release := e.beginInstall(task)
+	defer release()
 	// A crash can occur after recording the files but before the desk journal
 	// is committed. Reuse only an exact, still readable copy from this task.
 	e.mu.Lock()

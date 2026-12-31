@@ -71,6 +71,8 @@ type Message struct {
 	PlanID        string       `json:"planId,omitempty"`
 	PlanMode      string       `json:"planMode,omitempty"`
 	PlanPhase     string       `json:"planPhase,omitempty"`
+	PlanTerm      uint64       `json:"planTerm,omitempty"`
+	PlanRevision  uint64       `json:"planRevision,omitempty"`
 	PlanStamp     int64        `json:"planStamp,omitempty"`
 	PlanRecovered bool         `json:"planRecovered,omitempty"`
 	WebSearches   int          `json:"webSearches,omitempty"`

@@ -404,7 +404,7 @@ function draw() {
   el("extendStep").hidden = !canExtend
   el("guide").hidden = plan ? !(canEdit && (live || canRedo)) : !v.peer && !localStatus(f.taskId)
   box("note").hidden = !!plan && el("guide").hidden && !canExtend
-  el("guide").textContent = !plan ? "发送引导" : live ? "补充给当前步骤" : s.state === "failed" ? "补充并继续" : s.state === "queued" ? "修改待执行要求" : "从这里重做"
+  el("guide").textContent = !plan ? "发送引导" : live ? "补充给当前步骤" : s.state === "failed" ? "补充并继续" : s.state === "queued" ? "修改待执行要求" : "重做此步和下游"
   box("note").placeholder = plan?.swarm ? "补充给正在工作的设备" : plan ? "写下本环节的新要求，司南会同步相关下游" : "记录判断，或把补充要求交给当前任务"
   if (plan) {
     const step = plan.steps?.find((x) => x.id === selected)
@@ -471,7 +471,6 @@ async function annotate(kind: string) {
     if (v.plan) {
       if (!v.plan.editable || (v.peer && !v.share?.guide)) throw new Error("当前没有修改权限")
       const action = kind === "continue" ? "continue" : s.state === "running" && s.attemptId ? "guide" : "redo"
-      if (action === "redo" && s.state === "completed" && !await ask("重新执行「" + selected + "」和依赖它的步骤？其他分支的交付会保留。")) return
       await call("editPlan", {
         id: v.plan.id,
         peer: v.peer,

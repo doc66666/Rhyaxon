@@ -217,14 +217,26 @@ func (w *Workspace) SaveProject(f ProjectFiles) (string, error) {
 		return "", err
 	}
 	dir := "sinan-" + strings.ToLower(rand.Text()[:14])
-	if err := w.root.Mkdir(dir, 0700); err != nil {
+	stage := "." + dir + ".partial"
+	if err := w.root.Mkdir(stage, 0700); err != nil {
 		return "", err
 	}
-	dest, err := w.root.OpenRoot(dir)
+	// No partially written project should be visible under a delivery name.
+	installed := false
+	defer func() {
+		if !installed {
+			_ = w.root.RemoveAll(stage)
+		}
+	}()
+	dest, err := w.root.OpenRoot(stage)
 	if err != nil {
 		return "", err
 	}
-	defer dest.Close()
+	defer func() {
+		if dest != nil {
+			_ = dest.Close()
+		}
+	}()
 	for name, text := range f {
 		if err = dest.MkdirAll(path.Dir(name), 0700); err != nil {
 			return "", err
@@ -238,5 +250,13 @@ func (w *Workspace) SaveProject(f ProjectFiles) (string, error) {
 			return "", err
 		}
 	}
+	if err = dest.Close(); err != nil {
+		return "", err
+	}
+	dest = nil
+	if err = w.root.Rename(stage, dir); err != nil {
+		return "", err
+	}
+	installed = true
 	return dir, nil
 }

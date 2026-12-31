@@ -226,7 +226,7 @@ func (s *station) receivePlanCopy(peer string, raw []byte) error {
 		if old.Creator != p.Creator || old.Coordinator == p.Coordinator && old.CoordinatorPin != p.CoordinatorPin || old.Coordinator != p.Coordinator && (old.Home == "" || old.Home != p.Home || old.Term == p.Term) {
 			return c.ErrConflict
 		}
-		if old.Term > p.Term || old.Term == p.Term && (old.Revision > p.Revision || old.Updated > p.Updated) {
+		if olderPlan(p, old) {
 			return nil
 		}
 		prev := st.Copies[p.ID]
@@ -244,9 +244,6 @@ func (s *station) receivePlanCopy(peer string, raw []byte) error {
 				return c.ErrConflict
 			}
 			return d.update(func(st *deskState) { st.Copies[p.ID] = m })
-		}
-		if old.Term == p.Term && old.Revision == p.Revision && old.Updated == p.Updated && old.Phase == "completed" && p.Phase != "completed" {
-			return nil
 		}
 	}
 	return d.update(func(st *deskState) {

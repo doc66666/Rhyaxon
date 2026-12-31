@@ -2,6 +2,7 @@ package rhyax
 
 import (
 	"context"
+	"encoding/json"
 	"path"
 	"regexp"
 	"strings"
@@ -112,13 +113,39 @@ func (p *ProjectTurn) stage(ctx context.Context, all ProjectFiles, args []string
 		}
 		for _, match := range localImport.FindAllStringSubmatch(text, -1) {
 			base := path.Join(path.Dir(name), match[1])
-			for _, suffix := range []string{"", ".js", ".json", "/index.js", "/index.json"} {
-				dep := base + suffix
-				if _, ok := all[dep]; ok {
-					if err := visit(dep); err != nil {
-						return err
+			// Node resolves a local directory through its package main
+			// before index.js. Fetch only the referenced package and entry.
+			resolve := func(base string) string {
+				for _, suffix := range []string{"", ".js", ".json"} {
+					if _, ok := all[base+suffix]; ok {
+						return base + suffix
 					}
-					break
+				}
+				return ""
+			}
+			dep := resolve(base)
+			if dep == "" {
+				manifest := path.Join(base, "package.json")
+				if err := visit(manifest); err != nil {
+					return err
+				}
+				var pkg struct {
+					Main string `json:"main"`
+				}
+				if body, ok := all[manifest]; ok && json.Unmarshal([]byte(body), &pkg) == nil && pkg.Main != "" {
+					main := path.Join(base, pkg.Main)
+					dep = resolve(main)
+					if dep == "" {
+						dep = resolve(path.Join(main, "index"))
+					}
+				}
+				if dep == "" {
+					dep = resolve(path.Join(base, "index"))
+				}
+			}
+			if dep != "" {
+				if err := visit(dep); err != nil {
+					return err
 				}
 			}
 		}

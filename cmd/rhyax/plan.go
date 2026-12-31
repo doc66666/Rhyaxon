@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -165,9 +164,10 @@ func (v *voyage) snapshot() planProgress {
 }
 func (b *planBook) list() []planProgress {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	var out []planProgress
-	for _, v := range b.items {
+	items := slices.Clone(b.items)
+	b.mu.Unlock()
+	out := make([]planProgress, 0, len(items))
+	for _, v := range items {
 		out = append(out, v.snapshot())
 	}
 	return out
@@ -297,24 +297,8 @@ func (s *station) startPlan(in planInput) (string, error) {
 			}
 		}
 	}
-	// Trim closed history only. Active and resumable work must never be evicted.
-	for len(b.items) >= 16 {
-		i := slices.IndexFunc(b.items, func(v *voyage) bool {
-			select {
-			case <-v.done:
-				return !v.snapshot().Resumable
-			default:
-				return false
-			}
-		})
-		if i < 0 {
-			break
-		}
-		if err := b.items[i].forget(); err != nil {
-			return "", err
-		}
-		b.items = slices.Delete(b.items, i, i+1)
-	}
+	// Completed plans are durable receipts. A new submission must not
+	// delete one: old retries, late observers and edits need the original ID.
 	id := in.id
 	if id == "" {
 		id = "S-" + rand.Text()
@@ -372,7 +356,16 @@ func (s *station) launch(v *voyage) {
 		defer cancel()
 		var answer string
 		err := v.awaitResume(ctx)
-		if err == nil {
+		v.mu.Lock()
+		publish := v.recovery.Publication
+		v.mu.Unlock()
+		if err == nil && publish != nil {
+			var tree rhyax.ProjectFiles
+			tree, err = v.collect("")
+			if err == nil {
+				answer, err = s.finishPublication(ctx, v, tree, publish.Answer)
+			}
+		} else if err == nil {
 			answer, err = s.navigate(ctx, v, v.recovery.Pins)
 		}
 		if waitErr := v.awaitResume(ctx); waitErr != nil {
@@ -415,6 +408,9 @@ func (s *station) launch(v *voyage) {
 			return st.Delivery != "" && v.view.State[st.ID] == "failed"
 		})
 		v.view.Resumable = v.view.Parent == "" && (v.departed != "" || ctx.Err() == nil && (needsInput || v.view.AwaitingAccess || errors.Is(err, errUncertain) || errors.Is(err, errAttemptEnded) || errors.Is(err, errAwaitPeer))) && v.recovery.active(time.Now())
+		if v.recovery.Publication != nil && ctx.Err() == nil && !v.userStopped && v.view.Phase == "blocked" && v.recovery.active(time.Now()) {
+			v.view.Resumable = true
+		}
 		if v.view.Folder != "" {
 			answer += "\n已保存到工作区的 " + v.view.Folder + " 目录。"
 		}
@@ -436,7 +432,23 @@ func (s *station) launch(v *voyage) {
 		// acknowledged ticket. Resume must still verify the coordinator term.
 		keepTicket := v.view.Home != "" && !v.userStopped && (v.view.Phase == "cancelled" || errors.Is(err, errProjectFence))
 		if v.view.Resumable || v.view.Project && v.view.Phase == "completed" {
-			if saveErr := v.saveLocked(); saveErr != nil {
+			var saveErr error
+			if v.recovery.Publication != nil {
+				// A local terminal receipt must survive the witness going offline
+				// immediately after granting publication.
+				if v.view.Phase == "completed" {
+					v.recovery.Publication = nil
+					saveErr = v.saveLocalLocked()
+					if saveErr == nil {
+						_ = v.syncProjectLocked(false)
+					}
+				} else {
+					saveErr = v.saveLocalLocked()
+				}
+			} else {
+				saveErr = v.saveLocked()
+			}
+			if saveErr != nil {
 				answer += " 恢复记录写入失败，本次仅可在本机进程内继续。"
 			}
 		} else if !keepTicket {
@@ -634,7 +646,7 @@ func (v *voyage) decide(ctx context.Context, role string, data map[string]any, o
 		format = projectStagePrompt(role, projectLanguage(v.view.Goal))
 	}
 	if data["continueFrom"] != nil {
-		format += "根据 request 续做当前项目，保留 existing 的已交付结果。修改原环节只返回 {\"redo\":\"所选步骤名\"}；需要新增工作只输出新增 steps，每个新步骤必须直接或间接依赖所选环节，可再依赖其他旧步骤。每次最多新增八步，按 remainingSteps 保留原步骤。"
+		format += "根据 request 续做当前项目，保留 existing 的已交付结果。修改原环节只返回 {\"redo\":\"所选步骤名\"}；需要新增工作只输出新增 steps，每个新步骤必须直接或间接依赖所选环节，可再依赖其他旧步骤。"
 	}
 	if v.autoText && role == "navigator" && (search != nil || len(v.unmatched) > 0) {
 		format += `按需查找缺少的能力，无法取得必要资料时返回 {"blocked":"具体缺口"}。`
@@ -1740,40 +1752,7 @@ func (s *station) navigate(ctx context.Context, v *voyage, pins map[string]strin
 				if err := ctx.Err(); err != nil {
 					return "", err
 				}
-				// The integrated, tested tree is the deliverable. Unmerged branch
-				// trees are never advertised as a substitute.
-				tree := rhyax.StepFiles{}
-				for name, body := range prev.files {
-					tree[name] = []byte(body)
-				}
-				_, digest, packErr := tree.Pack()
-				if packErr != nil {
-					return "", packErr
-				}
-				// A restart cannot publish a second copy of a completed project.
-				v.mu.Lock()
-				err = v.syncProjectLocked(true)
-				v.mu.Unlock()
-				if err != nil {
-					return "", err
-				}
-				if err := v.forget(); err != nil {
-					return "", err
-				}
-				folder, err := s.engine.DeliverProject(v.view.ID, v.root, prev.files)
-				if err != nil {
-					return "", err
-				}
-				v.mu.Lock()
-				v.view.Folder = folder
-				if v.view.Parent == "" {
-					if v.view.Deliveries == nil {
-						v.view.Deliveries = map[string]bridge.Delivery{}
-					}
-					// An empty step ID is reserved for a whole-plan result.
-					v.view.Deliveries[""] = bridge.Delivery{Kind: "project", Folder: filepath.Join(v.root, folder), Digest: digest, Files: tree.Names()}
-				}
-				v.mu.Unlock()
+				return s.finishPublication(ctx, v, prev.files, verdict.Answer)
 			}
 			return verdict.Answer, nil
 		}

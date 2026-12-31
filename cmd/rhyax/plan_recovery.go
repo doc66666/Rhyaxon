@@ -13,6 +13,7 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/bridge"
 	c "github.com/doc66666/Rhyaxon/internal/contracts"
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
+	"github.com/doc66666/Rhyaxon/internal/workspace"
 )
 
 var errAttemptEnded = errors.New("请核对执行记录后继续")
@@ -51,6 +52,7 @@ type actionReceipt struct {
 }
 
 type continuation struct {
+	Publication         *projectPublication        `json:"publication,omitempty"`
 	Actions             map[string]actionReceipt   `json:"actions,omitempty"`
 	Dialogue            string                     `json:"dialogue,omitempty"`
 	Explicit            bool                       `json:"explicit,omitempty"`
@@ -181,7 +183,7 @@ func (s *station) restorePlans(dir string) error {
 		}
 		name := filepath.Join(dir, entry.Name())
 		info, err := entry.Info()
-		if err != nil || info.Size() > 32<<20 {
+		if err != nil || info.Size() > workspace.MaxBundle*2+(32<<20) {
 			continue
 		}
 		raw, err := os.ReadFile(name)
@@ -268,6 +270,9 @@ func (v *voyage) validRecord(node string) bool {
 			r.Pins != nil && r.Grants != nil && r.Pending != nil && r.Fixes != nil && v.files != nil &&
 			p.State != nil && p.Required != nil && p.Applied != nil && r.Search.valid(node)
 	}
+	if r.Publication != nil && (!p.Project || p.Parent != "" || r.Edit != nil || len(r.Pending) != 0 || len(p.Partial) != len(p.Steps) || r.Publication.Revision != p.Revision || r.Publication.Term != p.Term || r.Publication.Serial == 0 || r.Publication.ID == "" || r.Publication.Digest == "" || r.Publication.Answer == "") {
+		return false
+	}
 	if p.Swarm != (r.Swarm != nil) || (p.Swarm && (p.Project || r.Pins[r.Swarm.Entry] == "" || r.Swarm.Moves == nil || r.Edit != nil)) {
 		return false
 	}
@@ -350,7 +355,11 @@ func (s *station) resumeChecked(id string, expected *voyage, tickets string, int
 	var refresh []candidate
 	var ownerDevices map[string]string
 	if v := s.plans.get(id); v != nil {
-		if err := s.checkProjectOwner(context.Background(), v.snapshot()); err != nil {
+		p := v.snapshot()
+		if s.superseded(p) {
+			return c.ErrConflict
+		}
+		if err := s.checkProjectOwner(context.Background(), p); err != nil {
 			return err
 		}
 		// Only an explicit resume of a local project may obtain a fresh
@@ -380,7 +389,7 @@ func (s *station) resumeChecked(id string, expected *voyage, tickets string, int
 	v := b.items[i]
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if !v.view.Resumable || v.view.Phase != "blocked" {
+	if !v.view.Resumable || v.view.Phase != "blocked" || s.superseded(v.view) {
 		return c.ErrConflict
 	}
 	if expected != nil && (v != expected || pendingKey(v) != tickets || !(tickets == "" && s.queuedRecovery(v) || tickets != "" && s.canProbeLocked(v, time.Now()) && v.recovered != tickets)) {
@@ -450,7 +459,10 @@ func (s *station) resumeChecked(id string, expected *voyage, tickets string, int
 			v.view.State[st.ID] = "queued"
 		}
 	}
-	if v.view.AwaitingAccess || v.recovery.Planning || v.recovery.Queued {
+	if v.recovery.Publication != nil {
+		v.view.Phase = "review"
+		v.view.Events = append(v.view.Events, "恢复已验收的工程交付")
+	} else if v.view.AwaitingAccess || v.recovery.Planning || v.recovery.Queued {
 		v.view.AwaitingAccess = false
 		v.recovery.Planning = false
 		v.view.Phase = "planning"

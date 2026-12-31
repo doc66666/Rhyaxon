@@ -20,7 +20,7 @@ import (
 )
 
 var projectStages = map[string]string{
-	"navigator":  `本次是离线 Node.js 工程。按最新消息的 stage 操作。所有回复只给一个 JSON 对象。navigator 按设备身份、可用资源和能力分工，输出 {"steps":[{"id":"步骤名","node":"设备全名","check":"该设备收到的任务","depends":[],"requires":{"tags":[]}}]}。最多八步，depends 是直接依赖。不同步骤不能写同名文件。有并行下游时上游可见分工摘要，依赖文件按需读取。司南在合并后运行 node --test。`,
+	"navigator":  `本次是离线 Node.js 工程。按最新消息的 stage 操作。所有回复只给一个 JSON 对象。navigator 按设备身份、可用资源和能力分工，输出 {"steps":[{"id":"步骤名","node":"设备全名","check":"该设备收到的任务","depends":[],"requires":{"tags":[]}}]}。depends 是直接依赖。不同步骤不能写同名文件。有并行下游时上游可见分工摘要，依赖文件按需读取。司南在合并后运行 node --test。`,
 	"reschedule": `reschedule 收到连接或执行权变化时，由你决定 affected 步骤的接手设备。currentDevices 是最新授权与负载快照，优先于初始 devices。仅从 eligible 为真的设备中选择，输出 {"node":"完整设备名","reason":"简短理由"}，需等待时输出 {"wait":true,"reason":"原因"}。保留原步骤、依赖和需求版本，上游资料自动按需直传。`,
 	"reconcile":  `本次是离线 Node.js 工程。按最新消息的 stage 操作。所有回复只给一个 JSON 对象。runtimeTakeovers 是你已生效的改派，deliveredRevision 表示接手设备交付的版本。返工意见只发给步骤的当前执行者。reconcile 根据目标、changes、results 和 integration 返回 {"answer":"交付说明"}，需要返工则返回 {"redo":"责任步骤名","feedback":"具体差异"}。默认重做责任步骤及下游。已通过集成且仅纠正文档、不影响行为时可附 "docsOnly":true 保留下游。workerBlock 是节点报告的工作阻碍，需要从该步或其上游选出责任步骤并给出缺失信息。路径冲突从 pathConflict.owners 选一方。受阻返回 {"blocked":"原因"}。`,
 }

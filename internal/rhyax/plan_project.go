@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -263,13 +262,63 @@ func (e *Engine) PlanRoot() string {
 	return e.state.Workspace
 }
 
+// Serialize only installs of the same task. A replica racing a replay
+// must observe the first writer's committed index before checking disk.
+func (e *Engine) beginInstall(task string) func() {
+	for {
+		e.mu.Lock()
+		if ch := e.publishing[task]; ch != nil {
+			e.mu.Unlock()
+			<-ch
+			continue
+		}
+		if e.publishing == nil {
+			e.publishing = map[string]chan struct{}{}
+		}
+		ch := make(chan struct{})
+		e.publishing[task] = ch
+		e.mu.Unlock()
+		return func() {
+			e.mu.Lock()
+			delete(e.publishing, task)
+			close(ch)
+			e.mu.Unlock()
+		}
+	}
+}
+
 // Pin the workspace before writing. Expose only the tested files with
 // matching digests, never a peer-selected absolute path.
 func (e *Engine) DeliverProject(task, root string, f ProjectFiles) (string, error) {
+	if task == "" || len(f) == 0 {
+		return "", errors.New("缺少任务或工程文件")
+	}
+	if err := f.Validate(); err != nil {
+		return "", err
+	}
+	release := e.beginInstall(task)
+	defer release()
 	e.mu.Lock()
 	if e.stopped || e.space == nil || root == "" || e.state.Workspace != root {
 		e.mu.Unlock()
 		return "", errors.New("工作目录已变化，未写入")
+	}
+	// Retrying a publication after losing the terminal acknowledgement must
+	// reuse its exact file set. File names or an old digest alone do not prove
+	// that the user has not edited or moved the installed copy.
+	groups := map[string]map[string]string{}
+	for _, d := range e.state.Deliveries {
+		if d.Task != task || d.Root != root {
+			continue
+		}
+		dir, name, ok := strings.Cut(d.Path, "/")
+		if !ok || !strings.HasPrefix(dir, "sinan-") {
+			continue
+		}
+		if groups[dir] == nil {
+			groups[dir] = map[string]string{}
+		}
+		groups[dir][name] = d.Digest
 	}
 	w, err := e.space.FileView()
 	e.mu.Unlock()
@@ -277,6 +326,32 @@ func (e *Engine) DeliverProject(task, root string, f ProjectFiles) (string, erro
 		return "", err
 	}
 	defer w.Close()
+	hashes := make(map[string]string, len(f))
+	for name, text := range f {
+		digest := sha256.Sum256([]byte(text))
+		hashes[name] = hex.EncodeToString(digest[:])
+	}
+	for dir, entries := range groups {
+		if !maps.Equal(entries, hashes) {
+			continue
+		}
+		intact := true
+		for name, digest := range hashes {
+			if _, err := w.Delivery(dir+"/"+name, digest); err != nil {
+				intact = false
+				break
+			}
+		}
+		if intact {
+			e.mu.Lock()
+			ok := !e.stopped && e.space != nil && e.state.Workspace == root
+			e.mu.Unlock()
+			if !ok {
+				return "", errors.New("工作目录已变化")
+			}
+			return dir, nil
+		}
+	}
 	dir, err := w.SaveProject(f)
 	if err != nil {
 		return "", err
@@ -287,11 +362,7 @@ func (e *Engine) DeliverProject(task, root string, f ProjectFiles) (string, erro
 		return "", errors.New("工作目录已变化")
 	}
 	for _, name := range f.Names() {
-		digest := sha256.Sum256([]byte(f[name]))
-		e.state.Deliveries = append(e.state.Deliveries, Delivery{ID: rand.Text(), Task: task, Path: dir + "/" + name, Root: root, At: time.Now().UnixMilli(), Digest: hex.EncodeToString(digest[:])})
-	}
-	if len(e.state.Deliveries) > 256 {
-		e.state.Deliveries = slices.Clone(e.state.Deliveries[len(e.state.Deliveries)-256:])
+		e.state.Deliveries = append(e.state.Deliveries, Delivery{ID: rand.Text(), Task: task, Path: dir + "/" + name, Root: root, At: time.Now().UnixMilli(), Digest: hashes[name]})
 	}
 	if err = e.commit(); err != nil {
 		e.rollback()

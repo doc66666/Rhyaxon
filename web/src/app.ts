@@ -673,7 +673,15 @@ function renderMessages(msgs: Msg[]) {
     }
     if(m.planId)node.dataset.plan=m.planId
     node.dataset.msg = m.id
-    if (!entry) host.append(node)
+    if (!entry) {
+      host.append(node)
+      // Animate only a new, visible turn. A display:none tab replays CSS
+      // animations when the transcript becomes visible again.
+      if (!first && m === msgs.at(-1) && !document.body.classList.contains("still") &&
+          matchMedia("(prefers-reduced-motion: no-preference)").matches && host.getClientRects().length) {
+        node.animate([{ opacity: .82, transform: "translateY(3px)" }, { opacity: 1, transform: "none" }], { duration: 150, easing: "ease-out" })
+      }
+    }
     timeline.set(m.id, { node, key })
   }
 }

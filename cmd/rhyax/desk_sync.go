@@ -13,6 +13,12 @@ import (
 	"github.com/doc66666/Rhyaxon/internal/rhyax"
 )
 
+// Protocol frame sizes, not retention or concurrency limits.
+const (
+	deskPlanBatch   = 16
+	deskNoticeBatch = 256
+)
+
 type deskDelta struct {
 	Choice  *deskChoice    `json:",omitempty"`
 	Notices []deskNotice   `json:",omitempty"`
@@ -73,7 +79,7 @@ func (s *station) receiveDeskSync(ctx context.Context, peer string, m *deskDelta
 }
 
 func (s *station) acceptDelta(peer string, m *deskDelta) error {
-	if m == nil || len(m.Plans) > 16 || len(m.Notices) > 256 || len(m.Removed) > 256 {
+	if m == nil || len(m.Plans) > deskPlanBatch || len(m.Notices) > deskNoticeBatch || len(m.Removed) > deskNoticeBatch {
 		return c.ErrInvalid
 	}
 	// Never take the plan book lock under the journal lock. A checkpoint
@@ -119,7 +125,7 @@ func (s *station) acceptDelta(peer string, m *deskDelta) error {
 				list[i].Read = true
 			}
 		}
-		st.Inbox[peer] = list[max(0, len(list)-256):]
+		st.Inbox[peer] = list
 		for _, p := range m.Plans {
 			if current, ok := local[p.ID]; ok && current.Term >= p.Term {
 				continue
@@ -131,13 +137,29 @@ func (s *station) acceptDelta(peer string, m *deskDelta) error {
 		}
 	})
 }
+
+// A clock correction must not hide a newer edit. Wall time is comparable
+// only within one term and revision, as in the conversation projection.
+func olderPlan(p, old planProgress) bool {
+	if old.Term != p.Term {
+		return p.Term < old.Term
+	}
+	if old.Revision != p.Revision {
+		return p.Revision < old.Revision
+	}
+	if old.Updated != p.Updated {
+		return p.Updated < old.Updated
+	}
+	return (old.Phase == "completed" || old.Phase == "cancelled") && p.Phase != old.Phase
+}
+
 func (st *deskState) remember(p planProgress) {
 	old := st.Remote[p.ID]
 	// An older start RPC or journal write may race the signed snapshot.
 	if m, ok := st.Copies[p.ID]; ok && m.View.Term == p.Term && m.View.Revision == p.Revision && m.View.Updated == p.Updated {
 		return
 	}
-	if old.Term > p.Term || old.Term == p.Term && (old.Updated > p.Updated || old.Revision > p.Revision) {
+	if olderPlan(p, old) {
 		return
 	}
 	if old.Coordinator == p.Coordinator && old.Term == p.Term {
@@ -152,16 +174,6 @@ func (st *deskState) remember(p planProgress) {
 	delete(st.Interrupted, p.ID)
 	delete(st.Copies, p.ID)
 	st.Remote[p.ID] = p
-	if len(st.Remote) > 128 {
-		var evict string
-		for id, v := range st.Remote {
-			if id != p.ID && !(v.Phase == "running" || v.Phase == "planning" || v.Resumable) && (evict == "" || v.Updated < st.Remote[evict].Updated) {
-				evict = id
-			}
-		}
-		delete(st.Remote, evict)
-		delete(st.Copies, evict)
-	}
 }
 
 func stampDesk(v any) string {
@@ -197,24 +209,48 @@ func (s *station) deltaLocked(peer string, runs []rhyax.TimerRun, plans []planPr
 		x := st.Choice
 		m.Choice = &x
 	}
+	// An ACK covers only this frame. Carry forward the previous stamps for
+	// items not sent, including pending removals. Prefer unseen tasks over
+	// frequent updates to the same few running tasks.
+	ack := st.Ack[peer]
 	for _, r := range runs {
+		k := "run:" + r.ID
 		n := deskNotice{r, s.host.Node}
-		if changed("run:"+r.ID, n) {
-			m.Notices = append(m.Notices, n)
+		if changed(k, n) {
+			if len(m.Notices) < deskNoticeBatch {
+				m.Notices = append(m.Notices, n)
+			} else if ack[k] != "" {
+				cursor[k] = ack[k]
+			} else {
+				delete(cursor, k)
+			}
 		}
 	}
-	for k := range st.Ack[peer] {
+	for k := range ack {
 		if id, ok := strings.CutPrefix(k, "run:"); ok && cursor[k] == "" {
-			m.Removed = append(m.Removed, id)
+			if len(m.Removed) < deskNoticeBatch {
+				m.Removed = append(m.Removed, id)
+			} else {
+				cursor[k] = ack[k]
+			}
 		}
 	}
-	for _, p := range plans {
-		if p.Coordinator != s.host.Node || p.CoordinatorPin == "" {
-			continue
-		}
-		p = compactPlan(p)
-		if changed("plan:"+p.ID, p) {
-			m.Plans = append(m.Plans, p)
+	for _, seen := range []bool{false, true} {
+		for _, p := range plans {
+			k := "plan:" + p.ID
+			if p.Coordinator != s.host.Node || p.CoordinatorPin == "" || (ack[k] != "") != seen {
+				continue
+			}
+			if len(m.Plans) == deskPlanBatch {
+				if seen {
+					cursor[k] = ack[k]
+				}
+				continue
+			}
+			p = compactPlan(p)
+			if changed(k, p) {
+				m.Plans = append(m.Plans, p)
+			}
 		}
 	}
 	return m, cursor, m.Choice != nil || len(m.Notices)+len(m.Plans)+len(m.Removed) > 0

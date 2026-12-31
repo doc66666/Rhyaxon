@@ -106,8 +106,33 @@ func localStation(e *rhyax.Engine, node string) *station {
 }
 func (s *station) watch(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
+	// A disk write, a slow project checkpoint or a pending chat receipt
+	// must not stall route maintenance. Each service consumes its own
+	// coalescing ticker, with at most one pass in progress per service.
+	var workers sync.WaitGroup
+	defer workers.Wait()
 	defer cancel()
-	go s.watchPlanChat(ctx)
+	workers.Go(func() { s.watchPlanChat(ctx) })
+	for _, wake := range []func(context.Context){
+		s.wakeDesk, s.wakeChat,
+		func(ctx context.Context) { s.wakeReceipts(ctx, time.Now()) },
+	} {
+		workers.Go(func() {
+			t := time.NewTicker(time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					if ctx.Err() != nil || s.leaving.Load() {
+						return
+					}
+					wake(ctx)
+				}
+			}
+		})
+	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	var changes <-chan struct{}
@@ -152,9 +177,6 @@ func (s *station) watch(ctx context.Context) {
 			// must never schedule more network maintenance or probes.
 		case <-ticker.C:
 			s.link.maintain(ctx)
-			s.wakeDesk(ctx)
-			s.wakeChat(ctx)
-			s.wakeReceipts(ctx, time.Now())
 		}
 	}
 }
