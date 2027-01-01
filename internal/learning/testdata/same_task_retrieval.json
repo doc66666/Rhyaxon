@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "task": "T07",
+  "collection": "lab-07",
+  "current": "G2",
+  "archived": "G1",
+  "otherRevision": "X1",
+  "otherText": "## 1 其他任务\n另一门课的告警阈值是 35.0 °C，不属于任务 T07。\n",
+  "authorization": {
+    "strangerError": "denied",
+    "bOnlyRevision": "G1",
+    "aG2Query": {
+      "text": "达到或超过",
+      "sources": ["G2/2.1"]
+    },
+    "bG2OnlyQueries": [
+      {"text": "达到或超过", "hits": 0},
+      {"text": "时间间隔", "hits": 0}
+    ],
+    "bG1Query": {
+      "text": "触发条件",
+      "sources": ["G1/2.1"]
+    },
+    "bCompareG2Error": "not-found"
+  },
+  "semantic": {
+    "literalCurrentOnly": {
+      "text": "触发条件",
+      "sources": ["G2/2.1"]
+    },
+    "literalCompare": {
+      "text": "触发条件",
+      "compare": ["G1"],
+      "sources": ["G2/2.1", "G1/2.1"]
+    },
+    "aliases": [
+      {"text": "告警", "source": "G2/2.1", "contains": "告警"},
+      {"text": "报警", "source": "G2/2.1", "contains": "告警"},
+      {"text": "警报", "source": "G2/2.1", "contains": "告警"}
+    ],
+    "comparisonQuestion": {
+      "text": "为什么两组报警结论不同？",
+      "sources": ["G2/2.1", "G1/2.1"],
+      "excerpts": ["达到或超过 30.0", "严格大于 30.0"]
+    },
+    "zeroHit": {
+      "text": "今天天气怎么样",
+      "hits": 0
+    },
+    "passage": {
+      "text": "触发条件",
+      "source": "G2/2.1",
+      "contains": "告警"
+    }
+  },
+  "taskScope": {
+    "currentOnlySources": ["G2/2.1"],
+    "compareSources": ["G2/2.1", "G1/2.1"],
+    "excluded": ["X1/1"]
+  },
+  "correction": {
+    "before": 30.2,
+    "after": 29.9,
+    "revision": 2,
+    "previousRevision": 1,
+    "sources": ["G2/2.1", "G1/2.1"],
+    "bSources": ["G1/2.1"]
+  }
+}
