@@ -1,6 +1,6 @@
 # P1 · 实验 07 跨端验收（用例 A/B 的 P1 部分）
 
-[学习特调计划](learning.md) · [演示脚本](lab/README.md) · [外设与司南分工](peripherals.md) · [L3 手机字段](learning-mobile.md) · [P1 跨端期望样例](../../internal/learning/testdata/crossend_lab07.json)
+[学习特调计划](learning.md) · [演示脚本](lab/README.md) · [外设与司南分工](peripherals.md) · [L3 手机字段](learning-mobile.md) · [P1 跨端期望样例](../../internal/learning/testdata/crossend_lab07.json) · [同任务检索样例](../../internal/learning/testdata/same_task_retrieval.json)
 
 ## 2026-12-26 · Windows 与 Linux 实机续接
 
@@ -22,6 +22,41 @@ node scripts/station-eval.mjs --client --lab
 ```
 
 上述命令在本机复测真实配对和七种 UI 样例。跨主机测试另用两台独立设备，按[客户端步骤](../client-platforms.md)操作。
+
+## 2027-01-01 · 同任务检索（requires.material）与授权/语义分开记录（P1）
+
+P1 在 `character4@02ea679a`（已包含 P4 的跨端报告续接与五口径工作台）上补这一轮离线证据；不替代上一节 P4 的 Windows/Linux 实机记录，也不宣称跨主机同任务检索或物理设备已经由 P1 实测。样例为 `internal/learning/testdata/same_task_retrieval.json`，测试为 `internal/learning/sametask_test.go` 的 `TestSameTaskGuideRetrieval`。
+
+**入口与边界**　宿主同任务资料入口先用 `Requires.Material == localResources().Material` 核对当前资料，再由 `guideMatches(..., passage=true)` 以当前讲义检索（`cmd/rhyax/evidence.go`、`cmd/rhyax/agent_catalog.go`）；不开放 `Compare`、不读旧版或非任务资料，命中只返回 `{source, excerpt}`，原文留在本机。P1 在模块层用同一任务 `T07`：A 持有 `G2`（现行）和 `G1`（归档），B 只持有 `G1`，A 的 Store 另索引一份属于其他任务的 `X1`（含相同“告警”词），用来分别记录授权过滤、语义匹配和同任务范围。
+
+**授权过滤（单独记录）**
+
+| 检查 | 结果 |
+|---|---|
+| 非所有者主体检索 A 的 Store | `ErrDenied`，不返回任何引用 |
+| A 检索 `达到或超过`（只在 G2 出现） | `G2/2.1`，`ResolveCitation` 成功 |
+| B 只持 G1 检索 `达到或超过`、`时间间隔` | 均 0 命中，不回落到 G2 或旧版 |
+| B 把 `Current` 设为 G2 / 解析 A 的 G2 引用 | `ErrNotFound` |
+| B 检索自己的 G1 `触发条件` | `G1/2.1`；所有命中源为 `G1/`，可解析 |
+
+**语义匹配（单独记录）**
+
+| 检查 | 结果 |
+|---|---|
+| A 当前版普通检索 `触发条件` | 仅 `G2/2.1`；G1 归档与非任务 X1 均不进入 |
+| A 显式 `Compare=[G1]` 检索 `触发条件` | `G2/2.1`、`G1/2.1` |
+| A 检索 `告警` / `报警` / `警报` | 同一 `G2/2.1`；摘录含“告警”、≤240 字且可解析（通用词表归一化，不改变授权） |
+| A 比较查询 `为什么两组报警结论不同？` | `G2/2.1`（含“达到或超过 30.0”）与 `G1/2.1`（含“严格大于 30.0”）；G1 标 `Current=false` |
+| A 检索 `今天天气怎么样` | 0 命中（成功空结果） |
+| A `Passage=true` 检索 `触发条件` | 仅 `G2/2.1` 的完整命中行，含“告警”且无换行 |
+
+**同任务范围**　A 的 Store 中 `X1` 与 T07 的 `G2`/`G1` 使用同一“告警”词，但当前版检索和显式比较检索都只返回 `G2`/`G1`，不出现 `X1`；B 的检索只允许 `G1`。这与上一节 P4 的“按设备授权读取同一份报告、基于版本确认、撤销/断线/过期先读现状”互补：报告续接仍由 P4 负责，P1 的证据只说明任务内授权名单、同义措辞和同任务范围在检索层可以分开核对。
+
+**读数修订与检索的衔接**　`correction-keeps-retrieval` 用同一任务接受 S3=29.9 °C（`Sample07` + 有效确认）生成 rev2：旧 rev1 保留、`Basis("G2")` 仍为当前；修订后 A 的 `告警` 比较检索仍是 `G2/2.1` + `G1/2.1`，B 仍仅 `G1/2.1` 且无法解析 A 的 G2 引用；检索不新增导出或文件。跨端修订/报告续接的 P4 实机记录见上一节；P1 不修改 host/transport。
+
+**P1 本机复跑**　`go test -count=1 -tags mesh -run '^(TestDeskLabReview|TestDeskLabConcurrentConfirm|TestDeviceReview)$' ./cmd/rhyax` 通过（2.032 秒；未加 `-race`，本机无 gcc；P4 的 `-race` 记录见上一节命令）。
+
+**仍不由 P1 宣称**　跨主机 `requires.material` 的物理链路/真实模型/Android 真机/异用户证据回传，以及 `#33` 四台物理端同版本对齐；这些仍由 P4/P2/P3 的后续实机验收覆盖。P1 侧的同任务检索、授权过滤与语义匹配离线证据已随本文件与 `TestSameTaskGuideRetrieval` 落库，待 P4 在 #18 复核。
 
 ## P1 提交时的离线验收记录
 

@@ -34,7 +34,7 @@
 | 待确认 | `pending{id,base,candidate{reading,confirmation,note}}`、`current.revision` | 显示候选 S3 值/来源（模拟补测或人工录入）、有效至 `confirmation.confirmedUntil`；`pending.base` 必须等于当前 `digest`；未确认前 `current` 不变、不计入 `changes`/`corrections`；5 分钟过期、被替换或重启后不采用。 |
 | 确认/拒绝 | `lab07.confirm`/`lab07.reject` 返回的 `labView`、`rejections`、`previous` | 确认后 `current.revision` 递增、保留 `previous`、`changes`/`corrections` 增加；拒绝后 `rejections` 增加、`current` 不变、不生成新版本；拒绝、待确认、过期都不得显示为已更正。 |
 | 预览/分享 | `lab07.preview` 的 `id`/`recipient`/`csv`/`sha256`/`until`；`lab07.share` 需确认 | 仅用户确认预览后创建限时共享；预览 5 分钟有效，绑定当前 `digest` 与接收方身份；开始补测、接受/拒绝后须重新预览；只导出 S2/S3，不自动带原始 CSV/私密列/整份报告。 |
-| 跨端 | 同一 `task`/`digest`/报告版本；宿主授权 | 手机端只按宿主授权读取；原设备保留同一份报告，按设备授权访问、基于版本确认；过期操作/旧授权不自动恢复，拒绝过期操作由宿主执行；跨端联测由 P4 做。 |
+| 跨端 | 同一 `task`/`digest`/报告版本；宿主授权 | 手机端只按宿主授权读取；原设备保留同一份报告，按设备授权访问、基于版本确认；过期操作/旧授权不自动恢复，拒绝过期操作由宿主执行；P4 已完成 Windows/Linux 实机续接（见[跨设备验收](learning-crossend.md)），Android 独立应用/手机配对仍待验收。 |
 
 ## 状态样例（`internal/learning/testdata/mobile_lab07_samples.json`）
 
@@ -60,9 +60,10 @@ go test -count=1 -run '^TestMobileLab07Samples$' -v ./internal/learning
 
 2026-12-26 已用打包客户端验证桌面、390 像素窄屏和 340 像素界面样例。工作台从报告读取讲义、测点、单位、触发证据和异常点，同时列出有效告警与异常原因。已授权的同用户设备可以续接，未授权或断线时不显示缓存结论。详见[跨设备验收](learning-crossend.md)。独立 Android 应用仍待验收。
 
-## P1 提交时的接线提醒
+## 页面与接线状态（2027-01-01 更新）
 
-- 截至 `character4` `22a93f0`，`web/src/station.ts` 的 `renderReview` 仍是旧摘要：`blocking` 优先显示“依据不足”、固定“G2/S3”、未显示 S5/S6 原因；`labView` 字段已足够实现本文件口径。按分工，**工作台/手机页面由 P4 接**；P1 已提供字段、样例与 Skill 口径，不直接改页面/传输。
-- Android 独立应用、手机配对传输待 P4 接入；手机端字段与本文件相同，不新增 API/契约。
+- P4 已在 `character4@02ea679a` / 0.8.1 完成工作台五口径展示：`web/src/station.ts` 的 `renderReview` 已改用 `showReport` / `labSources` / `renderProbe`，从报告读取讲义、测点、单位、触发证据和异常点；`docs/plan/learning-crossend.md` 记录 Windows/Linux 实机续接（按设备授权、版本确认、撤销/断线、重启、乙端零文件）。P1 未改页面/传输。
+- P1 负责本文件的字段/状态样例/Skill 口径与离线语义；`TestMobileLab07Samples` 等继续校验模块输出与样例一致。
+- Android 独立应用、手机配对传输仍待 P4 接入；手机端字段与本文件相同，不新增 API/契约。
 - 教学口径（`internal/learning/lab07/SKILL.md`）已按五口径更新：G1 10 秒推断、G2 显式 >10 秒、触发+异常并存、异常不拼证据、S5/S6 原因、报告字段读取/不自动换算、跨端/过期说明。
-- 未改 `contracts`/宿主/前端/依赖；样例为合成材料，不替代真实设备/跨端实测。
+- 未改 `contracts`/宿主/前端/依赖；P1 样例为合成材料，不替代 P4 的实机记录或后续真实设备验收。
